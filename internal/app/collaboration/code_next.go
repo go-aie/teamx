@@ -294,7 +294,11 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 		}
 	}
 	if e.Phase == "blocked" || e.Phase == "outcome_unknown" || e.Phase == "claim_unknown" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
-		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{"execution_authority_unavailable"}}
+		reason := "execution_authority_unavailable"
+		if e.appliedCompletion() && e.RenewalFailure == nil && e.FinishReceipts[e.FinishID].FailureStage != "local_cleanup" {
+			reason = "post_merge_verification_failed"
+		}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: e.FinishID, Reasons: []string{reason}}
 	}
 	if saved != nil {
 		return saved

@@ -1,6 +1,7 @@
 package collaboration
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -449,4 +450,38 @@ func TestReviewedFinalHandoffEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("candidate_changed", nil, []int{0, 1})
+}
+
+func TestReviewedCompletionRefresh(t *testing.T) {
+	h, _ := reviewedSnapshots(t)
+	r := h.r
+	c := r.facts.(*completionFacts).a
+	r.mu.Lock()
+	r.definition.Version, r.record.Version = CodeDefinitionVersion, reviewedExecutionVersion
+	r.host.CheckRecovery = func(context.Context) error {
+		if c.completed.Load() {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	r.mu.Unlock()
+	if err := r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	e := r.Snapshot()
+	if e.CodeCompletion == nil || e.CodeCompletion.State != "applied" || e.FinishReceipts[e.FinishID].FailureStage != "result_verification" || e.BusinessCompleted() {
+		t.Fatal(e.View())
+	}
+	r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
+	if n := r.ReviewedServiceNext(r.Snapshot()); n == nil || n.OperationID != e.FinishID {
+		t.Fatalf("lost original finish: %+v", n)
+	}
+	r.host.CheckRecovery = nil
+	if err := r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after := r.Snapshot()
+	if !after.BusinessCompleted() || !after.FinishReceipts[e.FinishID].Done || c.writes.Load() != 1 || c.reads.Load() == 0 || after.ScopeFailure != nil {
+		t.Fatal(after.View())
+	}
 }

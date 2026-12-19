@@ -200,6 +200,39 @@ func TestCodeAutomaticFullClosureAndDependencyBasis(t *testing.T) {
 	}
 }
 
+func TestCodeAutomaticCompletionReadLimit(t *testing.T) {
+	h, _, v, c, d := automaticFixture(t)
+	r := h.r
+	deliverAutomatic(t, h, d)
+	if err := r.SubmitAutomatic(t.Context(), "submit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MergeAutomatic(t.Context(), "merge"); err != nil {
+		t.Fatal(err)
+	}
+	r.host.CheckRecovery = func(context.Context) error {
+		if c.completed.Load() {
+			return taskapi.ErrUnavailable
+		}
+		return nil
+	}
+	for i := 1; i <= 3; i++ {
+		if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrUnavailable) {
+			t.Fatal(i, err)
+		}
+		p := automaticProgress(t, h)
+		if i < 3 && p.Next.Action != "automatic_finish" {
+			t.Fatal(i, p.Next)
+		}
+		if i == 3 && (p.Next.Action != "reconcile" || !hasProgressReason(p, "post_merge_verification_failed") || hasProgressReason(p, "execution_authority_unavailable")) {
+			t.Fatal(p.Next, p.Reasons)
+		}
+	}
+	if err := r.AdvanceCode(t.Context()); err != nil || c.writes.Load() != 1 || v.writes.Load() != 1 || c.reads.Load() != 2 || r.Snapshot().BusinessCompleted() {
+		t.Fatal(err, c.reads.Load())
+	}
+}
+
 func TestCodeAutomaticAuthorReportAdmission(t *testing.T) {
 	// Report permutations belong to validateAuthorChecks. Keep one real
 	// delivery proving rejection has no write and formal supplementation

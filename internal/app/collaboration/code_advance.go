@@ -277,7 +277,7 @@ func (r *Runner) AdvanceCode(ctx context.Context) error {
 			return attention()
 		}
 		var noticeErr error
-		if stage := e.FinishReceipts[saved.OperationID].FailureStage; saved.Action == "automatic_finish" && stage != "" && stage != "completion_inspection" {
+		if stage := e.FinishReceipts[saved.OperationID].FailureStage; saved.Action == "automatic_finish" && stage != "" && !e.completionRead(stage) {
 			noticeErr = attention()
 		}
 		return errors.Join(noticeErr, r.advanceAutomaticAction(ctx, saved.Action, saved.OperationID))

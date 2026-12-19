@@ -53,7 +53,8 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   const loss=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
   const checking=authorization&&op.status==='stale'&&p?.stage==='checking_authority';
   const scopeFailure=op.kind==='operator_reconcile'&&!op.basis?.original_operation_id&&p?.reasons?.some(r=>r.code==='task_facts_require_reconciliation');
-  const title=scopeFailure?'核对任务状态':loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
+  const postMergeCheck=op.kind==='operator_reconcile'&&p?.reasons?.find(r=>r.code==='post_merge_verification_failed');
+  const title=postMergeCheck?'核对合入结果':scopeFailure?'核对任务状态':loss?'任务执行权':{final_authorization:'最终合入授权',native_approval:'平台批准',operator_reconcile:'核对原操作'}[op.kind]||'协作处理事项';
   const status=checking?'正在自动核对任务状态，暂不可授权':({pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对');
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
   const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
@@ -82,6 +83,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
    details.append(node('p','处理人：'+handler),node('p','目标：'+op.target.name),node('p',taskListSummary(p)),node('p',nextLabel(p)));
    if(op.kind==='native_approval' && op.status==='pending')element.append(node('p','需要平台有权账号批准；请在原平台处理，或协调有权限的人。'));
    if(loss)element.append(node('p',reasonLabel(loss)+'。已有工作已保留。'));
+   else if(postMergeCheck&&op.status==='pending')element.append(node('p',reasonLabel(postMergeCheck)+'。请打开任务并点击「核对合入结果」。'));
    else if(scopeFailure&&op.status==='pending')element.append(node('p','任务状态未能确认，请打开任务并点击「核对执行权」。'));
    else if(op.kind==='operator_reconcile' && op.status==='pending'){
     const cause=p?.reasons?.find(r=>['merge_check_failed','merge_permission_denied','merge_ownership_lost','merge_candidate_changed','code_merge_rejected'].includes(r.code));

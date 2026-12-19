@@ -531,8 +531,22 @@ func TestCodeCompletionRecoversEndedAuthorityMaintenanceWithoutReplay(t *testing
 	if err := h.r.save(); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a heartbeat tick while reconcileMergedAuthority has dropped
+	// the lock for the original observation.
+	_, finish, err := h.r.codeInspection(t.Context())
 	h.r.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	count := h.a.maintained.Load()
+	h.r.maintainCode(t.Context())
+	h.r.mu.Lock()
+	finish()
+	pending := h.r.record.PendingID
+	h.r.mu.Unlock()
+	if pending != "original-maintenance" {
+		t.Fatal("heartbeat consumed the in-flight recovery")
+	}
 	if err := h.r.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}

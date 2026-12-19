@@ -58,6 +58,9 @@ test('heartbeat uncertainty is distinct from an unknown business write',()=>{
 test('confirmed handoff with unavailable authority does not advertise normal review or an uncertain write',()=>{
  const p={code:{merge_mode:'auto'},stage:'needs_check',next:{owner:'operator',action:'reconcile'},reasons:[{code:'execution_authority_unavailable'}]};
  assert.equal(stageLabel(p),'执行权待恢复');
+ const merged={...p,reasons:[{code:'post_merge_verification_failed'}]};
+ assert.equal(stageLabel(merged),'合入后核验待恢复');
+ assert.match(taskListSummary(merged),/平台任务已完成/);
  assert.equal(stageLabel({...p,stage:'unknown',reasons:[...p.reasons,{code:'write_outcome_unknown'}]}),'状态待核实');
 });
 

@@ -275,6 +275,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const released=!historical&&e?.phase==='released';
   const canRearrange=released&&a?.phase==='archived'&&!view.control.ended&&view.control.stopped?.some(ref=>sameTask(ref,a.task));
   const loss=needsReconcile&&!pendingReconcile&&p?.assignment_id===a?.id&&p?.next?.action==='reconcile'&&p?.reasons?.find(r=>['execution_authority_ended','execution_authority_lost'].includes(r.code));
+  const postMergeCheck=needsReconcile&&p?.assignment_id===a?.id&&p?.reasons?.find(r=>r.code==='post_merge_verification_failed');
   const archiveEnded=loss?.code==='execution_authority_ended'&&e.local_settled&&t?.state==='open'&&!p.native?.claimed&&!p.native?.handoff&&
     !view.control.ended&&!view.stale&&!p.freshness?.stale;
   let recoveryTitle='',recoveryDescription='';
@@ -282,6 +283,9 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    recoveryTitle=stageLabel(p);
    const review=p.reasons.find(r=>r.code?.startsWith('saved_review_'));
    recoveryDescription=[reasonLabel(loss),review&&reasonLabel(review),archiveEnded?'归档会保留本次记录。归档后可另行安排任务。':'已暂停自动执行，不会重新认领任务。'].filter(Boolean).join('。');
+  }else if(postMergeCheck&&!pendingReconcile){
+   recoveryTitle=stageLabel(p);
+   recoveryDescription=reasonLabel(postMergeCheck)+'。核对不会重复合入或关单。';
   }else if(needsReconcile){
    const renewal=p?.reasons?.some(r=>r.code==='authority_renewal_unconfirmed');
    recoveryTitle=pendingReconcile&&!busy?'核对结果待确认':renewal?'执行权续约待核对':e.error==='task_facts_require_reconciliation'?'任务状态待核对':paused?'任务已暂停，需核对执行权':'执行结果待核对';
@@ -368,7 +372,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
     secondary.push(button('核对执行权',()=>write('reconcile',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-reconcile'));
    }else if(needsReconcile){
     const checking=busy&&pendingReconcile;
-    const b=primary(button(checking?'正在核对…':pendingReconcile?'重试核对':'核对执行权',()=>pendingReconcile?retryOperation():write('reconcile',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-reconcile'));b.setAttribute('aria-busy',String(checking));
+    const b=primary(button(checking?'正在核对…':pendingReconcile?'重试核对':postMergeCheck?'核对合入结果':'核对执行权',()=>pendingReconcile?retryOperation():write('reconcile',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-reconcile'));b.setAttribute('aria-busy',String(checking));
    }else if(continuing){
     const b=primary(button('继续任务',()=>write('continue',{assignment_id:a.id,expected_revision:e.control_revision}),'collaboration-toggle-task'));b.disabled=view.control.paused||view.control.ended;
    }

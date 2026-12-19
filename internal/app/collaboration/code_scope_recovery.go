@@ -239,6 +239,15 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		}
 	}
 	if err != nil {
+		// After confirmed closure, the original service finish reads its own
+		// scope in inspectCodeResult. A failed background read must not take
+		// that retry away. A conflicting observation still blocks immediately.
+		if stage == "scope_read" && retryableRead(err) && r.record.appliedCompletion() {
+			if n := r.record.SavedCodeNext(); n != nil && n.Owner == "service" && n.OperationID == r.record.FinishID {
+				r.mu.Unlock()
+				return
+			}
+		}
 		// An unresolved write or another failure keeps its original recovery
 		// owner. Repeated scope errors must not replace that diagnostic/intent.
 		if r.record.Error != "" && r.record.Error != "task_facts_require_reconciliation" {

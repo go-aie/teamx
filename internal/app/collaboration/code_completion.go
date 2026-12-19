@@ -118,6 +118,17 @@ func (r *Runner) completionMatches(c *CodeCompletion) bool {
 	m := r.record.appliedMerge()
 	return c != nil && r.host.Code != nil && c.Assignment == r.assignment && c.Bindings == r.host.Code.Bindings && c.BindingID == r.host.Code.BindingID && c.Claim == r.record.Claim && c.Request.Task == r.assignment.Task && m != nil && reflect.DeepEqual(c.Request.Merge, *m.Receipt)
 }
+
+func (e Execution) appliedCompletion() bool {
+	c := e.CodeCompletion
+	return c != nil && c.State == "applied" && c.Receipt != nil && e.appliedMerge() != nil
+}
+
+// Once the platform confirms closure, only read-only checks remain before cleanup.
+func (e Execution) completionRead(stage string) bool {
+	return stage == "completion_inspection" || stage == "result_verification" && e.appliedCompletion()
+}
+
 func (r *Runner) checkCompletion(c *CodeCompletion, o taskapi.CompletionObservation) error {
 	if o.RequestID != c.Request.RequestID || o.Task != c.Request.Task || o.MergeRequestID != c.Request.Merge.RequestID || o.Fact.Ref != o.Task || o.Fact.State != taskapi.Completed || o.Fact.Claimed || o.Fact.Handoff != nil || !freshCode(o.ObservedAt) {
 		return codeapi.ErrConflict
@@ -266,7 +277,7 @@ func (r *Runner) runCodeCompletion(ctx context.Context, inspect bool) error {
 		failure := codeFailure(stage, err)
 		r.record.CodeCompletion.Failure = failure
 		if stage == "task_completion" || inspect || before.ControlRevision != r.record.ControlRevision ||
-			(basis.Actor != "service" && (stage != "completion_inspection" || !scheduled)) {
+			!scheduled || basis.Actor != "service" && !r.record.completionRead(stage) {
 			return
 		}
 		if !r.retryCodeObservation(stage, err) {

@@ -515,6 +515,11 @@ func (r *Runner) maintainCode(ctx context.Context) {
 		return
 	}
 	if r.record.PendingID != "" {
+		// After landing, reconcileMergedAuthority drops the lock while
+		// inspecting this same pending heartbeat. Let it consume the result.
+		if r.preparationDone != nil && r.record.appliedMerge() != nil {
+			return
+		}
 		// A pending heartbeat is not a business mutation. Inspect its ORIGINAL
 		// private responsibility before allowing any later maintenance; never
 		// send that heartbeat again or inspect a different pending action here.

@@ -327,11 +327,15 @@ func ProjectProgress(in ProgressInput) Progress {
 				}
 			}
 		}
+		postMergeCheck := false
 		reviewNext := func(clock time.Time) {
 			if n := e.CodeReviewNext(in.Definition, clock); n != nil {
 				next(n.Owner, n.Action)
 				p.Next.CodeReferences = n.References()
 				for _, reason := range n.Reasons {
+					if reason == "post_merge_verification_failed" {
+						postMergeCheck = true
+					}
 					add(reason, "blocks_completion", n.Owner)
 				}
 			}
@@ -406,7 +410,9 @@ func ProjectProgress(in ProgressInput) Progress {
 		case hasRun && e.CodeCompletion != nil:
 			p.Stage = "merged_awaiting_task_completion"
 			reviewNext(now)
-			add("task_completion_pending", "blocks_completion", p.Next.Owner)
+			if !postMergeCheck {
+				add("task_completion_pending", "blocks_completion", p.Next.Owner)
+			}
 			if e.CodeCompletion.State == "applied" {
 				p.Stage = "source_completed_awaiting_settlement"
 			}
@@ -631,7 +637,9 @@ func ProjectProgress(in ProgressInput) Progress {
 			if e.Error == "task_facts_require_reconciliation" {
 				reason = "task_facts_require_reconciliation"
 			}
-			add(reason, "blocks_execution", "operator")
+			if !postMergeCheck {
+				add(reason, "blocks_execution", "operator")
+			}
 			next("operator", "reconcile")
 		}
 		for _, q := range in.Questions {
