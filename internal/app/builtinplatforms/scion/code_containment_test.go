@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 func ancestryRequest(f *scionPreparationFixture, n int) codeapi.ContainmentRequest {
@@ -91,7 +92,7 @@ func TestScionContainmentFailure(t *testing.T) {
 			case "unavailable":
 				expected = codeapi.ErrUnavailable
 			case "malformed":
-				expected = codeapi.ErrConflict
+				expected = taskapi.ErrInvalidResponse
 			case "cancel":
 				expected = context.Canceled
 			}
@@ -117,7 +118,7 @@ func TestScionContainmentFailure(t *testing.T) {
 					case "malformed":
 						return []byte(`{"schema":"scion.cli.merge-base/v1"}`), nil
 					case "unavailable":
-						return nil, errors.New("offline")
+						return nil, codeapi.ErrUnavailable
 					}
 				}
 				return f.run(ctx, dir, args...)

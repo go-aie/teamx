@@ -201,18 +201,9 @@ func (a *retainedClaimAuthority) Maintain(ctx context.Context, q taskapi.RenewRe
 	return observation, nil
 }
 func (a *retainedClaimAuthority) read(ctx context.Context, repo string, out any, args ...string) error {
-	startedCall := time.Now()
-	b, err := a.execute(ctx, append([]string{"--json", "--repo", repo}, args...)...)
-	recordScionRead(ctx, args, startedCall, err)
-	// Preserve the deadline classification for bounded read-only retries.
-	// The original operation remains unproven, including on write paths.
-	if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-		return errors.Join(taskapi.ErrOutcomeUnknown, context.DeadlineExceeded)
-	}
-	if err != nil || ctx.Err() != nil || len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
-		return taskapi.ErrOutcomeUnknown
-	}
-	return nil
+	return readCodeJSON(ctx, "authority_read", out, false, args, func() ([]byte, error) {
+		return a.execute(ctx, append([]string{"--json", "--repo", repo}, args...)...)
+	})
 }
 func validateAuthorityReview(task taskapi.TaskRef, expected codeapi.ReviewSnapshot) error {
 	r := expected.Review
@@ -234,7 +225,10 @@ func (a *retainedClaimAuthority) review(ctx context.Context, task taskapi.TaskRe
 	if err := a.read(codetiming.Purpose(ctx, "authority"), task.Scope, &got, "review", "show", r.NativeID); err != nil {
 		return err
 	}
-	if got.Schema != "scion.cli.review/v1" || got.Repo != task.Scope || strconv.FormatInt(got.Number, 10) != r.NativeID || strconv.FormatInt(got.Revision, 10) != expected.Token || got.Head != expected.Head.ID || got.Target != expected.Target.Branch.Name || got.State != state || got.Landed != result {
+	if got.Schema != "scion.cli.review/v1" || got.Revision <= 0 || !scionCodeID(got.Head) {
+		return codeExecutionFailure("authority_read", taskapi.ErrInvalidResponse)
+	}
+	if got.Repo != task.Scope || strconv.FormatInt(got.Number, 10) != r.NativeID || strconv.FormatInt(got.Revision, 10) != expected.Token || got.Head != expected.Head.ID || got.Target != expected.Target.Branch.Name || got.State != state || got.Landed != result {
 		return taskapi.ErrConflict
 	}
 	return nil
@@ -315,8 +309,8 @@ func (a *retainedClaimAuthority) Transition(ctx context.Context, q taskapi.Autho
 func enterReviewReadFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		err = ctx.Err()
-	} else if errors.Is(err, taskapi.ErrOutcomeUnknown) {
-		err = taskapi.ErrUnavailable
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		err = errors.Join(taskapi.ErrUnavailable, err)
 	}
 	return errors.Join(codeapi.ErrNotApplied, err)
 }
@@ -426,7 +420,7 @@ func (a *retainedClaimAuthority) InspectCompletion(ctx context.Context, q taskap
 		return taskapi.CompletionObservation{}, taskapi.ErrOutcomeUnknown
 	}
 	if err := a.review(ctx, q.Task, q.Merge.Snapshot, "landed", q.Merge.Result.ID); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionObservation{}, errors.Join(taskapi.ErrOutcomeUnknown, err)
 	}
 	// Official GetIssue returns the complete ordered lifecycle timeline. Require
 	// its creation anchor and the unique acknowledged close; any subsequent
@@ -439,7 +433,7 @@ func (a *retainedClaimAuthority) InspectCompletion(ctx context.Context, q taskap
 		}
 	}
 	if err := a.read(ctx, q.Task.Scope, &current, "issue", "show", q.Task.NativeID); err != nil {
-		return taskapi.CompletionObservation{}, err
+		return taskapi.CompletionObservation{}, errors.Join(taskapi.ErrOutcomeUnknown, err)
 	}
 	i := current.TaskIssue
 	ack := c.Ack

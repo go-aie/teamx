@@ -2,7 +2,6 @@ package scion
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -12,8 +11,6 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/codetiming"
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/notification"
 	native "github.com/go-aie/teamx/internal/platform/scion"
 )
 
@@ -50,10 +47,11 @@ func reviewDrafts(a platforms.SelectionAccess, b codeapi.Bindings, task taskapi.
 }
 
 type scionReviews struct {
-	binding codeapi.ReviewBinding
-	execute func(context.Context, ...string) ([]byte, error)
-	fence   func(context.Context) (native.TaskLease, error)
-	managed *scionManagedReviews
+	binding   codeapi.ReviewBinding
+	execute   func(context.Context, ...string) ([]byte, error)
+	fence     func(context.Context) (native.TaskLease, error)
+	managed   *scionManagedReviews
+	preflight bool // the complete write preflight owns retries
 }
 
 func reviewText(s string, n int) bool {
@@ -88,74 +86,9 @@ func (a *scionReviews) read(ctx context.Context, out any, args ...string) error 
 			stage = "op_status"
 		}
 	}
-	// Only reads are retried, within the enclosing Account Call's budget. A
-	// cancelled call, known rejection or invalid response is never retried.
-	for attempt := 0; ; attempt++ {
-		startedCall := time.Now()
-		b, err := a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
-		recordScionRead(ctx, args, startedCall, err)
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		if err == nil {
-			if len(b) > 1<<20 || json.Unmarshal(b, out) != nil {
-				return &codeapi.OperationError{Failure: codeapi.Failure{Stage: stage, Reason: "invalid_response"}, Cause: codeapi.ErrConflict}
-			}
-			return nil
-		}
-		failure := codeExecutionFailure(stage, err)
-		if failure.Reason != "unavailable" || attempt == 2 {
-			failure.ReadRetriesExhausted = attempt > 0
-			return failure
-		}
-		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return codeExecutionFailure(stage, ctx.Err())
-		case <-timer.C:
-		}
-	}
-}
-
-func codeExecutionFailure(stage string, err error) *codeapi.OperationError {
-	reason, cause := "unavailable", codeapi.ErrUnavailable
-	switch {
-	case errors.Is(err, context.Canceled):
-		reason, cause = "cancelled", context.Canceled
-	case errors.Is(err, context.DeadlineExceeded):
-		reason, cause = "timeout", context.DeadlineExceeded
-	case errors.Is(err, native.ErrTaskPermission), errors.Is(err, taskapi.ErrPermissionDenied), errors.Is(err, platform.ErrCredential), errors.Is(err, notification.ErrIdentity):
-		reason, cause = "permission_denied", taskapi.ErrPermissionDenied
-	case errors.Is(err, native.ErrTaskOwnershipLost), errors.Is(err, taskapi.ErrOwnershipLost):
-		reason, cause = "ownership_lost", taskapi.ErrOwnershipLost
-	case errors.Is(err, taskapi.ErrInvalidResponse), errors.Is(err, native.ErrTaskResponse):
-		reason, cause = "invalid_response", taskapi.ErrInvalidResponse
-	case errors.Is(err, taskapi.ErrInvalid), errors.Is(err, native.ErrTaskRequest):
-		reason, cause = "invalid_request", taskapi.ErrInvalid
-	case errors.Is(err, taskapi.ErrUnsupported):
-		reason, cause = "unsupported", taskapi.ErrUnsupported
-	case errors.Is(err, taskapi.ErrUnavailable):
-		reason, cause = "unavailable", errors.Join(codeapi.ErrUnavailable, taskapi.ErrUnavailable)
-	case errors.Is(err, taskapi.ErrOutcomeUnknown), errors.Is(err, native.ErrTaskUnknown):
-		reason, cause = "outcome_unknown", taskapi.ErrOutcomeUnknown
-	case errors.Is(err, native.ErrTaskConflict), errors.Is(err, taskapi.ErrConflict), errors.Is(err, notification.ErrConflict):
-		reason, cause = "conflict", codeapi.ErrConflict
-	default:
-		var coded interface{ NotificationCode() string }
-		if errors.As(err, &coded) {
-			switch code := coded.NotificationCode(); code {
-			case "permission_denied", "identity_mismatch", "credential_unavailable", "credential_rejected":
-				reason, cause = code, taskapi.ErrPermissionDenied
-			case "cli_unavailable", "output_limit":
-				reason = code
-			}
-		}
-	}
-	if errors.Is(err, taskapi.ErrOutcomeUnknown) {
-		cause = errors.Join(cause, taskapi.ErrOutcomeUnknown)
-	}
-	return &codeapi.OperationError{Failure: codeapi.Failure{Stage: stage, Reason: reason}, Cause: cause}
+	return readCodeJSON(ctx, stage, out, !a.preflight, args, func() ([]byte, error) {
+		return a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
+	})
 }
 
 // The context is local to one public Review call. Keep its private evidence
@@ -200,7 +133,10 @@ func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, so
 	if err := a.read(ctx, &v, "review", "show", ref.NativeID); err != nil {
 		return codeapi.ReviewObservation{}, err
 	}
-	if v.Schema != "scion.cli.review/v1" || v.Repo != a.binding.Scope || strconv.FormatInt(v.Number, 10) != ref.NativeID || v.Revision <= 0 || !scionCodeID(v.Head) || !validBindingProject(v.Target) || (v.State != "open" && v.State != "closed" && v.State != "landed") {
+	if v.Schema != "scion.cli.review/v1" || v.Revision <= 0 || !scionCodeID(v.Head) || !validBindingProject(v.Target) || (v.State != "open" && v.State != "closed" && v.State != "landed") {
+		return codeapi.ReviewObservation{}, codeExecutionFailure("review_read", taskapi.ErrInvalidResponse)
+	}
+	if v.Repo != a.binding.Scope || strconv.FormatInt(v.Number, 10) != ref.NativeID {
 		return codeapi.ReviewObservation{}, codeapi.ErrConflict
 	}
 	branches, err := a.branches(ctx)
@@ -277,20 +213,11 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 	if a.fence == nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
 	}
-	// read already retries unavailable native reads. Only a local timeout
-	// or a transient lease lookup can restart the checks before execute.
-	l, err := a.writePreflight(ctx, q)
-	var op *codeapi.OperationError
-	retry := err == taskapi.ErrUnavailable || err == context.DeadlineExceeded
-	if errors.As(err, &op) {
-		retry = op.Reason == "timeout" && !op.ReadRetriesExhausted
-	} else if errors.Is(err, taskapi.ErrUnavailable) && errors.Is(err, context.DeadlineExceeded) {
-		// taskError preserves both the task classification and the local deadline.
-		retry = true
-	}
-	if retry && ctx.Err() == nil {
-		l, err = a.writePreflight(ctx, q)
-	}
+	// Repeat the complete source and lease check together. A successful
+	// branch read cannot be reused after a failed fence.
+	checks := *a
+	checks.preflight = true
+	l, err := retryScionRead(ctx, func() (native.TaskLease, error) { return checks.writePreflight(ctx, q) })
 	if err != nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
@@ -312,7 +239,7 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 		failure := codeExecutionFailure("review_write", err)
 		// A lost create response may hide a committed PR. Stay within the
 		// original call budget and never repeat the write.
-		if q.Existing == nil && ctx.Err() == nil && (failure.Reason == "unavailable" || failure.Reason == "outcome_unknown" || failure.Reason == "timeout") {
+		if q.Existing == nil && ctx.Err() == nil && (failure.Reason == "unclassified" || failure.Reason == "unavailable" || failure.Reason == "outcome_unknown" || failure.Reason == "timeout") {
 			if snapshot, inspectErr := a.inspectWrite(ctx, q); inspectErr == nil {
 				return snapshot, nil
 			}

@@ -107,7 +107,7 @@ func (e Execution) reviewCheckID() string {
 	}
 	v := e.CodeReviews[len(e.CodeReviews)-1]
 	if v.InspectionControl == 0 || v.InspectionControl != e.ControlRevision || v.Inspections >= 3 ||
-		v.Failure == nil || !transientReviewReason(v.Failure.Reason) {
+		v.Failure == nil || !transientReadReason(v.Failure.Reason) {
 		return ""
 	}
 	switch v.State {
@@ -277,29 +277,6 @@ func (r *Runner) reviewPreflight(ctx context.Context, q codeapi.ReviewWrite, con
 	return r.codeWriteAdmission(ctx, control)
 }
 
-// A joined denial, invalid response or ambiguous outcome overrides a
-// transient cause. Only explicitly transient reads get another attempt.
-func retryReviewRead(err error) bool {
-	switch e := err.(type) {
-	case *codeapi.OperationError:
-		return !e.ReadRetriesExhausted && transientReviewReason(e.Reason) && retryReviewRead(e.Cause)
-	case interface{ Unwrap() []error }:
-		causes := e.Unwrap()
-		for _, cause := range causes {
-			if !retryReviewRead(cause) {
-				return false
-			}
-		}
-		return len(causes) > 0
-	case interface{ Unwrap() error }:
-		return retryReviewRead(e.Unwrap())
-	default:
-		return err == codeapi.ErrUnavailable || err == taskapi.ErrUnavailable || err == context.DeadlineExceeded
-	}
-}
-
-func transientReviewReason(reason string) bool { return reason == "timeout" || reason == "unavailable" }
-
 // Shares the original Runner's cancellable I/O slot; no state/control lock is
 // held across account I/O. Intent recovery is inspection only, even after a
 // failed local save or an unknown native operation status.
@@ -337,7 +314,7 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 	stage := "review_inspect"
 	if !inspect {
 		stage, err = r.reviewPreflight(use, v.Request, control)
-		if stage != "technical" && use.Err() == nil && retryReviewRead(err) {
+		if stage != "technical" && use.Err() == nil && retryImmediateRead(err) {
 			r.mu.Lock()
 			recheck := r.record.Revision == revision && r.record.ControlRevision == control &&
 				r.active() && r.codeAllowed() && r.reviewMatches(v) &&
@@ -399,7 +376,7 @@ func (r *Runner) reviewIO(ctx context.Context, index int, inspect, automatic boo
 	current.Failure = codeFailure(stage, err)
 	if err != nil {
 		if confirmed {
-			if stage == "authority_observe" && retryReviewRead(err) && r.active() && r.record.Error == "" &&
+			if stage == "authority_observe" && retryImmediateRead(err) && r.active() && r.record.Error == "" &&
 				r.record.ControlRevision == control && r.record.ownedSubmission() != nil && r.deliveryStepAllowed(use, v.Request.RequestID, "review") {
 				current.InspectionControl = control
 			}
@@ -499,7 +476,7 @@ func (r *Runner) recoverReviewAuthority(ctx context.Context, index int) error {
 	}
 	if err != nil {
 		current.Failure = codeFailure("authority_observe", err)
-		if !retryReviewRead(err) {
+		if !retryImmediateRead(err) {
 			current.InspectionControl = 0
 		}
 		return errors.Join(err, r.save())

@@ -91,12 +91,6 @@ func mergeReadFailure(ctx context.Context, stage string, err error) error {
 		err = ctx.Err()
 	}
 	f := codeExecutionFailure(stage, err)
-	switch {
-	case errors.Is(err, codeapi.ErrConflict):
-		f.Reason, f.Cause = "conflict", codeapi.ErrConflict
-	case f.Reason == "unavailable" && !errors.Is(err, codeapi.ErrUnavailable) && !errors.Is(err, taskapi.ErrUnavailable) && !errors.Is(err, native.ErrTaskUnavailable):
-		f.Reason, f.Cause = "unclassified", codeapi.ErrConflict
-	}
 	f.Cause = errors.Join(codeapi.ErrNotApplied, f.Cause)
 	return f
 }

@@ -87,10 +87,8 @@ func (r *Runner) WithWorkspace(ctx context.Context, syncFiles func(context.Conte
 	changes, err := repo.Changes(use, q)
 	// A transient status failure after a test must not replay the command
 	// or any file synchronization. Re-observe within this inspection slot.
-	if syncFiles == nil && use.Err() == nil && retryableRead(err) {
-		if reason := codeFailure("workspace", err).Reason; reason == "timeout" || reason == "unavailable" {
-			return repo.Changes(use, q)
-		}
+	if syncFiles == nil && use.Err() == nil && retryImmediateRead(err) {
+		return repo.Changes(use, q)
 	}
 	if err != nil || syncFiles == nil {
 		return changes, err

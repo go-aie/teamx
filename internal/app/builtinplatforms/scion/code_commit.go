@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 type scionDelta struct {
@@ -69,6 +70,9 @@ func (a *scionPreparation) Changes(ctx context.Context, q codeapi.PrepareRequest
 	if err = a.read(ctx, q.Directory, &d, "diff", "--name-status"); err != nil {
 		return codeapi.Changes{}, err
 	}
+	if d.Schema != "scion.cli.diff/v1" || d.Files == nil {
+		return codeapi.Changes{}, codeExecutionFailure("scion_diff", taskapi.ErrInvalidResponse)
+	}
 	if d.To != "working copy" || len(d.From) < 12 || !strings.HasPrefix(head.Version.ID, d.From) || len(d.Files) != len(dirty) {
 		return codeapi.Changes{}, codeapi.ErrConflict
 	}
@@ -92,7 +96,7 @@ func (a *scionPreparation) Changes(ctx context.Context, q codeapi.PrepareRequest
 		return codeapi.Changes{}, err
 	}
 	if extra.Schema != "scion.cli.clean/v1" || !extra.DryRun || extra.Removed == nil {
-		return codeapi.Changes{}, codeapi.ErrConflict
+		return codeapi.Changes{}, codeExecutionFailure("scion_clean", taskapi.ErrInvalidResponse)
 	}
 	for _, name := range extra.Removed {
 		if !onlyAdded(q.Directory, name, dirty) {
@@ -143,8 +147,11 @@ func (a *scionPreparation) Commit(ctx context.Context, q codeapi.CommitRequest) 
 	got, err := readBeforeWrite(ctx, func() (codeapi.Changes, error) {
 		return a.Changes(ctx, q.Preparation)
 	})
-	if err != nil || !reflect.DeepEqual(got, q.Changes) || len(got.Files) == 0 {
-		return "", errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict, err)
+	if err != nil {
+		return "", errors.Join(codeapi.ErrNotApplied, err)
+	}
+	if !reflect.DeepEqual(got, q.Changes) || len(got.Files) == 0 {
+		return "", errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
 	}
 	args := []string{"--json", "--repo", a.binding.Repository.RepositoryID, "commit", "-m", commitMessage(q), "--author", q.AgentID + " <" + q.MembershipID + "@teamx.invalid>", "--"}
 	for _, f := range got.Files {
@@ -158,7 +165,10 @@ func (a *scionPreparation) Commit(ctx context.Context, q codeapi.CommitRequest) 
 
 func (a *scionPreparation) InspectCommit(ctx context.Context, q codeapi.CommitRequest) (string, error) {
 	head, err := a.InspectWorkspace(ctx, q.Preparation)
-	if err != nil || head.Version.ID == q.Changes.Parent {
+	if err != nil {
+		return "", errors.Join(codeapi.ErrOutcomeUnknown, err)
+	}
+	if head.Version.ID == q.Changes.Parent {
 		return "", codeapi.ErrOutcomeUnknown
 	}
 	var show struct {
@@ -170,7 +180,7 @@ func (a *scionPreparation) InspectCommit(ctx context.Context, q codeapi.CommitRe
 		Diff scionDelta
 	}
 	if err = a.read(ctx, q.Preparation.Directory, &show, "show", "--name-status", head.Version.ID); err != nil {
-		return "", codeapi.ErrOutcomeUnknown
+		return "", errors.Join(codeapi.ErrOutcomeUnknown, err)
 	}
 	c := show.Commit
 	changes, err := show.Diff.changes(q.Preparation, q.Changes.Parent)

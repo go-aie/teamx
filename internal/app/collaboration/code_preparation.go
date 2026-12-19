@@ -360,7 +360,7 @@ func (r *Runner) prepareCode(ctx context.Context, inspect bool) error {
 		receipt, err = c.Repository.Prepare(use, p.Request)
 		// A lost read may follow a successful branch switch. Within the same
 		// deadline, inspect the exact intent once. Never replay Prepare.
-		if use.Err() == nil && (retryableRead(err) || errors.Is(err, codeapi.ErrOutcomeUnknown)) {
+		if use.Err() == nil && (retryImmediateRead(err) || errors.Is(err, codeapi.ErrOutcomeUnknown)) {
 			original := err
 			receipt, err = c.Repository.InspectPreparation(use, p.Request)
 			if errors.Is(err, codeapi.ErrOutcomeUnknown) && retryableRead(original) {

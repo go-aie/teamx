@@ -66,6 +66,46 @@ func TestTaskErrorKeepsVerifiedClaimRejections(t *testing.T) {
 	}
 }
 
+func TestTaskScopeReadFailureBudget(t *testing.T) {
+	query := scion.QueryScope{}
+	query.Binding.Account.Provider = "scion"
+	query.Binding.Account.Instance = "https://scion.example.invalid"
+	root := taskapi.TaskRef{Provider: "scion", Instance: query.Binding.Account.Instance, Scope: "fixture/repo", NativeID: "1"}
+	for _, tc := range []struct {
+		name          string
+		status        int
+		failure, want error
+	}{
+		{"denied", 403, nil, taskapi.ErrPermissionDenied},
+		{"unavailable", 503, nil, taskapi.ErrUnavailable},
+		{"invalid", 200, nil, taskapi.ErrInvalidResponse},
+		{"timeout", 0, context.DeadlineExceeded, context.DeadlineExceeded},
+		{"cancelled", 0, context.Canceled, context.Canceled},
+		{"unknown", 0, errors.New("private"), errUnclassified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			a, err := NewTaskFacts(root.Scope, func(context.Context, scion.QueryScope, ...string) ([]byte, error) {
+				t.Fatal("unexpected CLI")
+				return nil, nil
+			}, query, func(ctx context.Context, _ string, _ string, _ url.Values, _ []byte) (scion.TaskHTTPResponse, error) {
+				calls++
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("missing deadline")
+				}
+				return scion.TaskHTTPResponse{Status: tc.status, Data: []byte("private")}, tc.failure
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = a.ReadScope(t.Context(), taskapi.Scope{Root: root, Limit: 2})
+			if !errors.Is(err, tc.want) || calls != 1 || strings.Contains(err.Error(), "private") || errors.Is(err, taskapi.ErrUnavailable) != (tc.name == "unavailable" || tc.name == "timeout") {
+				t.Fatal(err, calls)
+			}
+		})
+	}
+}
+
 func TestTaskFactsBoundedIdentityAndProjection(t *testing.T) {
 	fixture := func(name string) []byte {
 		t.Helper()

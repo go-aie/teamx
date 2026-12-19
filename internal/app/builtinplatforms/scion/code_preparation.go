@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/workspace"
@@ -32,7 +33,11 @@ func preparationRepository(h platforms.WorkspaceHost, b codeapi.RepositoryBindin
 		verified = &operationVerification{}
 	}
 	return &scionPreparation{binding: b, run: func(ctx context.Context, dir string, args ...string) ([]byte, error) {
-		return runWorkspace(ctx, h, dir, verified, args...)
+		out, err := runWorkspace(ctx, h, dir, verified, args...)
+		if h.Identity != nil && errors.Is(err, h.Identity) {
+			return nil, taskapi.ErrPermissionDenied
+		}
+		return out, err
 	}}, nil
 }
 
@@ -70,26 +75,10 @@ func scionCodeID(id string) bool {
 	return true
 }
 func (a *scionPreparation) read(ctx context.Context, dir string, v any, args ...string) error {
-	startedCall := time.Now()
-	b, e := a.run(ctx, dir, append([]string{"--json", "--repo", a.binding.Repository.RepositoryID}, args...)...)
-	op := recordScionRead(ctx, args, startedCall, e)
-	if e != nil {
-		failure := codeExecutionFailure("scion_"+op, e)
-		switch {
-		case errors.Is(e, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
-			failure.Reason, failure.Cause = "timeout", codeapi.ErrUnavailable
-		case errors.Is(e, context.Canceled), errors.Is(ctx.Err(), context.Canceled):
-			failure.Reason, failure.Cause = "cancelled", context.Canceled
-		}
-		return failure
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if len(b) > 1<<20 || json.Unmarshal(b, v) != nil {
-		return codeapi.ErrConflict
-	}
-	return nil
+	_, op := scionReadLabels(args)
+	return readCodeJSON(ctx, "scion_"+op, v, args[0] == "branch", args, func() ([]byte, error) {
+		return a.run(ctx, dir, append([]string{"--json", "--repo", a.binding.Repository.RepositoryID}, args...)...)
+	})
 }
 func (a *scionPreparation) check(ctx context.Context, dir string, exact *codeapi.PrepareRequest) error {
 	source := workspace.Source{URL: a.binding.Repository.Instance + "/" + a.binding.Repository.RepositoryID}
@@ -100,7 +89,10 @@ func (a *scionPreparation) check(ctx context.Context, dir string, exact *codeapi
 	if e := a.read(ctx, dir, &remote, "remote", "-v"); e != nil {
 		return e
 	}
-	if remote.Schema != "scion.cli.remote/v1" || remote.Name != "origin" || remote.Endpoint != a.binding.Repository.Instance || remote.Repo != a.binding.Repository.RepositoryID {
+	if remote.Schema != "scion.cli.remote/v1" {
+		return codeExecutionFailure("scion_remote", taskapi.ErrInvalidResponse)
+	}
+	if remote.Name != "origin" || remote.Endpoint != a.binding.Repository.Instance || remote.Repo != a.binding.Repository.RepositoryID {
 		return codeapi.ErrConflict
 	}
 	var status struct {
@@ -113,7 +105,10 @@ func (a *scionPreparation) check(ctx context.Context, dir string, exact *codeapi
 	if e := a.read(ctx, dir, &status, "status"); e != nil {
 		return e
 	}
-	if status.Schema != "scion.cli.status/v1" || status.Base == nil || !scionCodeID(*status.Base) || status.Ahead == nil || *status.Ahead != 0 || len(status.Pending) > 0 && string(status.Pending) != "null" || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil || len(*status.Added)+len(*status.Modified)+len(*status.Deleted)+len(*status.Conflicted) != 0 {
+	if status.Schema != "scion.cli.status/v1" || status.Base == nil || !scionCodeID(*status.Base) || status.Ahead == nil || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil {
+		return codeExecutionFailure("scion_status", taskapi.ErrInvalidResponse)
+	}
+	if *status.Ahead != 0 || len(status.Pending) > 0 && string(status.Pending) != "null" || len(*status.Added)+len(*status.Modified)+len(*status.Deleted)+len(*status.Conflicted) != 0 {
 		return codeapi.ErrConflict
 	}
 	var state struct {
@@ -136,7 +131,10 @@ func (a *scionPreparation) check(ctx context.Context, dir string, exact *codeapi
 	if e := a.read(ctx, dir, &rev, "rev-parse", "HEAD"); e != nil {
 		return e
 	}
-	if rev.Schema != "scion.cli.rev-parse/v1" || rev.ID != *status.Base {
+	if rev.Schema != "scion.cli.rev-parse/v1" || !scionCodeID(rev.ID) {
+		return codeExecutionFailure("scion_rev-parse", taskapi.ErrInvalidResponse)
+	}
+	if rev.ID != *status.Base {
 		return codeapi.ErrConflict
 	}
 	if exact != nil && (state.Ref != exact.Branch.Name || rev.ID != exact.Base.ID) {
@@ -163,13 +161,19 @@ type nativeBranchList struct {
 }
 
 func (list nativeBranchList) tips(repo string) (map[string]string, error) {
-	if list.Schema != "scion.cli.branches/v1" || list.Repo != repo || list.Branches == nil || list.Truncated {
+	if list.Truncated {
+		return nil, &codeapi.OperationError{Failure: codeapi.Failure{Stage: "branch_read", Reason: "truncated"}, Cause: taskapi.ErrInvalidResponse}
+	}
+	if list.Schema != "scion.cli.branches/v1" || list.Branches == nil {
+		return nil, codeExecutionFailure("branch_read", taskapi.ErrInvalidResponse)
+	}
+	if list.Repo != repo {
 		return nil, codeapi.ErrConflict
 	}
 	tips := make(map[string]string, len(*list.Branches))
 	for _, b := range *list.Branches {
 		if tips[b.Name] != "" || b.Name == "" || !scionCodeID(b.Changeset) {
-			return nil, codeapi.ErrConflict
+			return nil, codeExecutionFailure("branch_read", taskapi.ErrInvalidResponse)
 		}
 		tips[b.Name] = b.Changeset
 	}
@@ -294,7 +298,10 @@ func (a *scionPreparation) InspectVersion(ctx context.Context, q codeapi.Version
 	if e := a.read(ctx, "", &rev, "rev-parse", q.ID); e != nil {
 		return codeapi.VersionObservation{}, e
 	}
-	if rev.Schema != "scion.cli.rev-parse/v1" || rev.ID != q.ID {
+	if rev.Schema != "scion.cli.rev-parse/v1" || !scionCodeID(rev.ID) {
+		return codeapi.VersionObservation{}, codeExecutionFailure("scion_rev-parse", taskapi.ErrInvalidResponse)
+	}
+	if rev.ID != q.ID {
 		return codeapi.VersionObservation{}, codeapi.ErrConflict
 	}
 	return codeapi.VersionObservation{Version: q, ObservedAt: time.Now().UTC()}, nil
@@ -355,7 +362,7 @@ func (a *scionPreparation) containsVersion(ctx context.Context, head, required s
 		return false, err
 	}
 	if result.Schema != "scion.cli.merge-base/v1" || result.Bases == nil {
-		return false, codeapi.ErrConflict
+		return false, codeExecutionFailure("scion_merge-base", taskapi.ErrInvalidResponse)
 	}
 	return slices.Contains(*result.Bases, required), nil
 }
@@ -363,19 +370,3 @@ func (a *scionPreparation) containsVersion(ctx context.Context, head, required s
 var _ codeapi.Repository = (*scionPreparation)(nil)
 
 // Classify only known verbs. Arguments may contain credentials or user text.
-func recordScionRead(ctx context.Context, args []string, start time.Time, err error) string {
-	kind, op := "read", "other"
-	switch args[0] {
-	case "remote", "status", "rev-parse", "branch", "log", "merge-base", "issue":
-		op = args[0]
-	case "land":
-		kind, op = "verify", "land_status"
-	case "review":
-		op = "review_show"
-		if len(args) > 1 && args[1] == "op-status" {
-			kind, op = "verify", "review_status"
-		}
-	}
-	codetiming.Record(ctx, kind, op, start, err)
-	return op
-}

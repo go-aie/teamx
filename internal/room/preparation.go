@@ -109,7 +109,7 @@ func runPreparationCommand(ctx context.Context, dir string, env map[string]strin
 		return nil, fmt.Errorf("workspace preparation stopped; preserve and inspect target: %w", ctx.Err())
 	}
 	if out.overflow {
-		return nil, errors.New("workspace preparation output exceeded limit")
+		return nil, accountExecutionError("output_limit")
 	}
 	if err != nil {
 		var exit *exec.ExitError

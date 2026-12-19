@@ -129,7 +129,7 @@ func runCommandPreparation(ctx context.Context, d tool.Definition, dir string, e
 		return nil, tool.ErrIsolation
 	}
 	if out.overflow {
-		return nil, fmt.Errorf("workspace preparation output exceeded limit")
+		return nil, accountExecutionError("output_limit")
 	}
 	if result.ExitCode != 0 {
 		return nil, preparationExitError{code: result.ExitCode, output: bytes.TrimSpace(out.buffer.Bytes())}

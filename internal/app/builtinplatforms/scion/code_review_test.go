@@ -24,7 +24,7 @@ func TestCodeReviewConfirmationRetriesOnlyReads(t *testing.T) {
 				if f.writes == 1 && (stage == "branch" && args[3] == "branch" || stage != "branch" && args[3] == "review" && args[4] == stage) {
 					attempts++
 					if attempts < 3 {
-						return nil, errors.New("private transient error")
+						return nil, native.ErrTaskUnavailable
 					}
 				}
 				return run(ctx, args...)
@@ -57,7 +57,7 @@ func TestCodeReviewConfirmationPreservesSafeFailure(t *testing.T) {
 					case "invalid-response":
 						return []byte("private invalid response"), nil
 					default:
-						return nil, errors.New("private native failure")
+						return nil, native.ErrTaskUnavailable
 					}
 				}
 				return run(ctx, args...)
@@ -235,7 +235,7 @@ func TestCodeReviewCandidateBranchTips(t *testing.T) {
 		t.Fatal(pair, lists, err)
 	}
 	f.truncated = true
-	if _, err := read(); !errors.Is(err, codeapi.ErrConflict) {
+	if _, err := read(); !errors.Is(err, taskapi.ErrInvalidResponse) {
 		t.Fatal("accepted partial list", err)
 	}
 	f.truncated = false
@@ -425,7 +425,7 @@ func TestCodeReviewNativePrewriteRejections(t *testing.T) {
 }
 
 func TestCodeReviewNativePrewriteReads(t *testing.T) {
-	for _, mode := range []string{"timeout", "unavailable", "fence-drift"} {
+	for _, mode := range []string{"timeout", "unavailable", "fence-drift", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeReviewFixture(t)
 			run, fence := f.a.execute, f.a.fence
@@ -436,14 +436,14 @@ func TestCodeReviewNativePrewriteReads(t *testing.T) {
 					if mode == "timeout" && reads == 1 {
 						return nil, context.DeadlineExceeded
 					}
-					if mode == "unavailable" {
+					if mode == "unavailable" || mode == "mixed" && reads > 1 {
 						return nil, taskapi.ErrUnavailable
 					}
 				}
 				return run(ctx, args...)
 			}
 			f.a.fence = func(ctx context.Context) (native.TaskLease, error) {
-				if mode == "fence-drift" && reads == 1 {
+				if (mode == "fence-drift" || mode == "mixed") && reads == 1 {
 					f.head = "c1" + strings.Repeat("d", 64)
 					return native.TaskLease{}, taskapi.ErrUnavailable
 				}
@@ -455,7 +455,7 @@ func TestCodeReviewNativePrewriteReads(t *testing.T) {
 				if err != nil || reads != 2 || f.writes != 1 || s.Head != f.q.Publication.Head.Version {
 					t.Fatal(err, reads, f.writes)
 				}
-			case "unavailable":
+			case "unavailable", "mixed":
 				var op *codeapi.OperationError
 				if !errors.Is(err, codeapi.ErrNotApplied) || !errors.As(err, &op) || !op.ReadRetriesExhausted || reads != 3 || f.writes != 0 {
 					t.Fatal(err, reads, f.writes)
@@ -466,5 +466,90 @@ func TestCodeReviewNativePrewriteReads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type branchExit struct {
+	error
+	code int
+}
+
+func (e branchExit) ExitCode() int { return e.code }
+func (branchExit) ExitOutput() []byte {
+	return []byte(`{"schema":"scion.cli.error/v1","reason":"PERMISSION_DENIED","exit_code":5}`)
+}
+
+func TestScionBranchReadBudget(t *testing.T) {
+	for _, entry := range []string{"repository", "review"} {
+		for _, tc := range []struct {
+			name, reason string
+			calls        int
+		}{
+			{"once", "", 2}, {"timeout", "timeout", 2}, {"cancel", "cancelled", 1}, {"expired", "timeout", 0},
+			{"permission", "permission_denied", 1}, {"lost", "ownership_lost", 1}, {"invalid", "invalid_response", 1},
+			{"credential", "permission_denied", 1}, {"truncated", "truncated", 1}, {"unknown", "unclassified", 1}, {"output", "output_limit", 1},
+		} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				f := newNativeReviewFixture(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.name == "expired" {
+					var stop context.CancelFunc
+					ctx, stop = context.WithTimeout(ctx, 0)
+					defer stop()
+				}
+				calls := 0
+				f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+					calls++
+					switch tc.name {
+					case "once":
+						if calls == 1 {
+							if entry == "repository" {
+								return nil, branchExit{errors.New("private"), 4}
+							}
+							return nil, accountProcess().Error(4, nil, nil)
+						}
+					case "timeout":
+						return nil, context.DeadlineExceeded
+					case "cancel":
+						cancel()
+					case "permission":
+						return nil, branchExit{errors.New("private"), 5}
+					case "credential":
+						return nil, accountProcess().Error(0, nil, errors.New("credential_rejected"))
+					case "lost":
+						return nil, native.ErrTaskOwnershipLost
+					case "invalid":
+						return []byte("private"), nil
+					case "truncated":
+						f.truncated = true
+					case "unknown":
+						return nil, errors.New("private")
+					case "output":
+						return nil, notificationQueryError("output_limit")
+					}
+					return f.run(ctx, args...)
+				}
+				read := f.a.branches
+				if entry == "repository" {
+					a := scionPreparation{binding: codeapi.RepositoryBinding{Repository: f.a.binding.Repository}, run: func(ctx context.Context, _ string, args ...string) ([]byte, error) { return f.a.execute(ctx, args...) }}
+					read = a.branches
+				}
+				tips, err := read(ctx)
+				var op *codeapi.OperationError
+				if calls != tc.calls {
+					t.Fatal(calls, err)
+				}
+				if tc.reason == "" {
+					if err != nil || tips["tasks/one"] != f.head {
+						t.Fatal(tips, err)
+					}
+					return
+				}
+				if !errors.As(err, &op) || op.Reason != tc.reason || strings.Contains(err.Error(), "private") || errors.Is(err, codeapi.ErrConflict) || op.ReadRetriesExhausted != (tc.calls == 2) {
+					t.Fatal(calls, err)
+				}
+			})
+		}
 	}
 }

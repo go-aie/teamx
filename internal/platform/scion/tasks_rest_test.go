@@ -204,10 +204,14 @@ func TestTaskPreparedHTTPKeepsOriginAndFiniteOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
+	var failure error
 	run, err := TaskHTTPFromPrepared("https://scion.invalid", "fixture/repo", Values("https://scion.invalid", credential), taskRoundTrip(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.Scheme != "https" || r.URL.Host != "scion.invalid" || r.Header.Get("Authorization") != "Bearer selected-token" {
 			t.Fatal("account or destination changed")
+		}
+		if failure != nil {
+			return nil, failure
 		}
 		return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://other.invalid/steal"}}, Body: io.NopCloser(strings.NewReader("redirect")), Request: r}, nil
 	}))
@@ -228,5 +232,11 @@ func TestTaskPreparedHTTPKeepsOriginAndFiniteOperations(t *testing.T) {
 	}
 	if r, err := run(t.Context(), "GET", base+"/2", nil, nil); err != nil || r.Status != 302 || calls != 1 {
 		t.Fatal("redirect followed or request failed", r.Status, err, calls)
+	}
+	for _, tc := range []struct{ cause, want error }{{context.DeadlineExceeded, context.DeadlineExceeded}, {io.EOF, ErrTaskUnavailable}, {errors.New("private"), ErrTaskUnclassified}} {
+		failure = tc.cause
+		if _, err := run(t.Context(), "GET", base+"/2", nil, nil); !errors.Is(err, tc.want) || strings.Contains(err.Error(), "private") {
+			t.Fatal(err)
+		}
 	}
 }

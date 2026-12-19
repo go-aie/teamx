@@ -38,26 +38,28 @@ func (Accounts) NativeErrorCode(code int, data []byte) string {
 }
 
 func accountProcess() *platforms.AccountProcess {
-	return &platforms.AccountProcess{Prepare: (Accounts{}).PrepareCredentials, OutputLimit: scion.MaxNotificationOutput, Error: func(code int, data []byte, preparation error) error {
-		if preparation != nil {
-			switch preparation.Error() {
-			case "identity_mismatch":
-				return notification.ErrConflict
-			case "credential_unavailable", "credential_rejected":
-				return platform.ErrCredential
-			default:
-				return notificationQueryError(preparation.Error())
-			}
+	return &platforms.AccountProcess{Prepare: (Accounts{}).PrepareCredentials, OutputLimit: scion.MaxNotificationOutput, Error: accountProcessError}
+}
+
+func accountProcessError(code int, data []byte, preparation error) error {
+	if preparation != nil {
+		switch preparation.Error() {
+		case "identity_mismatch":
+			return notification.ErrConflict
+		case "credential_unavailable", "credential_rejected":
+			return platform.ErrCredential
+		default:
+			return notificationQueryError(preparation.Error())
 		}
-		if code != 0 {
-			if err := scion.TaskExecutionError(code, data); err != nil {
-				if errors.Is(err, scion.ErrTaskPermission) {
-					return errors.Join(err, notificationQueryError("permission_denied"))
-				}
-				return err
+	}
+	if code != 0 {
+		if err := scion.TaskExecutionError(code, data); err != nil {
+			if errors.Is(err, scion.ErrTaskPermission) {
+				return errors.Join(err, notificationQueryError("permission_denied"))
 			}
-			return notificationQueryError((Accounts{}).NativeErrorCode(code, data))
+			return err
 		}
-		return nil
-	}}
+		return notificationQueryError((Accounts{}).NativeErrorCode(code, data))
+	}
+	return nil
 }

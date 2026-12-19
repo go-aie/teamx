@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 type nativePublication struct {
@@ -347,6 +348,12 @@ func TestScionManagedCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := codeapi.CommitRequest{Preparation: prep, Changes: delta, ID: "original", Message: "fix", AgentID: "worker", MembershipID: "member"}
+	run := n.a.run
+	n.a.run = func(context.Context, string, ...string) ([]byte, error) { return nil, taskapi.ErrPermissionDenied }
+	if _, err = n.a.Commit(t.Context(), q); !errors.Is(err, codeapi.ErrNotApplied) || !errors.Is(err, taskapi.ErrPermissionDenied) || errors.Is(err, codeapi.ErrConflict) {
+		t.Fatal(err)
+	}
+	n.a.run = run
 	blob = "b1" + strings.Repeat("b", 64)
 	if _, err = n.a.Commit(t.Context(), q); !errors.Is(err, codeapi.ErrNotApplied) || writes != 0 {
 		t.Fatal("changed blob committed", err)
@@ -355,6 +362,10 @@ func TestScionManagedCommit(t *testing.T) {
 	timeout = true
 	if id, err := n.a.Commit(t.Context(), q); err != nil || id != n.local || timeout || writes != 1 {
 		t.Fatal("lost response", id, err)
+	}
+	timeout = true
+	if _, err := n.a.InspectCommit(t.Context(), q); !errors.Is(err, codeapi.ErrOutcomeUnknown) || !errors.Is(err, context.DeadlineExceeded) || writes != 1 {
+		t.Fatal(err, writes)
 	}
 	if id, err := n.a.InspectCommit(t.Context(), q); err != nil || id != n.local {
 		t.Fatal("inspection", id, err)

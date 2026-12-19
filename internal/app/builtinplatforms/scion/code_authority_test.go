@@ -243,7 +243,7 @@ func TestRetainedClaimMaintenanceFailureStages(t *testing.T) {
 			case "heartbeat":
 				f.renewError = errors.New("PRIVATE_NATIVE_ERROR")
 			case "authority_observe":
-				f.inspectError = errors.New("PRIVATE_NATIVE_ERROR")
+				f.inspectError = errors.Join(native.ErrTaskUnavailable, errors.New("PRIVATE_NATIVE_ERROR"))
 			}
 			_, err := f.a.Maintain(t.Context(), taskapi.RenewRequest{Task: f.q.Task, ClaimRef: f.q.ClaimRef})
 			var failure *codeapi.OperationError
@@ -477,8 +477,8 @@ func TestRetainedClaimMissingAcquireReceipt(t *testing.T) {
 	}
 	f.issue.Claim = nil
 	f.inspectError = context.DeadlineExceeded
-	if _, err := f.a.Observe(t.Context(), q); err == nil {
-		t.Fatal("failed read proved absence")
+	if _, err := f.a.Observe(t.Context(), q); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("failed read lost its deadline", err)
 	}
 	f.inspectError = nil
 	o, err := f.a.Observe(t.Context(), q)

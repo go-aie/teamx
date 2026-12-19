@@ -669,11 +669,11 @@ func TestCodeSubmissionReviewReadBudget(t *testing.T) {
 		errors.Join(taskapi.ErrPermissionDenied, context.DeadlineExceeded),
 		context.Canceled,
 	} {
-		if retryReviewRead(err) {
+		if retryImmediateRead(err) {
 			t.Fatal("unexpected retry", err)
 		}
 	}
-	if !retryReviewRead(errors.Join(taskapi.ErrUnavailable, context.DeadlineExceeded)) {
+	if !retryImmediateRead(errors.Join(taskapi.ErrUnavailable, context.DeadlineExceeded)) {
 		t.Fatal("lost transient task read")
 	}
 }

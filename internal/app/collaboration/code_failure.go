@@ -69,6 +69,30 @@ func (r *Runner) retryCodeObservation(stage string, err error) bool {
 	return true
 }
 
+// A joined denial, invalid response or ambiguous outcome overrides a
+// transient cause. Only explicitly transient reads get another attempt.
+func retryImmediateRead(err error) bool {
+	switch e := err.(type) {
+	case *codeapi.OperationError:
+		return !e.ReadRetriesExhausted && transientReadReason(e.Reason) && retryImmediateRead(e.Cause)
+	case interface{ Unwrap() []error }:
+		causes := e.Unwrap()
+		for _, cause := range causes {
+			if !retryImmediateRead(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	case interface{ Unwrap() error }:
+		return retryImmediateRead(e.Unwrap())
+	default:
+		return err == codeapi.ErrUnavailable || err == taskapi.ErrUnavailable || err == context.DeadlineExceeded
+	}
+}
+
+func transientReadReason(reason string) bool { return reason == "timeout" || reason == "unavailable" }
+
+// Across dispatch turns the original operation owns its recovery budget.
 func retryableRead(err error) bool {
 	return errors.Is(err, codeapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
 }

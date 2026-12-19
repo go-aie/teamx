@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/workspace"
 	workspacescion "github.com/go-aie/teamx/internal/workspace/scion"
@@ -43,7 +44,10 @@ func (a *scionPreparation) inspectWorkspace(ctx context.Context, q codeapi.Prepa
 	if err := a.read(ctx, q.Directory, &remote, "remote", "-v"); err != nil {
 		return fail, err
 	}
-	if remote.Schema != "scion.cli.remote/v1" || remote.Name != "origin" || remote.Endpoint != a.binding.Repository.Instance || remote.Repo != a.binding.Repository.RepositoryID {
+	if remote.Schema != "scion.cli.remote/v1" {
+		return fail, codeExecutionFailure("scion_remote", taskapi.ErrInvalidResponse)
+	}
+	if remote.Name != "origin" || remote.Endpoint != a.binding.Repository.Instance || remote.Repo != a.binding.Repository.RepositoryID {
 		return fail, codeapi.ErrConflict
 	}
 	var state struct {
@@ -87,7 +91,10 @@ func (a *scionPreparation) inspectWorkspace(ctx context.Context, q codeapi.Prepa
 	if count > 0 && state.Head == nil {
 		return fail, codeapi.ErrConflict
 	}
-	if status.Schema != "scion.cli.status/v1" || status.Base == nil || *status.Base != *state.Base || !reflect.DeepEqual(status.Pending, state.Head) || status.Ahead == nil || *status.Ahead != count || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil || len(*status.Conflicted) != 0 || dirty == nil && len(*status.Added)+len(*status.Modified)+len(*status.Deleted) != 0 {
+	if status.Schema != "scion.cli.status/v1" || status.Base == nil || !scionCodeID(*status.Base) || status.Ahead == nil || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil {
+		return fail, codeExecutionFailure("scion_status", taskapi.ErrInvalidResponse)
+	}
+	if *status.Base != *state.Base || !reflect.DeepEqual(status.Pending, state.Head) || *status.Ahead != count || len(*status.Conflicted) != 0 || dirty == nil && len(*status.Added)+len(*status.Modified)+len(*status.Deleted) != 0 {
 		return fail, codeapi.ErrConflict
 	}
 	if dirty != nil {
@@ -105,7 +112,10 @@ func (a *scionPreparation) inspectWorkspace(ctx context.Context, q codeapi.Prepa
 	if err := a.read(ctx, q.Directory, &rev, "rev-parse", "HEAD"); err != nil {
 		return fail, err
 	}
-	if rev.Schema != "scion.cli.rev-parse/v1" || rev.ID != head {
+	if rev.Schema != "scion.cli.rev-parse/v1" || !scionCodeID(rev.ID) {
+		return fail, codeExecutionFailure("scion_rev-parse", taskapi.ErrInvalidResponse)
+	}
+	if rev.ID != head {
 		return fail, codeapi.ErrConflict
 	}
 	v := codeapi.VersionRef{Repository: q.Branch.Repository, ID: head}
@@ -177,7 +187,7 @@ func (a *scionPreparation) publicationWorkspace(ctx context.Context, q codeapi.P
 func readBeforeWrite[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	v, err := read()
 	var op *codeapi.OperationError
-	if ctx.Err() == nil && errors.As(err, &op) && op.Reason == "timeout" && errors.Is(op, codeapi.ErrUnavailable) {
+	if ctx.Err() == nil && errors.As(err, &op) && !op.ReadRetriesExhausted && (op.Reason == "timeout" || op.Reason == "unavailable") {
 		return read()
 	}
 	return v, err
@@ -272,7 +282,10 @@ func (a *scionPreparation) InspectPublication(ctx context.Context, q codeapi.Pub
 	if err = a.read(ctx, "", &status, "land", "--status", q.RequestID); err != nil {
 		return codeapi.Publication{}, err
 	}
-	if status.Schema != "scion.cli.land-status/v1" || status.Repo != a.binding.Repository.RepositoryID || status.RequestID != q.RequestID {
+	if status.Schema != "scion.cli.land-status/v1" {
+		return codeapi.Publication{}, errors.Join(codeapi.ErrOutcomeUnknown, codeExecutionFailure("publication_status", taskapi.ErrInvalidResponse))
+	}
+	if status.Repo != a.binding.Repository.RepositoryID || status.RequestID != q.RequestID {
 		return codeapi.Publication{}, codeapi.ErrConflict
 	}
 	if status.State == "rejected" {

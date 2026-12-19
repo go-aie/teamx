@@ -86,7 +86,7 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 	ctx, cancel := context.WithTimeout(ctx, TaskQueryTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
-		return nil, &TaskFailure{Kind: ErrTaskUnavailable, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Canceled: errors.Is(ctx.Err(), context.Canceled)}
+		return nil, taskExecutionFailure(ctx, false, ctx.Err())
 	}
 	args = append([]string{"--json", "--repo", c.repo, "issue"}, args...)
 	b, err := c.run(ctx, c.query, args...)
@@ -104,9 +104,11 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 		Exit   int    `json:"exit_code"`
 	}
 	if json.Unmarshal(b, &failure) == nil && failure.Schema == "scion.cli.error/v1" {
-		kind := ErrTaskUnavailable
+		kind := ErrTaskUnclassified
 		if write {
 			kind = ErrTaskUnknown
+		} else if failure.Exit == 4 {
+			kind = ErrTaskUnavailable
 		}
 		if failure.Exit == 5 && failure.Reason == "PERMISSION_DENIED" {
 			kind = ErrTaskPermission
@@ -124,14 +126,33 @@ func (c *TaskClient) execute(ctx context.Context, write bool, args ...string) ([
 		return nil, &TaskFailure{Kind: kind, Exit: failure.Exit}
 	}
 	if err != nil || ctx.Err() != nil {
-		kind := ErrTaskUnavailable
-		if write {
-			kind = ErrTaskUnknown
-		}
-		return nil, &TaskFailure{Kind: kind, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded), Canceled: errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)}
+		return nil, taskExecutionFailure(ctx, write, err)
 	}
 	return b, nil
 }
+
+// Only a recognized read failure can be retried. A transport failure after
+// dispatch never proves that a write was rejected.
+func taskExecutionFailure(ctx context.Context, write bool, err error) error {
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	f := &TaskFailure{Kind: ErrTaskUnclassified, TimedOut: errors.Is(err, context.DeadlineExceeded), Canceled: errors.Is(err, context.Canceled), InvalidResponse: errors.Is(err, ErrTaskResponse)}
+	switch {
+	case write:
+		f.Kind = ErrTaskUnknown
+	case f.TimedOut || f.Canceled || errors.Is(err, ErrTaskUnavailable):
+		f.Kind = ErrTaskUnavailable
+	case errors.Is(err, ErrTaskPermission):
+		f.Kind = ErrTaskPermission
+	case errors.Is(err, ErrTaskRequest):
+		f.Kind = ErrTaskRequest
+	case f.InvalidResponse:
+		f.Kind = ErrTaskResponse
+	}
+	return f
+}
+
 func (c *TaskClient) badResponse(write bool) error {
 	if write {
 		return &TaskFailure{Kind: ErrTaskUnknown, InvalidResponse: true}

@@ -215,7 +215,7 @@ func TestScionPreparationReadFailure(t *testing.T) {
 	a := scionPreparation{run: func(context.Context, string, ...string) ([]byte, error) { return nil, context.DeadlineExceeded }}
 	err := a.read(context.Background(), "", nil, "branch", "ls", "private")
 	var op *codeapi.OperationError
-	if !errors.Is(err, codeapi.ErrUnavailable) || !errors.As(err, &op) || op.Stage != "scion_branch" || op.Reason != "timeout" || strings.Contains(err.Error(), "private") {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &op) || op.Stage != "scion_branch" || op.Reason != "timeout" || strings.Contains(err.Error(), "private") {
 		t.Fatal(err)
 	}
 	a.run = func(context.Context, string, ...string) ([]byte, error) { return nil, taskapi.ErrPermissionDenied }

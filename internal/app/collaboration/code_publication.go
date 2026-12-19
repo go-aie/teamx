@@ -170,7 +170,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 			if check == nil {
 				break
 			}
-			if attempt > 0 || use.Err() != nil || !retryableRead(check) || errors.Is(check, context.Canceled) {
+			if attempt > 0 || use.Err() != nil || !retryImmediateRead(check) {
 				stage, err = "publication_"+step, errors.Join(codeapi.ErrNotApplied, check)
 				break
 			}

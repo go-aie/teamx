@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/go-aie/teamx/internal/platform"
 )
@@ -53,13 +56,13 @@ func preparedScionCredential(origin string, values map[string]string) (string, e
 	}
 	f, err := os.Open(values["credentials_file"])
 	if err != nil {
-		return "", ErrTaskUnavailable
+		return "", ErrTaskPermission
 	}
 	b, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 	closeErr := f.Close()
 	var credentials map[string]string
 	if readErr != nil || closeErr != nil || len(b) > 1<<20 || json.Unmarshal(b, &credentials) != nil || !platform.ValidCredential(credentials[origin]) {
-		return "", ErrTaskUnavailable
+		return "", ErrTaskPermission
 	}
 	return credentials[origin], nil
 }
@@ -73,7 +76,7 @@ func taskHTTPForCredential(origin, repo, secret string, transport http.RoundTrip
 			return TaskHTTPResponse{}, ErrTaskRequest
 		}
 		if ctx.Err() != nil {
-			return TaskHTTPResponse{}, ErrTaskUnavailable
+			return TaskHTTPResponse{}, ctx.Err()
 		}
 		target := origin + path
 		if len(q) > 0 {
@@ -90,14 +93,32 @@ func taskHTTPForCredential(origin, repo, secret string, transport http.RoundTrip
 		}
 		response, err := client.Do(req)
 		if err != nil {
-			return TaskHTTPResponse{}, ErrTaskUnavailable
+			return TaskHTTPResponse{}, taskTransportError(err)
 		}
 		defer response.Body.Close()
 		data, err := io.ReadAll(io.LimitReader(response.Body, MaxNotificationOutput+1))
-		if err != nil || len(data) > MaxNotificationOutput {
+		if err != nil {
+			return TaskHTTPResponse{}, taskTransportError(err)
+		}
+		if len(data) > MaxNotificationOutput {
 			return TaskHTTPResponse{}, ErrTaskResponse
 		}
 		return TaskHTTPResponse{Status: response.StatusCode, Data: data}, nil
+	}
+}
+
+// Do not retain a URL, response text or credential in a transport failure.
+func taskTransportError(err error) error {
+	var network net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return context.DeadlineExceeded
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.ECONNREFUSED):
+		return ErrTaskUnavailable
+	default:
+		return ErrTaskUnclassified
 	}
 }
 
@@ -292,14 +313,14 @@ func decodeTaskREST(b []byte, v any) error {
 }
 func (c *TaskClient) restExecute(ctx context.Context, write bool, method, path string, q url.Values, body []byte) ([]byte, error) {
 	if ctx.Err() != nil {
-		return nil, ErrTaskUnavailable
+		return nil, taskExecutionFailure(ctx, false, ctx.Err())
 	}
 	r, err := c.rest(ctx, method, path, q, body)
-	if err != nil || len(r.Data) > MaxNotificationOutput || ctx.Err() != nil {
-		if write {
-			return nil, ErrTaskUnknown
-		}
-		return nil, ErrTaskUnavailable
+	if err != nil || ctx.Err() != nil {
+		return nil, taskExecutionFailure(ctx, write, err)
+	}
+	if len(r.Data) > MaxNotificationOutput {
+		return nil, c.badResponse(write)
 	}
 	if r.Status == http.StatusOK {
 		return r.Data, nil
@@ -321,7 +342,16 @@ func (c *TaskClient) restExecute(ctx context.Context, write bool, method, path s
 	if write {
 		return nil, ErrTaskUnknown
 	}
-	return nil, ErrTaskUnavailable
+	switch r.Status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, ErrTaskPermission
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return nil, taskExecutionFailure(ctx, false, context.DeadlineExceeded)
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+		return nil, ErrTaskUnavailable
+	default:
+		return nil, ErrTaskUnclassified
+	}
 }
 func (c *TaskClient) restRead(ctx context.Context, n int64) (TaskIssue, error) {
 	ctx, cancel := context.WithTimeout(ctx, TaskQueryTimeout)

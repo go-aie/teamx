@@ -112,8 +112,14 @@ func taskError(err error) error {
 		kind = taskapi.ErrOwnershipLost
 	case errors.Is(err, scion.ErrTaskPermission):
 		kind = taskapi.ErrPermissionDenied
-	default:
+	case errors.Is(err, scion.ErrTaskResponse):
+		return taskapi.ErrInvalidResponse
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, scion.ErrTaskUnavailable):
 		kind = taskapi.ErrUnavailable
+	default:
+		return codeExecutionFailure("task_read", err)
 	}
 	// Preserve only known classifications, never native text/private handles.
 	switch {
@@ -175,6 +181,22 @@ func (a *TaskFacts) Ready(ctx context.Context, s taskapi.Scope) (taskapi.Observa
 	return result, nil
 }
 
+// Preserve account rejections before the native client strips private errors.
+func taskExecutionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch codeExecutionFailure("account", err).Reason {
+	case "permission_denied", "credential_unavailable", "credential_rejected", "identity_mismatch":
+		return scion.ErrTaskPermission
+	case "unavailable":
+		return scion.ErrTaskUnavailable
+	case "output_limit":
+		return scion.ErrTaskResponse
+	}
+	return err
+}
+
 func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*TaskFacts, error) {
 	a := access.Account
 	if access.Execute == nil || access.WithPrepared == nil {
@@ -196,7 +218,7 @@ func bindTaskFacts(access platforms.SelectionAccess, root taskapi.TaskRef) (*Tas
 			response, e = run(use, method, path, values, body)
 			return e
 		})
-		return response, err
+		return response, taskExecutionError(err)
 	})
 	if err == nil {
 		_, err = facts.number(root)

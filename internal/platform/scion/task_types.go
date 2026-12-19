@@ -94,6 +94,7 @@ type TaskCheckpoint struct{ Stage, Progress, Branch, Commit string }
 var (
 	ErrTaskRequest       = errors.New("scion_task_request_invalid")
 	ErrTaskResponse      = errors.New("scion_task_response_invalid")
+	ErrTaskUnclassified  = errors.New("scion_task_unclassified")
 	ErrTaskUnavailable   = errors.New("scion_task_unavailable")
 	ErrTaskUnknown       = errors.New("scion_task_outcome_unknown")
 	ErrTaskPermission    = errors.New("scion_task_permission_denied")
