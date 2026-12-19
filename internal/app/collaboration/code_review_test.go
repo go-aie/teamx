@@ -198,7 +198,7 @@ func TestCodeReviewRealPublicationAndDeliveryBinding(t *testing.T) {
 }
 
 type pairedReviews struct {
-	*reviewService
+	codeapi.Reviews
 	source codeapi.BranchHead
 	reads  int
 }
@@ -218,7 +218,7 @@ func TestCodeReviewUpdatesOriginalAndRejectsOldDelivery(t *testing.T) {
 	old := reviewDelivery(h)
 	baseline := h.r.Snapshot().Baseline
 	two := reviewPublish(t, h, "two")
-	paired := &pairedReviews{reviewService: v, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
+	paired := &pairedReviews{Reviews: v, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
 	h.r.host.Code.Reviews = paired
 	if err := h.r.Review(t.Context(), "review-two", h.r.Worker(), h.r.Snapshot().Revision, two); err != nil {
 		t.Fatal(err)

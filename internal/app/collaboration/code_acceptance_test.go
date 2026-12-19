@@ -306,13 +306,17 @@ func TestCodeAcceptanceRejectsWrongEvidenceAndIdentity(t *testing.T) {
 	}
 }
 func TestCodeAcceptanceRejectsSourceDriftAndNativeGates(t *testing.T) {
-	for _, mode := range []string{"head", "token", "target", "closed", "merged", "ownership", "binding", "checks"} {
+	for _, mode := range []string{"source", "head", "token", "target", "closed", "merged", "ownership", "binding", "checks"} {
 		t.Run(mode, func(t *testing.T) {
 			h, a, v := codeAcceptanceFixture(t)
 			acceptCodeFixture(t, h, "ready", "ready_for_review")
 			submitCodeFixture(t, h, "handoff", "ready")
 			v.mu.Lock()
 			switch mode {
+			case "source":
+				source := h.r.Snapshot().currentCodePublication().Receipt.Head
+				source.Version.ID = "external"
+				h.r.host.Code.Reviews = &pairedReviews{Reviews: v, source: source}
 			case "head":
 				v.current.Head.ID = "external"
 			case "token":

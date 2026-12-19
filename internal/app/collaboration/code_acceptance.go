@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/identity"
 )
 
@@ -135,20 +134,8 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 	if s == nil || e.Delivery == nil || e.Delivery.ReviewSnapshot == nil || !s.SameCandidate(*e.Delivery.ReviewSnapshot) || !r.preparationMatches(e.CodePreparation) || e.CodePreparation.Receipt == nil {
 		return observed, grant, codeapi.ErrConflict
 	}
-	remote, err := r.host.Code.Repository.ReadBranch(ctx, e.CodePreparation.Request.Branch)
-	if err != nil {
-		return observed, grant, err
-	}
-	if !freshCode(remote.ObservedAt) {
-		return observed, grant, codeapi.ErrUnavailable
-	}
-	if remote.Head.Branch == e.CodePreparation.Request.Branch && remote.Head.Version != s.Head {
-		return observed, grant, candidateChanged()
-	}
-	if remote.Head.Branch != e.CodePreparation.Request.Branch {
-		return observed, grant, codeapi.ErrConflict
-	}
-	observed, err = r.host.Code.Reviews.Read(codetiming.Purpose(ctx, "candidate"), s.Review)
+	expected := codeapi.BranchHead{Branch: e.CodePreparation.Request.Branch, Version: s.Head}
+	observed, err := r.readPublishedReview(ctx, s.Review, expected, codeapi.ErrUnavailable, candidateChanged())
 	if err != nil {
 		return observed, grant, err
 	}
