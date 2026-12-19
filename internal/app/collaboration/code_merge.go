@@ -417,13 +417,23 @@ func (r *Runner) checkMergeResult(ctx context.Context, m CodeMerge, result codea
 	}
 	switch result.State {
 	case codeapi.MergePending, codeapi.MergeRejected, codeapi.MergeUnknown:
-		if result.Result != nil {
+		if result.Result != nil || result.DirectParents != nil {
 			return codeapi.ErrConflict
 		}
 		return nil
 	case codeapi.MergeApplied:
 		if result.Result == nil || result.Result.Repository != q.Expected.Head.Repository || !codeText(result.Result.ID) || result.TargetBefore.Repository != q.Expected.Head.Repository || !codeText(result.TargetBefore.ID) {
 			return codeapi.ErrConflict
+		}
+		if p := result.DirectParents; p != nil && q.Strategy == codeapi.MergeCommit {
+			if p.Result != *result.Result || p.TargetID != result.TargetBefore.ID || p.AuthorID != result.AuthorHead.ID {
+				return codeapi.ErrConflict
+			}
+			// Reviews and Repository can be selected independently.
+			b := m.Bindings
+			if b.Review.Repository == p.Result.Repository && b.Repository.Repository == p.Result.Repository && b.Review.Access == b.Repository.Access {
+				return nil
+			}
 		}
 		// Both actual parents must be present in the result. Mere object
 		// existence and a current branch read are not a merge receipt.
@@ -472,6 +482,7 @@ func (r *Runner) saveMergeResult(index int, m CodeMerge, result codeapi.MergeRes
 			version := *result.Result
 			result.Result = &version
 		}
+		result.DirectParents = nil // Never carry read evidence into a completion request.
 		current.State, current.Receipt, current.Failure = result.State, &result, nil
 	}
 	if current.State == codeapi.MergeUnknown && current.UnknownSince.IsZero() && m.State != codeapi.MergeUnknown {

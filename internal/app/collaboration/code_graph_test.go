@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -297,19 +298,31 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	r = h.r
 	merged := r.Snapshot().resultSubject().Version
 	required := append([]codeapi.VersionRef{merged}, want...)
+	// The old receipt has no proof. Supply one from the merger clone
+	// on inspection and verify only the parent queries disappear.
+	id := r.Snapshot().appliedMerge().Request.RequestID
+	parents := strings.Fields(reviews.git.git("show", "-s", "--format=%P", merged.ID))
+	if len(parents) != 2 {
+		t.Fatal(parents)
+	}
+	reviews.mu.Lock()
+	observed := reviews.saved[id]
+	observed.DirectParents = &codeapi.MergeParents{Result: merged, TargetID: parents[0], AuthorID: parents[1]}
+	reviews.saved[id] = observed
+	reviews.mu.Unlock()
 	repo.calls = nil
 	repo.alter = func(p *codeapi.Containment) {
-		if len(repo.calls) == 2 {
+		if len(repo.calls) == 1 {
 			p.Contains = false
 		}
 	}
-	if err := r.inspectCodeResult(t.Context(), r.Snapshot()); err == nil || len(repo.calls) != 2 || !slices.Equal(repo.calls[1].Required, want) {
+	if err := r.inspectCodeResult(t.Context(), r.Snapshot()); err == nil || len(repo.calls) != 1 || !slices.Equal(repo.calls[0].Required, want) {
 		t.Fatal("missing dependency must block the immutable result", err, repo.calls)
 	}
 	repo.targetOverride = "different-target-tip"
 	repo.calls = nil
 	repo.alter = func(p *codeapi.Containment) {
-		if len(repo.calls) == 3 {
+		if len(repo.calls) == 2 {
 			p.Contains = false
 		}
 	}
@@ -318,7 +331,7 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	if !errors.As(err, &diagnostic) || diagnostic.Outcome != "not_applied" || !strings.Contains(diagnostic.Hint, "当前目标") || authority.writes.Load() != 0 {
 		t.Fatal(err)
 	}
-	if len(repo.calls) != 3 || repo.calls[2].Version.ID != repo.targetOverride || !slices.Equal(repo.calls[2].Required, required) {
+	if len(repo.calls) != 2 || repo.calls[1].Version.ID != repo.targetOverride || !slices.Equal(repo.calls[1].Required, required) {
 		t.Fatal(repo.calls)
 	}
 	repo.targetOverride = ""
@@ -328,11 +341,11 @@ func TestFinalScopeDiamondRecovery(t *testing.T) {
 	if err := finishResult(h); err != nil {
 		t.Fatal(err)
 	}
-	if len(repo.calls) != 6 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
+	if len(repo.calls) != 3 || reviews.writes.Load() != 1 || authority.writes.Load() != 1 || !r.Snapshot().BusinessCompleted() {
 		t.Fatal(len(repo.calls), r.Snapshot().Phase)
 	}
-	for i, q := range repo.calls {
-		if i%2 != 0 && (q.Version != merged || !slices.Equal(q.Required, want)) {
+	for _, q := range repo.calls {
+		if q.Version != merged || !slices.Equal(q.Required, want) {
 			t.Fatal(q)
 		}
 	}
@@ -350,4 +363,59 @@ func (f diamondFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.O
 		o.Tasks[4].State = taskapi.Completed
 	}
 	return o, err
+}
+
+func TestMergeParentQueries(t *testing.T) {
+	repo := &finalProofRepository{}
+	r := &Runner{host: ExecutionHost{Code: &CodeServices{Repository: repo}}}
+	store := codeapi.RepositoryRef{Provider: "test", Instance: "instance", RepositoryID: "repo"}
+	version := func(id string) codeapi.VersionRef { return codeapi.VersionRef{Repository: store, ID: id} }
+	s := codeapi.ReviewSnapshot{Head: version("author"), Token: "1"}
+	s.Target.Version = version("earlier-tip")
+	m := CodeMerge{Request: codeapi.MergeRequest{RequestID: "original", Expected: s, Strategy: codeapi.MergeCommit}}
+	m.Bindings.Repository.Repository, m.Bindings.Review.Repository = store, store
+	tip, target := version("result"), version("actual-target")
+	result := codeapi.MergeResult{RequestID: "original", State: codeapi.MergeApplied, Snapshot: s, AuthorHead: s.Head, TargetBefore: target, Result: &tip, ObservedAt: time.Now().UTC()}
+	check := func(got codeapi.MergeResult, queries int) {
+		t.Helper()
+		repo.calls = nil
+		if err := r.checkMergeResult(t.Context(), m, got); err != nil || len(repo.calls) != queries {
+			t.Fatal(err, repo.calls)
+		}
+		for _, q := range repo.calls {
+			if q.Version != tip || !slices.Equal(q.Required, []codeapi.VersionRef{s.Head, target}) {
+				t.Fatal(q)
+			}
+		}
+	}
+	check(result, 1)
+	proof := codeapi.MergeParents{Result: tip, TargetID: target.ID, AuthorID: s.Head.ID}
+	result.DirectParents = &proof
+	check(result, 0)
+	m.Bindings.Repository.Access.PlatformVersion++
+	check(result, 1)
+	m.Bindings.Repository.Access.PlatformVersion--
+	m.Request.Strategy = "other"
+	check(result, 1)
+	m.Request.Strategy = codeapi.MergeCommit
+	for _, change := range []func(*codeapi.MergeParents){
+		func(p *codeapi.MergeParents) { p.Result.Repository.Instance = "elsewhere" },
+		func(p *codeapi.MergeParents) { p.Result.ID = "other" },
+		func(p *codeapi.MergeParents) { p.TargetID = s.Target.Version.ID },
+		func(p *codeapi.MergeParents) { p.AuthorID, p.TargetID = p.TargetID, p.AuthorID },
+	} {
+		bad := proof
+		change(&bad)
+		result.DirectParents = &bad
+		repo.calls = nil
+		if err := r.checkMergeResult(t.Context(), m, result); !errors.Is(err, codeapi.ErrConflict) || len(repo.calls) != 0 {
+			t.Fatal("contradictory evidence", err, repo.calls)
+		}
+	}
+	data, err := json.Marshal(result)
+	var restored codeapi.MergeResult
+	if err != nil || json.Unmarshal(data, &restored) != nil || restored.DirectParents != nil {
+		t.Fatal("ephemeral evidence survived restart", err)
+	}
+	check(restored, 1)
 }

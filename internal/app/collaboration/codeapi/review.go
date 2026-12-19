@@ -97,6 +97,16 @@ type MergeResult struct {
 	TargetBefore VersionRef     `json:"target_before"`
 	Result       *VersionRef    `json:"result,omitempty"`
 	ObservedAt   time.Time      `json:"observed_at"`
+
+	// DirectParents is observation-only. Supply it only when this read
+	// resolved the result and both ordered parents in the same repository.
+	DirectParents *MergeParents `json:"-"`
+}
+
+// MergeParents identifies the direct parents in Result’s repository.
+type MergeParents struct {
+	Result             VersionRef
+	TargetID, AuthorID string
 }
 
 // Reviews is selected independently of the task and repository sources. The

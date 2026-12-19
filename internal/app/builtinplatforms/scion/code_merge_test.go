@@ -17,7 +17,11 @@ import (
 )
 
 func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
-	for _, mode := range []string{"conflict", "conflict-other", "conflict-head", "failed", "landed", "pending", "requeued", "reopened", "bounced", "wrong-target", "wrong-core-request", "wrong-parent"} {
+	for _, mode := range []string{
+		"conflict", "conflict-other", "conflict-head", "failed", "landed", "pending",
+		"requeued", "reopened", "bounced", "wrong-target", "wrong-core-request",
+		"wrong-parent", "swapped", "missing", "extra", "wrong-tip", "short-log", "other-entry", "self-parent",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			f := codeAuthorityTest(t)
 			q := codeapi.MergeRequest{RequestID: f.q.Merge.RequestID, Expected: f.q.Merge.Snapshot, Strategy: codeapi.MergeCommit}
@@ -92,14 +96,34 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 					}
 					out = map[string]string{"schema": "scion.cli.land-status/v1", "repo": f.q.Task.Scope, "request_id": id, "state": state, "tip": f.q.Merge.Result.ID}
 				default:
-					if args[3] != "log" || args[4] != f.q.Merge.Result.ID {
+					if len(args) != 7 || args[3] != "log" || args[4] != f.q.Merge.Result.ID || args[5] != "-n" || args[6] != "3" {
 						t.Fatal("unexpected native write", args)
 					}
 					parent := q.Expected.Head.ID
 					if mode == "wrong-parent" {
 						parent = "c1" + strings.Repeat("f", 64)
 					}
-					out = map[string]any{"schema": "scion.cli.log/v1", "entries": []any{map[string]any{"id": f.q.Merge.Result.ID, "parents": []string{q.Expected.Target.Version.ID, parent}}}}
+					id, target := f.q.Merge.Result.ID, q.Expected.Target.Version.ID
+					parents := []string{target, parent}
+					switch mode {
+					case "swapped":
+						parents[0], parents[1] = parents[1], parents[0]
+					case "missing":
+						parents = parents[:1]
+					case "extra":
+						parents = append(parents, "c1"+strings.Repeat("d", 64))
+					case "self-parent":
+						parents[0] = id
+					case "wrong-tip":
+						id = target
+					case "other-entry":
+						target = "c1" + strings.Repeat("d", 64)
+					}
+					entries := []any{map[string]any{"id": id, "parents": parents}, map[string]string{"id": parent}, map[string]string{"id": target}}
+					if mode == "short-log" {
+						entries = entries[:1]
+					}
+					out = map[string]any{"schema": "scion.cli.log/v1", "entries": entries}
 				}
 				return json.Marshal(out)
 			}
@@ -109,9 +133,17 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 				if err != nil || result.State != codeapi.MergeRejected || result.Rejection != codeapi.MergeConflict || reads != 1 {
 					t.Fatal(result, err, reads)
 				}
-			} else if mode == "landed" {
-				if err != nil || result.State != codeapi.MergeApplied || result.Result == nil || result.TargetBefore != q.Expected.Target.Version {
-					t.Fatal(result, err)
+			} else if mode == "landed" || mode == "short-log" || mode == "other-entry" {
+				if err != nil || reads != 4 || result.State != codeapi.MergeApplied || result.Result == nil || result.TargetBefore != q.Expected.Target.Version {
+					t.Fatal(result, err, reads)
+				}
+				if mode == "landed" {
+					want := codeapi.MergeParents{Result: *f.q.Merge.Result, TargetID: result.TargetBefore.ID, AuthorID: q.Expected.Head.ID}
+					if result.DirectParents == nil || *result.DirectParents != want {
+						t.Fatal(result.DirectParents)
+					}
+				} else if result.DirectParents != nil {
+					t.Fatal("parent objects not both visible")
 				}
 			} else if mode == "pending" {
 				if err != nil || result.State != codeapi.MergePending || result.Result != nil {

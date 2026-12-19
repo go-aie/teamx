@@ -368,15 +368,30 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 			Parents []string
 		}
 	}
-	if err := a.r.read(ctx, &history, "log", review.Landed, "-n", "1"); err != nil {
+	if err := a.r.read(ctx, &history, "log", review.Landed, "-n", "3"); err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	if history.Schema != "scion.cli.log/v1" || len(history.Entries) != 1 || history.Entries[0].ID != review.Landed || len(history.Entries[0].Parents) != 2 || history.Entries[0].Parents[1] != q.Expected.Head.ID || !scionCodeID(history.Entries[0].Parents[0]) {
+	if history.Schema != "scion.cli.log/v1" || len(history.Entries) == 0 || len(history.Entries) > 3 {
+		return codeapi.MergeResult{}, codeapi.ErrConflict
+	}
+	tip := history.Entries[0]
+	if tip.ID != review.Landed || len(tip.Parents) != 2 || tip.Parents[1] != q.Expected.Head.ID || !scionCodeID(tip.Parents[0]) {
+		return codeapi.MergeResult{}, codeapi.ErrConflict
+	}
+	target, author := tip.Parents[0], tip.Parents[1]
+	if target == author || tip.ID == target || tip.ID == author {
 		return codeapi.MergeResult{}, codeapi.ErrConflict
 	}
 	r := a.result(q, codeapi.MergeApplied)
-	r.TargetBefore = codeapi.VersionRef{Repository: a.r.binding.Repository, ID: history.Entries[0].Parents[0]}
-	result := codeapi.VersionRef{Repository: a.r.binding.Repository, ID: review.Landed}
-	r.Result = &result
+	r.TargetBefore = codeapi.VersionRef{Repository: a.r.binding.Repository, ID: target}
+	r.Result = &codeapi.VersionRef{Repository: a.r.binding.Repository, ID: tip.ID}
+	// A parent ID alone does not establish object visibility. Log order
+	// after the tip can differ from parent order or omit a parent entirely.
+	if len(history.Entries) == 3 {
+		x, y := history.Entries[1].ID, history.Entries[2].ID
+		if x == target && y == author || x == author && y == target {
+			r.DirectParents = &codeapi.MergeParents{Result: *r.Result, TargetID: target, AuthorID: author}
+		}
+	}
 	return r, nil
 }
