@@ -42,6 +42,7 @@ const (
 type Store struct {
 	catalog              *platforms.Catalog
 	roomCommit           sync.Mutex             // serializes native publications while attachment verification releases mu
+	taskSetLife          sync.RWMutex           // settle version publication before releasing the Space lock
 	attachmentLife       sync.RWMutex           // joins accepted file operations before Close releases the directory
 	attachments          *roomAttachmentStorage // guarded by mu
 	sharedInput          *sharedInputStorage    // guarded by inputOwners.mu
@@ -163,6 +164,8 @@ func (s *Store) Close() error {
 	if err := s.closeInputOwners(context.Background()); err != nil {
 		return err
 	}
+	s.taskSetLife.Lock()
+	defer s.taskSetLife.Unlock()
 	s.attachmentLife.Lock()
 	defer s.attachmentLife.Unlock()
 	if err := s.closeWriter(context.Background()); err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -186,6 +187,7 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
+	taskSets                 *localtasks.Store
 	workers                  *spaceWorkers
 	remoteResuming           map[MemberIdentity]bool // held under mu until the continuation returns
 	codeMerges               collaboration.MergeCoordinator
@@ -286,6 +288,7 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 		maxTurns = defaultMaxTurns
 	}
 	m := &roomManager{platformCatalog: catalog, updates: newUIUpdateHub(), settings: defaultSystemSettings(), store: store, epoch: epoch, maxTurns: maxTurns, factory: newConfiguredService, runtimes: make(map[RoomIdentity]*roomRuntime)}
+	m.taskSets = localtasks.NewStore(store.dir, store.persistence())
 	m.calendars, err = newCalendarService()
 	if err != nil {
 		return nil, err

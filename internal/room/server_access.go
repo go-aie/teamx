@@ -715,7 +715,11 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				_ = http.NewResponseController(w).EnableFullDuplex()
 			}
 			var captured bytes.Buffer
-			dec := json.NewDecoder(io.TeeReader(io.LimitReader(r.Body, 1<<20), &captured))
+			limit := int64(1 << 20)
+			if binding == nil && r.URL.Path == taskSetsPath {
+				limit = taskSetRequestLimit
+			}
+			dec := json.NewDecoder(io.TeeReader(io.LimitReader(r.Body, limit), &captured))
 			var envelope struct {
 				ServiceInfo
 				Caller  Caller `json:"caller"`
@@ -775,7 +779,7 @@ func executionPath(path string, catalog *platforms.Catalog) bool {
 	}
 	switch path {
 	case "/v1/inputs", "/v1/tools/list", "/v1/tools/run", "/v1/tools/skill", "/v1/skills/usage",
-		"/v1/collaboration/plan", "/v1/collaboration/launch", "/v1/collaboration/launch-status", "/v1/collaboration/source-end", "/v1/collaboration/source-delete", "/v1/collaboration/overview",
+		taskSetsPath, "/v1/collaboration/plan", "/v1/collaboration/launch", "/v1/collaboration/launch-status", "/v1/collaboration/source-end", "/v1/collaboration/source-delete", "/v1/collaboration/overview",
 		"/v1/collaboration/message", "/v1/collaboration/question", "/v1/collaboration/question_read", "/v1/collaboration/publish_question", "/v1/collaboration/status", "/v1/collaboration/checkpoint", "/v1/collaboration/submit_delivery", "/v1/collaboration/delivery", "/v1/collaboration/publish", "/v1/collaboration/merge", "/v1/collaboration/review", "/v1/collaboration/acceptance", "/v1/collaboration/request_changes", "/v1/collaboration/finish",
 		"/v1/actions/execute", "/v1/actions/resolve", "/v1/actions/read", "/v1/actions/list",
 		"/v1/platforms/list", "/v1/platforms/skill",

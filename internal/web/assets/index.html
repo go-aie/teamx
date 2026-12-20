@@ -88,6 +88,7 @@
         </div>
         <div id="conversation-actions" class="room-actions">
           <button id="collaboration-open" class="icon-button conversation-shortcut" type="button" aria-label="协作" title="协作" aria-controls="collaboration-page" hidden></button>
+          <button id="conversation-tasks" class="icon-button conversation-shortcut" type="button" aria-label="任务集" title="任务集" aria-controls="task-sets" hidden></button>
           <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" title="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
           <button id="conversation-calendar" class="icon-button conversation-shortcut" type="button" aria-label="日历" title="日历" aria-controls="calendar-page" aria-expanded="false" data-conversation-shortcut="calendar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-icon-day" x="12" y="18" text-anchor="middle"></text></svg></button>
           <button id="conversation-environment" class="icon-button conversation-shortcut" type="button" aria-label="电脑" title="电脑" aria-controls="environment-page" aria-expanded="false" data-conversation-shortcut="environment"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
@@ -97,6 +98,10 @@
             <div id="conversation-tool-files" class="conversation-menu-row" role="none">
               <button id="conversation-open-files" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>文件</span></button>
               <button id="conversation-pin-files" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定文件" title="取消固定文件" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+            </div>
+            <div id="conversation-tool-tasks" class="conversation-menu-row" role="none">
+              <button id="conversation-open-tasks" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>任务集</span></button>
+              <button id="conversation-pin-tasks" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定任务集" title="固定任务集" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-calendar" class="conversation-menu-row" role="none">
               <button id="conversation-open-calendar" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-menu-icon-day" x="12" y="18" text-anchor="middle"></text></svg><span>日历</span></button>
@@ -1337,5 +1342,10 @@
     <footer class="date-time-footer"><button id="date-time-today" type="button" class="text-button">今天</button><button id="date-time-clear" type="button" class="text-button">清空</button><div id="date-time-confirm" class="date-time-confirm"><button id="date-time-cancel" type="button" class="text-button">取消</button><button id="date-time-apply" type="button" class="primary button-compact">确定</button></div></footer>
   </div>
 <dialog id="collaboration-create-dialog" class="collaboration-create dialog-surface" aria-labelledby="collaboration-create-title"><header class="dialog-header"><h2 id="collaboration-create-title">发起协作开发</h2><button type="button" id="collaboration-create-close" class="text-button">关闭</button></header><div id="collaboration-create-form"></div></dialog>
+  <dialog class="dialog-surface" id="task-sets" aria-labelledby="task-sets-title">
+    <header class="dialog-header"><h2 id="task-sets-title">任务集</h2><button id="task-sets-close" type="button" class="text-button">关闭</button></header>
+    <p id="task-sets-error" class="task-error" role="alert"></p>
+    <div id="task-sets-body" class="files-body"></div>
+  </dialog>
 </body>
 </html>

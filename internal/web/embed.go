@@ -98,6 +98,7 @@ import "embed"
 //go:embed assets/features/scion-settings.mjs
 //go:embed assets/features/scion-workspace.mjs
 //go:embed assets/features/settings.mjs
+//go:embed assets/features/task-sets.mjs
 //go:embed assets/features/user-menu.mjs
 //go:embed assets/features/workspace-selector.mjs
 //go:embed assets/features/workspace.mjs

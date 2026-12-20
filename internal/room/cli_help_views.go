@@ -27,7 +27,7 @@ Member business commands:
   matters                       Restore and maintain business followups
   actions                       Resolve targets, execute and inspect managed actions
   policy                        Read, save and publish member long-term rules
-  collaboration                 Assignment status, checkpoints and pending delivery
+  collaboration                 Task drafts, Assignment status, checkpoints and pending delivery
   calendar                      Direct-conversation scheduled tasks
   skill usage                   Read TeamX interface and execution guidance
   tools list/run/skill           Bound platform entries and standalone tools
@@ -35,7 +35,7 @@ Member business commands:
 `
 	}
 	if !agent {
-		text += "  collaboration                 Managed single-Assignment execution (--help)\n"
+		text += "  collaboration                 Task sets and managed collaboration (--help)\n"
 	}
 	if shared {
 		text = strings.ReplaceAll(text, "  workspace-git                 Git network operations for a bound Workspace\n", "")

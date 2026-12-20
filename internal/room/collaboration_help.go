@@ -42,6 +42,8 @@ func collaborationOperationHelpText(action string) (string, bool) {
 	switch action {
 	case "":
 		return collaborationCLIHelp, true
+	case "tasks":
+		return taskSetHelp, true
 	case "plan":
 		return `Usage: teamx collaboration plan --input FILE|-
 Source Agent: read task connections/current Workspace with {"source_seq":1}.

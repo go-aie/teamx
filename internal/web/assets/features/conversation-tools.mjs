@@ -1,13 +1,16 @@
 import { compactViewport } from "../client.mjs";
-import { createFolderIcon, createSettingsIcon, createCollaborationIcon } from "../icons.mjs";
+import { createTaskSets } from "./task-sets.mjs";
+import { createListIcon, createFolderIcon, createSettingsIcon, createCollaborationIcon } from "../icons.mjs";
 
 // One registry drives desktop shortcuts and the complete conversation menu.
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI, membersUI }) {
   const { document, window } = env, { $, state } = runtime;
+  const sets = createTaskSets({env,runtime});
   const tools = [
     {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.relatedCount?collaborationUI.relatedOpen:collaborationUI.isOpen},
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},
     {key:"calendar", label:"日历", shortcut:"conversation-calendar", action:"conversation-open-calendar", open:()=>calendarUI.open(), active:()=>calendarUI.visible()},
+    {key:"tasks", label:"任务集", shortcut:"conversation-tasks", action:"conversation-open-tasks", open:()=>sets.open(), active:()=>sets.active},
     {key:"environment", label:"电脑", shortcut:"conversation-environment", action:"conversation-open-environment", open:opener=>environmentUI.open(opener), active:()=>environmentUI.isOpen},
     {key:"settings", label:"设置", shortcut:"conversation-details", action:"conversation-open-details", open:()=>layoutUI.toggleDetails(), active:()=>layoutUI.membersPanelOpen()},
   ];
@@ -16,6 +19,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   try { storage = env.localStorage; } catch { /* Preferences also work in memory. */ }
 
   const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
+    (tool.key !== "tasks" || state.managed && !roomsUI.selectedEntry()?.collaboration) &&
     (tool.key !== "environment" || !state.deploymentManaged) &&
     (tool.key !== "collaboration" || state.managed && (collaborationUI.relatedCount || !!roomsUI.selectedEntry()?.collaboration && !roomsUI.isDirect()));
   const visibleTools = () => tools.filter(available);
@@ -25,7 +29,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     key = next;
     let saved = preferences.get(key);
     try { saved ??= JSON.parse(storage?.getItem(key) || "null"); } catch { /* Ignore malformed preferences. */ }
-    pinned = Object.fromEntries(tools.map(tool => [tool.key, typeof saved?.[tool.key] === "boolean" ? saved[tool.key] : true]));
+    pinned = Object.fromEntries(tools.map(tool => [tool.key, typeof saved?.[tool.key] === "boolean" ? saved[tool.key] : tool.key !== "tasks"]));
     preferences.set(key, pinned);
   }
   function close(focus = false) {
@@ -34,6 +38,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     runtime.navigationChanged();
   }
   function render() {
+    sets.syncIdentity();
     load();
     const mobile = compactViewport(window);
     for (const tool of tools) {
@@ -91,7 +96,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       $("conversation-actions").insertBefore($(tool.shortcut), $("room-menu-label"));
       $("conversation-menu").append($(`conversation-tool-${tool.key}`));
     }
-    for (const [kind, createIcon] of [["files", createFolderIcon], ["settings", createSettingsIcon], ["collaboration", createCollaborationIcon]]) {
+    for (const [kind, createIcon] of [["tasks", createListIcon], ["files", createFolderIcon], ["settings", createSettingsIcon], ["collaboration", createCollaborationIcon]]) {
       const tool = tools.find(tool => tool.key === kind);
       for (const id of [tool.shortcut, tool.action]) $(id).insertBefore(createIcon(document), $(id).firstChild);
     }

@@ -609,6 +609,8 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case taskSetsPath:
+		result, err = m.handleTaskSets(w, r)
 	case "/v1/collaboration/operation":
 		var req collaborationOperationRequest
 		if !decodeToolRequest(w, r, &req) {

@@ -15,7 +15,7 @@ import (
 )
 
 func TestCollaborationEachCommandHelpIsOfflineAndFocused(t *testing.T) {
-	actions := strings.Fields("plan launch launch-status end delete prepare-lead overview message question question_read publish_question reply constraints status checkpoint publish delivery review merge acceptance request_changes start finish stop pause continue reconcile control")
+	actions := strings.Fields("tasks plan launch launch-status end delete prepare-lead overview message question question_read publish_question reply constraints status checkpoint publish delivery review merge acceptance request_changes start finish stop pause continue reconcile control")
 	for _, action := range actions {
 		t.Run(action, func(t *testing.T) {
 			var out bytes.Buffer

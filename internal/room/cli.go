@@ -59,11 +59,15 @@ func (c cliClient) request(ctx context.Context, path string, req any, out any) e
 		return err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, (8<<20)+1))
+	limit := int64(8 << 20)
+	if path == taskSetsPath {
+		limit = taskSetResponseLimit
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > 8<<20 {
+	if int64(len(data)) > limit {
 		return fmt.Errorf("HTTP response too large")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
