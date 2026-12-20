@@ -677,7 +677,7 @@ func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
 }
 
 func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
-	for _, action := range []string{"launch", "checkpoint", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
+	for _, action := range []string{"prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints"} {
 		t.Run(action, func(t *testing.T) {
 			err := runCollaborationCLI(t.Context(), []string{action, "--assignment", "assignment"}, nil, io.Discard, io.Discard, func(k string) string {
 				if k != "TEAMX_ENDPOINT" && k != "TEAMX_ROOM_ID" {

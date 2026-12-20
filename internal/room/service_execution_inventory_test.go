@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -151,7 +152,12 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 		t.Fatal(err)
 	}
 	releaseName := filepath.Base(filepath.Dir(filepath.Dir(physical)))
-	serviceTestFile(t, filepath.Join(r.Home, "execution", releaseName+".json"), executionJSON(t, srt.Config{SchemaVersion: 2}), 0600)
+	// Only Linux can project a managed descriptor against the host ABI.
+	config := srt.Config{SchemaVersion: 1}
+	if runtime.GOOS == "linux" {
+		config = srt.Config{SchemaVersion: 2, HostLibraries: []srt.Artifact{{Path: "/lib/example", SHA256: strings.Repeat("a", 64)}}}
+	}
+	serviceTestFile(t, filepath.Join(r.Home, "execution", releaseName+".json"), executionJSON(t, config), 0600)
 
 	catalog := modelTestCatalog()
 	entry := catalog.Entries[0]
@@ -164,10 +170,17 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 		t.Fatal(err)
 	}
 	result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: c.Runtime.DSH.BinaryPath})
-	result.Identity.Execution = &agent.ExecutionIdentity{Kind: "srt", Version: "1", RuntimeSHA256: strings.Repeat("a", 64)}
+	result.Identity.Execution = &agent.ExecutionIdentity{Kind: "srt", Version: srt.Version, RuntimeSHA256: strings.Repeat("a", 64)}
 	receipt := probedModelValidation(entry, result)
 	receipt.ExecutionRuntime.Execution.RuntimeSHA256 = strings.Repeat("b", 64)
 	receipt.ExecutionRuntime.Execution.CompatibilitySHA256 = strings.Repeat("c", 64)
+	if runtime.GOOS == "linux" {
+		id, err := srt.ProjectCompatibility(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt.ExecutionRuntime.Execution = &id
+	}
 	credentials, err := newModelCredentials(r.Home)
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +199,9 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 	inventory, err := serviceExecutionDependencies(r)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" && (inventory.Checked != 1 || len(inventory.Incompatible) != 0) {
+		t.Fatal("expected one compatible current receipt", inventory)
 	}
 	if len(inventory.Dependencies) != 0 {
 		t.Fatal("audit facts became executable roots", inventory)

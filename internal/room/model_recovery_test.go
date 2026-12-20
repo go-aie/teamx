@@ -51,6 +51,9 @@ func TestModelRotationRenewsOnlyRejectedWork(t *testing.T) {
 	readInputStream(t, a.input, "request", roomStreamRef(f.id), 20, true)
 	root := inspectContinuation(t, a.input).WorkID
 	for i := 1; i <= 3; i++ {
+		// Backoff is persisted against wall time. Don't admit the next
+		// attempt before we observe this turn settling.
+		f.clock.Store(time.Now().UnixNano())
 		f.finish <- &dsh.StopError{Reason: "max_turn_requests"}
 		f.settled(t, uint64(i))
 		f.advance(time.Hour)

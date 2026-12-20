@@ -187,7 +187,6 @@ func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
 	report := start
 	report.OperationID = "progress-delivery"
 	report.Delivery = &delivery
-	collaborationExecutionOperation(t, m, "delivery", report)
 	base, err := m.readCollaboration(collaborationMemberTestRequest(m, room, ""))
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +204,9 @@ func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
 	m.mu.Lock()
 	m.collaborationDispatchers = map[RoomIdentity]*collaborationDispatcher{room.RoomIdentity: {observation: observation, cancel: func() {}, done: done}}
 	m.mu.Unlock()
+	// Install the fixed observation before delivery can wake a live dispatcher
+	// and refresh the source between the UI and Lead reads.
+	collaborationExecutionOperation(t, m, "delivery", report)
 	human := collaborationUIRequest{collaborationMemberRequest: collaborationMemberTestRequest(m, room, "")}
 	ui, err := m.collaborationProjection(human)
 	if err != nil {

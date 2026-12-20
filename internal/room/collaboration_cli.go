@@ -39,30 +39,33 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 	}
 	action, args := args[0], args[1:]
 	help, known := collaborationHelpText(action)
-	if action == "submit_delivery" && env("TEAMX_ASSIGNMENT_ID") != "" {
-		help = deliveryUsage + managedDeliveryExample + deliveryRules
-	}
 	if !known {
 		return ErrRequest
+	}
+	usage := func() string {
+		if action == "submit_delivery" && env("TEAMX_ASSIGNMENT_ID") != "" {
+			return deliveryUsage + managedDeliveryExample + deliveryRules
+		}
+		return help
 	}
 	for _, arg := range args {
 		if arg == "--" {
 			break
 		}
 		if arg == "--help" || arg == "-h" {
-			return writeOutput(out, []byte(help))
+			return writeOutput(out, []byte(usage()))
 		}
 	}
 	flags := flag.NewFlagSet("collaboration "+action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { _, _ = io.WriteString(stderr, help) }
+	flags.Usage = func() { _, _ = io.WriteString(stderr, usage()) }
 	endpoint := env("TEAMX_ENDPOINT")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8088"
 	}
 	flags.StringVar(&endpoint, "endpoint", endpoint, "TeamX endpoint")
 	room := flags.String("room", env("TEAMX_ROOM_ID"), "Room ID")
-	assignment := flags.String("assignment", env("TEAMX_ASSIGNMENT_ID"), "exact Assignment ID")
+	assignment := flags.String("assignment", "", "exact Assignment ID")
 	id := flags.String("id", "", "stable operation ID")
 	sourceSeq := flags.Uint64("source-seq", 0, "original human source sequence for launch-status")
 	rev := flags.Uint64("revision", 0, "operation owner revision (execution revision for acceptance/request_changes/delivery revision; control_revision for pause/continue/reconcile)")
@@ -77,6 +80,15 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
 	if sandbox != nil && (provided["endpoint"] || provided["room"] || provided["assignment"] || *input != "-") {
 		return ErrRequest
+	}
+	switch action {
+	case "prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+		if *id == "" {
+			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
+		}
+	}
+	if !provided["assignment"] {
+		*assignment = env("TEAMX_ASSIGNMENT_ID")
 	}
 	if *check && (action != "status" || flags.NArg() == 0 || *detail || env("TEAMX_ASSIGNMENT_ID") == "" || *assignment != env("TEAMX_ASSIGNMENT_ID")) {
 		return invalidField("check", "Use collaboration status --check -- COMMAND [ARGS...] from your managed working directory.")
@@ -142,12 +154,6 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 	}
 	if !*check && flags.NArg() != 0 || *assignment == "" && action != "control" && action != "constraints" && action != "plan" && action != "launch" && action != "overview" && action != "prepare-lead" {
 		return ErrRequest
-	}
-	switch action {
-	case "prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
-		if *id == "" {
-			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
-		}
 	}
 	if (action == "submit_delivery" || action == "merge" || action == "review" || action == "publish" || action == "acceptance" || action == "request_changes") && *rev == 0 {
 		return invalidField("revision", "--revision requires the exact Execution.Revision from a current write response or collaboration status; control_revision is for human controls")
