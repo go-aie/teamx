@@ -247,6 +247,8 @@ export function summaryLabel(progress) {
 
 // Translate bounded server classifications, preserving unfamiliar blockers.
 export const codeBlockerLabel = code => ({
+ review_may_close_issues:'合入默认分支会自动关闭关联 Issue，请选择其他目标分支',
+ review_permission_denied:'请核对评审账号的写入、合入和限权令牌签发权限',
  target_protection_unsupported:'尚缺合入目标的原子保护',
  safe_task_completion_unsupported:'尚缺合入后的安全任务收尾',
  managed_code_workflow_unavailable:'完整代码评审与合入流程尚未接通',
@@ -259,7 +261,7 @@ export function codePolicySummary(policy,finalAuthorization) {
  return [`任务：${sourceLabel(b?.task_binding)}`,`代码：${sourceLabel(b?.repository_binding?.repository)}`,`评审：${sourceLabel(b?.review_binding)}`,
   `任务合入：${policy.epic?.name} · 最终目标：${policy.target?.name}`,
   `子任务合入：${mergeModeLabel(policy.version===1?'lead_review':policy.subtask_merge_mode)} · 最终集成固定由 Lead 集中独立核验 · 保留版本化 Review 与来源历史`,
- ...(b?.review_binding?.provider==='scion'?['评审期间保留原责任，服务须持续续租；编码关闭。关闭缺少成功证据时等待人工核对，不重放或解锁依赖。']:[]),
+ ...(b?.task_binding?.provider==='builtin'?['任务由 TeamX 管理。合入后仍需核验实际结果并结清原任务。']:b?.task_binding?.provider==='scion'&&b?.review_binding?.provider==='scion'?['评审期间保留原责任，服务须持续续租；编码关闭。关闭缺少成功证据时等待人工核对，不重放或解锁依赖。']:[]),
   `Epic 合入：${policy.authorization?.merge_epic?'已授权':'等待用户授权'} · 最终合入：${finalMergeLabel(policy)}${finalAuthorization?'（已保存后续人类授权）':policy.authorization?.merge_final?'（启动时已授权）':'（等待用户授权）'} · 不含部署`];
 }
 export function codeReceiptRows(code,finalPolicy) {

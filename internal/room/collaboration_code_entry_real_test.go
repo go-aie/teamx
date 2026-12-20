@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	executioncommand "github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
@@ -41,7 +43,9 @@ import (
 // Real authenticated entry, Account Calls, Workspace, Runner and official
 // Core/Hub. The verifier is deterministic. The optional online path runs a
 // native Worker instead of the fixture author in the isolated repository.
-func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
+func TestCodeEntryRetainedClaimRealHub(t *testing.T) { codeEntryRealHub(t, false) }
+func TestCodeEntryBuiltinRealHub(t *testing.T)       { codeEntryRealHub(t, true) }
+func codeEntryRealHub(t *testing.T, builtin bool) {
 	onlineWorker := os.Getenv("TEAMX_CODEX_ONLINE") == "1" && os.Getenv("TEAMX_INTERNAL_WORKER") == "codex"
 	newSubmission := os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1" || onlineWorker
 	path := os.Getenv("TEAMX_SCION_TEST_ISOLATED_CONFIG")
@@ -121,6 +125,27 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	repo := "probe/entry-" + stamp
 	command := func(args ...string) []byte { return run("", append([]string{"--json", "--repo", repo}, args...)...) }
 	run("", "--json", "repo", "create", repo)
+	target := "main"
+	mainHead := func() string {
+		var list struct {
+			Branches []struct{ Name, Changeset string }
+		}
+		if json.Unmarshal(command("branch", "ls"), &list) == nil {
+			for _, branch := range list.Branches {
+				if branch.Name == "main" && branch.Changeset != "" {
+					return branch.Changeset
+				}
+			}
+		}
+		t.Fatal("missing main")
+		return ""
+	}
+	var base string
+	if builtin {
+		base = mainHead()
+		target = "isolated-final"
+		command("branch", "create", target, base)
+	}
 	root := taskapi.TaskRef{Provider: "scion", Instance: origin, Scope: repo}
 	newTask := func(name, kind, parent string) taskapi.TaskRef {
 		description := "Isolated deterministic entry integration"
@@ -143,16 +168,22 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		r.NativeID = strconv.FormatInt(issue.Number, 10)
 		return r
 	}
-	root = newTask("epic", "epic", "")
-	first := newTask("first", "task", root.NativeID)
-	final := newTask("final", "task", root.NativeID)
-	command("issue", "dep", "add", final.NativeID, "--blocked-by", first.NativeID)
+	var first, final taskapi.TaskRef
+	if !builtin {
+		root = newTask("epic", "epic", "")
+		first = newTask("first", "task", root.NativeID)
+		final = newTask("final", "task", root.NativeID)
+		command("issue", "dep", "add", final.NativeID, "--blocked-by", first.NativeID)
+	}
 	m := activationTestManager(t)
 	m.defaultRuntime = m.teams["software-development"].Runtime
 	m.config.environment = append(os.Environ(), "TEAMX_SCION_TLS_CA_FILE="+ca)
-	var closeWrites, mergeWrites atomic.Int32
+	var closeWrites, mergeWrites, issueCalls, minted, revoked atomic.Int32
 	nativeHTTP := server.Client().Transport
 	m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/issues") {
+			issueCalls.Add(1)
+		}
 		if r.Method == http.MethodPatch {
 			closeWrites.Add(1)
 		}
@@ -169,6 +200,19 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		d, err := originalProgram(e, p)
 		d.TempRoot = private
 		d.Execute = func(ctx context.Context, r executioncommand.Request) executioncommand.Result {
+			for i, arg := range r.Args {
+				if arg == "issue" || arg == "--issue" {
+					issueCalls.Add(1)
+				}
+				if arg == "token" && i+1 < len(r.Args) {
+					switch r.Args[i+1] {
+					case "create":
+						minted.Add(1)
+					case "revoke":
+						revoked.Add(1)
+					}
+				}
+			}
 			cmd := exec.CommandContext(ctx, r.Executable, r.Args...)
 			cmd.Dir = r.Directory
 			cmd.Env = append(r.Environment, "SCION_TLS_CA_FILE="+ca)
@@ -296,8 +340,26 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	policy.Bindings.Task.Access.SpaceID = options.SpaceID
 	policy.Bindings.Repository.Access.SpaceID = options.SpaceID
 	policy.Bindings.Review.Access.SpaceID = options.SpaceID
+	if builtin {
+		owner := localtasks.Owner{RoomIdentity: source.RoomIdentity, Human: humanCaller.ID, Space: options.SpaceID}
+		pkg, err := (localtasks.Plan{Document: localtasks.Document{Title: "Code entry"}, Tasks: []localtasks.PlanTask{
+			{Key: "first", Document: localtasks.Document{Title: "first", Body: "Create proof-first.txt containing initial and a newline. On rework change only that word as requested."}},
+			{Key: "final", DependsOn: []string{"first"}, Document: localtasks.Document{Title: "final", Body: "Create proof-final.txt containing final and a newline."}},
+		}}).Package()
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := m.taskSets.Apply(owner, "create", localtasks.Change{Operation: "draft"}, pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root = (localtasks.Version{Owner: owner, ID: view.ID}).Root()
+		first, final = root, root
+		first.NativeID, final.NativeID = "first", "final"
+		in = collaborationSelection{TaskSet: view.ID, TaskVersion: view.Version, SourceSeq: state.LatestSeq, RepositoryURL: origin + "/" + repo, TargetBranch: target, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, MaxParallelWorkers: 1}
+	}
 	body := launchImmediateSelection(t, in)
-	if onlineWorker {
+	if onlineWorker || builtin {
 		body, err = json.Marshal(in)
 		if err != nil {
 			t.Fatal(err)
@@ -315,12 +377,26 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		}
 		return out.Bytes()
 	}
+	if builtin {
+		command("repo", "set", repo, "--default-branch", target, "--auto-close-issues-on-land", "true")
+		var unsafe collaboration.CodePreflight
+		if json.Unmarshal(cli("plan"), &unsafe) != nil || !slices.Contains(unsafe.Missing, "review_may_close_issues") {
+			t.Fatal("unsafe automatic Issue closure", unsafe.Missing)
+		}
+		command("repo", "set", repo, "--default-branch", "main", "--auto-close-issues-on-land", "false")
+		command("repo", "protect", repo, target, "--land-by", "user:other")
+		var denied collaboration.CodePreflight
+		if json.Unmarshal(cli("plan"), &denied) != nil || !slices.Contains(denied.Missing, "review_permission_denied") || minted.Load() != 0 || mergeWrites.Load() != 0 {
+			t.Fatal("target permission preflight", denied.Missing)
+		}
+		command("repo", "unprotect", repo, target)
+	}
 	var report collaboration.CodePreflight
 	if json.Unmarshal(cli("plan"), &report) != nil || report.Check() != nil {
 		t.Fatal("actual combination preflight", report)
 	}
 	var launch collaborationLaunchView
-	if onlineWorker {
+	if onlineWorker || builtin {
 		var receipt collaborationLaunchView
 		if json.Unmarshal(cli("launch"), &receipt) != nil || receipt.Status != "awaiting_confirmation" {
 			t.Fatal("expected original startup card", receipt)
@@ -329,13 +405,18 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: "codex", DeliveryMode: "code", TargetBranch: "main", MaxParallelWorkers: 1}, "startup-confirm")
+		backend := "dsh"
+		if onlineWorker {
+			backend = "codex"
+		}
+		grant := true
+		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: backend, MergeFinal: &grant, DeliveryMode: "code", TargetBranch: target, MaxParallelWorkers: 1}, "startup-confirm")
 		if err != nil {
 			t.Fatal(err)
 		}
 		confirmed := value.(collaborationStartup)
-		if confirmed.Launch == nil || confirmed.WorkerBackend != "codex" {
-			t.Fatal("Codex confirmation", confirmed.Blocker)
+		if confirmed.Launch == nil || onlineWorker && confirmed.WorkerBackend != backend {
+			t.Fatal("startup confirmation", confirmed.Blocker)
 		}
 		launch = *confirmed.Launch
 	} else if err := json.Unmarshal(cli("launch"), &launch); err != nil {
@@ -653,7 +734,11 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != 2 || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
 		t.Fatal("actual UI projection did not confirm final completion", err, projection.Progress)
 	}
-	if closeWrites.Load() != 2 || mergeWrites.Load() != 2 {
+	wantCloses := int32(2)
+	if builtin {
+		wantCloses = 0
+	}
+	if closeWrites.Load() != wantCloses || mergeWrites.Load() != 2 {
 		t.Fatal("normal flow replayed merge/close", closeWrites.Load(), mergeWrites.Load())
 	}
 	home, configuration, factory, catalog, connections, httpTransport := m.store.dir, m.config, m.factory, m.platformCatalog, m.connectionProviders, m.platformHTTP
@@ -676,19 +761,57 @@ func TestCodeEntryRetainedClaimRealHub(t *testing.T) {
 		if err != nil || !after.BusinessCompleted() || !after.CanArchive() || after.CodeCompletion == nil || after.CodeCompletion.Receipt == nil || after.CodeCompletion.Request.RequestID != before.CodeCompletion.Request.RequestID {
 			t.Fatal("saved successful completion lost on service reconstruction", err)
 		}
+		if builtin {
+			// Recover from the private code record using fresh account admission.
+			merge := after.CodeMerges[0]
+			binding := merge.Bindings
+			reviews, ok := catalog.CodeReviews(binding.Review.Provider)
+			if !ok || reviews.Independent == nil {
+				t.Fatal("missing independent reviews")
+			}
+			m.mu.Lock()
+			frozen, _, err := m.resolvePlatformAccountLocked(room.RoomIdentity, account.ID, "scion", true)
+			m.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = m.collaborationAccountCall(t.Context(), room.RoomIdentity, frozen, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
+				r, err := reviews.Independent.Bind(a, binding.Repository, binding.Review, collaborationCodeOperations{m, room.RoomIdentity, after.Assignment.ID})
+				if err != nil {
+					return err
+				}
+				receipt, err := r.InspectMerge(ctx, merge.Request)
+				if err == nil && (receipt.State != codeapi.MergeApplied || receipt.Result == nil || *receipt.Result != *merge.Receipt.Result) {
+					t.Error("original merge result changed")
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal("inspect saved independent merge", err)
+			}
+		}
 	}
-	if closeWrites.Load() != 2 || mergeWrites.Load() != 2 {
+	if closeWrites.Load() != wantCloses || mergeWrites.Load() != 2 {
 		t.Fatal("service restore replayed merge/close")
 	}
+	if builtin {
+		if mainHead() != base || issueCalls.Load() != 0 || minted.Load() != 2 || revoked.Load() != 2 {
+			t.Fatal("independent target, Issue calls or credential settlement", issueCalls.Load(), minted.Load(), revoked.Load())
+		}
+		view, err := m.taskSets.Get(localtasks.Owner{RoomIdentity: source.RoomIdentity, Human: humanCaller.ID, Space: options.SpaceID}, in.TaskSet)
+		if err != nil || view.Done != 2 {
+			t.Fatal("built-in completion after restart", err, view.Done)
+		}
+	}
 	var issue native.TaskIssue
-	if json.Unmarshal(command("issue", "show", root.NativeID), &issue) != nil || issue.State != "open" {
+	if !builtin && (json.Unmarshal(command("issue", "show", root.NativeID), &issue) != nil || issue.State != "open") {
 		t.Fatal("container Epic was automatically closed")
 	}
 	output := filepath.Join(config.Root, "entry-evidence-"+stamp)
 	if err := os.Mkdir(output, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": onlineWorker, "archive": false, "projection": projection, "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
+	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": onlineWorker, "archive": false, "projection": projection, "issue_calls": issueCalls.Load(), "minted": minted.Load(), "revoked": revoked.Load(), "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
 	if err := os.WriteFile(filepath.Join(output, "result.json"), b, 0600); err != nil {
 		t.Fatal(err)
 	}

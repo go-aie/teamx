@@ -155,7 +155,7 @@ func (a *scionReviews) readReview(ctx context.Context, ref codeapi.ReviewRef, so
 	s := codeapi.ReviewSnapshot{Review: ref, Head: codeapi.VersionRef{Repository: repo, ID: v.Head}, Target: codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: repo, Name: v.Target}, Version: codeapi.VersionRef{Repository: repo, ID: target}}, Token: strconv.FormatInt(v.Revision, 10), State: state, ObservedAt: time.Now().UTC()}
 	if source != nil {
 		tip := branches[source.Head.Branch.Name]
-		if tip == "" {
+		if tip == "" || a.independent() && v.SourceBranch != source.Head.Branch.Name {
 			return codeapi.ReviewObservation{}, codeapi.ErrConflict
 		}
 		source.Head.Version = codeapi.VersionRef{Repository: repo, ID: tip}
@@ -206,11 +206,14 @@ func (a *scionReviews) writePreflight(ctx context.Context, q codeapi.ReviewWrite
 			return native.TaskLease{}, codeapi.ErrConflict
 		}
 	}
+	if a.independent() {
+		return native.TaskLease{}, checkDestination(ctx, a.managed.access, a.binding, q.Target)
+	}
 	return a.fence(ctx)
 }
 
 func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
-	if a.fence == nil {
+	if a.fence == nil && !a.independent() {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrUnsupported)
 	}
 	// Repeat the complete source and lease check together. A successful
@@ -224,14 +227,22 @@ func (a *scionReviews) write(ctx context.Context, q codeapi.ReviewWrite) (codeap
 	if err := ctx.Err(); err != nil {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, err)
 	}
-	if l.Repo != a.binding.Scope || l.Number <= 0 || l.RunID == "" || l.FencingToken == 0 {
+	if !a.independent() && (l.Repo != a.binding.Scope || l.Number <= 0 || l.RunID == "" || l.FencingToken == 0) {
 		return codeapi.ReviewSnapshot{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
 	}
 	args := []string{"review", "create", q.Publication.Head.Version.ID, "--target", q.Target.Name, "--title", q.Title, "--description", q.Body}
 	if q.Existing != nil {
 		args = []string{"review", "push", q.Existing.Review.NativeID, q.Publication.Head.Version.ID, "--expected-revision", q.Existing.Token, "--expected-head", q.Existing.Head.ID}
 	}
-	args = append(args, "--request-id", q.RequestID, "--issue", strconv.FormatInt(l.Number, 10), "--run-id="+l.RunID, "--fencing-token="+strconv.FormatUint(l.FencingToken, 10))
+	if a.independent() {
+		id, err := a.managed.reviewID(q, true)
+		if err != nil {
+			return codeapi.ReviewSnapshot{}, err
+		}
+		args = append(args, "--request-id", id, "--source-branch", q.Publication.Head.Branch.Name)
+	} else {
+		args = append(args, "--request-id", q.RequestID, "--issue", strconv.FormatInt(l.Number, 10), "--run-id="+l.RunID, "--fencing-token="+strconv.FormatUint(l.FencingToken, 10))
+	}
 	startedCall := time.Now()
 	_, err = a.execute(ctx, append([]string{"--json", "--repo", a.binding.Scope}, args...)...)
 	codetiming.Record(ctx, "write", "review_write", startedCall, err)
@@ -262,26 +273,38 @@ func (a *scionReviews) inspectWrite(ctx context.Context, q codeapi.ReviewWrite) 
 		ReviewNumber                         int64  `json:"review_number"`
 		Revision                             int64  `json:"revision"`
 	}
-	if err := a.read(ctx, &v, "review", "op-status", q.RequestID); err != nil {
+	id := q.RequestID
+	if a.independent() {
+		var err error
+		id, err = a.managed.reviewID(q, false)
+		if err != nil {
+			return codeapi.ReviewSnapshot{}, err
+		}
+	}
+	if err := a.read(ctx, &v, "review", "op-status", id); err != nil {
 		return codeapi.ReviewSnapshot{}, err
 	}
 	operation := "create_review"
 	if q.Existing != nil {
 		operation = "push_revision"
 	}
-	if v.Schema != "scion.cli.review-write-status/v1" || v.Repo != a.binding.Scope || v.RequestID != q.RequestID || v.Operation != operation || v.State != "succeeded" || v.ReviewNumber <= 0 || v.Head != q.Publication.Head.Version.ID {
+	if v.Schema != "scion.cli.review-write-status/v1" || v.Repo != a.binding.Scope || v.RequestID != id || v.Operation != operation || v.State != "succeeded" || v.ReviewNumber <= 0 || v.Head != q.Publication.Head.Version.ID {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrOutcomeUnknown
 	}
 	ref := a.ref(strconv.FormatInt(v.ReviewNumber, 10))
 	if q.Existing != nil && ref != q.Existing.Review {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
 	}
-	current, err := a.readReview(codetiming.Purpose(ctx, "write_receipt"), ref, nil)
+	var source *codeapi.BranchObservation
+	if a.independent() {
+		source = &codeapi.BranchObservation{Head: codeapi.BranchHead{Branch: q.Publication.Head.Branch}}
+	}
+	current, err := a.readReview(codetiming.Purpose(ctx, "write_receipt"), ref, source)
 	if err != nil {
 		return codeapi.ReviewSnapshot{}, err
 	}
 	s := current.Snapshot
-	if s.Head != q.Publication.Head.Version || s.Target.Branch != q.Target || s.State != codeapi.ReviewOpen {
+	if source != nil && source.Head != q.Publication.Head || s.Head != q.Publication.Head.Version || s.Target.Branch != q.Target || s.State != codeapi.ReviewOpen {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
 	}
 	expectedRevision := int64(1)
@@ -319,3 +342,5 @@ func (a *scionReviews) InspectMerge(ctx context.Context, q codeapi.MergeRequest)
 }
 
 var _ codeapi.Reviews = (*scionReviews)(nil)
+
+func (a *scionReviews) independent() bool { return a.managed != nil && a.managed.operations != nil }

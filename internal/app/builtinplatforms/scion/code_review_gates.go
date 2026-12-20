@@ -6,6 +6,7 @@ import "github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 // combination. Never interpret native diagnostic strings or invent an eligible
 // approver from land_by, owner confirmations, verdict authors or TeamX roles.
 type nativeReviewDetail struct {
+	SourceBranch                      string `json:"source_branch"`
 	Schema, Repo, Head, Target, State string
 	Number, Revision                  int64
 	Draft                             bool

@@ -137,6 +137,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 		v.ObservedAt = repoObserved.ObservedAt
 		v.Head = &codeapi.BranchHead{Branch: codeapi.BranchRef{Repository: repo.Repository, Name: repoObserved.Branch}, Version: codeapi.VersionRef{Repository: repo.Repository, ID: repoObserved.Changeset}}
 	}
+	var protectionErr error
 	review := p.Bindings.Review
 	reviews, ok := m.platformCatalog.CodeReviews(review.Provider)
 	err = codeapi.ErrUnsupported
@@ -150,6 +151,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 				if e == nil {
 					caps.Closure = closure
 				} else if local {
+					protectionErr = e
 					caps.Closure.SafeTaskCompletion = closure.SafeTaskCompletion
 				}
 			}
@@ -161,6 +163,9 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 			caps.MergeCommit = caps.Reviews && reviews.MergeCommit
 		}
 	}
+	if err == nil {
+		err = protectionErr
+	}
 	record("review", err)
 	if err := ctx.Err(); err != nil {
 		return initial, err
@@ -168,6 +173,13 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	// No static factory or connection preview substitutes for this exact combination.
 	result := p.Preflight(caps)
 	result.Sources = sources
+	var failure *codeapi.OperationError
+	if errors.As(protectionErr, &failure) && failure.Reason == "review_may_close_issues" {
+		result.Missing = append(result.Missing, failure.Reason)
+	} else if errors.Is(protectionErr, taskapi.ErrPermissionDenied) {
+		sources[len(sources)-1].Reason = "permission_denied"
+		result.Missing = append(result.Missing, "review_permission_denied")
+	}
 	if taskUnavailable && sources[0].Reason == "source_unavailable" {
 		result.Missing = append(result.Missing, "任务来源暂不可读或范围不完整，请刷新后重试")
 	} else if graphErr != nil && !errors.Is(graphErr, taskapi.ErrUnavailable) {

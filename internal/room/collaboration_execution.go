@@ -107,7 +107,7 @@ type collaborationPrivateClaims struct {
 	owner      RoomIdentity
 	assignment string
 }
-type collaborationPrivateClaimFile struct {
+type collaborationPrivateRecord struct {
 	RoomIdentity
 	Assignment, Ref string
 	Data            json.RawMessage
@@ -124,7 +124,7 @@ func (s collaborationPrivateClaims) Load(ctx context.Context, ref taskapi.ClaimR
 	if e != nil {
 		return nil, e
 	}
-	var f collaborationPrivateClaimFile
+	var f collaborationPrivateRecord
 	e = readSnapshot(p, &f, 64<<10)
 	if e == nil && (f.RoomIdentity != s.owner || f.Assignment != s.assignment || f.Ref != string(ref)) {
 		e = ErrIdentity
@@ -136,7 +136,7 @@ func (s collaborationPrivateClaims) Save(ctx context.Context, ref taskapi.ClaimR
 	if e != nil {
 		return e
 	}
-	return s.m.store.save(p, collaborationPrivateClaimFile{s.owner, s.assignment, string(ref), b}, 64<<10)
+	return s.m.store.save(p, collaborationPrivateRecord{s.owner, s.assignment, string(ref), b}, 64<<10)
 }
 
 // Each maintenance/mutation owns an original platform Call, including private

@@ -232,7 +232,10 @@ test('code receipt presentation keeps independent sources, full versions and res
 });
 
 test('retained Scion review and uncertain close explain maintenance and operator ownership',()=>{
- const policy={bindings:{review_binding:{provider:'scion'}},authorization:{}};
+ const policy={bindings:{task_binding:{provider:'scion'},review_binding:{provider:'scion'}},authorization:{}};
+ const local=codePolicySummary({...policy,bindings:{...policy.bindings,task_binding:{provider:'builtin'}}}).join(' ');
+ assert.match(local,/任务由 TeamX 管理/);
+ assert.doesNotMatch(local,/续租/);
  assert.match(codePolicySummary(policy).join(' '),/服务须持续续租；编码关闭/);
  const pending=codeReceiptRows({completion:{request_id:'original-close',state:'pending',source_completed:false,merge_request_id:'original-merge'}}).flat().join(' ');
  assert.match(pending,/人工核对/);assert.match(pending,/不重放或解锁依赖/);

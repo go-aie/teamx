@@ -11,6 +11,8 @@ that member's copy. Shell cd/env does not change it. Never add --repo, --endpoin
 Ordinary Rooms retain their native workflow in the complete Skill. On restricted
 hosts without an admitted copy, work-copy execution remains unavailable.
 
+For built-in tasks, use the frozen task details in TeamX. No Scion Issue or claim is required.
+
 A PR (pull request) carries the proposed code change. An open PR alone
 does not request Lead approval. TeamX manages PR writes and merge checks.
 For missing facts only, use the bound entry:

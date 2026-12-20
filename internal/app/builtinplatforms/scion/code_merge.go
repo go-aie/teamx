@@ -21,9 +21,11 @@ import (
 
 const minimumMergeWriteWindow = 5 * time.Second
 
-// Bounded credential/operation evidence belongs to the original private claim.
+// Evidence belongs to the original claim or the independent code operation.
 // It is never included in CodeServices, public merge receipts or model input.
 type privateManagedMerge struct {
+	CoreRequestID   string `json:",omitempty"`
+	Revoked         bool   `json:",omitempty"`
 	Request         codeapi.MergeRequest
 	NativeRequestID string `json:",omitempty"`
 	TokenID, Token  string
@@ -33,11 +35,12 @@ type privateManagedMerge struct {
 	Rejection       string `json:",omitempty"`
 }
 type scionManagedReviews struct {
-	r      *scionReviews
-	a      *retainedClaimAuthority
-	access platforms.SelectionAccess
-	task   taskapi.TaskRef
-	claim  taskapi.ClaimRef
+	operations platforms.PrivateCodeOperations
+	r          *scionReviews
+	a          *retainedClaimAuthority
+	access     platforms.SelectionAccess
+	task       taskapi.TaskRef
+	claim      taskapi.ClaimRef
 }
 
 // Cleanup runs only on the original explicit completion/release path, never
@@ -111,21 +114,59 @@ func mergeRefusal(code, reason string) string {
 	return ""
 }
 
+// A new record is writable only after the original protocol's checks.
+// Existing records are always inspection-only, even after a lost mint.
+func (a *scionManagedReviews) mergeRecord(ctx context.Context, q codeapi.MergeRequest, create bool) (*privateManagedMerge, func() error, error) {
+	if a.operations != nil {
+		op, save, err := a.operation("land/"+q.RequestID, q)
+		if err != nil {
+			return nil, nil, err
+		}
+		if op.NativeID != "" {
+			if op.Merge == nil || op.Merge.NativeRequestID != op.NativeID || !reflect.DeepEqual(op.Merge.Request, q) {
+				return nil, nil, codeapi.ErrOutcomeUnknown
+			}
+			return op.Merge, save, nil
+		}
+		if !create {
+			return nil, nil, codeapi.ErrOutcomeUnknown
+		}
+		op.Merge = &privateManagedMerge{}
+		return op.Merge, func() error { op.NativeID = op.Merge.NativeRequestID; return save() }, nil
+	}
+	v, err := a.a.load(ctx, a.task, a.claim)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range v.Code.Merges {
+		m := &v.Code.Merges[i]
+		if m.Request.RequestID == q.RequestID {
+			if !reflect.DeepEqual(m.Request, q) {
+				return nil, nil, codeapi.ErrOutcomeUnknown
+			}
+			return m, nil, nil
+		}
+	}
+	if !create {
+		return nil, nil, codeapi.ErrOutcomeUnknown
+	}
+	if len(v.Code.Merges) >= 32 || v.Code.Stage != "review" || v.Code.Review == nil || !v.Code.Review.SameCandidate(q.Expected) || v.Code.Completion != nil {
+		return nil, nil, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	}
+	v.Code.Merges = append(v.Code.Merges, privateManagedMerge{})
+	return &v.Code.Merges[len(v.Code.Merges)-1], func() error { return a.a.save(ctx, a.claim, v) }, nil
+}
+
 func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest) (codeapi.MergeResult, error) {
 	if !a.valid(q) {
 		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrInvalid)
 	}
-	v, err := a.a.load(ctx, a.task, a.claim)
+	m, save, err := a.mergeRecord(ctx, q, true)
 	if err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	for _, m := range v.Code.Merges {
-		if m.Request.RequestID == q.RequestID {
-			return a.inspect(ctx, q)
-		}
-	}
-	if len(v.Code.Merges) >= 32 || v.Code.Stage != "review" || v.Code.Review == nil || !v.Code.Review.SameCandidate(q.Expected) || v.Code.Completion != nil {
-		return codeapi.MergeResult{}, errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)
+	if m.Request.RequestID != "" {
+		return a.inspect(ctx, q)
 	}
 	o, err := a.r.Read(codetiming.Purpose(ctx, "merge_guard"), q.Expected.Review)
 	if err != nil {
@@ -141,13 +182,21 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 		}
 		return codeapi.MergeResult{}, &codeapi.OperationError{Failure: codeapi.Failure{Stage: codeapi.MergeReviewRead, Reason: reason}, Cause: errors.Join(codeapi.ErrNotApplied, codeapi.ErrConflict)}
 	}
-	lease, err := a.r.fence(ctx)
-	if err != nil {
-		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeAuthorityRead, err)
+	var lease native.TaskLease
+	subject := a.access.Account.Identity.ID.Value
+	if a.operations != nil {
+		err = checkDestination(ctx, a.access, a.r.binding, q.Expected.Target.Branch)
+	} else {
+		subject = a.a.subject
+		lease, err = a.r.fence(ctx)
+		if err != nil {
+			return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeAuthorityRead, err)
+		}
+		err = a.access.WithPrepared(ctx, func(use context.Context, p platforms.PreparedAccount) error {
+			return native.InspectTokenIssuer(use, a.r.binding.Instance, subject, p.Values, p.Transport)
+		})
 	}
-	if err := a.access.WithPrepared(ctx, func(use context.Context, p platforms.PreparedAccount) error {
-		return native.InspectTokenIssuer(use, a.task.Instance, a.a.subject, p.Values, p.Transport)
-	}); err != nil {
+	if err != nil {
 		return codeapi.MergeResult{}, mergeReadFailure(ctx, codeapi.MergeIssuerRead, err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -158,21 +207,20 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 	}
 	// Save before even minting a token; a lost mint never authorizes reminting
 	// or a land. The remote token has a fixed ten-minute lifetime.
-	slog.DebugContext(ctx, "managed merge", "task", a.task.NativeID, "stage", "private_intent")
+	slog.DebugContext(ctx, "managed merge", "review", q.Expected.Review.NativeID, "stage", "private_intent")
 	// Hub keys review writes by (repo, actor, request_id). Independent
 	// assignments can share the actor and use identical local operation IDs.
 	nativeID := "teamx-land-" + rand.Text()
-	v.Code.Merges = append(v.Code.Merges, privateManagedMerge{Request: q, NativeRequestID: nativeID})
-	index := len(v.Code.Merges) - 1
-	if err := a.a.save(ctx, a.claim, v); err != nil {
+	*m = privateManagedMerge{Request: q, NativeRequestID: nativeID}
+	if err := save(); err != nil {
 		return codeapi.MergeResult{}, err
 	}
 	if ctx.Err() != nil {
 		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
-	slog.DebugContext(ctx, "managed merge", "task", a.task.NativeID, "stage", "issue_authority")
+	slog.DebugContext(ctx, "managed merge", "review", q.Expected.Review.NativeID, "stage", "issue_authority")
 	startedCall := time.Now()
-	b, err := a.access.Execute(ctx, "--json", "token", "create", "--description", "TeamX managed merge "+nativeID, "--scope", a.task.Scope, "--action", "land", "--ref", q.Expected.Target.Branch.Name, "--ttl", "10m")
+	b, err := a.access.Execute(ctx, "--json", "token", "create", "--description", "TeamX managed merge "+nativeID, "--scope", a.r.binding.Scope, "--action", "land", "--ref", q.Expected.Target.Branch.Name, "--ttl", "10m")
 	codetiming.Record(ctx, "write", "token_create", startedCall, err)
 	if err != nil {
 		return codeapi.MergeResult{}, mergeMintUnknown()
@@ -182,44 +230,62 @@ func (a *scionManagedReviews) merge(ctx context.Context, q codeapi.MergeRequest)
 		Scope                            []string
 		Expires                          int64 `json:"expires_at_ms"`
 	}
-	if len(b) > 65536 || json.Unmarshal(b, &token) != nil || token.Schema != "scion.cli.token/v1" || token.ID == "" || token.Subject != a.a.subject || token.Kind != "pat" || token.Token == "" || !slices.Equal(token.Scope, []string{"land " + a.task.Scope + " refs=" + q.Expected.Target.Branch.Name}) || token.Expires <= time.Now().UnixMilli() || token.Expires > time.Now().Add(11*time.Minute).UnixMilli() {
+	if len(b) > 65536 || json.Unmarshal(b, &token) != nil || token.Schema != "scion.cli.token/v1" || token.ID == "" || token.Subject != subject || token.Kind != "pat" || token.Token == "" || !slices.Equal(token.Scope, []string{"land " + a.r.binding.Scope + " refs=" + q.Expected.Target.Branch.Name}) || token.Expires <= time.Now().UnixMilli() || token.Expires > time.Now().Add(11*time.Minute).UnixMilli() {
 		return codeapi.MergeResult{}, mergeMintUnknown()
 	}
-	m := &v.Code.Merges[index]
-	m.TokenID, m.Token, m.Expires = token.ID, token.Token, token.Expires
+	m.TokenID, m.Expires = token.ID, token.Expires
+	if a.operations == nil {
+		m.Token = token.Token
+	}
 	// Sent is durable before crossing the native write boundary. A failure
 	// after this save permits only InspectMerge, never another POST.
 	m.Sent = true
-	if err := a.a.save(ctx, a.claim, v); err != nil {
+	if err := save(); err != nil {
 		return codeapi.MergeResult{}, err
 	}
 	n, _ := strconv.ParseInt(q.Expected.Review.NativeID, 10, 64)
 	revision, _ := strconv.ParseUint(q.Expected.Token, 10, 32)
 	var response native.TaskHTTPResponse
 	err = a.access.WithPrepared(ctx, func(use context.Context, p platforms.PreparedAccount) error {
-		if use.Err() != nil || p.Values["instance"] != a.task.Instance || time.Now().UnixMilli() >= m.Expires {
+		if use.Err() != nil || p.Values["instance"] != a.r.binding.Instance || time.Now().UnixMilli() >= m.Expires {
 			return codeapi.ErrOutcomeUnknown
 		}
 		var err error
-		slog.DebugContext(use, "managed merge", "task", a.task.NativeID, "stage", "land")
+		slog.DebugContext(use, "managed merge", "review", q.Expected.Review.NativeID, "stage", "land")
 		startedCall := time.Now()
-		response, err = native.RestrictedReviewLandHTTP(use, a.task.Instance, a.task.Scope, m.Token, native.RestrictedReviewLand{Number: n, RequestID: nativeID, Head: q.Expected.Head.ID, Revision: uint32(revision), Lease: lease}, p.Transport)
+		response, err = native.RestrictedReviewLandHTTP(use, a.r.binding.Instance, a.r.binding.Scope, token.Token, native.RestrictedReviewLand{Independent: a.operations != nil, Number: n, RequestID: nativeID, Head: q.Expected.Head.ID, Revision: uint32(revision), Lease: lease}, p.Transport)
 		codetiming.Record(use, "write", "review_land", startedCall, err)
 		return err
 	})
-	if err != nil {
-		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
-	}
-	if response.Status != http.StatusOK {
+	// Only the original Merge call may revoke the credential. If this
+	// process stops, inspection waits for expiry without issuing any write.
+	if err == nil && response.Status != http.StatusOK {
 		var failure struct{ Error struct{ Code, Reason string } }
-		if json.Unmarshal(response.Data, &failure) == nil && mergeRefusal(failure.Error.Code, failure.Error.Reason) != "" {
-			m.Rejected = true
+		if json.Unmarshal(response.Data, &failure) == nil {
 			m.Rejection = mergeRefusal(failure.Error.Code, failure.Error.Reason)
-			if err := a.a.save(ctx, a.claim, v); err != nil {
-				return codeapi.MergeResult{}, err
-			}
-			return a.refused(q, m.Rejection), nil
+			m.Rejected = m.Rejection != ""
 		}
+	}
+	if a.operations != nil {
+		if ctx.Err() == nil && time.Now().UnixMilli() < m.Expires {
+			_, revokeErr := a.access.Execute(ctx, "--json", "token", "revoke", m.TokenID)
+			m.Revoked = revokeErr == nil
+		}
+		if saveErr := save(); saveErr != nil {
+			return codeapi.MergeResult{}, saveErr
+		}
+		if !m.Revoked && time.Now().UnixMilli() < m.Expires {
+			return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
+		}
+	} else if m.Rejected {
+		if err := save(); err != nil {
+			return codeapi.MergeResult{}, err
+		}
+	}
+	if m.Rejected {
+		return a.refused(q, m.Rejection), nil
+	}
+	if err != nil || response.Status != http.StatusOK {
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
 	return a.inspect(ctx, q)
@@ -240,22 +306,15 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	if !a.valid(q) {
 		return codeapi.MergeResult{}, codeapi.ErrInvalid
 	}
-	v, err := a.a.load(ctx, a.task, a.claim)
+	original, save, err := a.mergeRecord(ctx, q, false)
 	if err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	var original *privateManagedMerge
-	for i := range v.Code.Merges {
-		if v.Code.Merges[i].Request.RequestID == q.RequestID {
-			original = &v.Code.Merges[i]
-			break
-		}
-	}
-	if original == nil || !reflect.DeepEqual(original.Request, q) {
-		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
-	}
 	if !original.Sent {
 		return codeapi.MergeResult{}, mergeMintUnknown()
+	}
+	if a.operations != nil && (original.TokenID == "" || original.Expires <= 0 || !original.Revoked && original.Expires > time.Now().UnixMilli()) {
+		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
 	if original.Rejected {
 		return a.refused(q, original.Rejection), nil
@@ -278,7 +337,7 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	if err := a.r.read(ctx, &status, "review", "op-status", nativeID); err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	if status.Schema != "scion.cli.review-write-status/v1" || status.Repo != a.task.Scope || status.RequestID != nativeID || status.Operation != "land_review" || strconv.FormatInt(status.Number, 10) != q.Expected.Review.NativeID {
+	if status.Schema != "scion.cli.review-write-status/v1" || status.Repo != a.r.binding.Scope || status.RequestID != nativeID || status.Operation != "land_review" || strconv.FormatInt(status.Number, 10) != q.Expected.Review.NativeID {
 		return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 	}
 	// Failed land receipts omit the candidate. The saved sent request and
@@ -303,7 +362,7 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 	if err := a.r.read(codetiming.Purpose(ctx, "merge_receipt"), &review, "review", "show", q.Expected.Review.NativeID); err != nil {
 		return codeapi.MergeResult{}, err
 	}
-	if review.Schema != "scion.cli.review/v1" || review.Repo != a.task.Scope || review.Number != status.Number || review.Revision != status.Revision || review.Head != status.Head || review.Target != q.Expected.Target.Branch.Name {
+	if review.Schema != "scion.cli.review/v1" || review.Repo != a.r.binding.Scope || review.Number != status.Number || review.Revision != status.Revision || review.Head != status.Head || review.Target != q.Expected.Target.Branch.Name {
 		return codeapi.MergeResult{}, codeapi.ErrConflict
 	}
 	if status.Queued {
@@ -331,6 +390,16 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 		if cv == nil || cv.RequestID == "" {
 			return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
 		}
+		if a.operations != nil {
+			if original.CoreRequestID == "" {
+				original.CoreRequestID = cv.RequestID
+				if err := save(); err != nil {
+					return codeapi.MergeResult{}, err
+				}
+			} else if original.CoreRequestID != cv.RequestID {
+				return codeapi.MergeResult{}, codeapi.ErrOutcomeUnknown
+			}
+		}
 		var core struct {
 			Schema, Repo, State, Tip string
 			RequestID                string `json:"request_id"`
@@ -338,7 +407,7 @@ func (a *scionManagedReviews) inspect(ctx context.Context, q codeapi.MergeReques
 		if err := a.r.read(ctx, &core, "land", "--status", cv.RequestID); err != nil {
 			return codeapi.MergeResult{}, err
 		}
-		if core.Schema != "scion.cli.land-status/v1" || core.Repo != a.task.Scope || core.RequestID != cv.RequestID {
+		if core.Schema != "scion.cli.land-status/v1" || core.Repo != a.r.binding.Scope || core.RequestID != cv.RequestID {
 			return codeapi.MergeResult{}, codeapi.ErrConflict
 		}
 		switch core.State {

@@ -24,7 +24,7 @@ func defaultCodeBindings(t taskapi.TaskRef, a codeapi.AccessRef) (codeapi.Bindin
 }
 
 func codeRepositorySource() *platforms.CodeRepositorySource {
-	return &platforms.CodeRepositorySource{ManagedCommit: true, Preparation: preparationRepository, Bind: preparationRepository, Workspace: func(b codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error) {
+	return &platforms.CodeRepositorySource{ResolveURL: resolveCodeURL, ManagedCommit: true, Preparation: preparationRepository, Bind: preparationRepository, Workspace: func(b codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error) {
 		r := b.Repository
 		if r.Provider != "scion" || b.Kind != "scion" || b.Access.PlatformID == "" || b.Access.PlatformVersion == 0 {
 			return workspace.Source{}, nil, codeapi.ErrInvalid
@@ -34,7 +34,7 @@ func codeRepositorySource() *platforms.CodeRepositorySource {
 	}}
 }
 func codeReviewSource() *platforms.CodeReviewSource {
-	return &platforms.CodeReviewSource{ReviewURL: reviewURL, Drafts: reviewDrafts, Bind: managedReviews, MergeCommit: true, TargetProtection: true, Combination: retainedCombination, Validate: func(b codeapi.ReviewBinding, a registry.Account) error {
+	return &platforms.CodeReviewSource{Independent: &platforms.IndependentReviews{Bind: independentReviews, Protect: protectIndependent}, ReviewURL: reviewURL, Drafts: reviewDrafts, Bind: managedReviews, MergeCommit: true, TargetProtection: true, Combination: retainedCombination, Validate: func(b codeapi.ReviewBinding, a registry.Account) error {
 		if b.Provider != "scion" || b.Repository.Provider != "scion" || b.Repository.Instance != b.Instance || b.Scope != b.Repository.RepositoryID ||
 			a.Identity.Provider != b.Provider || a.Identity.Instance != b.Instance || a.PlatformID != b.Access.PlatformID || a.PlatformVersion != b.Access.PlatformVersion || !validBindingProject(b.Scope) {
 			return codeapi.ErrInvalid

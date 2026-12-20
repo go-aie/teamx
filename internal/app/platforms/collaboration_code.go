@@ -24,10 +24,17 @@ type CodeRepositorySource struct {
 	Bind        func(WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error)
 }
 
+// PrivateCodeOperations stores provider evidence within one assignment.
+// Missing records return os.ErrNotExist. Keys never select task claims.
+type PrivateCodeOperations interface {
+	Load(string) ([]byte, error)
+	Save(string, []byte) error
+}
+
 // IndependentReviews receives no task claims. Protect checks the exact
 // repository, review account and destination before admitting a write.
 type IndependentReviews struct {
-	Bind    func(SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding) (codeapi.Reviews, error)
+	Bind    func(SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding, PrivateCodeOperations) (codeapi.Reviews, error)
 	Protect func(context.Context, SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding, codeapi.BranchRef) error
 }
 type CodeReviewSource struct {

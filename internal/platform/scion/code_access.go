@@ -18,69 +18,9 @@ import (
 // omits its scoped/principal_kind fields. Only an authenticated unscoped human
 // may issue the same-subject exact-target credential. This is not an RPC tool.
 func InspectTokenIssuer(ctx context.Context, origin, subject string, values map[string]string, transport http.RoundTripper) error {
-	secret, err := preparedScionCredential(origin, values)
+	message, err := authRead(ctx, origin, values, transport, "WhoAmI", nil)
 	if err != nil {
 		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/scion.v1.AuthService/WhoAmI", bytes.NewReader([]byte{0, 0, 0, 0, 0}))
-	if err != nil {
-		return ErrTaskRequest
-	}
-	req.Header.Set("Authorization", "Bearer "+secret)
-	req.Header.Set("Content-Type", "application/grpc-web+proto")
-	req.Header.Set("X-Grpc-Web", "1")
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	r, err := client.Do(req)
-	if err != nil {
-		return ErrTaskUnavailable
-	}
-	defer r.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(r.Body, 65537))
-	if err != nil || len(b) > 65536 || r.StatusCode != 200 || r.Header.Get("Content-Type") != "application/grpc-web+proto" {
-		return ErrTaskResponse
-	}
-	var message []byte
-	trailers := false
-	for len(b) > 0 {
-		if len(b) < 5 {
-			return ErrTaskResponse
-		}
-		flags, n := b[0], int(binary.BigEndian.Uint32(b[1:5]))
-		b = b[5:]
-		if n > len(b) {
-			return ErrTaskResponse
-		}
-		switch flags {
-		case 0:
-			if message != nil || trailers {
-				return ErrTaskResponse
-			}
-			message = append([]byte{}, b[:n]...)
-		case 128:
-			if trailers || message == nil {
-				return ErrTaskResponse
-			}
-			lines := strings.Split(string(b[:n]), "\r\n")
-			status := ""
-			for _, line := range lines {
-				if strings.HasPrefix(strings.ToLower(line), "grpc-status:") {
-					if status != "" {
-						return ErrTaskResponse
-					}
-					status = strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
-				}
-			}
-			if status != "0" {
-				return ErrTaskPermission
-			}
-			trailers = true
-		default:
-			return ErrTaskResponse
-		}
-		b = b[n:]
-	}
-	if !trailers {
-		return ErrTaskResponse
 	}
 	fields := map[uint64][]byte{}
 	numbers := map[uint64]uint64{}
@@ -125,7 +65,114 @@ func InspectTokenIssuer(ctx context.Context, origin, subject string, values map[
 	return nil
 }
 
+// CheckCodeAccess verifies native write and land permissions before any
+// branch creation. The scoped PAT enforces the same destination at land.
+func CheckCodeAccess(ctx context.Context, origin, subject, repo, ref string, values map[string]string, transport http.RoundTripper) error {
+	if !validRepository(repo) || ref == "" || len(ref) > 2048 || subject == "" || len(subject) > 128 {
+		return ErrTaskRequest
+	}
+	// CheckAccess checks the actual credential, but does not enforce land_by.
+	// CheckSubjectAccess requires repository write access and evaluates the
+	// expanded subject against the effective branch rules for ACTION_LAND.
+	str := func(b []byte, field byte, value string) []byte {
+		b = append(b, field<<3|2)
+		b = binary.AppendUvarint(b, uint64(len(value)))
+		return append(b, value...)
+	}
+	const land = 3
+	base := str(nil, 1, repo)
+	access := str(append(base, 2<<3, land), 3, ref)
+	allowed, err := authRead(ctx, origin, values, transport, "CheckAccess", access)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(allowed, []byte{8, 1}) {
+		return ErrTaskPermission
+	}
+	bySubject := str(base, 2, subject)
+	bySubject = str(append(bySubject, 3<<3, land), 4, ref)
+	allowed, err = authRead(ctx, origin, values, transport, "CheckSubjectAccess", bySubject)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(allowed, []byte{8, 1}) {
+		return ErrTaskPermission
+	}
+	return nil
+}
+
+func authRead(ctx context.Context, origin string, values map[string]string, transport http.RoundTripper, method string, payload []byte) ([]byte, error) {
+	secret, err := preparedScionCredential(origin, values)
+	if err != nil {
+		return nil, err
+	}
+	frame := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(payload)))
+	frame = append(frame, payload...)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/scion.v1.AuthService/"+method, bytes.NewReader(frame))
+	if err != nil {
+		return nil, ErrTaskRequest
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Content-Type", "application/grpc-web+proto")
+	req.Header.Set("X-Grpc-Web", "1")
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := client.Do(req)
+	if err != nil {
+		return nil, ErrTaskUnavailable
+	}
+	defer r.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(r.Body, 65537))
+	if err != nil || len(b) > 65536 || r.StatusCode != 200 || r.Header.Get("Content-Type") != "application/grpc-web+proto" {
+		return nil, ErrTaskResponse
+	}
+	var message []byte
+	trailers := false
+	for len(b) > 0 {
+		if len(b) < 5 {
+			return nil, ErrTaskResponse
+		}
+		flags, n := b[0], int(binary.BigEndian.Uint32(b[1:5]))
+		b = b[5:]
+		if n > len(b) {
+			return nil, ErrTaskResponse
+		}
+		switch flags {
+		case 0:
+			if message != nil || trailers {
+				return nil, ErrTaskResponse
+			}
+			message = append([]byte{}, b[:n]...)
+		case 128:
+			if trailers || message == nil {
+				return nil, ErrTaskResponse
+			}
+			lines := strings.Split(string(b[:n]), "\r\n")
+			status := ""
+			for _, line := range lines {
+				if strings.HasPrefix(strings.ToLower(line), "grpc-status:") {
+					if status != "" {
+						return nil, ErrTaskResponse
+					}
+					status = strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
+				}
+			}
+			if status != "0" {
+				return nil, ErrTaskPermission
+			}
+			trailers = true
+		default:
+			return nil, ErrTaskResponse
+		}
+		b = b[n:]
+	}
+	if !trailers {
+		return nil, ErrTaskResponse
+	}
+	return message, nil
+}
+
 type RestrictedReviewLand struct {
+	Independent     bool
 	Number          int64
 	RequestID, Head string
 	Revision        uint32
@@ -135,7 +182,7 @@ type RestrictedReviewLand struct {
 // RestrictedReviewLandHTTP is the one official REST mutation needed by the
 // managed adapter. The selected transport and Call still own physical I/O.
 func RestrictedReviewLandHTTP(ctx context.Context, origin, repo, token string, q RestrictedReviewLand, transport http.RoundTripper) (TaskHTTPResponse, error) {
-	if !validInstance(origin) || !validRepository(repo) || !platform.ValidCredential(token) || q.Number <= 0 || q.RequestID == "" || len(q.RequestID) > 128 || !validObjectID(q.Head) || q.Revision == 0 || !q.Lease.valid(repo) {
+	if !validInstance(origin) || !validRepository(repo) || !platform.ValidCredential(token) || q.Number <= 0 || q.RequestID == "" || len(q.RequestID) > 128 || !validObjectID(q.Head) || q.Revision == 0 || q.Independent && q.Lease != (TaskLease{}) || !q.Independent && !q.Lease.valid(repo) {
 		return TaskHTTPResponse{}, ErrTaskRequest
 	}
 	for _, c := range q.RequestID {
@@ -143,7 +190,11 @@ func RestrictedReviewLandHTTP(ctx context.Context, origin, repo, token string, q
 			return TaskHTTPResponse{}, ErrTaskRequest
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"requestId": q.RequestID, "expectedRevision": q.Revision, "expectedHead": q.Head, "deleteBranch": false, "strategy": "MERGE_STRATEGY_MERGE_COMMIT", "issueGuard": map[string]any{"issueNumber": strconv.FormatInt(q.Lease.Number, 10), "runId": q.Lease.RunID, "fencingToken": strconv.FormatUint(q.Lease.FencingToken, 10)}})
+	request := map[string]any{"requestId": q.RequestID, "expectedRevision": q.Revision, "expectedHead": q.Head, "deleteBranch": false, "strategy": "MERGE_STRATEGY_MERGE_COMMIT"}
+	if !q.Independent {
+		request["issueGuard"] = map[string]any{"issueNumber": strconv.FormatInt(q.Lease.Number, 10), "runId": q.Lease.RunID, "fencingToken": strconv.FormatUint(q.Lease.FencingToken, 10)}
+	}
+	body, _ := json.Marshal(request)
 	path := strings.TrimSuffix(taskAPIPath(repo), "/issues") + "/reviews/" + strconv.FormatInt(q.Number, 10) + "/land"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewReader(body))
 	if err != nil {

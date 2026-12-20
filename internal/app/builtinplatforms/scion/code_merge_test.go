@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 			if f.a.save(t.Context(), f.q.ClaimRef, v) != nil {
 				t.Fatal("fixture save")
 			}
+			coreID := "original-core"
 			reads := 0
 			r := &scionReviews{binding: codeapi.ReviewBinding{Provider: "scion", Instance: f.q.Task.Instance, Scope: f.q.Task.Scope, Repository: q.Expected.Head.Repository}}
 			r.execute = func(_ context.Context, args ...string) ([]byte, error) {
@@ -81,7 +83,7 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 					if mode == "pending" {
 						state, landed = "open", ""
 					}
-					out = map[string]any{"schema": "scion.cli.review/v1", "repo": f.q.Task.Scope, "number": 23, "revision": 1, "head": q.Expected.Head.ID, "target": target, "state": state, "landed": landed, "timeline": timeline, "candidate_verification": map[string]string{"request_id": "original-core", "state": "landed"}}
+					out = map[string]any{"schema": "scion.cli.review/v1", "repo": f.q.Task.Scope, "number": 23, "revision": 1, "head": q.Expected.Head.ID, "target": target, "state": state, "landed": landed, "timeline": timeline, "candidate_verification": map[string]string{"request_id": coreID, "state": "landed"}}
 				case "land --status":
 					if args[5] != "original-core" {
 						t.Fatal("changed original Core request")
@@ -128,6 +130,18 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 				return json.Marshal(out)
 			}
 			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
+			if mode == "pending" {
+				a.operations = codeOperationMemory{}
+				a.a = nil
+				m, save, err := a.mergeRecord(t.Context(), q, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				*m = privateManagedMerge{Request: q, NativeRequestID: q.RequestID, Sent: true, TokenID: "id", Expires: time.Now().Add(-time.Minute).UnixMilli()}
+				if err := save(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			result, err := a.inspect(t.Context(), q)
 			if mode == "conflict" {
 				if err != nil || result.State != codeapi.MergeRejected || result.Rejection != codeapi.MergeConflict || reads != 1 {
@@ -152,6 +166,12 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("mismatched/replaced queued operation accepted", mode)
 			}
+			if mode == "pending" {
+				coreID = "replacement"
+				if _, err := a.inspect(t.Context(), q); !errors.Is(err, codeapi.ErrOutcomeUnknown) || reads != 5 {
+					t.Fatal("changed queue identity reached Core", err, reads)
+				}
+			}
 			if reads == 0 {
 				t.Fatal("inspection did not read original evidence")
 			}
@@ -167,7 +187,7 @@ func TestManagedMergeInspectionKeepsOriginalQueuedLifecycle(t *testing.T) {
 
 func TestCodeMergePrivateBoundary(t *testing.T) {
 	sent := map[string]bool{}
-	for _, mode := range []string{"review", "authority", "issuer", "window", "lost-mint", "lost-land", "conflict", "permission"} {
+	for _, mode := range []string{"review", "authority", "issuer", "window", "lost-mint", "lost-land", "conflict", "permission", "independent-lost-mint", "independent-lost-land", "independent-lost-revoke", "independent-denied"} {
 		t.Run(mode, func(t *testing.T) {
 			f := codeAuthorityTest(t)
 			q := codeapi.MergeRequest{RequestID: f.q.Merge.RequestID, Expected: f.q.Merge.Snapshot, Strategy: codeapi.MergeCommit}
@@ -182,6 +202,13 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 			r := &scionReviews{binding: codeapi.ReviewBinding{Provider: "scion", Instance: f.q.Task.Instance, Scope: f.q.Task.Scope, Repository: q.Expected.Head.Repository}}
 			a := &scionManagedReviews{r: r, a: f.a, task: f.q.Task, claim: f.q.ClaimRef}
 			r.managed = a
+			mode, independent := strings.CutPrefix(mode, "independent-")
+			operations := codeOperationMemory{}
+			if independent {
+				a.operations = operations
+				a.a = nil
+				a.access.Account.Identity.ID.Value = "author"
+			}
 			var nativeID string
 			r.execute = func(_ context.Context, args ...string) ([]byte, error) {
 				switch args[4] {
@@ -203,6 +230,9 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 				return nil, nil
 			}
 			r.fence = func(context.Context) (native.TaskLease, error) {
+				if independent {
+					t.Fatal("independent merge requested a task lease")
+				}
 				if mode == "authority" {
 					return native.TaskLease{}, taskapi.ErrUnavailable
 				}
@@ -211,6 +241,9 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 			mints, lands, prepared := 0, 0, 0
 			a.access.WithPrepared = func(ctx context.Context, fn func(context.Context, platforms.PreparedAccount) error) error {
 				prepared++
+				if mode == "denied" {
+					return native.ErrTaskPermission
+				}
 				if mode == "issuer" {
 					return native.ErrTaskUnavailable
 				}
@@ -220,10 +253,14 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 				return fn(ctx, platforms.PreparedAccount{Values: map[string]string{"instance": a.task.Instance}, Transport: mergeTestTransport(func(req *http.Request) (*http.Response, error) {
 					lands++
 					var body struct {
-						RequestID string `json:"requestId"`
+						RequestID string          `json:"requestId"`
+						Guard     json.RawMessage `json:"issueGuard"`
 					}
 					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 						t.Fatal(err)
+					}
+					if independent != (body.Guard == nil) {
+						t.Fatal("wrong Issue fence")
 					}
 					nativeID = body.RequestID
 					if nativeID == "" || nativeID == q.RequestID || sent[nativeID] {
@@ -240,7 +277,21 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 					return &http.Response{StatusCode: 409, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"ABORTED","reason":"` + reason + `"}}`))}, nil
 				})})
 			}
-			a.access.Execute = func(context.Context, ...string) ([]byte, error) {
+			revokes := 0
+			a.access.Execute = func(_ context.Context, args ...string) ([]byte, error) {
+				if args[1] == "repo" {
+					return json.Marshal(map[string]any{"schema": "scion.cli.repo/v1", "name": r.binding.Scope, "default_branch": "main", "auto_close_issues_on_land": false})
+				}
+				if args[2] == "revoke" {
+					revokes++
+					if args[3] != "id" {
+						t.Fatal("wrong token")
+					}
+					if mode == "lost-revoke" {
+						return nil, context.DeadlineExceeded
+					}
+					return nil, nil
+				}
 				mints++
 				if mode == "lost-mint" {
 					return nil, context.DeadlineExceeded
@@ -258,18 +309,24 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 			if loadErr != nil {
 				t.Fatal(loadErr)
 			}
-			stage := map[string]string{"review": codeapi.MergeReviewRead, "authority": codeapi.MergeAuthorityRead, "issuer": codeapi.MergeIssuerRead, "window": codeapi.MergeWindow}[mode]
+			stage := map[string]string{"denied": codeapi.MergeIssuerRead, "review": codeapi.MergeReviewRead, "authority": codeapi.MergeAuthorityRead, "issuer": codeapi.MergeIssuerRead, "window": codeapi.MergeWindow}[mode]
 			if stage != "" {
 				var op *codeapi.OperationError
-				if !errors.As(err, &op) || op.Stage != stage || !op.MergePrewrite() || !errors.Is(err, codeapi.ErrNotApplied) || len(v.Code.Merges) != 0 || mints != 0 || lands != 0 {
+				if !errors.As(err, &op) || op.Stage != stage || !op.MergePrewrite() || !errors.Is(err, codeapi.ErrNotApplied) || len(v.Code.Merges) != 0 || len(operations) != 0 || mints != 0 || lands != 0 {
 					t.Fatal(err, mints, lands)
 				}
 				return
 			}
-			if len(v.Code.Merges) != 1 || v.Code.Merges[0].Sent != (mode != "lost-mint") {
+			if independent {
+				raw := operations["land/"+q.RequestID]
+				var op independentOperation
+				if len(v.Code.Merges) != 0 || json.Unmarshal(raw, &op) != nil || op.Merge == nil || op.Merge.Token != "" || op.Merge.Sent != (mode != "lost-mint") {
+					t.Fatal("invalid independent merge journal")
+				}
+			} else if len(v.Code.Merges) != 1 || v.Code.Merges[0].Sent != (mode != "lost-mint") {
 				t.Fatal("wrong private boundary")
 			}
-			// Reopen the private claim and repeat both entry points. Neither can mint again.
+			// Reopen the private operation and repeat both entry points. Neither can mint again.
 			restored := *a
 			for i := 0; i < 3; i++ {
 				if i == 1 {
@@ -294,6 +351,9 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 			if mode == "lost-mint" {
 				wantLands = 0
 			}
+			if independent && revokes != wantLands {
+				t.Fatal("replayed or missing revoke", revokes)
+			}
 			if mints != 1 || lands != wantLands {
 				t.Fatal(mints, lands)
 			}
@@ -304,3 +364,14 @@ func TestCodeMergePrivateBoundary(t *testing.T) {
 type mergeTestTransport func(*http.Request) (*http.Response, error)
 
 func (fn mergeTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+type codeOperationMemory map[string][]byte
+
+func (s codeOperationMemory) Load(key string) ([]byte, error) {
+	data, ok := s[key]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return data, nil
+}
+func (s codeOperationMemory) Save(key string, b []byte) error { s[key] = b; return nil }

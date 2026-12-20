@@ -82,7 +82,7 @@ func TestManagedScionLocalRejectionAndHelpThroughAuthenticatedCLI(t *testing.T) 
 	if err := run("run", account.ToolEntryID, "update", "-m", "PRIVATE", "file"); err == nil || !strings.Contains(err.Error(), "outcome=not_applied") || !strings.Contains(err.Error(), "commit -m TEXT --author") || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatal("missing safe local commit correction", err)
 	}
-	for _, args := range [][]string{{"review", "ls", "--repo=PRIVATE"}, {"review", "create"}, {"op-status", "PRIVATE"}, {"repo", "info"}, {"review", "create", "--help", "--head=PRIVATE"}} {
+	for _, args := range [][]string{{"review", "ls", "--repo=PRIVATE"}, {"review", "create"}, {"review", "land", "23"}, {"token", "create"}, {"token", "revoke", "PRIVATE"}, {"issue", "claim", "23"}, {"op-status", "PRIVATE"}, {"repo", "info"}, {"review", "create", "--help", "--head=PRIVATE"}} {
 		err := run(append([]string{"run", account.ToolEntryID}, args...)...)
 		if err == nil || !strings.Contains(err.Error(), "outcome=not_applied") || strings.Contains(err.Error(), "Outcome may be uncertain") || strings.Contains(err.Error(), "PRIVATE") {
 			t.Fatal(args, err, out.String(), stderr.String())

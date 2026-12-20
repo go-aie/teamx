@@ -55,17 +55,10 @@ func builtinRoomFixture(t *testing.T) (*roomManager, collaborationCreateRequest,
 		if d.Type.Provider == "scion" {
 			d.Collaboration = nil
 			repo, review := *d.CodeRepository, *d.CodeReviews
-			repo.ResolveURL = func(instance, link string, a codeapi.AccessRef) (codeapi.RepositoryBinding, codeapi.ReviewBinding, error) {
-				r := codeapi.RepositoryRef{Provider: "scion", Instance: instance, RepositoryID: in.Root.Scope}
-				if link != instance+"/"+r.RepositoryID {
-					return codeapi.RepositoryBinding{}, codeapi.ReviewBinding{}, ErrIdentity
-				}
-				return codeapi.RepositoryBinding{Repository: r, Kind: "scion", Access: a}, codeapi.ReviewBinding{Provider: r.Provider, Instance: r.Instance, Scope: r.RepositoryID, Repository: r, Access: a}, nil
-			}
 			repo.Bind = func(platforms.WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error) { return code, nil }
 			review.Bind, review.Combination = nil, nil
 			review.Independent = &platforms.IndependentReviews{
-				Bind: func(platforms.SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding) (codeapi.Reviews, error) {
+				Bind: func(platforms.SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding, platforms.PrivateCodeOperations) (codeapi.Reviews, error) {
 					return code, nil
 				},
 				Protect: func(_ context.Context, a platforms.SelectionAccess, r codeapi.RepositoryBinding, v codeapi.ReviewBinding, target codeapi.BranchRef) error {

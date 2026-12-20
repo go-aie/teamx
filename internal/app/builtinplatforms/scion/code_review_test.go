@@ -557,3 +557,30 @@ func TestScionBranchReadBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestIndependentReviewIntent(t *testing.T) {
+	f := newNativeReviewFixture(t)
+	store := codeOperationMemory{}
+	a := scionManagedReviews{r: f.a, operations: store}
+	a.access.Account.Identity.ID.Value = "author"
+	id, err := a.reviewID(f.q, true)
+	if err != nil || id == "" || id == f.q.RequestID {
+		t.Fatal(id, err)
+	}
+	restored := a
+	if got, err := restored.reviewID(f.q, false); err != nil || got != id {
+		t.Fatal("lost native ID", err)
+	}
+	if _, err := restored.reviewID(f.q, true); !errors.Is(err, codeapi.ErrOutcomeUnknown) {
+		t.Fatal("duplicate create", err)
+	}
+	changed := f.q
+	changed.Body += " edited"
+	if _, err := restored.reviewID(changed, false); err == nil {
+		t.Fatal("changed request")
+	}
+	restored.access.Account.Identity.ID.Value = "other"
+	if _, err := restored.reviewID(f.q, false); err == nil {
+		t.Fatal("changed subject")
+	}
+}

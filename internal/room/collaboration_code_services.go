@@ -49,7 +49,7 @@ type collaborationCodeReviews struct {
 func collaborationReviewCall[T any](ctx context.Context, b *collaborationCodeReviews, fn func(context.Context, codeapi.Reviews) (T, error)) (value T, err error) {
 	err = b.tasks.m.collaborationAccountCall(ctx, b.tasks.definition.Lead.RoomIdentity, b.account, 45*time.Second, func(ctx context.Context, access platforms.SelectionAccess) error {
 		if b.tasks.local != nil {
-			r, e := b.source.Independent.Bind(access, b.bindings.Repository, b.bindings.Review)
+			r, e := b.source.Independent.Bind(access, b.bindings.Repository, b.bindings.Review, collaborationCodeOperations{b.tasks.m, b.tasks.definition.Lead.RoomIdentity, b.assignment})
 			if e != nil {
 				return e
 			}
@@ -500,4 +500,28 @@ func reviewClosure(ctx context.Context, a platforms.SelectionAccess, p *collabor
 		return codeapi.ClosureGates{}, codeapi.ErrUnsupported
 	}
 	return r.Combination(ctx, a, b)
+}
+
+type collaborationCodeOperations struct {
+	m          *roomManager
+	owner      RoomIdentity
+	assignment string
+}
+
+func (s collaborationCodeOperations) path(key string) string {
+	digest := sha256.Sum256([]byte(key))
+	return filepath.Join(s.m.roomDir(s.owner.RoomID), "collaboration", "code-operations", s.assignment, hex.EncodeToString(digest[:])+".json")
+}
+func (s collaborationCodeOperations) Load(key string) ([]byte, error) {
+	var f collaborationPrivateRecord
+	if err := readSnapshot(s.path(key), &f, 64<<10); err != nil {
+		return nil, err
+	}
+	if f.RoomIdentity != s.owner || f.Assignment != s.assignment || f.Ref != key {
+		return nil, ErrIdentity
+	}
+	return f.Data, nil
+}
+func (s collaborationCodeOperations) Save(key string, data []byte) error {
+	return s.m.store.save(s.path(key), collaborationPrivateRecord{s.owner, s.assignment, key, data}, 64<<10)
 }

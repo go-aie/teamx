@@ -111,3 +111,34 @@ func TestRestrictedReviewLandUsesOnlyExactScopedCredential(t *testing.T) {
 		t.Fatal("invalid input crossed native boundary")
 	}
 }
+
+func TestCodeAccessRequiresCredentialAndBranchActor(t *testing.T) {
+	origin := "https://scion.invalid"
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(file, []byte(`{"https://scion.invalid":"original-secret"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, deny := range []int{0, 1, 2} {
+		calls := 0
+		transport := taskRoundTrip(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, _ := io.ReadAll(r.Body)
+			want := "CheckAccess"
+			if calls == 2 {
+				want = "CheckSubjectAccess"
+			}
+			if r.URL.Path != "/scion.v1.AuthService/"+want || !bytes.Contains(body, []byte("org/repo")) || !bytes.HasSuffix(body, []byte("epics/target")) || calls == 2 && !bytes.Contains(body, []byte("alice")) {
+				t.Fatal("wrong branch access request")
+			}
+			grant := []byte{8, 1}
+			if calls == deny {
+				grant = nil
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/grpc-web+proto"}}, Body: io.NopCloser(bytes.NewReader(issuerFrames(grant, "0")))}, nil
+		})
+		err := CheckCodeAccess(t.Context(), origin, "alice", "org/repo", "epics/target", Values(origin, file), transport)
+		if (err == nil) != (deny == 0) || calls != 2 && !(deny == 1 && calls == 1) {
+			t.Fatal(deny, calls, err)
+		}
+	}
+}
