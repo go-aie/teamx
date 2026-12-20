@@ -15,6 +15,7 @@ const fs=require('node:fs');
    const mobile=page.viewportSize().width<=640;
    if(mobile)await page.locator('#room-menu-label').click();
    await page.locator(mobile?'#conversation-open-tasks':'#conversation-tasks').click();
+   await dialog.getByText('＋ 新增').click();
    await dialog.getByRole('button',{name:'新建任务集'}).waitFor();
    await dialog.getByRole('button',{name:'进入协作',exact:true}).click();
   }

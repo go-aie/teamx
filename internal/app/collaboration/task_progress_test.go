@@ -425,3 +425,29 @@ func TestTaskProgressTechnicalAcceptanceDoesNotImplyCompletion(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestCompleteTaskScopeBeforeFreeze(t *testing.T) {
+	root := taskapi.TaskRef{Provider: "fixture", Instance: "local", Scope: "repo", NativeID: "1"}
+	child, outside := root, root
+	child.NativeID = "2"
+	outside.Scope = "other"
+	for name, change := range map[string]func(*taskapi.Observation){
+		"foreign root":   func(o *taskapi.Observation) { o.Root = outside },
+		"missing root":   func(o *taskapi.Observation) { o.Tasks = o.Tasks[1:] },
+		"foreign task":   func(o *taskapi.Observation) { o.Tasks[1].Ref = outside },
+		"duplicate":      func(o *taskapi.Observation) { o.Tasks[1].Ref = root },
+		"missing parent": func(o *taskapi.Observation) { o.Tasks[1].Parent = &outside },
+		"truncated":      func(o *taskapi.Observation) { o.Truncated = true },
+		"stale":          func(o *taskapi.Observation) { o.ObservedAt = time.Now().Add(-2 * time.Minute) },
+		"future":         func(o *taskapi.Observation) { o.ObservedAt = time.Now().Add(time.Hour) },
+	} {
+		o := taskapi.Observation{Root: root, ObservedAt: time.Now(), Tasks: []taskapi.Task{{Ref: root, Parent: &outside}, {Ref: child, Parent: &root, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &outside}}}}}
+		if !CompleteTaskScope(root, o) {
+			t.Fatal("external parent of root or external dependency rejected")
+		}
+		change(&o)
+		if CompleteTaskScope(root, o) {
+			t.Error(name)
+		}
+	}
+}

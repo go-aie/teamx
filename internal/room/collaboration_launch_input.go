@@ -9,7 +9,6 @@ import (
 	"os"
 	"reflect"
 
-	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -264,12 +263,9 @@ func (m *roomManager) resolveCollaborationLaunchIntegration(ctx context.Context,
 	if err != nil {
 		return req, err
 	}
-	var tasks []collaborationTaskView
-	if observation.Root != req.Input.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
-		return req, taskapi.ErrInvalidResponse
-	}
-	for _, t := range observation.Tasks {
-		tasks = append(tasks, m.collaborationTaskProjection(t))
+	tasks, err := m.projectTaskScope(req.Input.Root, observation)
+	if err != nil {
+		return req, err
 	}
 	req.Input.Integration = defaultCollaborationIntegration(tasks)
 	return req, err

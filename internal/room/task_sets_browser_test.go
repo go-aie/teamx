@@ -59,3 +59,16 @@ func TestBuiltinStartupBrowser(t *testing.T) {
 		t.Log(string(output))
 	}
 }
+
+func TestTaskLinkBrowser(t *testing.T) {
+	if os.Getenv("TEAMX_TASK_SETS_BROWSER") != "1" {
+		t.Skip("optional task link Chromium acceptance")
+	}
+	t.Setenv("USER", humanCaller.ID)
+	m, req, _ := collaborationMembersFixture(t)
+	server := browserTestServer(t, m)
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_link_browser.cjs", server.URL, req.Source.RoomInstance, req.Root.Instance+"/fixture/repo/issues/1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}

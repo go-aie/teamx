@@ -186,62 +186,20 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 		return nil, invalidField("subtask_merge_mode", "请使用带原用户消息的 plan 预览合入方式，或提供完整 code_policy。")
 	}
 	m.mu.Lock()
-	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
-		m.mu.Unlock()
-		return nil, err
-	}
-
-	if req.CodePolicy != nil {
-		m.mu.Unlock()
-		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy, SubtaskMergeMode: req.SubtaskMergeMode}, req.Caller, req.ServiceEpoch)
-	}
-	if req.TaskURL != "" {
-		file, err := m.readPlatforms()
-		if err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
-		provider := ""
-		for _, p := range file.Platforms {
-			if p.ID == req.PlatformID {
-				provider = p.Provider
-			}
-		}
-		a, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, req.PlatformID, provider)
-		if err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
-		if a.PlatformVersion != req.PlatformVersion {
-			m.mu.Unlock()
-			return nil, ErrConflict
-		}
-		source, ok := m.platformCatalog.TaskSource(a.Identity.Provider)
-		if !ok || source.ResolveTaskURL == nil {
-			m.mu.Unlock()
-			return nil, taskapi.ErrUnsupported
-		}
-		root, err := source.ResolveTaskURL(a.Identity.Instance, req.TaskURL)
-		if err != nil || req.Root != (taskapi.TaskRef{}) && req.Root != root {
-			m.mu.Unlock()
-			return nil, invalidField("task_url", "任务链接与所选连接不匹配，或不是有效的任务链接。")
-		}
-		req.Root = root
-	}
+	err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
 	m.mu.Unlock()
-	observation, err := m.previewTasks(ctx, collaborationSelection{Source: req.RoomIdentity, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return nil, err
 	}
-	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 {
-		return nil, ErrCapacity
+	if req.CodePolicy != nil {
+		return m.inspectCollaborationCode(ctx, collaborationSelection{Source: req.RoomIdentity, SourceSeq: req.CodePolicy.Authorization.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, CodePolicy: req.CodePolicy, SubtaskMergeMode: req.SubtaskMergeMode}, req.Caller, req.ServiceEpoch)
 	}
-	tasks := []collaborationTaskView{}
-	for _, t := range observation.Tasks {
-		tasks = append(tasks, m.collaborationTaskProjection(t))
+	v, err := m.previewTaskScope(ctx, req)
+	if err != nil {
+		return nil, err
 	}
-	repository, _, _ := m.collaborationRepositoryPreflight(ctx, req.RoomIdentity, req.Root, req.PlatformID, req.PlatformVersion)
-	return collaborationPreviewView{Root: req.Root, Tasks: tasks, ObservedAt: observation.ObservedAt, TaskReadiness: "ready", Repository: repository}, nil
+	repository, _, _ := m.collaborationRepositoryPreflight(ctx, req.RoomIdentity, v.Root, req.PlatformID, req.PlatformVersion)
+	return collaborationPreviewView{Root: v.Root, Tasks: v.Tasks, ObservedAt: v.ObservedAt, TaskReadiness: "ready", Repository: repository}, nil
 }
 
 // Keep private device labels in the existing detail. A specific summary

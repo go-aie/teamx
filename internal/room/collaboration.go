@@ -444,7 +444,7 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 	if err != nil {
 		return roomSummary{}, err
 	}
-	if observation.Root != req.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
+	if !collaboration.CompleteTaskScope(req.Root, observation) {
 		return roomSummary{}, ErrCapacity
 	}
 	if req.CodePolicy != nil {
@@ -657,6 +657,13 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
+	case "/v1/collaboration/task-link-options", "/v1/collaboration/task-link-preview":
+		w.Header().Set("Cache-Control", "no-store")
+		var req collaborationUIRequest
+		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		result, err = m.taskLink(r, req)
 	case taskSetsPath:
 		result, err = m.handleTaskSets(w, r)
 	case "/v1/collaboration/operation":

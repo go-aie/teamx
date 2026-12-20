@@ -1,4 +1,5 @@
-import {taskSetGraph} from "../assets/features/task-sets.mjs";
+import {prerequisiteLabels} from "../assets/features/task-panel.mjs";
+import {taskSetGraph,sourceGraph,executionGraph} from "../assets/features/task-sets.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dependencyGraph,layoutGraph} from '../assets/features/collaboration-graph.mjs';
@@ -15,7 +16,9 @@ test('normalizes reverse edges, complete identities, containers and parentage',(
  assert.match(g.diagnostics.join(),/重复/);
 });
 test('unresolved and outside scope dependencies retain direction without guessing identity',()=>{
- const g=dependencyGraph([task(2,[dep(1),{kind:'blocked_by',unresolved:'3'},{kind:'blocks',target:ref(8,'external')}])]);
+ const tasks=[task(2,[dep(1),{kind:'blocked_by',unresolved:'3'},{kind:'blocks',target:ref(8,'external')}])];
+ const g=dependencyGraph(tasks);
+ assert.deepEqual(prerequisiteLabels(tasks[0],tasks),['#1','来源未知 · #3']);
  assert.equal(g.edges.length,0);assert.equal(g.nodes[0].external.length,3);
  assert.match(g.nodes[0].external.join(),/未知前置.*范围外后继/);
 });
@@ -86,4 +89,17 @@ test('task sets keep definition edges, manual blockers and versioned identities 
   assert.notEqual(taskKey(tasks[0].ref),taskKey(other.tasks[0].ref));
  }
  assert.equal(taskSetGraph({...v,ready:null}).progress[2].description.label,'待核对');
+});
+
+
+test('the same ordinary root retains native status before collaboration and waits for missing execution progress',()=>{
+ const root=ref(1),tasks=[{...task(1),native_state:'closed'}, {...task(2,[dep(1)]),parent:root,native_state:'open'}];
+ const source=sourceGraph({tasks,root});
+ const g=dependencyGraph(source.tasks,source.progress,root);
+ assert.deepEqual(g.nodes.map(n=>n.progress.description.label),['closed','open']);
+ assert.ok(g.nodes.every(n=>!n.progress.stage&&!n.progress.assignment_id));
+ assert.equal(g.edges.length,1);
+ const execution=executionGraph({tasks,root});
+ assert.deepEqual(execution.tasks.map(t=>t.ref),tasks.map(t=>t.ref));
+ assert.equal(execution.progress[0].description.label,'执行进展待同步');
 });

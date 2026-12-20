@@ -142,4 +142,5 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 #task-sets .task-directory-row { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--divider); }
 #task-sets .task-directory-row .collaboration-task { min-width:0; flex:1; border:none; }
 #task-sets .task-directory-row[data-status=attention] .quiet { color:var(--accent); }
+#task-sets .task-add > summary { cursor:pointer; font-size:var(--font-small); }
 #task-sets .task-history > summary { padding:14px 0; cursor:pointer; }

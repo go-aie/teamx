@@ -2,6 +2,8 @@ package room
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -148,5 +150,88 @@ func TestCollaborationGenericLegacyReceiptKeepsFrozenLead(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || string(before) != string(after) {
 		t.Fatal("replay rewrote the frozen legacy identity", err)
+	}
+}
+
+func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
+	t.Setenv("USER", humanCaller.ID)
+	m, req, dir := collaborationMembersFixture(t)
+	scionConsumerIsolation(t, m, filepath.Join(dir, "scn"))
+	m.config.execution = nil
+	svc, _ := m.runtimeServiceLocked(req.Source)
+	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.Source, ServiceEpoch: svc.info.ServiceEpoch, Caller: humanCaller}}
+	w := managerHTTP(m, "/v1/collaboration/task-link-options", q)
+	var options taskLinkOptions
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &options) != nil || !options.Enabled || len(options.Accounts) != 1 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	a := options.Accounts[0]
+	q.PlatformID, q.PlatformVersion, q.TaskURL = a.ID, a.Version, a.Instance+"/fixture/repo/issues/1"
+	const path = "/v1/collaboration/task-link-preview"
+	rooms := len(m.index.Rooms)
+	for _, change := range []func(*collaborationUIRequest){
+		func(x *collaborationUIRequest) { x.PlatformVersion++ },
+		func(x *collaborationUIRequest) { x.Root = req.Integration },
+		func(x *collaborationUIRequest) { x.TaskURL = "https://other.invalid/fixture/repo/issues/1" },
+		func(x *collaborationUIRequest) { x.Caller = agentCaller("agent", "fake") },
+	} {
+		bad := q
+		change(&bad)
+		if w = managerHTTP(m, path, bad); w.Code < 400 || w.Code >= 500 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	check := func(count int) {
+		t.Helper()
+		data, _ := os.ReadFile(filepath.Join(dir, "queries"))
+		if strings.Count(string(data), "GET ") != count || strings.Count(string(data), "\n") != count || len(m.index.Rooms) != rooms {
+			t.Fatal(string(data), len(m.index.Rooms))
+		}
+	}
+	check(0)
+	read := func(count int) {
+		t.Helper()
+		w = managerHTTP(m, path, q)
+		var v taskScopePreview
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Root != req.Root || v.TaskURL != q.TaskURL || v.ObservedAt.IsZero() || len(v.Tasks) != count || v.Tasks[0].Ref != req.Root || strings.Contains(w.Body.String(), "repository_readiness") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if count == 2 && (v.Tasks[0].Kind != "epic" || len(v.Tasks[1].Relations) != 1 || v.Tasks[1].NativeState != "open") {
+			t.Fatal(v)
+		}
+		if count == 1 && v.Tasks[0].Kind != "task" {
+			t.Fatal(v)
+		}
+	}
+	read(2)
+	check(2)
+	show, err := os.ReadFile(filepath.Join(dir, "show.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string]string{"show.json": strings.Replace(string(show), `"epic"`, `"task"`, 1), "ls.json": `{"issues":[],"totalCount":"0"}`} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(1)
+	check(4)
+	// An incomplete response must not expose even the successfully read root.
+	if err := os.WriteFile(filepath.Join(dir, "ls.json"), []byte(`{"issues":[],"totalCount":"1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w = managerHTTP(m, path, q)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "更小的根任务") || strings.Contains(w.Body.String(), "Synthetic task body") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	check(6)
+	denied := 0
+	m.platformHTTP = workspaceHTTPFunc(func(*http.Request) (*http.Response, error) {
+		denied++
+		return &http.Response{StatusCode: 403, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	w = managerHTTP(m, path, q)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "所选账号") || denied != 1 {
+		t.Fatal(w.Code, w.Body.String(), denied)
 	}
 }

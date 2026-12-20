@@ -1,7 +1,7 @@
 import { relatedRooms, roomKey, sameRoom, roomIdentity, readCollaboration, taskDirectory, relatedStatus, observeRelated } from "./collaboration-related.mjs";
 import { collaborationViewURL } from "../collaboration-links.mjs";
 import { spaceCacheCurrent, spaceURL } from "../space-context.mjs";
-import { createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
+import { taskFilters, createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
 import { taskKey, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
@@ -37,14 +37,22 @@ export function taskSetGraph(v) {
 
 // Progress defines the selected scope, including tasks without a fresh observation.
 export function executionGraph(view,verified){
-  const progress=view.progress||[];
+  const progress=view.progress?.length?view.progress:(view.tasks||[]).map(t=>({task_ref:t.ref,description:{label:"执行进展待同步",hint:"执行进展待同步"}}));
   const local=new Map(verified?.tasks.map(t=>[taskKey({...view.root,native_id:t.id}),t]));
   const tasks=scopedTasks(view.tasks||[],progress).map(task=>{
     const ref=task.ref,definition=local.get(taskKey(ref));
     return {...task,...definition,ref,
       relations:task?.relations||definition?.depends_on?.map(native_id=>({kind:"blocked_by",target:{...ref,native_id}}))};
   });
-  return {tasks,progress,root:view.root,assignments:view.assignments||[]};
+  return {tasks,progress,root:view.root,assignments:view.assignments||[],emptyText:!progress.length?"执行进展待同步":""};
+}
+
+export function sourceGraph({tasks,root}){
+  const progress=tasks.map(task=>{
+    const label=task.native_state||"平台状态未知";
+    return {task_ref:task.ref,description:{label,hint:"来源状态 · "+label}};
+  });
+  return {tasks,root,progress,hideRootHeading:true,emptyText:"此范围内没有可执行项。"};
 }
 
 // Task operations always use the source captured when the dialog opened.
@@ -113,14 +121,15 @@ export function createTaskSets({env,runtime,roomsUI}) {
   function button(label,fn,style="secondary-button") {
     const b=el("button",label,style); b.type="button"; b.addEventListener("click",()=>run(()=>fn(b))); return b;
   }
-  async function call(action,data={}) {
+  const call=(action,data)=>query("tasksets",{action,...data});
+  async function query(path,data={}) {
     const s=scope;
     if (!current(s)) throw Error("会话已变化，请重新打开「任务」。");
     const started=revision;
     let value;
-    try { value=await request("/v1/collaboration/tasksets",{...s,action,...data},undefined,55000); }
+    try { value=await request("/v1/collaboration/"+path,{...s,...data},undefined,55000); }
     catch(e){
-      if(current(s)&&started===revision&&["file","files","image"].includes(action)&&
+      if(current(s)&&started===revision&&["file","files","image"].includes(data.action)&&
         (e.code==="identity"||[401,403,404].includes(e.status)))unavailable();
       throw e;
     }
@@ -174,18 +183,28 @@ export function createTaskSets({env,runtime,roomsUI}) {
   async function list(){
     const s=scope;
     syncCatalog=null;
-    const [local,catalog]=await Promise.allSettled([call("list"),runtime.refreshCatalog()]);
+    const [local,catalog,links]=await Promise.allSettled([call("list"),runtime.refreshCatalog(),query("task-link-options")]);
     if(!current(s))return;
-    directory(local.status==="fulfilled"?local.value:null,catalog.status==="fulfilled"&&state.catalogConnected);
+    directory(local.status==="fulfilled"?local.value:null,catalog.status==="fulfilled"&&state.catalogConnected,links.value);
   }
-  function directory(items,connected){
+  function directory(items,connected,links){
     const expanded=directoryReturn?.expanded??body.querySelector(".task-history")?.open,scroll=directoryReturn?.scroll??body.scrollTop;
     const focus=directoryReturn?.focus??document.activeElement?.dataset?.directory;
     directoryReturn=null;
     reset();
     const key=signature();
-    syncCatalog=()=>{if(key!==signature())directory(items,state.catalogConnected);};
-    body.append(bar(button("新建任务集",newPlan,"primary"),importButton(),button("刷新",list,"text-button")));
+    syncCatalog=()=>{if(key!==signature())directory(items,state.catalogConnected,links);};
+    const menu=el("details","","task-add"),add=el("summary","＋ 新增","secondary-button");
+    const actions=bar(button("新建任务集",newPlan),importButton());
+    if(links?.enabled){
+      const open=button("关联已有任务",()=>{
+        directoryReturn={expanded:history.open,scroll:body.scrollTop,focus:"link"};
+        linkForm(links.accounts);
+      });
+      open.dataset.directory="link";actions.append(open);
+    }
+    menu.append(add,actions);menu.open=focus==="link";
+    body.append(bar(menu,button("刷新",list,"text-button")));
     if(!items)body.append(el("p","内置任务集未加载，请刷新重试。","quiet"));
     if(!connected)body.append(el("p","协作状态暂不可读，请刷新重试。","quiet"));
     const rows=taskDirectory(items||[],connected?rooms():[]);
@@ -218,6 +237,54 @@ export function createTaskSets({env,runtime,roomsUI}) {
       if(pending)focusAfterRun=opener;
       else opener?.focus({preventScroll:true});
     }
+  }
+  function linkForm(accounts,link="",selected=""){
+    reset();
+    const form=el("div","","task-form");
+    body.append(bar(button("返回列表",list,"text-button")),el("h3","关联已有任务"),form);
+    if(!accounts.length){
+      form.append(el("p","请先在设置中连接支持任务链接的平台账号。","quiet"));
+      return;
+    }
+    const input=el("input","","field-control"),select=el("select","","field-control");
+    input.type="url";input.placeholder="粘贴任务链接";input.value=link;
+    const urlLabel=el("label","任务链接"),accountLabel=el("label","来源账号");
+    urlLabel.append(input);accountLabel.append(select);
+    const choose=el("option","请选择账号");choose.value="";select.append(choose);
+    for(const account of accounts){
+      const option=el("option",accountLabelText(account));option.value=account.id;select.append(option);
+    }
+    select.value=selected||(accounts.length===1?accounts[0].id:"");
+    const submit=button("查看任务范围",async()=>{
+      const account=accounts.find(a=>a.id===select.value),task_url=input.value.trim();
+      if(!task_url){focusAfterRun=input;throw Error("请填写任务链接。");}
+      if(!account){focusAfterRun=select;throw Error("请选择读取任务的账号。");}
+      const result=await query("task-link-preview",{task_url,platform_id:account.id,platform_version:account.version});
+      showSource(result,account,()=>linkForm(accounts,task_url,account.id));
+    },"primary");
+    form.append(urlLabel,accountLabel,el("p","仅预览平台任务，不会保存关联或启动协作。","quiet"),bar(submit,button("取消",list)));
+    input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)submit.click();});
+    focusAfterRun=input;
+  }
+  function accountLabelText(a){
+    return [a.provider,a.name,a.username,a.instance].filter(Boolean).join(" · ");
+  }
+  function originalTask(url){
+    const link=el("a","查看原任务 ↗");link.href=url;link.target="_blank";link.rel="noopener noreferrer";return link;
+  }
+  function showSource(source,account,edit){
+    reset();
+    const overview=el("div"),panel=el("div"),heading=el("h3"),summary=el("p","","quiet"),observation=el("p","","quiet"),goal=el("p");
+    const root=source.tasks.find(t=>sameTask(t.ref,source.root)),items=source.tasks.filter(t=>t.kind!=="epic");
+    const caption=[accountLabelText(account),source.root.scope+" #"+source.root.native_id,root.native_state,items.length+" 项任务"].filter(Boolean);
+    if(items.length&&items.every(t=>["open","completed","not_planned","closed_unknown"].includes(t.state)))
+      caption.push("平台已关闭 "+items.filter(t=>t.state!=="open").length+" 项");
+    renderTaskOverview(document,{heading,summary,observation,goal},{title:root.title||"任务 #"+source.root.native_id,
+      body:root.kind==="epic"?root.body:"",caption:caption.join(" · "),status:"只读预览 · 未保存关联",complete:true,observedAt:source.observed_at});
+    const change=button("修改链接或账号",edit,"text-button");
+    overview.append(bar(button("取消",list),change,originalTask(source.task_url)),heading,summary,observation,goal);
+    body.append(overview,panel);focusAfterRun=change;
+    taskViews({overview,panel,observation,data:sourceGraph(source),filters:taskFilters.source});
   }
   async function get(item,target,resume){
     const s=scope;
@@ -288,7 +355,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     overview.append(bar(button("返回列表",list,"text-button"),button("刷新",()=>get(null,room)),shortcut(room)));
     const observation=renderOverview(overview,null,room,view);
     body.append(overview,panel);
-    taskViews(null,overview,panel,room,view,observation,resume);
+    taskViews({overview,panel,room,view,observation,resume,data:executionGraph(view),filters:taskFilters.execution});
   }
   async function create(data,id=randomUUID()) {
     const s=scope;
@@ -453,13 +520,13 @@ export function createTaskSets({env,runtime,roomsUI}) {
       const item=selected();download(await call("export",read(item)),`tasks-v${item.version}.zip`);
     })),documentView(v));
     body.append(overview,panel);
-    taskViews(v,overview,panel,room,view,observation,resume);
-  }
-  function taskViews(v,overview,panel,room,view,observation,resume){
     const data=view?executionGraph(view,v):taskSetGraph(v);
     if(!view&&v.reserved)for(const p of data.progress){
       p.stage="unknown";p.description={label:"已冻结",summary:"执行状态待核对"};
     }
+    taskViews({v,overview,panel,room,view,observation,resume,data,filters:view?taskFilters.execution:taskFilters.draft});
+  }
+  function taskViews({v,overview,panel,room,view,observation,resume,data,filters}){
     const views=el("div","","collaboration-page"), list=el("div"), graph=el("div","","collaboration-topology");
     list.id="task-set-list"; graph.id="task-set-topology";
     const controls=el("div","","collaboration-view-switch");
@@ -475,7 +542,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     views.append(bar(controls,filter),list,graph);overview.append(views);
     const id=ref=>"task-set-"+encodeURIComponent(taskKey(ref));
     const browser=createTaskPanel({document,window,prefix:"task-set",preference:runtime.taskViewPreference,
-      list,graph,listButton:radio("列表",list),graphButton:radio("依赖图",graph),filter,id,draft:!view,
+      list,graph,listButton:radio("列表",list),graphButton:radio("依赖图",graph),filter,id,filters,
       onSelect:openTask,onChange:()=>browser.render(data)});
     release.push(browser.reset);
     const restoring=resume&&sameRoom(room,resume.room)&&v?.version===resume.version&&
@@ -487,7 +554,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     else if(resume){resume=null;error.textContent="原任务已不可见或定义版本已变化，请重新选择。";}
 
     function openTask(ref){
-      const i=data.tasks.findIndex(t=>sameTask(t.ref,ref)),task=view?data.tasks[i]:v.tasks[i],p=data.progress[i];
+      const i=data.tasks.findIndex(t=>sameTask(t.ref,ref)),task=v&&!view?v.tasks[i]:data.tasks[i],p=data.progress[i];
       const scroll=resume?.scroll??body.scrollTop,detailScroll=resume?.detailScroll||0;
       resume=null;
       const back=el("button",browser.backLabel,"text-button");
@@ -515,6 +582,11 @@ export function createTaskSets({env,runtime,roomsUI}) {
           return documentContent(document,{text});
         }
       });
+      if(observation){
+        if(task.native_state&&view)panel.append(el("p","来源状态 · "+task.native_state,"quiet"));
+        if(!task.file&&task.parent)panel.append(el("p","父任务 · "+taskRefLabel(task.parent,ref),"quiet"));
+        panel.append(observation.cloneNode(true));
+      }
       if(view){
         navigation.append(button("刷新",()=>get(v,room,{room,version:v?.version,ref,snapshot:browser.snapshot(),scroll,detailScroll:body.scrollTop}),"text-button"));
         const jump=shortcut(room),actions=bar(jump);
@@ -524,13 +596,9 @@ export function createTaskSets({env,runtime,roomsUI}) {
           link.href=collaborationViewURL(new URL(spaceURL("/"),window.location.href),{installation_id:state.installationID,...roomIdentity(room),assignment_id:p.assignment_id});
           link.target="_blank";link.rel="noopener";if(link.getAttribute("href"))actions.append(link);
         }
-        if(task.url){
-          const link=el("a","查看原任务 ↗");link.href=task.url;link.target="_blank";link.rel="noopener noreferrer";actions.append(link);
-        }
-        if(task.native_state)panel.append(el("p","来源状态 · "+task.native_state,"quiet"));
-        if(!task.file&&task.parent)panel.append(el("p","父任务 · "+taskRefLabel(task.parent,ref),"quiet"));
-        panel.append(observation.cloneNode(true),actions);
-      }
+        if(task.url)actions.append(originalTask(task.url));
+        panel.append(actions);
+      }else if(task.url)navigation.append(originalTask(task.url));
       if(pending)window.requestAnimationFrame(()=>{if(back.isConnected)back.focus({preventScroll:true});});
       else back.focus({preventScroll:true});
       if(!task.file){body.scrollTop=detailScroll;return;}

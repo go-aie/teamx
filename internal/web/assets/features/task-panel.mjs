@@ -36,7 +36,7 @@ export function scopedTasks(tasks,progress) {
 }
 
 export function renderTaskOverview(document,{heading,goal,summary,observation,warning},
-  {title,body,caption,progress,disconnected,stale,observedAt,status}) {
+  {title,body,caption,progress,disconnected,stale,observedAt,status,complete=progress?.freshness?.complete}) {
   heading.textContent=title;
   heading.title=title;
   if(goal){goal.textContent=body||"";goal.hidden=!body;}
@@ -51,7 +51,7 @@ export function renderTaskOverview(document,{heading,goal,summary,observation,wa
   if(!observation)return;
   const f=progress?.freshness,at=f?.observed_at||observedAt;
   const message=[disconnected?"连接中断／正在同步":"",f?.error?"任务来源读取失败":
-    stale||f?.stale?"来源状态陈旧／等待核对":"",!f?.complete?"范围待同步":""].filter(Boolean).join(" · ");
+    stale||f?.stale?"来源状态陈旧／等待核对":"",!complete?"范围待同步":""].filter(Boolean).join(" · ");
   observation.dataset.warning=String(!!message);
   observation.textContent=[status,message,"来源更新时间："+(at&&!at.startsWith("0001")?new Date(at).toLocaleString():"尚未取得")].filter(Boolean).join(" · ");
   if(warning){warning.textContent=message;warning.hidden=!message;}
@@ -61,10 +61,18 @@ const common=[["active","有效任务"],["all","全部任务"],["cancelled","已
 const execution=[["executing","执行中"],["acceptance","待验收"],["blocked","异常／配置"]];
 const managed=[["mine","需要我处理"],["attention","需处理"],["questions","待你答复"]];
 
-export function createTaskPanel({document,window,preference,prefix,room=false,draft=false,
+export const taskFilters={
+  room:{options:[...common,...execution,...managed],initial:"active"},
+  execution:{options:[...common,...execution],initial:"active"},
+  draft:{options:common,initial:"all",helpText:"箭头从前置指向后继。绿色实线表示前置已完成，虚线表示尚未完成或待核对。取消不会解除阻塞。可拖动、双指缩放或用方向键平移，打开节点查看详情。"},
+  source:{options:[["all","全部任务"]],initial:"all",helpText:"箭头从前置指向后继，仅表示平台依赖关系。节点显示平台原始状态。可拖动、双指缩放或用方向键平移。"}
+};
+
+export function createTaskPanel({document,window,preference,prefix,room=false,filters,
   list,graph=list,listButton,graphButton,filter,id,onSelect,onOpenWorker,onChange}) {
   let mode,filterName;
-  const options=[...common,...(draft?[]:execution),...(room?managed:[])];
+  const {options,initial,helpText}=filters;
+  filter.hidden=options.length===1;
   for(const [value,label] of options){
     const option=document.createElement("option");
     option.value=value;option.textContent=label;filter.append(option);
@@ -77,11 +85,11 @@ export function createTaskPanel({document,window,preference,prefix,room=false,dr
     for(const b of list.querySelectorAll("button.collaboration-task"))b.setAttribute("aria-pressed",String(b.dataset.taskKey===key));
   }
   const topology=createTopology({document,window,prefix,nodeID:ref=>"graph-"+id(ref),onOpenWorker,
-    describe:draft?p=>p.description:taskDescription,onSelect:ref=>{mark(taskKey(ref));onSelect(ref);},onClear:()=>mark(""),
-    helpText:draft?"箭头从前置指向后继。绿色实线表示前置已完成，虚线表示尚未完成或待核对。取消不会解除阻塞。可拖动、双指缩放或用方向键平移，打开节点查看详情。":undefined});
+    describe:(p,incoming)=>p?.description||taskDescription(p,incoming),onSelect:ref=>{mark(taskKey(ref));onSelect(ref);},onClear:()=>mark(""),
+    helpText});
   function restore(saved){
     mode=preference.get(room);update(mode);
-    filter.value=filterName=saved?.filter||(draft?"all":"active");
+    filter.value=filterName=options.some(([name])=>name===saved?.filter)?saved.filter:initial;
     topology.restore(saved?.topology);
   }
   function render(data){
@@ -98,6 +106,7 @@ export function createTaskPanel({document,window,preference,prefix,room=false,dr
     for(const task of data.tasks){
       const ref=task.ref,key=taskKey(ref),p=facts.get(key),title=task.title||"任务 #"+ref.native_id;
       if(p?.container||task.kind==="epic"){
+        if(data.hideRootHeading&&sameTask(ref,data.root))continue;
         const heading=document.createElement("h3");heading.textContent="#"+ref.native_id+" "+title;
         list.append(heading);continue;
       }
@@ -110,7 +119,7 @@ export function createTaskPanel({document,window,preference,prefix,room=false,dr
     }
     if(!visible){
       const empty=document.createElement("p");
-      empty.textContent=data.progress.length?"没有符合筛选的任务。":"正在核对任务来源，暂不推断就绪或完成状态。";
+      empty.textContent=data.emptyText||"没有符合筛选的任务。";
       list.append(empty);
     }
   }
@@ -180,7 +189,7 @@ export function prerequisiteLabels(task,tasks) {
   }
   for(const r of task.relations||[])if(r.kind==="blocked_by"){
     if(r.target)add(r.target);
-    else labels.set(r.unresolved,r.unresolved||"未知");
+    else labels.set(r.unresolved,r.unresolved?"来源未知 · #"+r.unresolved:"未知");
   }
   for(const t of tasks)if(t.relations?.some(r=>r.kind==="blocks"&&sameTask(r.target,task.ref)))add(t.ref);
   return [...labels.values()];

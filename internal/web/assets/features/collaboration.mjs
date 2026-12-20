@@ -1,7 +1,7 @@
 import { readCollaboration } from "./collaboration-related.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
 import { dependencyGraph } from "./collaboration-graph.mjs";
-import { createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
+import { taskFilters, createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import {spaceURL} from "../space-context.mjs";
@@ -120,7 +120,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   if(tab==='tasks'){
    const graph=taskPanel.mode==='topology';
    list.setAttribute('aria-labelledby',graph?'collaboration-tasks-tab collaboration-topology-tab':'collaboration-tasks-tab');
-   taskPanel.render({tasks:tasks(),progress:(view.progress?.tasks||[]).map(p=>withWorkerWait(p,view)),
+   taskPanel.render({tasks:tasks(),emptyText:!view.progress?.tasks?.length?"正在核对任务来源，暂不推断就绪或完成状态。":"",progress:(view.progress?.tasks||[]).map(p=>withWorkerWait(p,view)),
     assignments:view.assignments,members:state.members,connected:state.connected,root:view.scope.root,
     operator:state.operator,operations:view.operations||[]});
    if(graph)return;
@@ -751,7 +751,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  }
  function mount(){
   window.addEventListener('hashchange',()=>void restoreLink());
-  taskPanel=createTaskPanel({document,window,room:true,preference:runtime.taskViewPreference,id:taskDOM,
+  taskPanel=createTaskPanel({document,window,room:true,filters:taskFilters.room,preference:runtime.taskViewPreference,id:taskDOM,
    list:$('collaboration-list'),listButton:$('collaboration-list-view'),graphButton:$('collaboration-topology-tab'),filter:$('collaboration-filter'),
    onSelect:ref=>select(currentAssignment({ref})?.id||ref),
    onOpenWorker:(member,opener)=>openActivity(member,'activity',opener),

@@ -67,7 +67,7 @@ func (d Definition) Validate() error {
 	}
 	seen := map[taskapi.TaskRef]bool{}
 	for _, t := range d.Tasks {
-		if !validRef(t) || t.Provider != d.Root.Provider || t.Instance != d.Root.Instance || t.Scope != d.Root.Scope || seen[t] {
+		if !inTaskScope(d.Root, t) || seen[t] {
 			return taskapi.ErrInvalid
 		}
 		seen[t] = true
@@ -94,6 +94,32 @@ func validRef(t taskapi.TaskRef) bool {
 		}
 	}
 	return true
+}
+
+func inTaskScope(root, ref taskapi.TaskRef) bool {
+	return validRef(ref) && ref.Provider == root.Provider && ref.Instance == root.Instance && ref.Scope == root.Scope
+}
+
+// CompleteTaskScope checks the observed range only. Dependencies may refer to
+// tasks outside it, and the selected root may itself have an external parent.
+func CompleteTaskScope(root taskapi.TaskRef, o taskapi.Observation) bool {
+	if o.Root != root || o.Truncated || len(o.Tasks) > MaxTasks || !freshCode(o.ObservedAt) {
+		return false
+	}
+	seen := make(map[taskapi.TaskRef]bool, len(o.Tasks))
+	for _, t := range o.Tasks {
+		r := t.Ref
+		if !inTaskScope(root, r) || seen[r] {
+			return false
+		}
+		seen[r] = true
+	}
+	for _, t := range o.Tasks {
+		if t.Ref != root && t.Parent != nil && !seen[*t.Parent] {
+			return false
+		}
+	}
+	return seen[root]
 }
 
 type Assignment struct {
