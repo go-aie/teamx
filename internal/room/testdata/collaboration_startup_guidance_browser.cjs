@@ -4,7 +4,7 @@ const fs=require('node:fs');
 (async()=>{
  const [endpoint,raw]=process.argv.slice(2),fixture=JSON.parse(raw),browser=await chromium.launch({headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],writes=[];
+  const page=await browser.newPage({hasTouch:true,viewport:{width:1440,height:1000}}),errors=[],writes=[];
   page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(r.method()==='POST')writes.push({path:new URL(r.url()).pathname.replace(/^\/s\/[^/]+/,''),body:r.postDataJSON()});});
   const output=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
@@ -45,10 +45,10 @@ const fs=require('node:fs');
    }
    await card.getByRole('heading',{name:'协作已启动',exact:true}).waitFor();
    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-   const related=page.locator(width<640?'#conversation-open-collaboration':'#collaboration-open'),links=page.locator('#collaboration-links');
-   assert.match(await related.getAttribute('aria-label'),/^协作（2）$/);
+   const related=page.locator(width<640?'#conversation-open-tasks':'#conversation-tasks'),links=page.locator('#task-sets');
+   assert.match(await related.getAttribute('aria-label'),/^任务$/);
    assert.equal(await links.isVisible(),false);
-   assert.equal(await page.locator('#timeline #collaboration-links').count(),0);
+   assert.equal(await page.locator('#timeline #task-sets').count(),0);
    // The fixture has short history. Reveal only the control for a visual size
    // check; actual pagination/cancellation is covered by the history tests.
    const history=page.locator('#load-history');
@@ -61,12 +61,19 @@ const fs=require('node:fs');
    await shot('history-'+width);await history.evaluate(n=>{n.hidden=true;});
    if(width<640)await page.locator('#room-menu-label').click();
    const summary=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/collaboration/attention')&&r.request().postDataJSON()?.room_instance===target.room_instance);
-   await related.click();assert.equal(await links.isVisible(),true);
+   if(width<640)await related.tap();
+   else {
+    const before=await related.boundingBox();
+    await related.hover();
+    assert.deepEqual(await related.boundingBox(),before);
+    await related.click();
+   }
+   assert.equal(await links.isVisible(),true);
    assert.equal((await summary).status(),200);
-   assert.equal(await links.locator('button').last().getAttribute('data-status'),'ended');
-   assert.equal(await links.locator('button').first().getAttribute('data-linked-room'),target.room_instance);
-   const arrow=await links.locator('button').first().evaluate(n=>{const s=getComputedStyle(n,'::before');return [s.width,s.height,s.right];});
-   assert.deepEqual(arrow,['6px','6px','15px']);
+   const rows=links.locator('.task-directory-row');
+   assert.equal(await rows.count(),2);
+   assert.equal(await rows.last().getAttribute('data-status'),'ended');
+   assert.equal(JSON.parse(await rows.first().locator('.collaboration-task').getAttribute('data-directory'))[2],target.room_instance);
    const bounds=await links.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);
    assert.equal(await links.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    if(width<640){const title=await page.locator('#room-heading').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}
@@ -86,16 +93,16 @@ const fs=require('node:fs');
   }
   assert.equal(writes.filter(r=>r.path==='/v1/collaboration/startup-confirm').length,1);
   assert.ok(busyCatalogs>=3,'all viewports must navigate from the busy catalog');
-  // Long names remain readable in the disclosure and use the same exact target.
+  // Long names remain readable in the directory and use the same exact target.
   longNames=true;await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
   await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();
-  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();
-  const linked=page.locator('#collaboration-links button').filter({hasText:'【新协作测试 7】'});await linked.waitFor();
-  assert.equal(await page.locator('#collaboration-links').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-  await shot('related-long-320');await linked.click();
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();
+  const linked=page.locator('#task-sets .task-directory-row').filter({hasText:'【新协作测试 7】'});await linked.waitFor();
+  assert.equal(await page.locator('#task-sets').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+  await shot('related-long-320');await linked.getByRole('button',{name:'进入协作',exact:true}).click();
   await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance),target.room_instance);
   assert.equal(await page.locator('#room-link-error').isVisible(),false);
   assert.equal(writes.some(r=>r.path==='/v1/send'),false);assert.deepEqual(errors,[]);
-  console.log('Startup card and related disclosure navigate the same exact Room; history button size, header title centering, dropdown bounds, long names and desktop/390px/320px ready-busy navigation passed with no duplicate source send/open. Synthetic platform/runtime fixture with catalog projections.');
+  console.log('Startup card and task directory navigate the same exact Room; history button size, header title centering, directory bounds, long names and desktop/390px/320px ready-busy navigation passed with no duplicate source send/open. Synthetic platform/runtime fixture with catalog projections.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});

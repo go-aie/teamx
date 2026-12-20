@@ -7,7 +7,7 @@ const fs=require('node:fs');
  const context=await browser.newContext({viewport:{width:1440,height:1000},hasTouch:true}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000);
  const output=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
  async function shot(name){if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({animations:'disabled',path:output+'/p4-'+name+'.png'});}}
- await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();
+ await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#conversation-tasks[aria-controls=collaboration-page]').click();
  await page.locator('#collaboration-task-2').waitFor().catch(async e=>{console.log(await page.locator('#collaboration-page').innerText(),errors);throw e;});const stage=await page.locator('#collaboration-task-2-row .collaboration-stage').textContent();
  await page.locator('#collaboration-topology-tab').click();await page.locator('#graph-collaboration-task-2').waitFor();
  assert.equal(await page.locator('#collaboration-tasks-tab').getAttribute('aria-selected'),'true');
@@ -87,7 +87,7 @@ const fs=require('node:fs');
  const roomZoom=await page.locator('.collaboration-graph-scale').textContent();
  await page.locator('#collaboration-close').click();
  await page.locator(`[data-room-key]:not([data-room-key*='${room.room_instance}']) .room-choice`).first().click();
- await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();
+ await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#conversation-tasks[aria-controls=collaboration-page]').click();
  assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');assert.equal(await page.locator('.collaboration-graph-scale').textContent(),roomZoom);
  // Additional read-only observation fixtures cover malformed and capacity graphs;
  // no source/execution writes are made by these samples.
@@ -102,7 +102,7 @@ const fs=require('node:fs');
   if(sample==='states')body.progress.tasks[3].reasons=[{code:'dependency_incomplete',task_ref:ref(10)},{code:'dependency_incomplete',task_ref:ref(11)}];
   await route.fulfill({response,json:body});
  });
- async function reloadGraph(){await page.locator('#collaboration-close').click();await page.locator('#collaboration-open[aria-controls=collaboration-page]').click();await page.locator('.collaboration-graph-node').first().waitFor();}
+ async function reloadGraph(){await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks[aria-controls=collaboration-page]').click();await page.locator('.collaboration-graph-node').first().waitFor();}
  sample='states';await reloadGraph();await page.waitForFunction(()=>document.querySelector('[data-stage=finalizing]'));
  const active=page.locator('.collaboration-graph-node[data-stage=executing]').first(),queued=page.locator('.collaboration-graph-node[data-stage=executing]').nth(1);
  assert.equal(await active.locator('[data-moving=true]').count(),1);assert.equal(await queued.locator('[data-moving=true]').count(),0);

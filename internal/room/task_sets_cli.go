@@ -19,7 +19,7 @@ Source Agent: create only, using the original visible human message and a stable
 teamx collaboration tasks create --source-seq 1 --id export-draft --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
 JSON
-Human only: specify --room ROOM. Omit --source-seq. Open 任务集 in the conversation menu to review.
+Human only: specify --room ROOM. Omit --source-seq. Open 任务 in the conversation menu to review.
   list
   get --set SET
   create --id ID (--input PLAN.json|- | --zip PACKAGE.zip)

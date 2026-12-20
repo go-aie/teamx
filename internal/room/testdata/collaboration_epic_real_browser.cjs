@@ -11,7 +11,7 @@ const fs=require('node:fs');
   await page.goto(endpoint);
   await page.locator('#app-loading').waitFor({state:'hidden'});
   await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();
-  await page.locator('#collaboration-open').click();
+  await page.locator('#conversation-tasks').click();
   await page.locator('#collaboration-list').waitFor({state:'visible'});
   if(phase==='delivery'){
    await page.waitForFunction(()=>document.querySelector('#collaboration-summary')?.textContent.includes('已完成 3/3'));

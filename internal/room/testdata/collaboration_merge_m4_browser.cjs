@@ -19,8 +19,8 @@ const fs=require('node:fs');
   const source=()=>selectRoom(q.source.room_instance);
   const workflow=()=>selectRoom(JSON.parse(fs.readFileSync(q.output+'/created-room.json')).room_instance);
   const openCollaboration=async()=>{
-   if(await page.locator('#collaboration-open').isVisible())await page.locator('#collaboration-open').click();
-   else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
+   if(await page.locator('#conversation-tasks').isVisible())await page.locator('#conversation-tasks').click();
+   else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}
    await page.locator('#collaboration-page').waitFor();
   };
   if(phase==='startup')await source();else await workflow();

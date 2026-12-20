@@ -42,12 +42,12 @@ const conversation=require('./collaboration_browser_launch.cjs');
  await page.locator('#collaboration-activity').click();await page.locator('#activity-dialog').waitFor({state:'visible'});
  await page.locator('#close-activity').click();await page.locator('#collaboration-detail').waitFor({state:'visible'});
  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留任务草稿');
- await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
+ await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks').click();
  if(await page.locator('#collaboration-list').isVisible())await page.locator('#collaboration-list button.collaboration-task').first().click();
  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留任务草稿');
  await page.context().setOffline(true);await page.waitForTimeout(500);
  await page.context().setOffline(false);await page.waitForTimeout(1500);
- await page.reload();await page.locator('#collaboration-open').click();if(await page.locator('#collaboration-list').isVisible())await page.locator('#collaboration-list button.collaboration-task').first().click();
+ await page.reload();await page.locator('#conversation-tasks').click();if(await page.locator('#collaboration-list').isVisible())await page.locator('#collaboration-list button.collaboration-task').first().click();
  assert.equal(await page.locator('#collaboration-input').inputValue(),'保留任务草稿');
  if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){const fs=require('node:fs');fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({animations:'disabled',path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/single-task-desktop.png'});}
  await page.setViewportSize({width:390,height:844});

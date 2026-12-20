@@ -21,8 +21,8 @@ const fs=require('node:fs');
    },{name:q.room.name,count:taskCount,completed:q.completed});
   };
   const openCollaboration=async()=>{
-   if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
-   else await page.locator('#collaboration-open').click();
+   if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}
+   else await page.locator('#conversation-tasks').click();
   };
   const enter=async()=>{
    await page.goto(base+'/s/'+q.space+'/');await page.locator('#app-loading').waitFor({state:'hidden'});

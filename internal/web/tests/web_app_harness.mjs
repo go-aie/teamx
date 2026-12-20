@@ -64,6 +64,7 @@ class Element {
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
     this.selectionStart = this.selectionEnd = start + text.length;
   }
+  get childElementCount() { return this.children.length; }
   getBoundingClientRect() { return this.rect || { top: 0, bottom: this.clientHeight, left: 0, right: this.clientWidth, width: this.clientWidth, height: this.clientHeight }; }
   getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
   setPointerCapture(id) { this.capturedPointers.add(id); }

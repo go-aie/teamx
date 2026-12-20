@@ -36,7 +36,7 @@ const fs=require('node:fs');
   });
   await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
   await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();
-  await page.locator('#collaboration-open').click();
+  await page.locator('#conversation-tasks').click();
   await page.locator('#collaboration-info-summary').click();
   const policy=page.locator('#collaboration-code-policy');await policy.waitFor({state:'visible'});
   assert.match(await page.locator('#collaboration-code-availability').innerText(),/原子保护.*安全任务收尾/);
@@ -52,14 +52,14 @@ const fs=require('node:fs');
    ['lead','request_changes','merge_conflict','合入冲突待处理'],
   ]){
    automatic={owner,action,reason};stage=reason==='merge_observing'?'merge_pending':'awaiting_review';
-   await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
+   await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks').click();
    await row().getByText(label,{exact:true}).waitFor();
    assert.ok((await task().getAttribute('aria-label')).includes(label));
-   if(owner==='service')assert.equal(await page.locator('#collaboration-open').getAttribute('data-pending'),'');
+   if(owner==='service')assert.equal(await page.locator('#conversation-tasks').getAttribute('data-pending'),'');
   }
   automatic=undefined;
   for(const [next,label] of [['awaiting_review','待评审'],['merge_pending','合并排队，待确认'],['merged_awaiting_task_completion','已合入，待任务收尾'],['source_completed_awaiting_settlement','来源已完成，待本地结清'],['merged_awaiting_verification','已合入，待结果核验']]){
-   stage=next;await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
+   stage=next;await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks').click();
    await page.waitForFunction(s=>document.querySelector('#collaboration-list button.collaboration-task')?.dataset.stage===s,next);
    await row().getByText(label,{exact:true}).waitFor();
    assert.ok((await task().getAttribute('aria-label')).includes(label));
@@ -77,7 +77,7 @@ const fs=require('node:fs');
    assert.equal(await page.locator('#collaboration-code-facts').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
   }
   if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+'/code-receipts-phone.png'});}
-  await page.setViewportSize({width:1440,height:1000});stage='merged_awaiting_task_completion';await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
+  await page.setViewportSize({width:1440,height:1000});stage='merged_awaiting_task_completion';await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks').click();
   if(!await page.locator('#collaboration-code-records').isVisible())await task().click();
   if(!await page.locator('#collaboration-code-records').evaluate(n=>n.open))await page.locator('#collaboration-code-records summary').click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-code-facts')?.textContent.includes('original-close'));
@@ -85,7 +85,7 @@ const fs=require('node:fs');
   await page.setViewportSize({width:390,height:844});
   assert.match(pendingText,/人工核对/);assert.match(pendingText,/不重放或解锁依赖/);assert.doesNotMatch(pendingText,/已确认来源完成/);
   assert.equal(await page.locator('#collaboration-code-facts').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-  codeMode=false;await page.setViewportSize({width:1440,height:1000});await page.locator('#collaboration-close').click();await page.locator('#collaboration-open').click();
+  codeMode=false;await page.setViewportSize({width:1440,height:1000});await page.locator('#collaboration-close').click();await page.locator('#conversation-tasks').click();
   await page.locator('#collaboration-back').click();await task().click();
   assert.equal(await page.locator('#collaboration-code-records').isVisible(),false);
   assert.deepEqual(writes,[]);

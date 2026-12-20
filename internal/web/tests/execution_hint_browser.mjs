@@ -94,7 +94,7 @@ try {
     await page.locator('#execution-hint').screenshot({path:resolve(output,`${name}-wide-summary.png`)});
     await page.screenshot({path:resolve(output,`${name}-wide.png`)});
     // Opening the overview keeps the current task panel and chat geometry.
-    if(width>=640)await page.locator('#collaboration-open').click();
+    if(width>=640)await page.locator('#conversation-tasks').click();
     await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
     if(width>=640){
       await page.waitForFunction(()=>document.querySelectorAll('#execution-avatars .avatar').length<6);

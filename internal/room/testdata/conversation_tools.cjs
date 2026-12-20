@@ -7,7 +7,10 @@ async function openCalendar(page) {
 }
 
 async function verifyConversationTools(page, shot) {
-  const ids = ['conversation-files','conversation-calendar','conversation-details'];
+  // This standalone calendar fixture has no managed Room catalog.
+  const kinds = ['files','calendar','environment','settings'];
+  const ids = ['conversation-files','conversation-calendar','conversation-environment','conversation-details'];
+  assert.equal(await page.locator('#conversation-tasks').isVisible(),false);
   assert.deepEqual(await page.locator('[data-conversation-shortcut]').evaluateAll(nodes=>nodes.map(node=>node.id)),ids);
   for (const id of ids) assert.equal(await page.locator('#'+id).isVisible(),true);
   const geometry = await page.locator('[data-conversation-shortcut]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
@@ -21,9 +24,9 @@ async function verifyConversationTools(page, shot) {
   await page.locator('#conversation-files').click();await page.locator('#files-page').waitFor();
   assert.equal(await page.locator('#files-title').innerText(),'文件');await page.locator('#files-close').click();
   await page.locator('#room-menu-label').click();
-  assert.deepEqual(await page.locator('.conversation-menu-action > span').allTextContents(),['文件','日历','设置']);
+  assert.deepEqual(await page.locator('.conversation-menu-action:visible > span').allTextContents(),['文件','日历','电脑','设置']);
   await shot('desktop-conversation-tools-menu');
-  for (const kind of ['files','calendar','settings']) {
+  for (const kind of kinds) {
     await page.locator('#conversation-pin-'+kind).click();
     assert.equal(await page.locator('#conversation-menu').isVisible(),true);
     assert.equal(await page.locator('#conversation-pin-'+kind).getAttribute('aria-checked'),'false');
@@ -38,7 +41,7 @@ async function verifyConversationTools(page, shot) {
   await page.locator('#calendar-close').click();
   assert.equal(await page.locator('#room-menu-label').evaluate(node=>node===document.activeElement),true);
   await page.locator('#room-menu-label').click();
-  for (const kind of ['files','calendar','settings']) await page.locator('#conversation-pin-'+kind).click();
+  for (const kind of kinds) await page.locator('#conversation-pin-'+kind).click();
   await page.keyboard.press('Escape');
   await page.locator('#room-menu-label').focus();await page.keyboard.press('ArrowDown');
   assert.equal(await page.locator('#conversation-open-files').evaluate(node=>node===document.activeElement),true);
@@ -51,7 +54,7 @@ async function verifyConversationTools(page, shot) {
     await page.setViewportSize({width,height:844});
     for (const id of ids) assert.equal(await page.locator('#'+id).isVisible(),false);
     await page.locator('#room-menu-label').click();
-    for (const kind of ['files','calendar','settings']) {
+    for (const kind of kinds) {
       assert.equal(await page.locator('#conversation-tool-'+kind).isVisible(),true);
       assert.equal(await page.locator('#conversation-pin-'+kind).isVisible(),false);
     }

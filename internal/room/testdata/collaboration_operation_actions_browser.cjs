@@ -37,14 +37,14 @@ const fs=require('node:fs');
  assert.equal(await card.evaluate(n=>n.classList.contains('platform-connect-interaction')&&!!n.closest('.message-content')),true);
  assert.equal(await card.locator('button.primary').count(),1);
  assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
- await page.waitForFunction(()=>Number(document.querySelector('#collaboration-open').dataset.pending)>0);
- const count=Number(await page.locator('#collaboration-open').getAttribute('data-pending'));
- assert.match(await page.locator('#conversation-open-collaboration').getAttribute('aria-label'),new RegExp(count+" 项待处理"));
+ await page.waitForFunction(()=>Number(document.querySelector('#conversation-tasks').dataset.pending)>0);
+ const count=Number(await page.locator('#conversation-tasks').getAttribute('data-pending'));
+ assert.match(await page.locator('#conversation-open-tasks').getAttribute('aria-label'),new RegExp(count+" 项待处理"));
  await capture('before');
  if(f.width<=640){
   await page.locator('#room-menu-label').click();
-  await page.locator('#conversation-open-collaboration').click();
- }else await page.locator('#collaboration-open').click();
+  await page.locator('#conversation-open-tasks').click();
+ }else await page.locator('#conversation-tasks').click();
  await page.locator('#collaboration-filter').selectOption('mine');
  assert.equal(await page.locator('#collaboration-attention').count(),0);
  if(count===1){
@@ -74,7 +74,7 @@ const fs=require('node:fs');
  await card.getByText(/#2 · 已授权/).waitFor().catch(async e=>{console.log('AUTHORIZE DEBUG',await card.innerText(),JSON.stringify(writes));throw e;});
  assert.doesNotMatch(await card.innerText(),/通知尚未发布|当前事项正在同步/);
  assert.equal(await card.getByRole('button',{name:/授权本次协作合入/}).isDisabled(),true);
- await page.waitForFunction(count=>Number(document.querySelector('#collaboration-open').dataset.pending)<count,count);
+ await page.waitForFunction(count=>Number(document.querySelector('#conversation-tasks').dataset.pending)<count,count);
  assert.equal(writes.length,2);assert.equal(writes[0].action,'defer');assert.equal(writes[1].action,'authorize_final');assert.equal(writes[1].notice_seq,f.notice_seq);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await capture();

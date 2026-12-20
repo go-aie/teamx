@@ -12,7 +12,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   const screenshots=process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR;
   async function shot(name){if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/'+name+'.png'});}}
   await page.addInitScript(()=>{window.observedUpdates=[];const Original=window.EventSource;window.EventSource=class extends Original{constructor(...args){super(...args);for(const kind of ['hello','invalidate','resync'])this.addEventListener(kind,e=>{window.observedUpdates.push(JSON.parse(e.data));if(window.observedUpdates.length>100)window.observedUpdates.shift();});}}});
-  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#collaboration-open');return b&&!b.disabled&&(!task||b.getAttribute('aria-controls')==='collaboration-page');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function openCollaboration(expectedTask=false){await page.waitForFunction(task=>{const b=document.querySelector('#conversation-tasks');return b&&!b.disabled&&(!task||b.getAttribute('aria-controls')==='collaboration-page');},expectedTask);if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}else await page.locator('#conversation-tasks').click();}
   async function openActivity(){
     const activity=page.locator('#collaboration-activity');
     if(!await activity.isVisible())await page.locator('#collaboration-details-toggle').click();
@@ -36,7 +36,7 @@ const conversation=require('./collaboration_browser_launch.cjs');
   await page.waitForFunction(()=>document.querySelector('#collaboration-task-4-row')?.textContent.includes('#2')&&document.querySelector('#collaboration-task-4-row')?.textContent.includes('等待依赖'));
   assert.match(await page.locator('#collaboration-summary').textContent(),/已完成 0\/3/);
   assert.equal(requests.some(r=>r.path.endsWith('/create')),false);
-  await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#collaboration-open')?.dataset.pending==='1');
+  await page.waitForFunction(()=>document.querySelector('#collaboration-occupancy')?.textContent.includes('占用执行名额 2/2')&&document.querySelector('#conversation-tasks')?.dataset.pending==='1');
   await shot('multi-desktop');console.log('conversation launch/replay completed, two parallel workers, native dependencies visible');
 
   // Open the task with the published question while the lead is paused.
@@ -172,8 +172,8 @@ const conversation=require('./collaboration_browser_launch.cjs');
     });
     await sample.goto(endpoint);await sample.locator('#app-loading').waitFor({state:'hidden'});
     await sample.locator(`[data-room-key*='${base.room_instance}'] .room-choice`).click();
-    await sample.waitForFunction(()=>document.querySelector('#collaboration-open')?.getAttribute('aria-controls')==='collaboration-page');
-    await sample.locator('#collaboration-open').click();
+    await sample.waitForFunction(()=>document.querySelector('#conversation-tasks')?.getAttribute('aria-controls')==='collaboration-page');
+    await sample.locator('#conversation-tasks').click();
     await sample.locator('#collaboration-task-4-row').getByText(contrast,{exact:false}).waitFor();
     assert.match(await sample.locator('#collaboration-final').textContent(),/尚未完成/);assert.equal(await sample.locator('#collaboration-delivery-open').isVisible(),false);if(contrast==='stale')assert.equal(await sample.locator('#collaboration-source-warning').isVisible(),true);
    }finally{await sample.unrouteAll({behavior:'wait'});await sample.close();}

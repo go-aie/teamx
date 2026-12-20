@@ -115,7 +115,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   async function call(action,data={}) {
     const s=scope;
-    if (!current(s)) throw Error("会话已变化，请重新打开任务集。");
+    if (!current(s)) throw Error("会话已变化，请重新打开「任务」。");
     const started=revision;
     let value;
     try { value=await request("/v1/collaboration/tasksets",{...s,action,...data},undefined,55000); }
@@ -187,7 +187,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     syncCatalog=()=>{if(key!==signature())directory(items,state.catalogConnected);};
     body.append(bar(button("新建任务集",newPlan,"primary"),importButton(),button("刷新",list,"text-button")));
     if(!items)body.append(el("p","内置任务集未加载，请刷新重试。","quiet"));
-    if(!connected)body.append(el("p","协作目录未加载，请刷新重试。","quiet"));
+    if(!connected)body.append(el("p","协作状态暂不可读，请刷新重试。","quiet"));
     const rows=taskDirectory(items||[],connected?rooms():[]);
     if(!rows.length&&items&&connected)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
     const history=el("details","","task-history"),visible=[];

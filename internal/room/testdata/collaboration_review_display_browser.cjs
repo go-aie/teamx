@@ -12,8 +12,8 @@ const fs=require('node:fs');
   await page.goto(endpoint);
   await page.locator(`[data-room-key*='${fixture.room_instance}'] .room-choice`).click();
   await page.waitForFunction(()=>document.querySelector('#connection').textContent==='服务已连接');
-  if(width<640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
-  else await page.locator('#collaboration-open').click();
+  if(width<640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}
+  else await page.locator('#conversation-tasks').click();
   await page.locator('#collaboration-task-'+fixture.task_native_id).click();
   await page.waitForFunction(()=>document.querySelector('#collaboration-object-view')?.textContent.includes('查看 Review 详情')).catch(async error=>{console.log('DETAIL',await page.locator('#collaboration-detail').innerText());throw error;});
   await page.locator('#collaboration-object-view').getByRole('link',{name:'查看 Review 详情',exact:true}).click();

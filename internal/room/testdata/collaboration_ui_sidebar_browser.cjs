@@ -14,19 +14,21 @@ const fs=require('node:fs');
   async function related(){
    const mobile=page.viewportSize().width<=640;
    if(mobile)await page.locator('#room-menu-label').click();
-   await page.locator(mobile?'#conversation-open-collaboration':'#collaboration-open').click();
+   await page.locator(mobile?'#conversation-open-tasks':'#conversation-tasks').click();
+   await dialog.getByRole('button',{name:'新建任务集'}).waitFor();
+   await dialog.getByRole('button',{name:'进入协作',exact:true}).click();
   }
   async function privateEntry(){
-   await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance)&&!document.querySelector('#conversation-tool-collaboration').hidden&&!document.querySelector('#collaboration-open').disabled,fixture.source.room_instance);
-   if(page.viewportSize().width>640)await page.locator('#collaboration-open').waitFor();
-   assert.equal(await page.locator('#collaboration-open').getAttribute('aria-controls'),null);
-   assert.equal(await page.locator('#collaboration-open circle').count(),4);
-   assert.equal(await page.locator('#collaboration-open').isVisible(),page.viewportSize().width>640);
+   await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance)&&!document.querySelector('#conversation-tool-tasks').hidden&&!document.querySelector('#conversation-tasks').disabled,fixture.source.room_instance);
+   if(page.viewportSize().width>640)await page.locator('#conversation-tasks').waitFor();
+   assert.equal(await page.locator('#conversation-tasks').getAttribute('aria-controls'),'task-sets');
+   assert.equal(await page.locator('#conversation-tasks svg').count(),1);
+   assert.equal(await page.locator('#conversation-tasks').isVisible(),page.viewportSize().width>640);
    await page.keyboard.press('Escape');
-   await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-collaboration').isVisible(),true);
+   await page.locator('#room-menu-label').click();assert.equal(await page.locator('#conversation-tool-tasks').isVisible(),true);
    await page.keyboard.press('Escape');
   }
-  async function open(){await page.waitForFunction(instance=>{const b=document.querySelector('#collaboration-open'),selected=document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey;return selected?.includes(instance)&&!document.querySelector('#conversation-tool-collaboration').hidden&&b?.getAttribute('aria-controls')==='collaboration-page'&&!b.disabled;},fixture.collaboration.room_instance).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
+  async function open(){await page.waitForFunction(instance=>{const b=document.querySelector('#conversation-tasks'),selected=document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey;return selected?.includes(instance)&&!document.querySelector('#conversation-tool-tasks').hidden&&b?.getAttribute('aria-controls')==='collaboration-page'&&!b.disabled;},fixture.collaboration.room_instance).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#conversation-tasks').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}else await page.locator('#conversation-tasks').click();}
   await require('./collaboration_browser_launch.cjs').sourceEntry(page,endpoint,fixture);await privateEntry();await shot('private-desktop');
   // Keep the real Scion Room, source and view. Only the additional draft,
   // historical row and attention response are synthetic directory facts.
@@ -34,6 +36,9 @@ const fs=require('node:fs');
   const tasks='**/v1/collaboration/tasksets',catalog='**/v1/rooms',summary='**/v1/collaboration/attention';
   const drafts=Array.from({length:12},(_,i)=>({task_set:'draft-'+i,title:fixture.collaboration_name,version:1,count:2}));
   let summaries=0,denied=false;
+  const views=[];
+  const track=request=>{if(request.url().endsWith('/v1/collaboration/view'))views.push(request.postDataJSON().room_instance);};
+  page.on('request',track);
   await page.route(tasks,r=>r.fulfill(denied?{status:403,json:{code:'identity'}}:{json:drafts}));
   await page.route(catalog,async r=>{
     const response=await r.fetch(),json=await response.json();
@@ -52,6 +57,7 @@ const fs=require('node:fs');
   await directory.nth(drafts.length).scrollIntoViewIfNeeded();
   await active.waitFor();
   assert.equal(summaries,1);
+  assert.deepEqual(views,[]);
   assert.match(await active.innerText(),/Scion/);
   assert.equal(await directory.count(),drafts.length+2);
   await dialog.getByText('历史与归档').click();
@@ -71,6 +77,8 @@ const fs=require('node:fs');
   const response=await read,view=await response.json();
   assert.equal(response.request().postDataJSON().task_source.room_instance,fixture.source.room_instance);
   assert.equal(view.room_instance,fixture.collaboration.room_instance);
+  assert.deepEqual(views,[fixture.collaboration.room_instance]);
+  page.off('request',track);
   assert.equal(view.assignments.length,1);
   await dialog.locator('#task-set-list .collaboration-task').first().waitFor();
   assert.equal(await dialog.getByText('编辑',{exact:true}).count(),0);
@@ -115,6 +123,14 @@ const fs=require('node:fs');
   await active.waitFor();
   assert.equal(await directory.count(),2);
   await page.locator('#task-sets-close').click();
+  denied=false;
+  await page.route(catalog,r=>r.fulfill({status:503,json:{code:'unavailable'}}));
+  await page.locator('#room-menu-label').click();
+  await page.locator('#conversation-open-tasks').click();
+  await dialog.getByText(/协作状态暂不可读/).waitFor();
+  assert.equal(await directory.count(),drafts.length);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'room-menu-label');
   for(const path of [catalog,tasks,summary,'**/v1/collaboration/view'])await page.unroute(path);
   await page.setViewportSize({width:1440,height:1000});
   await page.reload();await choose(fixture.source);await privateEntry();
@@ -222,12 +238,12 @@ const fs=require('node:fs');
   if(await page.locator('#collaboration-detail').isVisible())await page.locator('#collaboration-back').click();
   await page.locator('#collaboration-tasks-tab').click();await page.locator('#collaboration-topology-tab').click();
   await page.locator('.collaboration-graph-node').first().waitFor();
-  await page.locator('#collaboration-open').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
-  assert.equal(await page.locator('#collaboration-open').getAttribute('aria-expanded'),'false');
-  await page.locator('#collaboration-open').click();await page.locator('.collaboration-graph-node').first().waitFor();
-  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
+  await page.locator('#conversation-tasks').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
+  assert.equal(await page.locator('#conversation-tasks').getAttribute('aria-expanded'),'false');
+  await page.locator('#conversation-tasks').click();await page.locator('.collaboration-graph-node').first().waitFor();
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();assert.equal(await page.locator('#collaboration-page').isVisible(),false);
   assert.equal(await page.evaluate(()=>document.activeElement.id),'room-menu-label');
-  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();await page.locator('.collaboration-graph-node').first().waitFor();
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();await page.locator('.collaboration-graph-node').first().waitFor();
   await page.reload();await choose(fixture.collaboration);await open();
   await page.locator('.collaboration-graph-node').first().waitFor();assert.equal(await page.locator('#collaboration-topology-tab').getAttribute('aria-checked'),'true');
   assert.equal(await page.locator('#collaboration-list button.collaboration-task').count(),0);

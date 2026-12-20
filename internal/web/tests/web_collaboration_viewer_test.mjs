@@ -31,7 +31,7 @@ const follow=async(ui,part)=>{const a=anchors(ui).find(a=>a.textContent.includes
 const read=ui=>{const walk=e=>[e.textContent,...e.children.map(walk)].join('\n');return walk(ui.el('collaboration-object-view'));};
 
 test('actual task details expose current and historical read-only records, with no writes',async()=>{
- const ui=await setup();await ui.el('conversation-open-collaboration').emit('click');await settle();await ui.el('collaboration-task-2').emit('click');await settle();
+ const ui=await setup();await ui.el('conversation-open-tasks').emit('click');await settle();await ui.el('collaboration-task-2').emit('click');await settle();
  await follow(ui,'查看 Review 详情');assert.match(read(ui),/new-author-version/);
  assert.equal(ui.el('collaboration-task-content').hidden,true);
  await follow(ui,'返回任务详情');await follow(ui,'Review #23 · old-author-version');

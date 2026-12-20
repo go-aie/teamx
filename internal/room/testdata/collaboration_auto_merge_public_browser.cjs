@@ -40,8 +40,8 @@ if(require.main===module)(async()=>{
    const op=JSON.parse(fs.readFileSync(q.output+'/authorize-operation.json'));
    assert.equal(String(op.task_ref.native_id),String(q.tasks[3]));
    assert.equal(op.target.name,q.diamond.target);
-   if(await page.locator('#collaboration-open').isVisible())await page.locator('#collaboration-open').click();
-   else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}
+   if(await page.locator('#conversation-tasks').isVisible())await page.locator('#conversation-tasks').click();
+   else{await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}
    await page.locator('#collaboration-page').waitFor();
    await page.locator('#collaboration-list').getByRole('button',{name:new RegExp('^#'+op.task_ref.native_id+'\\s')}).click();
    const card=page.locator(`.collaboration-operation-card[data-kind="final_authorization"]:has([id="${op.operation_id}-heading"])`).last();

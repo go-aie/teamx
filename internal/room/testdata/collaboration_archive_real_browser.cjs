@@ -10,7 +10,7 @@ const fs=require('node:fs');
   await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
   if(phase==='create'){
    await page.locator(`[data-room-key*='${q.source.room_instance}'] .room-choice`).click();
-   await page.locator('#collaboration-open').click();
+   await page.locator('#conversation-tasks').click();
    await page.locator('#collaboration-create-advanced summary').click();
    await page.locator('#collaboration-create-form > details > summary').first().click();
    const account=page.locator('#collaboration-account');
@@ -30,7 +30,7 @@ const fs=require('node:fs');
    fs.writeFileSync(q.output+'/created-room.json',JSON.stringify(rooms[0],null,2));
   }else{
    const room=JSON.parse(fs.readFileSync(q.output+'/created-room.json'));
-   await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
+   await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#conversation-tasks').click();
    await page.waitForFunction(code=>document.querySelector('#collaboration-final')?.textContent.startsWith(code?'任务及最终目标交付已完成':'任务与集成交付已完成'),phase==='code-delivery');
    assert.match(await page.locator('#collaboration-summary').textContent(),q.multi_device?/已完成 4\/4/:/已完成 3\/3/);
    if(phase==='code-delivery'){

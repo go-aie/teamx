@@ -38,7 +38,7 @@ const fs=require('node:fs');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR){fs.mkdirSync(process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR,{recursive:true});await page.screenshot({path:process.env.TEAMX_COLLABORATION_SCREENSHOTS_DIR+`/operations-${width}.png`});}
   await page.reload();await page.locator(`[data-room-key*='${f.room_instance}'] .room-choice`).click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='服务已连接');
-  if(width<640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();
+  if(width<640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();}else await page.locator('#conversation-tasks').click();
   await page.locator('#collaboration-topology-tab').waitFor();
   await page.close();
  }

@@ -132,7 +132,6 @@ export async function createApp(overrides = {}) {
     if (filesUI.isOpen) layers.push({id:filesUI.navigationID, close:filesUI.back});
     if (calendarUI.visible?.()) layers.push({id:calendarUI.navigationID, close:calendarUI.back});
     if (environmentUI.isOpen) layers.push({id:"environment", close:environmentUI.back});
-    if (collaborationUI.relatedOpen) layers.push({id:"collaboration-links",close:collaborationUI.closeRelated});
     if (!$("conversation-menu").hidden) layers.push({id:"conversation-menu", close:conversationToolsUI.close});
     if ($("compose-menu").open) layers.push({id:"compose-menu", close:conversationUI.closeComposerMenu});
     if (!$("conversation-filter-menu").hidden) layers.push({ id:"conversation-filter", close:roomsUI.closeFilterMenu });

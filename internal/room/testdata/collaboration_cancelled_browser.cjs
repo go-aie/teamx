@@ -15,7 +15,7 @@ const assert=require('node:assert/strict');
    body.progress.total=9;body.progress.cancelled=10;body.progress.counts={unknown:1,waiting_dependencies:8};
    await route.fulfill({response,json:body});
   });
-  await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#collaboration-open').click();
+  await page.goto(endpoint);await page.locator(`[data-room-key*='${room.room_instance}'] .room-choice`).click();await page.locator('#conversation-tasks').click();
   const filter=page.locator('#collaboration-filter'),rows=page.locator('#collaboration-list button.collaboration-task'),nodes=page.locator('.collaboration-graph-node');
   await page.waitForFunction(()=>document.querySelectorAll('#collaboration-list button.collaboration-task').length===9);
   assert.equal(await filter.inputValue(),'active');assert.equal(await rows.count(),9);

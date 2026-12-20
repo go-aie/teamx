@@ -67,9 +67,9 @@ try {
     }
     const clickTool=async id=>{
       if(width>=640)await page.locator(id).click();
-      else {await page.locator('#room-menu-label').click();const target={'#collaboration-open':'#conversation-open-collaboration','#conversation-files':'#conversation-open-files','#conversation-details':'#conversation-open-details'}[id];await page.locator(target).click();}
+      else {await page.locator('#room-menu-label').click();const target={'#conversation-tasks':'#conversation-open-tasks','#conversation-files':'#conversation-open-files','#conversation-details':'#conversation-open-details'}[id];await page.locator(target).click();}
     };
-    await clickTool('#collaboration-open');
+    await clickTool('#conversation-tasks');
     if(width>=640)await page.locator('#collaboration-expand').click();
     const worker=page.locator('#collaboration-list .collaboration-task-worker');
     assert.equal(await worker.locator('.collaboration-worker-name').textContent(),'worker-db52f094');
@@ -122,7 +122,7 @@ try {
       assert.equal(await page.locator('#collaboration-members-tab').getAttribute('aria-selected'),'true');
       assert.equal(await page.locator('#collaboration-list').evaluate(el=>el.scrollTop),8);
       assert.equal(await page.locator('#collaboration-member-history-summary').evaluate(el=>el.parentElement.open),true);
-      assert.equal(await page.locator('#collaboration-open').getAttribute('aria-expanded'),'true');
+      assert.equal(await page.locator('#conversation-tasks').getAttribute('aria-expanded'),'true');
       if(width>=640)assert.equal(await page.locator('#collaboration-expand').getAttribute('aria-expanded'),'true');
       console.log(`${name}: ${exit} restores collaboration, focus, scroll and selection`);
     }
@@ -136,7 +136,7 @@ try {
       assert.notEqual(await page.locator('#close-activity').getAttribute('aria-label'),'返回协作');
       await page.locator('#close-activity').click();
       assert.equal(await page.locator('#collaboration-page').isVisible(),false);
-      await clickTool('#collaboration-open');
+      await clickTool('#conversation-tasks');
       console.log(`${name}: manual switches clear the source`);
     }else await page.locator('#close-activity').click();
     await page.locator('#collaboration-tasks-tab').click();

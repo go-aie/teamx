@@ -19,7 +19,7 @@ async function setup(width=1440) {
   });
   ui.el('close-activity').click=()=>void ui.el('close-activity').emit('click');
   const click=async id=>{await ui.el(id).emit('click');await settle();};
-  return {...ui,api,history,click,async open(){await click('conversation-open-collaboration');}};
+  return {...ui,api,history,click,async open(){await click('conversation-open-tasks');}};
 }
 
 test('task rows and topology follow the current worker, member rename and reassignment',async()=>{
@@ -108,7 +108,7 @@ for(const width of [1440,390])for(const exit of ['button','escape','browser'])te
   assert.equal(ui.el('collaboration-list').scrollTop,57);
   assert.equal(ui.el('collaboration-expand').getAttribute('aria-expanded'),'true');
   assert.equal(ui.el('timeline').scrollTop,31);assert.equal(ui.el('message-input').value,'未发送的讨论');
-  assert.equal(ui.el('collaboration-open').getAttribute('aria-expanded'),'true');
+  assert.equal(ui.el('conversation-tasks').getAttribute('aria-expanded'),'true');
   ui.history.back();await settle();assert.equal(ui.el('activity-dialog').open,false,'old settings are not resurrected');
   assert.equal(ui.api.calls.filter(c=>c.path.startsWith('/v1/collaboration/')&&c.path!=='/v1/collaboration/view').length,0);
 });
@@ -264,11 +264,11 @@ test('a waiting task never gets a recovery action meant for its dependency',asyn
   assert.match(ui.el('collaboration-next').textContent,/前置任务 #other/);
 });
 
-for(const entry of ['conversation-open-details','conversation-open-files','conversation-open-environment','conversation-open-collaboration'])test(`manual ${entry} ends the temporary collaboration return`,async()=>{
+for(const entry of ['conversation-open-details','conversation-open-files','conversation-open-environment','conversation-open-tasks'])test(`manual ${entry} ends the temporary collaboration return`,async()=>{
   const ui=await setup();await ui.open();await ui.click('collaboration-members-tab');await ui.click('collaboration-lead-activity');
   await ui.click(entry);
   assert.notEqual(ui.el('close-activity').getAttribute('aria-label'),'返回协作');
-  if(entry!=='conversation-open-collaboration'){
+  if(entry!=='conversation-open-tasks'){
     await ui.click('close-activity');assert.equal(ui.el('collaboration-page').hidden,true);
   }
 });

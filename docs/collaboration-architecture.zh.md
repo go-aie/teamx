@@ -36,6 +36,8 @@ flowchart TD
 
 原会话通过 `collaboration tasks create` 保存草稿。代码启动沿用 `launch`，传入 `task_set`、`task_version` 和 `repository_url`，始终由原用户确认。平台链接或完整任务引用沿用平台路径。来源冲突、仓库不明或组合缺能力时停止，保留草稿和原请求。
 
+[会话工具](../internal/web/assets/features/conversation-tools.mjs)按当前房间决定「任务」打开的内容。私信和普通房间的[目录](../internal/web/assets/features/task-sets.mjs)分别读取内置任务集和协作目录，按来源及目标的 Room ID 和实例匹配，保留历史执行。可见行按需读取待处理摘要，选中后带 `task_source` 读取只读进展。协作房间直接打开[协作面板](../internal/web/assets/features/collaboration.mjs)，成员、执行历史和控制操作沿用房间权限。启动卡、侧栏与原执行链接仍按各自保存的身份定位。
+
 启动卡按代码策略 v3 保存任务集身份、版本、摘要、仓库、Review 和目标分支。确认时重新检查任务版本和分支保护。接受后以原操作 ID 占用任务集，再创建 Room 并绑定回执。中断后沿原卡重试，缺失版本时停止恢复。旧 Scion 策略沿用原绑定指纹。降版前先关闭新建入口，保留可读取 v3 的服务，直至未决写入和活动责任全部结清。
 
 ## 2. 身份、持久化与生命周期
