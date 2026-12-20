@@ -31,7 +31,7 @@ func (s *Store) repairedDirectShutdown(room RoomSnapshot, failure string) bool {
 		return false
 	}
 	member := room.Members[0]
-	id := MemberIdentity{room.RoomIdentity, member.AgentID, member.MembershipID}
+	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	r, err := s.loadRotation(id)
 	if err != nil || r == nil || r.ModelTarget == nil || r.Phase != "completed" {
 		return false

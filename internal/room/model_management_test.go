@@ -729,7 +729,7 @@ func TestOnlineModelsCollaborationWorker(t *testing.T) {
 		}
 	}
 	worker := saved.Members[1]
-	id := MemberIdentity{room.RoomIdentity, worker.AgentID, worker.MembershipID}
+	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: worker.AgentID, MembershipID: worker.MembershipID}
 	for _, input := range []modelChangeInput{
 		{Kind: "selection", MemberIdentity: id, ExpectedSelectionVersion: worker.ModelSelectionVersion, Selection: modelSelection{Mode: "explicit", EntryID: "A"}},
 		{Kind: "default", EntryID: "B"},
