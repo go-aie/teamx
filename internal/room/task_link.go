@@ -14,6 +14,7 @@ import (
 
 type taskLinkAccount struct {
 	ID       string `json:"id"`
+	Binding  string `json:"binding"`
 	Version  uint64 `json:"version"`
 	Provider string `json:"provider"`
 	Name     string `json:"name"`
@@ -22,8 +23,10 @@ type taskLinkAccount struct {
 }
 
 type taskLinkOptions struct {
-	Enabled  bool              `json:"enabled"`
-	Accounts []taskLinkAccount `json:"accounts"`
+	AccountsUnavailable bool              `json:"accounts_unavailable,omitempty"`
+	Links               []taskLinkSummary `json:"links,omitempty"`
+	Enabled             bool              `json:"enabled"`
+	Accounts            []taskLinkAccount `json:"accounts"`
 }
 
 type taskScopePreview struct {
@@ -33,49 +36,134 @@ type taskScopePreview struct {
 	Tasks      []collaborationTaskView `json:"tasks"`
 }
 
-func (m *roomManager) taskLink(r *http.Request, req collaborationUIRequest) (any, error) {
-	if req.Caller.Kind != "human" || req.Caller.ID != requestOperator(r) {
+const (
+	taskLinkOptionsPath = "/v1/collaboration/task-link-options"
+	taskLinkPreviewPath = "/v1/collaboration/task-link-preview"
+	taskLinkSavePath    = "/v1/collaboration/task-link-save"
+	taskLinkReadPath    = "/v1/collaboration/task-link-read"
+	taskLinkRemovePath  = "/v1/collaboration/task-link-remove"
+)
+
+type taskLinkRequest struct {
+	collaborationUIRequest
+	Binding string `json:"binding,omitempty"`
+	LinkID  string `json:"link_id,omitempty"`
+}
+
+// The version alone can repeat after deleting and recreating a connection.
+// Bind a selection to the verified subject and generation, without credentials.
+func taskLinkBinding(a platform.AccountSnapshot) string {
+	return taskLinkDigest([]any{a.PlatformID, a.Generation, a.Identity})
+}
+
+func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) {
+	if q.Caller.Kind != "human" || q.Caller.ID != requestOperator(r) {
 		return nil, ErrIdentity
 	}
-	if req.TaskSource != nil || req.CodePolicy != nil || req.Integration != (taskapi.TaskRef{}) || req.SubtaskMergeMode != "" {
-		return nil, invalidField("task_url", "预览只接受当前会话的任务链接和所选账号。")
+	if q.TaskSource != nil || q.CodePolicy != nil || q.Integration != (taskapi.TaskRef{}) || q.SubtaskMergeMode != "" {
+		return nil, ErrRequest
 	}
-	source := taskSetRequest{ServiceInfo: ServiceInfo{RoomIdentity: req.RoomIdentity, ServiceEpoch: req.ServiceEpoch}, Caller: req.Caller}
-	_, err := m.taskSetOwner(r.Context(), source)
+	source := taskSetRequest{ServiceInfo: ServiceInfo{RoomIdentity: q.RoomIdentity, ServiceEpoch: q.ServiceEpoch}, Caller: q.Caller}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	load := func() (taskLinkFile, error) {
+		o, err := m.taskSetOwnerLocked(r.Context(), source)
+		if err != nil {
+			return taskLinkFile{}, err
+		}
+		if o.Space == "" || o.Space != requestSpaceID(r) {
+			return taskLinkFile{}, ErrIdentity
+		}
+		return m.loadTaskLinks(o)
+	}
+	f, err := load()
 	if err != nil {
 		return nil, err
 	}
-	if r.URL.Path == "/v1/collaboration/task-link-options" {
-		return m.taskLinkOptions()
+	path := r.URL.Path
+	var link taskLinkRecord
+	switch path {
+	case taskLinkOptionsPath:
+		return m.taskLinkOptionsLocked(f), nil
+	case taskLinkRemovePath:
+		return m.removeTaskLink(f, q)
+	case taskLinkReadPath:
+		i := f.find(q.LinkID)
+		if i < 0 {
+			return nil, ErrIdentity
+		}
+		link = f.Links[i]
+		q.PlatformID, q.Root, q.TaskURL = link.PlatformID, link.Root, ""
+		a, _, e := m.resolvePlatformAccountLocked(q.RoomIdentity, q.PlatformID, q.Root.Provider)
+		if e != nil || a.Identity != link.Account {
+			return nil, conflictReason("platform_id", "原账号已不可用或身份已变化，请恢复原连接后刷新，或解除关联。", "")
+		}
+		q.PlatformVersion, q.Binding = a.PlatformVersion, taskLinkBinding(a)
+	case taskLinkSavePath:
+		if q.Binding == "" || !safeMembershipID(q.OperationID) || q.Root == (taskapi.TaskRef{}) {
+			return nil, ErrRequest
+		}
+		if prior, e := f.replay(q); e != nil || prior != nil {
+			return prior, e
+		}
 	}
-	if req.TaskURL == "" || req.PlatformID == "" || req.PlatformVersion == 0 {
+	if path != taskLinkReadPath && (q.TaskURL == "" || q.PlatformID == "" || q.PlatformVersion == 0) {
 		return nil, invalidField("task_url", "请选择账号并填写任务链接。")
 	}
-	// The dialog is bound to the source runtime. Platform queries use the manager epoch.
-	req.ServiceEpoch = m.epoch
-	v, err := m.previewTaskScope(r.Context(), req)
-	if _, checkErr := m.taskSetOwner(r.Context(), source); checkErr != nil {
+	// Keep network calls outside the publication lock. Recheck the source,
+	// account and exact link after the observation, before exposing any body.
+	q.ServiceEpoch = m.epoch
+	m.mu.Unlock()
+	policy := accountQueryPolicy{ValidAccount: func(a platform.AccountSnapshot) bool { return q.Binding == taskLinkBinding(a) }}
+	v, err := m.previewTaskScope(r.Context(), q.collaborationUIRequest, policy)
+	m.mu.Lock()
+	latest, checkErr := load()
+	if checkErr != nil {
 		return nil, checkErr
 	}
+	if err != nil {
+		return nil, taskLinkError(err)
+	}
+	if path == taskLinkPreviewPath {
+		return v, nil
+	}
+	a, _, err := m.resolvePlatformAccountLocked(q.RoomIdentity, q.PlatformID, q.Root.Provider)
+	if err != nil || q.Binding != taskLinkBinding(a) || !a.Identity.Valid() || a.PlatformVersion != q.PlatformVersion || a.Identity.Instance != q.Root.Instance {
+		return nil, taskLinkError(ErrConflict)
+	}
+	if path == taskLinkSavePath {
+		return m.saveTaskLink(latest, q, a.Identity, f.Revision)
+	}
+	i := latest.find(link.ID)
+	if i < 0 || latest.Links[i] != link || a.Identity != link.Account {
+		return nil, ErrIdentity
+	}
+	return v, nil
+}
+
+func taskLinkError(err error) error {
 	switch {
 	case errors.Is(err, taskapi.ErrPermissionDenied), errors.Is(err, platform.ErrCredential):
-		return nil, &requestDiagnostic{cause: taskapi.ErrPermissionDenied, Message: "所选账号无权读取任务或授权已失效，请检查连接和任务权限。"}
+		return &requestDiagnostic{cause: taskapi.ErrPermissionDenied, Message: "所选账号无权读取任务或授权已失效，请检查连接和任务权限。"}
 	case errors.Is(err, ErrConflict):
-		return nil, conflictReason("platform_version", "连接已变化，请返回目录刷新后重新选择账号。", "")
+		return conflictReason("platform_version", "连接已变化，请返回目录刷新后重新选择账号。", "")
 	case errors.Is(err, taskapi.ErrInvalidResponse), errors.Is(err, ErrCapacity):
-		return nil, &requestDiagnostic{cause: ErrCapacity, Message: fmt.Sprintf("任务范围不完整或超过 %d 项（含根任务），请核对来源或选择更小的根任务。", collaboration.MaxTasks)}
+		return &requestDiagnostic{cause: ErrCapacity, Message: fmt.Sprintf("任务范围不完整或超过 %d 项（含根任务），请核对来源或选择更小的根任务。", collaboration.MaxTasks)}
 	case errors.Is(err, taskapi.ErrUnavailable):
-		return nil, invalidField("task_url", "任务暂不可读，请核对链接与账号权限后重试。")
+		return invalidField("task_url", "任务暂不可读，请核对链接与账号权限后重试。")
 	}
-	return v, err
+	return err
 }
 
 // Opening the directory only inspects local account metadata. Reading tasks
 // requires neither a repository binding nor an execution runtime.
-func (m *roomManager) taskLinkOptions() (taskLinkOptions, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *roomManager) taskLinkOptionsLocked(f taskLinkFile) taskLinkOptions {
 	v := taskLinkOptions{Accounts: []taskLinkAccount{}}
+	for _, l := range f.Links {
+		summary := l.taskLinkSummary
+		summary.PlatformID = "" // Only label a saved link with a matching current account.
+		v.Links = append(v.Links, summary)
+	}
 	for _, d := range m.platformCatalog.Definitions() {
 		if s := d.Collaboration; s != nil && s.ResolveTaskURL != nil && s.Facts != nil {
 			v.Enabled = true
@@ -83,11 +171,12 @@ func (m *roomManager) taskLinkOptions() (taskLinkOptions, error) {
 		}
 	}
 	if !v.Enabled {
-		return v, nil
+		return v
 	}
 	file, err := m.readPlatforms()
 	if err != nil {
-		return v, err
+		v.AccountsUnavailable = true
+		return v
 	}
 	for _, p := range file.Platforms {
 		s, ok := m.platformCatalog.TaskSource(p.Provider)
@@ -98,14 +187,19 @@ func (m *roomManager) taskLinkOptions() (taskLinkOptions, error) {
 		if err != nil {
 			continue
 		}
-		v.Accounts = append(v.Accounts, taskLinkAccount{p.ID, p.Version, p.Provider, p.Name, a.Identity.Instance, p.Validation.Username})
+		for i, l := range f.Links {
+			if l.PlatformID == p.ID && l.Account == a.Identity {
+				v.Links[i].PlatformID = p.ID
+			}
+		}
+		v.Accounts = append(v.Accounts, taskLinkAccount{ID: p.ID, Binding: taskLinkBinding(a), Version: p.Version, Provider: p.Provider, Name: p.Name, Instance: a.Identity.Instance, Username: p.Validation.Username})
 	}
-	return v, nil
+	return v
 }
 
 // Resolve against the selected account before any platform read. readQueryAccount
 // checks the same version again on admission and after the remote call.
-func (m *roomManager) previewTaskScope(ctx context.Context, req collaborationUIRequest) (taskScopePreview, error) {
+func (m *roomManager) previewTaskScope(ctx context.Context, req collaborationUIRequest, policies ...accountQueryPolicy) (taskScopePreview, error) {
 	var v taskScopePreview
 	if req.TaskURL != "" {
 		root, err := m.collaborationLaunchTaskURL(req.TaskURL, req.Root)
@@ -126,7 +220,7 @@ func (m *roomManager) previewTaskScope(ctx context.Context, req collaborationUIR
 		}
 		req.Root = root
 	}
-	o, err := m.previewTasks(ctx, collaborationSelection{Source: req.RoomIdentity, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, req.Caller, req.ServiceEpoch)
+	o, err := m.previewTasks(ctx, collaborationSelection{Source: req.RoomIdentity, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, req.Caller, req.ServiceEpoch, policies...)
 	if err != nil {
 		return v, err
 	}

@@ -196,7 +196,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     syncCatalog=()=>{if(key!==signature())directory(items,state.catalogConnected,links);};
     const menu=el("details","","task-add"),add=el("summary","＋ 新增","secondary-button");
     const actions=bar(button("新建任务集",newPlan),importButton());
-    if(links?.enabled){
+    if(links?.enabled&&!links.accounts_unavailable){
       const open=button("关联已有任务",()=>{
         directoryReturn={expanded:history.open,scroll:body.scrollTop,focus:"link"};
         linkForm(links.accounts);
@@ -207,12 +207,25 @@ export function createTaskSets({env,runtime,roomsUI}) {
     body.append(bar(menu,button("刷新",list,"text-button")));
     if(!items)body.append(el("p","内置任务集未加载，请刷新重试。","quiet"));
     if(!connected)body.append(el("p","协作状态暂不可读，请刷新重试。","quiet"));
-    const rows=taskDirectory(items||[],connected?rooms():[]);
-    if(!rows.length&&items&&connected)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
+    if(links?.accounts_unavailable)body.append(el("p","来源账号暂不可读，仍可解除关联。","quiet"));
+    if(!links)body.append(el("p","外部关联未加载，请刷新重试。","quiet"));
+    const rows=taskDirectory(items||[],connected?rooms():[],links?.links);
+    if(!rows.length&&items&&connected&&links)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
     const history=el("details","","task-history"),visible=[];
     history.append(el("summary","历史与归档"));history.open=!!expanded;
-    for(const {item,room} of rows){
+    for(const {item,room,link} of rows){
       const row=el("div","","task-directory-row"),status=el("span","","quiet");
+      if(link){
+        const account=links.accounts.find(a=>a.id===link.platform_id);
+        const open=button(link.root.scope+" #"+link.root.native_id,()=>{
+          directoryReturn={expanded:history.open,scroll:body.scrollTop,focus:open.dataset.directory};
+          return readLink(link,account);
+        },"collaboration-task");
+        open.dataset.directory=link.link_id;
+        status.textContent=[link.root.provider,link.root.instance,account?.name,account?.username,"已关联"].filter(Boolean).join(" · ");
+        open.append(status);row.append(open,unlinkButton(link));body.append(row);
+        continue;
+      }
       const root=room?.collaboration.root;
       const title=item?.title||[room.name,root?.provider!=="builtin"&&root?.native_id?"#"+root.native_id:""].filter(Boolean).join(" ");
       const open=button(title,async()=>{
@@ -259,7 +272,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       const account=accounts.find(a=>a.id===select.value),task_url=input.value.trim();
       if(!task_url){focusAfterRun=input;throw Error("请填写任务链接。");}
       if(!account){focusAfterRun=select;throw Error("请选择读取任务的账号。");}
-      const result=await query("task-link-preview",{task_url,platform_id:account.id,platform_version:account.version});
+      const result=await query("task-link-preview",{task_url,platform_id:account.id,platform_version:account.version,binding:account.binding});
       showSource(result,account,()=>linkForm(accounts,task_url,account.id));
     },"primary");
     form.append(urlLabel,accountLabel,el("p","仅预览平台任务，不会保存关联或启动协作。","quiet"),bar(submit,button("取消",list)));
@@ -272,7 +285,32 @@ export function createTaskSets({env,runtime,roomsUI}) {
   function originalTask(url){
     const link=el("a","查看原任务 ↗");link.href=url;link.target="_blank";link.rel="noopener noreferrer";return link;
   }
-  function showSource(source,account,edit){
+  function unlinkButton(link){
+    return button("解除关联",async()=>{
+      if(!window.confirm("从本会话解除关联？平台任务和已有协作记录将保留。"))return;
+      await query("task-link-remove",{link_id:link.link_id,expected_revision:link.revision});
+      directoryReturn=null;
+      await list();
+    },"text-button");
+  }
+  function linkActions(link,account){
+    return bar(button("返回列表",list,"text-button"),button("刷新来源",()=>readLink(link,account)),unlinkButton(link));
+  }
+  async function readLink(link,account){
+    reset();
+    const sourceAccount=account||link.root;
+    const actions=linkActions(link,sourceAccount);
+    body.append(actions,el("h3",link.root.scope+" #"+link.root.native_id));
+    focusAfterRun=actions.firstChild;
+    let result;
+    try{result=await query("task-link-read",{link_id:link.link_id});}
+    catch(e){
+      if(!e.status&&actions.isConnected)throw Error("未能读取平台任务，请检查网络后刷新来源。");
+      throw e;
+    }
+    showSource(result,sourceAccount,null,link);
+  }
+  function showSource(source,account,edit,link){
     reset();
     const overview=el("div"),panel=el("div"),heading=el("h3"),summary=el("p","","quiet"),observation=el("p","","quiet"),goal=el("p");
     const root=source.tasks.find(t=>sameTask(t.ref,source.root)),items=source.tasks.filter(t=>t.kind!=="epic");
@@ -280,10 +318,31 @@ export function createTaskSets({env,runtime,roomsUI}) {
     if(items.length&&items.every(t=>["open","completed","not_planned","closed_unknown"].includes(t.state)))
       caption.push("平台已关闭 "+items.filter(t=>t.state!=="open").length+" 项");
     renderTaskOverview(document,{heading,summary,observation,goal},{title:root.title||"任务 #"+source.root.native_id,
-      body:root.kind==="epic"?root.body:"",caption:caption.join(" · "),status:"只读预览 · 未保存关联",complete:true,observedAt:source.observed_at});
-    const change=button("修改链接或账号",edit,"text-button");
-    overview.append(bar(button("取消",list),change,originalTask(source.task_url)),heading,summary,observation,goal);
-    body.append(overview,panel);focusAfterRun=change;
+      body:root.kind==="epic"?root.body:"",caption:caption.join(" · "),status:link?"已关联 · 平台当前范围":"只读预览 · 未保存关联",complete:true,observedAt:source.observed_at});
+    let actions;
+    if(link){
+      actions=linkActions(link,account);
+      focusAfterRun=actions.firstChild;
+    }else{
+      const operation_id=randomUUID();
+      const save=button("关联",async()=>{
+        try{
+          await query("task-link-save",{operation_id,root:source.root,task_url:source.task_url,platform_id:account.id,platform_version:account.version,binding:account.binding});
+        }catch(e){
+          if(save.isConnected&&(!e.status||e.outcome==="unknown"))throw Error("关联结果待核对。可再次点击「关联」核对原操作，或返回列表刷新。");
+          if(save.isConnected&&([401,403,409].includes(e.status)||e.code==="identity"))edit();
+          throw e;
+        }
+        directoryReturn=null;
+        await list();
+      },"primary");
+      actions=bar(save,button("取消",list),button("修改链接或账号",edit,"text-button"));
+      focusAfterRun=save;
+    }
+    const url=source.task_url||root.url;
+    if(url)actions.append(originalTask(url));
+    overview.append(actions,heading,summary,observation,goal);
+    body.append(overview,panel);
     taskViews({overview,panel,observation,data:sourceGraph(source),filters:taskFilters.source});
   }
   async function get(item,target,resume){

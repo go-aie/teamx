@@ -43,6 +43,10 @@ type taskSetFile struct {
 func (m *roomManager) taskSetOwner(ctx context.Context, q taskSetRequest) (localtasks.Owner, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.taskSetOwnerLocked(ctx, q)
+}
+
+func (m *roomManager) taskSetOwnerLocked(ctx context.Context, q taskSetRequest) (localtasks.Owner, error) {
 	var o localtasks.Owner
 	e, err := m.workspaceRoom(q.RoomIdentity)
 	svc, _ := m.runtimeServiceLocked(q.RoomIdentity)

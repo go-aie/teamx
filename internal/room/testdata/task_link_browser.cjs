@@ -54,6 +54,45 @@ const assert=require("node:assert/strict");
     await click("返回任务依赖图");await click("取消");
     await dialog.getByText("＋ 新增").waitFor();
     assert.equal(await dialog.locator(".task-directory-row").count(),0);
+    await click("关联已有任务");
+    await input.fill(url);await select.selectOption(account.id);
+    await click("查看任务范围");
+    const operations=[];
+    await page.route("**/v1/collaboration/task-link-save",async route=>{
+      operations.push(route.request().postDataJSON().operation_id);
+      if(operations.length===1){
+        const response=await route.fetch();
+        assert.equal(response.status(),200);
+        await route.abort();
+      }else await route.continue();
+    });
+    await click("关联");
+    await dialog.getByText(/关联结果待核对/).waitFor();
+    await click("关联");
+    const row=dialog.locator(".task-directory-row .collaboration-task");
+    await row.waitFor();
+    assert(operations[0]&&operations[0]===operations[1]);
+    assert.match(await row.innerText(),/fixture\/repo #1/);
+    await click("刷新");
+    await row.waitFor();
+    assert(!calls.includes("task-link-read"));
+    await row.click();
+    await dialog.getByText(/平台当前范围/).waitFor();
+    assert.equal(await dialog.getByRole("link",{name:/查看原任务/}).getAttribute("href"),url);
+    await page.route("**/v1/collaboration/task-link-read",route=>route.abort(),{times:1});
+    await click("刷新来源");
+    await dialog.getByText(/检查网络后刷新来源/).waitFor();
+    await click("刷新来源");
+    await dialog.getByText(/平台当前范围/).waitFor();
+    assert.equal(calls.filter(c=>c==="task-link-read").length,3);
+    await page.route("**/v1/collaboration/task-link-read",route=>route.fulfill({status:403,json:{error:"identity"}}),{times:1});
+    await click("刷新来源");
+    await dialog.locator("#task-sets-error").filter({hasText:/./}).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/Fixture task|查看原任务|平台已关闭/);
+    page.once("dialog",d=>d.accept());
+    await click("解除关联");
+    await dialog.getByText("＋ 新增").waitFor();
+    assert.equal(await row.count(),0);
     assert.deepEqual(errors,[]);
   }catch(e){console.error(await page.locator("body").innerText(),errors,calls);throw e;}
   finally{await browser.close();}

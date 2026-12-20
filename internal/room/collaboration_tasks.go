@@ -28,7 +28,7 @@ func builtinVersion(root taskapi.TaskRef, p *collaboration.CodePolicy) (localtas
 }
 
 // Preview always uses the source author. It never grants responsibility.
-func (m *roomManager) previewTasks(ctx context.Context, in collaborationSelection, human Caller, epoch string) (o taskapi.Observation, err error) {
+func (m *roomManager) previewTasks(ctx context.Context, in collaborationSelection, human Caller, epoch string, policies ...accountQueryPolicy) (o taskapi.Observation, err error) {
 	q := taskapi.Scope{Root: in.Root, Limit: collaboration.MaxTasks}
 	if in.Root.Provider == "builtin" {
 		v, e := builtinVersion(in.Root, in.CodePolicy)
@@ -61,7 +61,7 @@ func (m *roomManager) previewTasks(ctx context.Context, in collaborationSelectio
 		}
 		o, e = f.ReadScope(ctx, q)
 		return e
-	})
+	}, policies...)
 	return
 }
 

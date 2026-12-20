@@ -157,6 +157,8 @@ func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
 	t.Setenv("USER", humanCaller.ID)
 	m, req, dir := collaborationMembersFixture(t)
 	scionConsumerIsolation(t, m, filepath.Join(dir, "scn"))
+	m.config.access, _, _ = accessFixture(t)
+	bindFixtureAccessSubject(m.config.access, humanCaller.ID)
 	m.config.execution = nil
 	svc, _ := m.runtimeServiceLocked(req.Source)
 	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.Source, ServiceEpoch: svc.info.ServiceEpoch, Caller: humanCaller}}
@@ -177,7 +179,7 @@ func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
 	} {
 		bad := q
 		change(&bad)
-		if w = managerHTTP(m, path, bad); w.Code < 400 || w.Code >= 500 {
+		if w = managerHTTP(m, path, taskLinkRequest{collaborationUIRequest: bad, Binding: a.Binding}); w.Code < 400 || w.Code >= 500 {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
@@ -191,7 +193,7 @@ func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
 	check(0)
 	read := func(count int) {
 		t.Helper()
-		w = managerHTTP(m, path, q)
+		w = managerHTTP(m, path, taskLinkRequest{collaborationUIRequest: q, Binding: a.Binding})
 		var v taskScopePreview
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Root != req.Root || v.TaskURL != q.TaskURL || v.ObservedAt.IsZero() || len(v.Tasks) != count || v.Tasks[0].Ref != req.Root || strings.Contains(w.Body.String(), "repository_readiness") {
 			t.Fatal(w.Code, w.Body.String())
@@ -220,7 +222,7 @@ func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ls.json"), []byte(`{"issues":[],"totalCount":"1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w = managerHTTP(m, path, q)
+	w = managerHTTP(m, path, taskLinkRequest{collaborationUIRequest: q, Binding: a.Binding})
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "更小的根任务") || strings.Contains(w.Body.String(), "Synthetic task body") {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -230,7 +232,7 @@ func TestTaskLinkPreviewWithoutExecution(t *testing.T) {
 		denied++
 		return &http.Response{StatusCode: 403, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	})
-	w = managerHTTP(m, path, q)
+	w = managerHTTP(m, path, taskLinkRequest{collaborationUIRequest: q, Binding: a.Binding})
 	if w.Code != 403 || !strings.Contains(w.Body.String(), "所选账号") || denied != 1 {
 		t.Fatal(w.Code, w.Body.String(), denied)
 	}

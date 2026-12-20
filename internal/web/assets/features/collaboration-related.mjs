@@ -9,7 +9,7 @@ export function relatedRooms(source,rooms=[]) {
 }
 
 export const roomKey=room=>JSON.stringify([room.room_id,room.room_instance]);
-export function taskDirectory(items,rooms) {
+export function taskDirectory(items,rooms,links=[]) {
   const remaining=new Map(rooms.map(r=>[roomKey(r),r]));
   const rows=items.map(item=>{
     const key=item.collaboration_room&&roomKey(item.collaboration_room);
@@ -17,6 +17,7 @@ export function taskDirectory(items,rooms) {
     remaining.delete(key);
     return {item,room};
   });
+  for(const link of links)rows.push({link});
   for(const room of remaining.values())rows.push({room});
   return rows;
 }

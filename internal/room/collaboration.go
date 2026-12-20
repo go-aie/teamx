@@ -657,9 +657,9 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
-	case "/v1/collaboration/task-link-options", "/v1/collaboration/task-link-preview":
+	case taskLinkOptionsPath, taskLinkPreviewPath, taskLinkSavePath, taskLinkReadPath, taskLinkRemovePath:
 		w.Header().Set("Cache-Control", "no-store")
-		var req collaborationUIRequest
+		var req taskLinkRequest
 		if !decodeToolRequest(w, r, &req) {
 			return
 		}
