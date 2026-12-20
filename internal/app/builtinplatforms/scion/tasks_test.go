@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/scion"
 )
 
@@ -71,11 +72,18 @@ func TestTaskScopeReadFailureBudget(t *testing.T) {
 	query.Binding.Account.Provider = "scion"
 	query.Binding.Account.Instance = "https://scion.example.invalid"
 	root := taskapi.TaskRef{Provider: "scion", Instance: query.Binding.Account.Instance, Scope: "fixture/repo", NativeID: "1"}
+	// Exercise the actual profile error boundary without sleeping for the CLI budget.
+	_, profile, _ := verificationProfile(t, root.Instance)
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	timeout := scion.VerifySnapshot(expired, root.Instance, *profile, platform.AccountIdentity{}, "", scion.Definition(os.Args[0]))
 	for _, tc := range []struct {
 		name          string
 		status        int
 		failure, want error
 	}{
+		{"profile-timeout", 0, taskExecutionError(timeout), context.DeadlineExceeded},
+		{"identity", 0, taskExecutionError(notificationQueryError("identity_mismatch")), taskapi.ErrPermissionDenied},
 		{"denied", 403, nil, taskapi.ErrPermissionDenied},
 		{"unavailable", 503, nil, taskapi.ErrUnavailable},
 		{"invalid", 200, nil, taskapi.ErrInvalidResponse},
@@ -99,7 +107,7 @@ func TestTaskScopeReadFailureBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = a.ReadScope(t.Context(), taskapi.Scope{Root: root, Limit: 2})
-			if !errors.Is(err, tc.want) || calls != 1 || strings.Contains(err.Error(), "private") || errors.Is(err, taskapi.ErrUnavailable) != (tc.name == "unavailable" || tc.name == "timeout") {
+			if !errors.Is(err, tc.want) || calls != 1 || strings.Contains(err.Error(), "private") || errors.Is(err, taskapi.ErrUnavailable) != (tc.want == taskapi.ErrUnavailable || tc.want == context.DeadlineExceeded) {
 				t.Fatal(err, calls)
 			}
 		})

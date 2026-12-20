@@ -42,6 +42,7 @@ const deliveryCheck=(stage,step)=>({
  description:`发布和 Review 回执已保存。${step}。核对后继续原任务，无需重新发布或写入 Review。`
 });
 const recoveryChecks={
+ platform_access_denied:{stage:'平台身份或权限待核对',button:'核对执行权',message:'请先恢复原账号和所需权限',description:'平台身份或权限校验未通过。请先恢复原账号和所需权限，再核对执行权。已有记录已保留，请勿重复写入。'},
  delivery_workspace:deliveryCheck('交付工作区待核对','请保留本地改动，确认并恢复原提交和干净工作区'),
  delivery_candidate:deliveryCheck('交付版本待核对','请核对原发布分支、Review 和目标版本'),
  delivery_scope:deliveryCheck('任务范围待核对','请核对原任务范围和状态'),

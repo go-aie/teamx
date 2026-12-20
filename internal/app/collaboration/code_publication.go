@@ -359,8 +359,7 @@ func publicationUnknown(id string, cause error) error {
 }
 
 func retryablePublication(err error) bool {
-	var op *codeapi.OperationError
-	return retryableRead(err) || errors.As(err, &op) && (op.Reason == "timeout" || op.Reason == "unavailable")
+	return err != nil && transientReadReason(codeFailure("publication", err).Reason)
 }
 
 // Unknown is eligible for a read of the original write only, never for
@@ -387,7 +386,7 @@ func (e Execution) publicationCheckIndex() int {
 		}
 		// An unknown write may only trigger inspection of this exact intent.
 		// It never substitutes for a positive receipt or a fresh grant.
-		transient := p.Failure.Reason == "timeout" || p.Failure.Reason == "unavailable"
+		transient := transientReadReason(p.Failure.Reason)
 		if p.State == "unknown" && p.Receipt == nil && e.Error == "code_publication_requires_reconciliation" && (transient || p.Failure.Reason == "outcome_unknown") {
 			return i
 		}

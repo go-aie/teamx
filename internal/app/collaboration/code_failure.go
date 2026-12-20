@@ -17,14 +17,13 @@ func codeFailure(stage string, err error) *codeapi.Failure {
 	var operation *codeapi.OperationError
 	if errors.As(err, &operation) {
 		copy := operation.Failure
+		if errors.Is(err, taskapi.ErrPermissionDenied) && !accessDenied(copy.Reason) {
+			copy.Reason = "permission_denied"
+		}
 		return &copy
 	}
-	reason := "unavailable"
+	reason := "unclassified"
 	switch {
-	case errors.Is(err, context.Canceled):
-		reason = "cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		reason = "timeout"
 	case errors.Is(err, taskapi.ErrPermissionDenied):
 		reason = "permission_denied"
 	case errors.Is(err, taskapi.ErrOwnershipLost):
@@ -37,10 +36,24 @@ func codeFailure(stage string, err error) *codeapi.Failure {
 		reason = "unsupported"
 	case errors.Is(err, codeapi.ErrConflict), errors.Is(err, taskapi.ErrConflict):
 		reason = "conflict"
+	case errors.Is(err, context.Canceled):
+		reason = "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "timeout"
 	case errors.Is(err, codeapi.ErrOutcomeUnknown), errors.Is(err, taskapi.ErrOutcomeUnknown):
 		reason = "outcome_unknown"
+	case errors.Is(err, codeapi.ErrUnavailable), errors.Is(err, taskapi.ErrUnavailable):
+		reason = "unavailable"
 	}
 	return &codeapi.Failure{Stage: stage, Reason: reason}
+}
+
+func accessDenied(reason string) bool {
+	switch reason {
+	case "permission_denied", "identity_mismatch", "credential_rejected", "credential_unavailable":
+		return true
+	}
+	return false
 }
 
 func transientCodeFailure(reason string) bool {
@@ -94,7 +107,10 @@ func transientReadReason(reason string) bool { return reason == "timeout" || rea
 
 // Across dispatch turns the original operation owns its recovery budget.
 func retryableRead(err error) bool {
-	return errors.Is(err, codeapi.ErrUnavailable) || errors.Is(err, taskapi.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
+	if !errors.Is(err, codeapi.ErrUnavailable) && !errors.Is(err, taskapi.ErrUnavailable) && !errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return transientReadReason(codeFailure("", err).Reason)
 }
 
 // Only before a write or after a definitive negative receipt. Give automatic

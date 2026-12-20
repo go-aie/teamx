@@ -64,6 +64,12 @@ func codeExecutionFailure(stage string, err error) *codeapi.OperationError {
 			switch code := coded.NotificationCode(); code {
 			case "permission_denied", "identity_mismatch", "credential_unavailable", "credential_rejected":
 				reason, cause = code, taskapi.ErrPermissionDenied
+			case "timeout":
+				reason, cause = code, context.DeadlineExceeded
+			case "cancelled":
+				reason, cause = code, context.Canceled
+			case "invalid_response":
+				reason, cause = code, taskapi.ErrInvalidResponse
 			case "native_exit_4":
 				reason, cause = "unavailable", codeapi.ErrUnavailable
 			case "output_limit":

@@ -286,3 +286,10 @@ test('delivery conflict keeps the original inspection and confirmed writes visib
  assert.match(nextLabel(p),/核对原交付/);
  assert.match(reasonLabel(p.reasons[0]),/恢复原提交和干净工作区/);
 });
+
+test('platform denial requires account recovery before reconciliation',()=>{
+ const p={stage:'needs_check',code:{},next:{owner:'operator',action:'reconcile'},reasons:[{code:'platform_access_denied'}]};
+ assert.equal(stageLabel(p),'平台身份或权限待核对');
+ assert.match(nextLabel(p),/核对执行权/);
+ assert.match(reasonLabel(p.reasons[0]),/恢复原账号和所需权限/);
+});

@@ -334,14 +334,14 @@ func ProjectProgress(in ProgressInput) Progress {
 				p.Next.CodeReferences = n.References()
 				for _, reason := range n.Reasons {
 					switch reason {
-					case "post_merge_verification_failed", "local_cleanup_failed", "completion_inspection_failed", "completion_preflight_failed":
+					case "platform_access_denied", "post_merge_verification_failed", "local_cleanup_failed", "completion_inspection_failed", "completion_preflight_failed":
 						finishBlocked = true
 					}
 					add(reason, "blocks_completion", n.Owner)
 				}
 			}
 		}
-		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && (e.checkingAuthority(now) || e.submissionAuthorityID() != "" && e.reviewCheckID() != "")
+		checkingAuthority := hasRun && in.Definition.CodePolicy != nil && (e.checkingAuthority(now) || e.submissionAuthorityCheck() != nil && e.reviewCheckID() != "")
 		switch {
 		case active > 1:
 			add("identity_conflict", "blocks_execution", "operator")
@@ -644,12 +644,12 @@ func ProjectProgress(in ProgressInput) Progress {
 				reason = "task_facts_require_reconciliation"
 			}
 			if !finishBlocked {
+				if n := e.CodeReviewNext(in.Definition, now); n != nil && slices.Contains(n.Reasons, "platform_access_denied") {
+					reason = "platform_access_denied"
+				}
 				add(reason, "blocks_execution", "operator")
 			}
 			next("operator", "reconcile")
-			if id := e.submissionAuthorityID(); id != "" {
-				p.Next.OperationID = id
-			}
 		}
 		for _, q := range in.Questions {
 			belongs := false

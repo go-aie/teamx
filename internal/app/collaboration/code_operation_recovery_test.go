@@ -216,11 +216,15 @@ type recoveryReviewReads struct {
 	codeapi.Reviews
 	failures, reads int
 	stale           bool
+	denied          bool
 }
 
 func (v *recoveryReviewReads) Read(ctx context.Context, ref codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
 	v.reads++
 	o, err := v.Reviews.Read(ctx, ref)
+	if v.denied {
+		return o, errors.Join(context.DeadlineExceeded, taskapi.ErrPermissionDenied)
+	}
 	if v.reads <= v.failures {
 		if !v.stale {
 			return o, codeapi.ErrUnavailable
@@ -229,6 +233,23 @@ func (v *recoveryReviewReads) Read(ctx context.Context, ref codeapi.ReviewRef) (
 		o.Snapshot.Token = "stale"
 	}
 	return o, err
+}
+
+func TestCodeReviewRefreshDenied(t *testing.T) {
+	h, v, _ := mergeFixture(t)
+	r := h.r
+	reads := &recoveryReviewReads{Reviews: v, denied: true}
+	r.host.Code.Reviews = reads
+	if err := r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrPermissionDenied) {
+		t.Fatal(err)
+	}
+	_ = r.AdvanceCode(t.Context())
+	e := r.Snapshot()
+	n := e.CodeReviewNext(r.definition, time.Now())
+	p := automaticProgress(t, h)
+	if reads.reads != 1 || v.writes.Load() != 0 || e.RecoveryFailure == nil || e.RecoveryFailure.Reason != "permission_denied" || n == nil || n.Owner != "operator" || n.Action != "reconcile" || p.Next.Owner != n.Owner || p.Next.Action != n.Action || !hasProgressReason(p, "platform_access_denied") {
+		t.Fatal(reads.reads, e.RecoveryFailure, n, p.Next, p.Reasons)
+	}
 }
 
 func TestCodeReviewedObservationRecovery(t *testing.T) {

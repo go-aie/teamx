@@ -198,8 +198,13 @@ func preparationFixture(t *testing.T) *preparationHarness {
 	t.Helper()
 	d, _ := codePolicyFixture()
 	g := newPreparationGit(t, d.CodePolicy.Bindings.Repository.Repository)
-	h := &preparationHarness{g: g, a: &preparationAuthority{task: d.Root}, f: &preparationFacts{d: d}, journal: filepath.Join(t.TempDir(), "execution.json")}
 	assignment := Assignment{ID: "assignment", Task: d.Root, Worker: identity.MemberIdentity{RoomIdentity: d.Lead.RoomIdentity, AgentID: "worker", MembershipID: "original-membership"}, PrepareID: "prepare-member", Phase: "prepared"}
+	return preparationRunner(t, d, g, filepath.Join(t.TempDir(), "execution.json"), Execution{Version: 1, Assignment: assignment, StartID: "original-start", Phase: "reserved"})
+}
+
+func preparationRunner(t *testing.T, d Definition, g *preparationGit, journal string, e Execution) *preparationHarness {
+	t.Helper()
+	h := &preparationHarness{g: g, a: &preparationAuthority{task: d.Root}, f: &preparationFacts{d: d}, journal: journal}
 	host := ExecutionHost{SharedFacts: true, Code: &CodeServices{Bindings: d.CodePolicy.Bindings, Authority: h.a, Repository: g, Directory: g.dir, BindingID: "account-generation-and-program-fingerprint"}, Save: h.save, Handoff: func(_ context.Context, e Execution) (uint64, error) {
 		if e.CodePreparation == nil || e.CodePreparation.Receipt == nil || e.Baseline != g.base {
 			t.Error("inaccurate handoff")
@@ -213,7 +218,7 @@ func preparationFixture(t *testing.T) *preparationHarness {
 		return nil
 	}, Settle: func(context.Context) error { return nil }}
 	var err error
-	h.r, err = newRunner(d, Execution{Version: 1, Assignment: assignment, StartID: "original-start", Phase: "reserved"}, h.f, nil, nil, host)
+	h.r, err = newRunner(d, e, h.f, nil, nil, host)
 	if err != nil {
 		t.Fatal(err)
 	}

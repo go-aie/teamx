@@ -761,11 +761,17 @@ type submissionAuthorityFault struct {
 	written  func() bool
 	failures int
 	calls    int
+	onRetry  func() error
 }
 
 func (a *submissionAuthorityFault) Observe(ctx context.Context, q taskapi.InspectRequest) (taskapi.AuthorityObservation, error) {
 	if a.written() {
 		a.calls++
+		if a.calls == 2 && a.onRetry != nil {
+			if err := a.onRetry(); err != nil {
+				return taskapi.AuthorityObservation{}, err
+			}
+		}
 		if a.calls <= a.failures {
 			return taskapi.AuthorityObservation{}, taskapi.ErrUnavailable
 		}
@@ -775,7 +781,7 @@ func (a *submissionAuthorityFault) Observe(ctx context.Context, q taskapi.Inspec
 
 func TestCodeSubmissionConfirmedAuthority(t *testing.T) {
 	for _, step := range []string{"publication", "review"} {
-		for _, mode := range []string{"once", "persistent"} {
+		for _, mode := range []string{"once", "persistent", "revoked", "scope-denied", "in-flight-denial"} {
 			t.Run(step+"/"+mode, func(t *testing.T) {
 				h, v, g, in := submissionFixture(t)
 				submitFixture(t, h, "delivery", in)
@@ -820,7 +826,8 @@ func TestCodeSubmissionConfirmedAuthority(t *testing.T) {
 					}
 					h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrUnavailable)
 				}
-				if mode == "once" {
+				switch mode {
+				case "once":
 					advanceSubmission(t, h)
 					e := h.r.Snapshot()
 					if e.Phase != "running" || e.Error != "" || e.Delivery != nil || fault.calls != 2 || e.submissionView(s).Failure != nil || notices != 0 {
@@ -834,7 +841,44 @@ func TestCodeSubmissionConfirmedAuthority(t *testing.T) {
 					if len(e.DeliveryVersions) != 1 || e.DeliveryID != s.ID || e.Delivery.Commit != in.Commit || e.DeliveryVersions[0].Author != s.Author || v.creates.Load() != 1 || notices != 0 {
 						t.Fatal(e.View())
 					}
-				} else {
+				case "revoked", "scope-denied", "in-flight-denial":
+					// Denial may come from the authority retry or an independent
+					// scope refresh. A later successful read cannot lift it.
+					started := time.Now()
+					wantCalls := 2
+					denyScope := func() { h.r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrPermissionDenied) }
+					switch mode {
+					case "scope-denied":
+						wantCalls = 1
+						denyScope()
+					case "in-flight-denial":
+						fault.onRetry = func() error { denyScope(); return nil }
+						if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, codeapi.ErrConflict) {
+							t.Fatal(err)
+						}
+					case "revoked":
+						fault.onRetry = func() error { return taskapi.ErrPermissionDenied }
+						if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, taskapi.ErrPermissionDenied) {
+							t.Fatal(err)
+						}
+					}
+					for i := range 2 {
+						if i == 1 {
+							restartSubmission(t, h)
+						}
+						_ = h.r.AdvanceCode(t.Context())
+						e := h.r.Snapshot()
+						next := e.CodeReviewNext(h.r.definition, time.Now())
+						progress := automaticProgress(t, h)
+						if next == nil || next.Owner != "operator" || next.Action != "reconcile" || next.OperationID != id || len(next.Reasons) != 1 || next.Reasons[0] != "platform_access_denied" || progress.Next.Owner != next.Owner || progress.Next.Action != next.Action || progress.Next.OperationID != id || !hasProgressReason(progress, "platform_access_denied") {
+							t.Fatal(next, progress.Next, progress.Reasons)
+						}
+						if h.r.Admitted() || e.Delivery != nil || e.Phase != "blocked" || fault.calls != wantCalls || (step == "review" && v.creates.Load() != 1) || (step == "publication" && v.creates.Load() != 0) {
+							t.Fatal("revocation lost after dispatch or restart", fault.calls, v.creates.Load(), e.Phase)
+						}
+					}
+					t.Logf("denial through restart=%s authority_reads=%d publications=%d reviews=%d", time.Since(started), fault.calls, g.published.Load(), v.creates.Load())
+				case "persistent":
 					for i := range 3 {
 						if i == 1 {
 							restartSubmission(t, h)

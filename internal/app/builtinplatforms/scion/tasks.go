@@ -3,6 +3,7 @@ package scion
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -132,6 +133,17 @@ func taskError(err error) error {
 	}
 	return kind
 }
+
+func scopeReadResult(ctx context.Context, operation string, started time.Time, err error) error {
+	codetiming.Record(ctx, "read", operation, started, err)
+	if err != nil {
+		// Log only the sanitized classification, never native output or task IDs.
+		err = taskError(err)
+		slog.WarnContext(ctx, "Scion scope read failed", "operation", operation, "failure", err.Error(), "elapsed", time.Since(started))
+	}
+	return err
+}
+
 func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Observation, error) {
 	n, err := a.number(s.Root)
 	if err != nil || s.Limit < 1 || s.Limit > scion.MaxTaskLimit {
@@ -141,9 +153,8 @@ func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Obs
 	// whether descendants were omitted; never silently call it complete.
 	started := time.Now()
 	root, err := a.native.Read(ctx, n)
-	codetiming.Record(ctx, "read", "scope_root", started, err)
-	if err != nil {
-		return taskapi.Observation{}, taskError(err)
+	if err := scopeReadResult(ctx, "scope_root", started, err); err != nil {
+		return taskapi.Observation{}, err
 	}
 	limit := s.Limit - 1
 	if limit == 0 {
@@ -151,9 +162,8 @@ func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Obs
 	}
 	started = time.Now()
 	page, err := a.native.Descendants(ctx, n, limit)
-	codetiming.Record(ctx, "read", "scope_descendants", started, err)
-	if err != nil {
-		return taskapi.Observation{}, taskError(err)
+	if err := scopeReadResult(ctx, "scope_descendants", started, err); err != nil {
+		return taskapi.Observation{}, err
 	}
 	result := taskapi.Observation{Root: s.Root, Tasks: []taskapi.Task{a.fact(root)}, Truncated: page.Truncated, ObservedAt: time.Now().UTC()}
 	for _, i := range page.Issues {
@@ -191,7 +201,11 @@ func taskExecutionError(err error) error {
 		return scion.ErrTaskPermission
 	case "unavailable":
 		return scion.ErrTaskUnavailable
-	case "output_limit":
+	case "timeout":
+		return context.DeadlineExceeded
+	case "cancelled":
+		return context.Canceled
+	case "invalid_response", "output_limit":
 		return scion.ErrTaskResponse
 	}
 	return err

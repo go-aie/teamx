@@ -20,7 +20,11 @@ import (
 
 const CLIVersion = scionauth.CLIVersion
 
-func failure(code string) error { return errors.New(code) }
+// Keep the bounded provider code across both prepared HTTP and CLI calls.
+type failure string
+
+func (e failure) Error() string            { return string(e) }
+func (e failure) NotificationCode() string { return string(e) }
 
 // Executable is retained connection evidence; runtime selection is supplied
 // separately. Profile is an opaque service-owned directory, never a

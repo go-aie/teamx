@@ -140,6 +140,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 	if c.Paused || c.Pending != "" || e.Paused || e.ControlPending != "" {
 		return guide("operator", e.ControlPending, "Original controls block continuation. Stop this attempt's work and preserve saved receipts. The operator must inspect the original pause/control and responsibility through existing controls; technical acceptance or messages cannot lift controls or restore revoked tools.")
 	}
+	if next != nil && slices.Contains(next.Reasons, "platform_access_denied") {
+		return guide("operator", next.OperationID, "Platform identity or permission verification failed. Stop work. Ask the operator to restore the original account and permissions, then reconcile the original execution. Preserve receipts and do not repeat writes.")
+	}
 	if next != nil && slices.Contains(next.Reasons, "handoff_check_failed") {
 		return guide("operator", e.FinishID, "Automatic PR handoff checks failed before the write. The delivery is saved. Ask the operator to check execution authority on this task. Do not request Lead review or resubmit.")
 	}

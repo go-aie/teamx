@@ -45,7 +45,7 @@ func accountProcessError(code int, data []byte, preparation error) error {
 	if preparation != nil {
 		switch preparation.Error() {
 		case "identity_mismatch":
-			return notification.ErrConflict
+			return errors.Join(notification.ErrConflict, notification.ErrIdentity)
 		case "credential_unavailable", "credential_rejected":
 			return platform.ErrCredential
 		default:

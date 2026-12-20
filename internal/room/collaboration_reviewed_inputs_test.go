@@ -268,7 +268,7 @@ func TestCollaborationReviewedDeliveryReplay(t *testing.T) {
 		t.Fatal(page)
 	}
 	text := page.RoomEntries[1].Text
-	for _, part := range []string{"replacement-review", e.Delivery.Commit, "unverified_count=1", "status --assignment " + e.Assignment.ID} {
+	for _, part := range []string{"replacement-review", e.Delivery.Commit, "unverified_count=1", "collaboration acceptance", "decision=ready_for_review", "status --assignment " + e.Assignment.ID} {
 		if !strings.Contains(text, part) || strings.Contains(text, "private material") {
 			t.Fatal(text)
 		}

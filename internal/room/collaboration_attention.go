@@ -269,6 +269,17 @@ func checkCollaborationReminder(state RoomSnapshot, msg PostMessage, now time.Ti
 			continue
 		}
 		for _, prior := range state.Messages[i+1:] {
+			// The user can act on the card while the Lead composes its first reply.
+			// Match the published decision to the notice, even before the Lead wake.
+			if a := prior.Event; a != nil && a.Kind == "collaboration_final_authorization" &&
+				prior.Author == (Author{Kind: "human", ID: e.FinalAuthorizationFor}) &&
+				slices.Contains(e.RelatedSeqs, a.SourceSeq) && (msg.ReplyTo == m.Seq || msg.ReplyTo == a.SourceSeq) {
+				return &requestDiagnostic{
+					cause: ErrRequest, Field: "reply_to", Outcome: "not_applied",
+					Message: "Message not sent. The user has already confirmed final authorization.",
+					Hint:    "Do not resend this reminder. Follow the current collaboration status.",
+				}
+			}
 			replied := prior.ordinary() && prior.Author == msg.Caller.Author && prior.AuthorMembershipID == msg.Caller.MembershipID && (prior.ReplyTo == m.Seq || slices.Contains(e.RelatedSeqs, prior.ReplyTo))
 			fallback := prior.Event != nil && prior.Event.Kind == "collaboration_attention_fallback" && slices.ContainsFunc(e.RelatedSeqs, func(seq uint64) bool {
 				return slices.Contains(prior.Event.RelatedSeqs, seq)

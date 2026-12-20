@@ -26,6 +26,20 @@ func (e Execution) scopeFailureView() *codeapi.Failure {
 	return &f
 }
 
+// A confirmed reviewed merge can return to result verification. Never
+// recover an unresolved merge, an automatic finish or a partial receipt here.
+func (e Execution) mergedReview() bool {
+	m := e.appliedMerge()
+	return m != nil && m.Receipt.Result != nil && m.Basis.Kind != "automatic" &&
+		e.reviewHandedOff() && e.LocalSettled && e.FinishID == "" && e.CodeCompletion == nil
+}
+
+// A failed task read can leave the grant unknown after a confirmed merge.
+// Keep its original diagnostic and allow only the bounded read-only checks.
+func (e Execution) retryMergedTaskRead(f *codeapi.Failure) bool {
+	return f.Stage == "task_read" && (transientCodeFailure(f.Reason) || f.Reason == "unclassified") && e.mergedReview()
+}
+
 func (e Execution) scopeRecoveryAllowed() bool {
 	f := e.ScopeFailure
 	return f != nil && f.ResumePhase != "" && f.ControlRevision == e.ControlRevision &&
@@ -33,7 +47,7 @@ func (e Execution) scopeRecoveryAllowed() bool {
 		!e.Paused && !e.StopRequested && e.ControlPending == "" && e.PendingID == "" &&
 		e.RenewalFailure == nil && (e.RecoveryFailure == nil || e.RecoveryFailure.Stage == "scope_recovery") &&
 		e.TechnicalPending == "" && !e.publicationPending() && !e.reviewPending() &&
-		!e.codeTransitionPending() && e.unresolvedMerge() == nil && e.appliedMerge() == nil &&
+		!e.codeTransitionPending() && e.unresolvedMerge() == nil && (e.appliedMerge() == nil || e.mergedReview()) &&
 		e.CodeCompletion == nil && e.CodePreparation != nil && e.CodePreparation.State == "prepared" &&
 		e.CodePreparation.Receipt != nil && e.HandoffSeq != 0
 }
@@ -53,7 +67,8 @@ func (e Execution) deliveryRecoveryOwner() (DeliveryRecovery, bool) {
 	d := DeliveryRecovery{DeliveryID: e.DeliveryID, ControlRevision: e.ControlRevision}
 	if e.Paused || e.StopRequested || e.ControlPending != "" || e.TechnicalID != "" || e.TechnicalPending != "" ||
 		e.FinishID != "" || e.publicationPending() || e.reviewPending() || e.codeTransitionPending() ||
-		e.unresolvedMerge() != nil || e.appliedMerge() != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil {
+		e.unresolvedMerge() != nil || e.CodeCompletion != nil ||
+		e.FinalAuthorization != nil && !e.reviewHandedOff() || e.appliedMerge() != nil && !e.mergedReview() {
 		return d, false
 	}
 	d.AwaitingReview = e.reviewHandedOff()
@@ -126,14 +141,15 @@ func (e Execution) checkingDeliveryAuthority(now time.Time) bool {
 	if e.PendingID == "" {
 		return e.RenewalFailure == nil && (e.RecoveryFailure == nil || e.RecoveryFailure.Stage == "scope_recovery" && transientCodeFailure(e.RecoveryFailure.Reason))
 	}
+	f := e.RecoveryFailure
 	return e.PendingAction == "maintain" && e.RenewalFailure != nil && e.RenewalFailure.OutcomeUnknown &&
-		e.RecoveryFailure != nil && e.RecoveryFailure.Stage == "authority_observe" && transientCodeFailure(e.RecoveryFailure.Reason)
+		f != nil && (f.Stage == "authority_observe" && transientCodeFailure(f.Reason) || e.retryHeartbeatTaskRead(f))
 }
 
 // A settled delivery can return only to its original side of the handoff.
 // Neither phase permits restarting the worker or inferring a transition.
 func (e Execution) reviewScopeOwner(phase string) bool {
-	if e.Paused || e.Delivery == nil || e.DeliveryID == "" || e.FinalAuthorization != nil ||
+	if e.Paused || e.Delivery == nil || e.DeliveryID == "" || e.FinalAuthorization != nil && !e.reviewHandedOff() || e.appliedMerge() != nil && !e.mergedReview() ||
 		e.TechnicalID != "" || e.RecoveryFailure != nil || e.HasActiveDeliverySubmission() {
 		return false
 	}
@@ -208,7 +224,19 @@ func (r *Runner) recoverReviewScope(ctx context.Context) {
 	before := cloneExecution(r.record)
 	r.mu.Unlock()
 	action := before.acceptanceAction()
-	review, grant, err := r.inspectCodeCandidate(use, before, action)
+	var review codeapi.ReviewObservation
+	var grant taskapi.AuthorityObservation
+	merged := before.mergedReview()
+	if a := before.FinalAuthorization; a != nil && !a.Matches(r.definition, before.Assignment.ID) {
+		err = taskapi.ErrPermissionDenied
+	} else if merged {
+		err = r.inspectCodeResult(use, before)
+		if err == nil {
+			grant, err = r.host.Code.Authority.Observe(use, taskapi.InspectRequest{Task: before.Assignment.Task, ClaimRef: before.Claim})
+		}
+	} else {
+		review, grant, err = r.inspectCodeCandidate(use, before, action)
+	}
 	r.mu.Lock()
 	e := &r.record
 	if use.Err() != nil || r.externallyPaused.Load() || e.Revision != before.Revision || !e.LocalSettled || !e.reviewRecoveryReady(time.Now(), before.ObservedAt) {
@@ -222,7 +250,7 @@ func (r *Runner) recoverReviewScope(ctx context.Context) {
 	}
 	if err != nil {
 		failure := codeFailure("scope_recovery", err)
-		if transientCodeFailure(failure.Reason) {
+		if transientCodeFailure(failure.Reason) || e.retryMergedTaskRead(failure) {
 			return
 		}
 		if e.DeliveryRecovery != nil {
@@ -233,7 +261,9 @@ func (r *Runner) recoverReviewScope(ctx context.Context) {
 			e.ScopeFailure.ResumePhase = ""
 		}
 	} else {
-		e.CodeReviewObservation = &review
+		if !merged {
+			e.CodeReviewObservation = &review
+		}
 		if e.DeliveryRecovery != nil {
 			e.Phase, e.Error, e.DeliveryRecovery, e.ScopeFailure = "awaiting_review", "", nil, nil
 		} else {
@@ -253,6 +283,23 @@ func (e Execution) pausedScopeOwner() bool {
 		return e.Phase == "paused" && e.Error == ""
 	}
 	return e.Phase == "blocked" && e.Error == "task_facts_require_reconciliation" && f.ResumePhase == "paused" && f.ControlRevision == e.ControlRevision
+}
+
+func codingTaskRead(f *codeapi.Failure) bool {
+	return f.Stage == "task_read" && (transientReadReason(f.Reason) || f.Reason == "unclassified")
+}
+
+// Only the original pre-delivery owner or a confirmed reviewed merge can
+// wait out a task read failure during heartbeat inspection.
+func (e Execution) retryHeartbeatTaskRead(f *codeapi.Failure) bool {
+	return e.Delivery == nil && codingTaskRead(f) || e.retryMergedTaskRead(f)
+}
+
+func (e Execution) retryCodingTaskRead(f *codeapi.Failure) bool {
+	if !codingTaskRead(f) {
+		return false
+	}
+	return e.codingPhaseAllowed() && !e.LocalSettled || e.checkingCodingScope(time.Now())
 }
 
 func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, err error) {
@@ -285,8 +332,17 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 		}
 		// An unresolved write or another failure keeps its original recovery
 		// owner. Repeated scope errors must not replace that diagnostic/intent.
+		failure := codeFailure(stage, err)
 		if r.record.Error != "" && r.record.Error != "task_facts_require_reconciliation" {
-			invalidDelivery := r.record.DeliveryRecovery != nil && (stage != "scope_read" || !transientCodeFailure(codeFailure(stage, err).Reason))
+			// A confirmed write may be waiting only for its authority check.
+			// Keep that receipt and its failure, but fence even an in-flight
+			// successful check if the independent scope read lost access.
+			if accessDenied(failure.Reason) && r.record.submissionAuthorityCheck() != nil && r.record.ScopeFailure == nil {
+				r.record.ScopeFailure = &ScopeFailure{Failure: *failure, ObservedAt: time.Now().UTC(), ControlRevision: r.record.ControlRevision}
+				_ = r.save()
+			}
+			invalidDelivery := r.record.DeliveryRecovery != nil && (stage != "scope_read" ||
+				!transientCodeFailure(failure.Reason) && !r.record.retryHeartbeatTaskRead(failure))
 			if invalidDelivery || r.record.Phase != "blocked" {
 				r.record.DeliveryRecovery = nil
 				r.record.Phase = "blocked"
@@ -295,11 +351,12 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 			r.mu.Unlock()
 			return
 		}
-		failure := *codeFailure(stage, err)
 		resume := ""
 		// Only transport/read uncertainty is recoverable; an unavailable result
 		// from scope validation can also mean truncated or unresolved task facts.
-		if stage == "scope_read" && failure.Stage == stage && transientCodeFailure(failure.Reason) && ctx.Err() == nil {
+		if stage == "scope_read" && (failure.Stage == stage && transientCodeFailure(failure.Reason) ||
+			failure.Stage == "task_read" && transientReadReason(failure.Reason) ||
+			r.record.retryMergedTaskRead(failure) || r.record.retryCodingTaskRead(failure)) && ctx.Err() == nil {
 			if r.record.pausedScopeOwner() {
 				resume = "paused"
 			} else if r.record.ScopeFailure != nil && r.record.scopeRecoveryAllowed() {
@@ -311,8 +368,13 @@ func (r *Runner) refreshCodeFacts(ctx context.Context, o taskapi.Observation, er
 			}
 		}
 		previous := r.record.ScopeFailure
-		next := &ScopeFailure{Failure: failure, ResumePhase: resume, ControlRevision: r.record.ControlRevision}
+		next := &ScopeFailure{Failure: *failure, ResumePhase: resume, ControlRevision: r.record.ControlRevision}
 		if previous != nil {
+			// A later outage must not hide a denial or reopen its recovery window.
+			if accessDenied(previous.Failure.Reason) && transientCodeFailure(failure.Reason) {
+				r.mu.Unlock()
+				return
+			}
 			next.ObservedAt = previous.ObservedAt
 		} else {
 			next.ObservedAt = time.Now().UTC()

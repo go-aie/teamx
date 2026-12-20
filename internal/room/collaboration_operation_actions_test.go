@@ -234,13 +234,25 @@ func TestCollaborationOperationFinalAuthorizationAndIdempotency(t *testing.T) {
 	}
 	state, _ := readPublishedRoom(m.roomDir(room.RoomID), room.RoomIdentity)
 	events := 0
+	var group uint64
 	for _, msg := range state.Messages {
+		if msg.Event != nil && msg.Event.Kind == "collaboration_attention_required" && msg.Event.SourceSeq == req.NoticeSeq {
+			group = msg.Seq
+		}
 		if msg.Event != nil && msg.Event.ID == req.ActionID+"-authorized" {
 			events++
 		}
 	}
 	if events != 1 {
 		t.Fatal("Lead wake count", events)
+	}
+	svc := mustSourceService(t, m, room.RoomIdentity)
+	lead := agentCallerIdentity(*e.Acceptances[len(e.Acceptances)-1].Verifier)
+	for _, seq := range []uint64{req.NoticeSeq, group} {
+		post := PostMessage{RoomIdentity: room.RoomIdentity, Caller: lead, ClientMessageID: fmt.Sprintf("late-%d", seq), ReplyTo: seq, Text: "@" + humanCaller.ID + " 请确认是否授权合入。"}
+		if _, err := callRoomWrite[PostReceipt](t.Context(), svc.room, post); err == nil || !strings.Contains(err.Error(), "already confirmed") {
+			t.Fatal("late authorization reminder", seq, err)
+		}
 	}
 	v, err := m.collaborationProjection(q)
 	if err != nil || v.Operations[0].Status != "resolved" || v.Operations[0].NeedsHuman || v.Operations[0].Unavailable != "" {
@@ -707,6 +719,13 @@ func TestCollaborationFinalScopeReminder(t *testing.T) {
 	restored := project(original, now, "")
 	if len(restored) != 1 || restored[0].NoticeSeq != notice.Seq || !restored[0].WriteAvailable {
 		t.Fatalf("restored: %+v", restored)
+	}
+	denied := e
+	denied.ScopeFailure = &collaboration.ScopeFailure{Failure: codeapi.Failure{Stage: "task_read", Reason: "permission_denied"}, ObservedAt: now}
+	views := project(denied, now, "scope_observation_failed")
+	guide := localCollaborationExecutionGuidance(denied, denied.View(), control, in.Definition)
+	if len(views) != 2 || views[0].Kind != "operator_reconcile" || !views[0].NeedsHuman || views[0].WriteAvailable || guide == nil || guide.Owner != "operator" || guide.Action != "reconcile" || !strings.Contains(guide.Hint, "original account") {
+		t.Fatal(guide, views)
 	}
 	later := now.Add(2 * time.Minute)
 	expired := project(e, later, "scope_observation_failed")

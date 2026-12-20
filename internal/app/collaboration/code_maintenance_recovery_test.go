@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
@@ -189,7 +190,15 @@ func TestCodeMaintenanceWorkerRecoveryGuards(t *testing.T) {
 // Drive the production ticker across the original 30s backoff. A successful
 // scope observation at 49s (as in round 20) is not proof of responsibility.
 func TestCodeMaintenanceRecoveryClock(t *testing.T) {
-	for _, recoverable := range []bool{true, false} {
+	for _, tc := range []struct {
+		reason      string
+		recoverable bool
+	}{
+		{"", true}, {"", false},
+		{"unclassified", true}, {"unclassified", false},
+		{"timeout", true}, {"unavailable", true}, {"permission_denied", false},
+	} {
+		recoverable := tc.recoverable
 		synctest.Test(t, func(t *testing.T) {
 			r, scope, _, starts := scopeRecoveryFixture()
 			r.ctx, r.cancel = context.WithCancel(t.Context())
@@ -197,6 +206,13 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 			r.record.Authority.Maintenance = taskapi.AuthorityMaintenance{Kind: taskapi.MaintainAuthority, DueAt: time.Now()}
 			a := &maintenanceRecoveryAuthority{observation: *r.record.Authority, writeErr: taskapi.ErrOutcomeUnknown, readErr: taskapi.ErrUnavailable}
 			r.host.Code.Authority = a
+			if tc.reason != "" {
+				a.readErr = &codeapi.OperationError{Failure: codeapi.Failure{Stage: "task_read", Reason: tc.reason}, Cause: errors.New(tc.reason)}
+				if tc.reason == "unclassified" {
+					r.RefreshObservation(t.Context(), taskapi.Observation{}, a.readErr)
+					time.Sleep(5 * time.Second)
+				}
+			}
 			a.onRead = func() {
 				if recoverable && a.reads == 3 {
 					a.readErr = nil
@@ -208,7 +224,21 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 			go r.maintain()
 			defer func() { r.cancel(); <-r.done }()
 			synctest.Wait()
-			time.Sleep(50 * time.Second)
+			time.Sleep(15 * time.Second)
+			synctest.Wait()
+			first := r.Snapshot()
+			if tc.reason == "permission_denied" {
+				time.Sleep(40 * time.Second)
+				synctest.Wait()
+				if first.checkingAuthority(time.Now()) || a.reads != 1 || a.writes != 1 || *starts != 0 {
+					t.Fatal("retried denied observation", a.reads)
+				}
+				return
+			}
+			if tc.reason == "unclassified" {
+				r.RefreshObservation(t.Context(), taskapi.Observation{}, a.readErr)
+			}
+			time.Sleep(35 * time.Second)
 			synctest.Wait()
 			scope.ObservedAt = time.Now()
 			r.RefreshObservation(t.Context(), scope, nil)
@@ -216,7 +246,10 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 			r.mu.Lock()
 			writes, reads := a.writes, a.reads
 			r.mu.Unlock()
-			if writes != 1 || reads != 2 || *starts != 0 || !blocked.checkingDeliveryAuthority(time.Now()) {
+			if tc.reason == "unclassified" && (first.ScopeFailure == nil || blocked.DeliveryRecovery == nil || blocked.DeliveryRecovery.StartedAt != first.ScopeFailure.ObservedAt) {
+				t.Fatal("lost original scope window")
+			}
+			if blocked.PendingID == "" || blocked.PendingID != first.PendingID || writes != 1 || reads != 2 || *starts != 0 || !blocked.checkingDeliveryAuthority(time.Now()) {
 				t.Fatal("wrong owner before second retry", writes, reads, blocked.Phase)
 			}
 			time.Sleep(12 * time.Second)
@@ -224,7 +257,7 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 			scope.ObservedAt = time.Now()
 			r.RefreshObservation(t.Context(), scope, nil)
 			if recoverable {
-				if *starts != 1 || !r.Admitted() || r.Snapshot().WorkID != blocked.WorkID || a.writes != 1 || a.reads != 3 {
+				if *starts != 1 || !r.Admitted() || r.Snapshot().WorkID != blocked.WorkID || a.writes != 1 || a.reads != 3 || a.request.ClaimRef != first.Claim || a.request.AcquireRequestID != "" {
 					t.Fatal("did not recover once", *starts, a.reads, a.writes)
 				}
 				return
@@ -235,6 +268,9 @@ func TestCodeMaintenanceRecoveryClock(t *testing.T) {
 			next := e.CodeReviewNext(r.definition, time.Now())
 			if next == nil || next.Owner != "operator" || next.Action != "reconcile" || next.OperationID != blocked.PendingID || *starts != 0 || r.Admitted() || a.writes != 1 {
 				t.Fatal("original uncertainty not escalated", next)
+			}
+			if a.reads != 3 {
+				t.Fatal("inspection continued past deadline", a.reads)
 			}
 		})
 	}

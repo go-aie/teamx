@@ -124,6 +124,16 @@ func runWorkspace(ctx context.Context, host platforms.WorkspaceHost, dir string,
 			}
 			return out, err
 		})
+		// The profile deadline is shorter than the enclosing workspace call.
+		// A killed process alone cannot distinguish timeout from a CLI exit.
+		switch validation.ErrorCode {
+		case "timeout":
+			return context.DeadlineExceeded
+		case "cancelled":
+			return context.Canceled
+		case "credential_rejected":
+			return platform.ErrCredential
+		}
 		if verificationErr != nil {
 			return verificationErr
 		}

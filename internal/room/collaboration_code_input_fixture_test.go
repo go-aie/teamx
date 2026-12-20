@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,8 @@ type codeInputBackend struct {
 	branch             codeapi.BranchRef
 	review             codeapi.ReviewSnapshot
 	published, created int
+	publicationRequest codeapi.PublishRequest
+	reviewRequest      codeapi.ReviewWrite
 	submissionReady    bool
 	failAfter          string
 }
@@ -72,15 +75,35 @@ func (b *codeInputBackend) Publish(_ context.Context, q codeapi.PublishRequest) 
 		return codeapi.Publication{}, codeapi.ErrNotApplied
 	}
 	b.published++
+	b.publicationRequest = q
+	return codeapi.Publication{RequestID: q.RequestID, Head: codeapi.BranchHead{Branch: q.Branch, Version: q.ExpectedHead}, ObservedAt: time.Now().UTC()}, nil
+}
+func (b *codeInputBackend) InspectPublication(_ context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if q != b.publicationRequest || q.ExpectedHead.ID != b.commit || b.published == 0 {
+		return codeapi.Publication{}, codeapi.ErrConflict
+	}
 	return codeapi.Publication{RequestID: q.RequestID, Head: codeapi.BranchHead{Branch: q.Branch, Version: q.ExpectedHead}, ObservedAt: time.Now().UTC()}, nil
 }
 func (b *codeInputBackend) Create(_ context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.created++
+	b.reviewRequest = q
 	r := q.Target.Repository
 	b.review = codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{Provider: "independent-reviews", Instance: "reviews", Scope: "review-space", Repository: r, NativeID: "fixture-native-review"}, Head: q.Publication.Head.Version, Target: codeapi.BranchHead{Branch: q.Target, Version: codeapi.VersionRef{Repository: r, ID: b.base}}, Token: "fixture-exact-candidate", State: codeapi.ReviewOpen, ObservedAt: time.Now().UTC()}
 	return b.review, nil
+}
+func (b *codeInputBackend) InspectWrite(_ context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.created == 0 || !reflect.DeepEqual(b.reviewRequest, q) {
+		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
+	}
+	s := b.review
+	s.ObservedAt = time.Now().UTC()
+	return s, nil
 }
 func (b *codeInputBackend) Read(context.Context, codeapi.ReviewRef) (codeapi.ReviewObservation, error) {
 	b.mu.Lock()

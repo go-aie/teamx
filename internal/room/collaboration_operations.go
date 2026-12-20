@@ -180,7 +180,8 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 		if status != "resolved" {
 			// A failed scope read is itself the reason for this read-only
 			// reminder. Stale facts must still fence every actionable notice.
-			scopeReminder := kind == "operator_reconcile" && e.Error == "task_facts_require_reconciliation" && v.Basis.OriginalOperationID == ""
+			scopeReminder := kind == "operator_reconcile" && (e.Error == "task_facts_require_reconciliation" && v.Basis.OriginalOperationID == "" ||
+				slices.ContainsFunc(p.Reasons, func(r collaboration.ProgressReason) bool { return r.Code == "platform_access_denied" }))
 			if p.Freshness.Stale && !scopeReminder || p.Next.Action == "refresh_source" {
 				v.Status = "stale"
 			}
@@ -212,7 +213,7 @@ func (m *roomManager) collaborationOperationViews(base collaborationView, progre
 						}
 					}
 				}
-				if v.Status == "pending" && n.Seq > 0 && (kind == "final_authorization" || kind == "operator_reconcile" && v.Basis.OriginalOperationID != "") {
+				if v.Status == "pending" && !p.Freshness.Stale && n.Seq > 0 && (kind == "final_authorization" || kind == "operator_reconcile" && v.Basis.OriginalOperationID != "") {
 					v.WriteAvailable = true
 					v.Unavailable = ""
 				}

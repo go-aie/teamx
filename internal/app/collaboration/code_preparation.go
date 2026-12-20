@@ -540,7 +540,17 @@ func (r *Runner) maintainCode(ctx context.Context) {
 		// private responsibility before allowing any later maintenance; never
 		// send that heartbeat again or inspect a different pending action here.
 		failure, recovery := r.record.RenewalFailure, r.record.RecoveryFailure
-		canInspect := (failure == nil || inspectHeartbeat(failure.Reason)) && (recovery == nil || recovery.Stage != "authority_observe" || transientCodeFailure(recovery.Reason))
+		canInspect := failure == nil || inspectHeartbeat(failure.Reason)
+		if recovery != nil && recovery.Stage == "authority_observe" {
+			canInspect = canInspect && transientCodeFailure(recovery.Reason)
+		}
+		// A denied task read can clear DeliveryRecovery. Do not fall back
+		// to periodic inspection after losing the original recovery owner.
+		codingUnknown := r.record.Delivery == nil && failure != nil && failure.OutcomeUnknown
+		if recovery != nil && (recovery.Stage == "task_read" || r.record.DeliveryRecovery != nil) &&
+			(codingUnknown || r.record.mergedReview()) {
+			canInspect = canInspect && r.record.checkingDeliveryAuthority(time.Now())
+		}
 		if r.record.PendingAction == "maintain" && ctx.Err() == nil && !time.Now().Before(r.codeMaintenanceRetryAt) && canInspect {
 			_ = r.inspectCodeMaintenance(ctx)
 		}
@@ -634,7 +644,7 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 	}
 	if err != nil {
 		failure := codeFailure("authority_observe", err)
-		if !transientCodeFailure(failure.Reason) {
+		if !transientCodeFailure(failure.Reason) && !r.record.retryHeartbeatTaskRead(failure) {
 			r.record.DeliveryRecovery = nil
 		} else if recovery != nil && !r.externallyPaused.Load() {
 			r.record.DeliveryRecovery = recovery
@@ -659,7 +669,7 @@ func (r *Runner) inspectCodeMaintenance(ctx context.Context) error {
 		r.hasCodeAuthority(r.record.acceptanceAction()) && o.ObservedAt.After(r.record.DeliveryRecovery.StartedAt)
 	r.record.PendingID, r.record.PendingAction = "", ""
 	r.record.RenewalFailure = nil
-	if r.record.RecoveryFailure != nil && r.record.RecoveryFailure.Stage == "authority_observe" {
+	if recoverDelivery || r.record.RecoveryFailure != nil && r.record.RecoveryFailure.Stage == "authority_observe" {
 		r.record.RecoveryFailure = nil
 	}
 	if recoverDelivery {

@@ -101,7 +101,7 @@ func (r *Runner) CodeTiming(before, after Execution) (operation, owner, action s
 	if after.BusinessCompleted() {
 		return operation, "", "completed", 0
 	}
-	if after.submissionAuthorityID() != "" {
+	if after.submissionAuthorityCheck() != nil {
 		if n, _ := r.dispatchCodeNext(after); n != nil {
 			return operation, n.Owner, n.Action, 0
 		}
@@ -137,7 +137,7 @@ func (e Execution) CodeStage() string {
 	if e.publicationCheckIndex() >= 0 {
 		return "inspect_publication"
 	}
-	if e.submissionAuthorityID() != "" {
+	if e.submissionAuthorityCheck() != nil {
 		return "inspect_authority"
 	}
 	if s := e.activeDeliverySubmission(); s != nil {
@@ -214,7 +214,7 @@ func (r *Runner) CodeStepBudget(e Execution) CodeBudget {
 	if e.checkingSubmission() {
 		return long
 	}
-	if e.submissionAuthorityID() != "" {
+	if e.submissionAuthorityCheck() != nil {
 		return CodeBudget{}
 	}
 	if e.pendingCodeIO() {
@@ -524,6 +524,11 @@ func (r *Runner) refreshCodeReview(ctx context.Context) error {
 	}
 	o, err := r.readDeliveryReview(ctx)
 	if err != nil {
+		if f := codeFailure("review_observation", err); accessDenied(f.Reason) && r.record.RecoveryFailure == nil && r.record.Phase == "awaiting_review" && r.record.Error == "" && r.record.acceptsBusinessUpdates() {
+			r.record.RecoveryFailure = f
+			r.record.Phase, r.record.Error = "blocked", "code_recovery_requires_reconciliation"
+			return errors.Join(err, r.save())
+		}
 		if r.retryCodeObservation("review_observation", err) && r.record.RecoveryFailure != nil {
 			return errors.Join(err, r.save())
 		}

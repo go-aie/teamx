@@ -205,9 +205,10 @@ func (c DeliveryProofFailure) valid() bool {
 }
 
 func (c DeliveryProofFailure) reason() string {
-	switch c.Failure.Reason {
-	case "permission_denied", "ownership_lost":
+	if accessDenied(c.Failure.Reason) || c.Failure.Reason == "ownership_lost" {
 		return "delivery_authority"
+	}
+	switch c.Failure.Reason {
 	case "timeout", "unavailable":
 		return "delivery_read_failed"
 	}

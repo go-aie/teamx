@@ -485,7 +485,7 @@ func TestScionBranchReadBudget(t *testing.T) {
 			name, reason string
 			calls        int
 		}{
-			{"once", "", 2}, {"timeout", "timeout", 2}, {"cancel", "cancelled", 1}, {"expired", "timeout", 0},
+			{"profile-timeout", "timeout", 2}, {"identity", "permission_denied", 1}, {"once", "", 2}, {"timeout", "timeout", 2}, {"cancel", "cancelled", 1}, {"expired", "timeout", 0},
 			{"permission", "permission_denied", 1}, {"lost", "ownership_lost", 1}, {"invalid", "invalid_response", 1},
 			{"credential", "permission_denied", 1}, {"truncated", "truncated", 1}, {"unknown", "unclassified", 1}, {"output", "output_limit", 1},
 		} {
@@ -515,6 +515,10 @@ func TestScionBranchReadBudget(t *testing.T) {
 						cancel()
 					case "permission":
 						return nil, branchExit{errors.New("private"), 5}
+					case "profile-timeout":
+						return nil, accountProcess().Error(0, nil, errors.New("timeout"))
+					case "identity":
+						return nil, accountProcess().Error(0, nil, errors.New("identity_mismatch"))
 					case "credential":
 						return nil, accountProcess().Error(0, nil, errors.New("credential_rejected"))
 					case "lost":

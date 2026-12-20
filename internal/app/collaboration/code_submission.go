@@ -737,17 +737,17 @@ func (r *Runner) checkSubmissionAuthority(ctx context.Context, workspace bool) (
 }
 
 // Keep the original operation visible even after automatic checks stop.
-func (e Execution) submissionAuthorityID() string {
+func (e Execution) submissionAuthorityCheck() *DeliverySubmissionView {
 	if e.Phase != "blocked" || e.Error != "code_execution_requires_reconciliation" {
-		return ""
+		return nil
 	}
 	s := e.activeDeliverySubmission()
 	if s == nil {
-		return ""
+		return nil
 	}
 	v := e.submissionView(*s)
 	if v.Owner == "operator" && v.State == "processing" {
-		return v.OperationID
+		return &v
 	}
-	return ""
+	return nil
 }

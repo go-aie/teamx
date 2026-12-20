@@ -208,6 +208,8 @@ func (m *roomManager) syncCollaborationExecutionOperations(ctx context.Context, 
 		for _, block := range v.Progress.Reasons {
 			if v.Kind == "operator_reconcile" {
 				switch block.Code {
+				case "platform_access_denied":
+					reason = "平台身份或权限校验未通过。请先恢复原账号和所需权限，再打开任务核对执行权。请勿重复写入。"
 				case "delivery_workspace":
 					reason = "发布和 Review 回执已保存，工作区与原交付不符。请保留现场，确认并恢复原提交和干净工作区，再点击「核对原交付」。"
 				case "delivery_candidate", "delivery_dependencies", "delivery_scope", "delivery_read_failed", "delivery_authority":

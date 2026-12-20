@@ -214,7 +214,9 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 #collaboration-send { margin:0; }
 @container collaboration (max-width:460px) {
  #collaboration-reasons { order:1; flex-basis:100%; }
- #collaboration-target { max-width:54%; }
+ .collaboration-composer-header { flex-wrap:wrap; }
+ #collaboration-detail .collaboration-composer-header h3 { flex-basis:100%; }
+ #collaboration-target { flex:1; max-width:none; }
 }
 #collaboration-status .collaboration-stage { font-size:13px; }
 #collaboration-detail #collaboration-next { font-size:12px; }

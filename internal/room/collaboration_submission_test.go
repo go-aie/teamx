@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
@@ -212,14 +213,6 @@ func (b *submissionRepository) InspectCommit(context.Context, codeapi.CommitRequ
 	return "", codeapi.ErrOutcomeUnknown
 }
 
-func (b *submissionRepository) InspectPublication(_ context.Context, q codeapi.PublishRequest) (codeapi.Publication, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if q.ExpectedHead.ID != b.commit || b.published == 0 {
-		return codeapi.Publication{}, codeapi.ErrConflict
-	}
-	return codeapi.Publication{RequestID: q.RequestID, Head: codeapi.BranchHead{Branch: q.Branch, Version: q.ExpectedHead}, ObservedAt: time.Now().UTC()}, nil
-}
 func (b *submissionRepository) Update(ctx context.Context, q codeapi.ReviewWrite) (codeapi.ReviewSnapshot, error) {
 	if q.Existing == nil {
 		return codeapi.ReviewSnapshot{}, codeapi.ErrConflict
@@ -275,8 +268,13 @@ func TestCollaborationSubmissionManagedWorker(t *testing.T) {
 }
 
 func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
-	for _, step := range []string{"publication", "review", "delivery"} {
-		t.Run(step, func(t *testing.T) {
+	for _, scenario := range []string{"publication", "review", "delivery", "scope-denied"} {
+		t.Run(scenario, func(t *testing.T) {
+			step := scenario
+			denied := scenario == "scope-denied"
+			if denied {
+				step = "review"
+			}
 			m, svc, q, b := collaborationCodeInputFixtureVersion(t, 5)
 			r := svc.collaborationExecution(q.AssignmentID)
 			m.mu.Lock()
@@ -311,8 +309,16 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 				}
 				id = s.ID
 			}
+			var denialAt time.Time
 			for i := range 4 {
-				if err := m.advanceCollaborationCode(t.Context(), q.RoomIdentity, nil); (err == nil) != (step == "delivery" && i > 0) {
+				if denied && i == 1 {
+					denialAt = time.Now()
+					m.mu.Lock()
+					m.collaborationDispatchers[q.RoomIdentity].scopeError = "scope_observation_failed"
+					m.mu.Unlock()
+					r.RefreshObservation(t.Context(), taskapi.Observation{}, taskapi.ErrPermissionDenied)
+				}
+				if err := m.advanceCollaborationCode(t.Context(), q.RoomIdentity, nil); (err == nil) != ((step == "delivery" || denied) && i > 0) {
 					t.Fatal("unexpected dispatch result", i, err)
 				}
 				if err := m.syncCollaborationOperations(t.Context(), q.RoomIdentity); err != nil {
@@ -325,6 +331,18 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 				}
 				if step == "delivery" && (g.Action != "reconcile" || !strings.Contains(g.Hint, "delivery_workspace") || len(e.OperationNotices) != 1 || !strings.Contains(e.OperationNotices[0].Text, "工作区")) {
 					t.Fatal(g, e.OperationNotices)
+				}
+				if denied && i > 0 {
+					if g.Owner != "operator" || g.Action != "reconcile" || !strings.Contains(g.Hint, "original account") || len(e.OperationNotices) != 1 {
+						t.Fatal("missing access denial notice", g, len(e.OperationNotices))
+					}
+					if i == 1 {
+						if e.OperationNotices[0].Seq == 0 {
+							t.Fatal("notice not published")
+						}
+						t.Logf("scope denial to published notice=%s", time.Since(denialAt))
+					}
+					continue
 				}
 				if step != "delivery" && i < 3 && (len(e.OperationNotices) != 0 || g.Owner != "service" || g.Action != action) {
 					t.Fatal("premature escalation", i, g, e.OperationNotices)
@@ -340,7 +358,23 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 			}
 			var basis collaborationOperationBasis
 			n := e.OperationNotices[0]
-			if json.Unmarshal([]byte(n.Basis), &basis) != nil || basis.OriginalOperationID != id || !strings.Contains(n.Text, "回执已保存") {
+			want := "回执已保存"
+			if denied {
+				want = "恢复原账号"
+				ui := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: q.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller}}
+				view, err := m.collaborationProjection(ui)
+				if err != nil || len(view.Operations) != 1 || view.Operations[0].WriteAvailable || !view.Operations[0].NeedsHuman {
+					t.Fatal("stale account evidence must only allow a reminder", err, view.Operations)
+				}
+				m.mu.Lock()
+				m.collaborationDispatchers[q.RoomIdentity].scopeError = ""
+				m.mu.Unlock()
+				view, err = m.collaborationProjection(ui)
+				if err != nil || len(view.Operations) != 1 || !view.Operations[0].WriteAvailable || view.Operations[0].Basis.OriginalOperationID != id || view.Operations[0].NoticeSeq != n.Seq {
+					t.Fatal("lost original reconciliation after refresh", err, view.Operations)
+				}
+			}
+			if json.Unmarshal([]byte(n.Basis), &basis) != nil || basis.OriginalOperationID != id || !strings.Contains(n.Text, want) {
 				t.Fatal(n)
 			}
 			state, err := svc.store.LoadRoom()
@@ -356,7 +390,7 @@ func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
 			if count != 1 {
 				t.Fatal("published reminders", count)
 			}
-			if step == "delivery" {
+			if step == "delivery" || denied {
 				ui := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: q.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller}}
 				req := operationRequest(t, m, ui, "reconcile")
 				b.mu.Lock()

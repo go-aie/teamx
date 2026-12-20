@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
@@ -134,7 +135,7 @@ func TestReviewVerificationScope(t *testing.T) {
 	f.q.Existing = &s
 	f.q.RequestID = "other"
 	replace = true
-	if _, err := f.a.Update(t.Context(), f.q); err == nil || checks != 2 || versions != 2 || f.writes != 1 {
+	if _, err := f.a.Update(t.Context(), f.q); !errors.Is(err, taskapi.ErrPermissionDenied) || checks != 2 || versions != 2 || f.writes != 1 {
 		t.Fatal(err, versions, checks, f.writes)
 	}
 }

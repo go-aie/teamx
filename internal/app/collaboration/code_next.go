@@ -56,6 +56,9 @@ func (e Execution) savedCodeOperation() *CodeNext {
 		}
 		if v.State == "not_applied" && id != "" && id == e.FinishID {
 			if v.Failure != nil && !e.FinishReceipts[id].NativeStarted {
+				if accessDenied(v.Failure.Reason) {
+					return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"platform_access_denied"}}
+				}
 				switch v.Failure.Reason {
 				case "candidate_changed":
 					return &CodeNext{Owner: "lead", Action: "request_changes", OperationID: id, Reasons: []string{v.Failure.Reason}}
@@ -246,11 +249,16 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	if i := e.publicationCheckIndex(); i >= 0 {
 		return &CodeNext{Owner: "service", Action: "inspect_publication", OperationID: e.CodePublications[i].Request.RequestID}
 	}
-	if id := e.submissionAuthorityID(); id != "" {
+	if check := e.submissionAuthorityCheck(); check != nil {
+		id := check.OperationID
 		if e.reviewCheckID() == id {
 			return &CodeNext{Owner: "service", Action: "inspect_authority", OperationID: id}
 		}
-		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{"execution_authority_unavailable"}}
+		reason := "execution_authority_unavailable"
+		if check.Failure != nil && accessDenied(check.Failure.Reason) || e.ScopeFailure != nil && accessDenied(e.ScopeFailure.Failure.Reason) {
+			reason = "platform_access_denied"
+		}
+		return &CodeNext{Owner: "operator", Action: "reconcile", OperationID: id, Reasons: []string{reason}}
 	}
 	if e.technicalRecovery() {
 		return &CodeNext{Owner: "service", Action: "deliver_rework", OperationID: e.TechnicalPending, DeliveryID: e.DeliveryID}
@@ -304,6 +312,9 @@ func (e Execution) codeReviewNext(d Definition, now time.Time) *CodeNext {
 	}
 	if e.Phase == "blocked" || e.Phase == "outcome_unknown" || e.Phase == "claim_unknown" || e.RecoveryFailure != nil || e.RenewalFailure != nil {
 		reason := "execution_authority_unavailable"
+		if e.ScopeFailure != nil && accessDenied(e.ScopeFailure.Failure.Reason) || e.RecoveryFailure != nil && accessDenied(e.RecoveryFailure.Reason) || e.RenewalFailure != nil && accessDenied(e.RenewalFailure.Reason) {
+			reason = "platform_access_denied"
+		}
 		if c := e.CodeCompletion; c != nil && e.RenewalFailure == nil && string(c.Request.RequestID) == e.FinishID {
 			switch {
 			case e.appliedCompletion() && e.FinishReceipts[e.FinishID].FailureStage == "local_cleanup":

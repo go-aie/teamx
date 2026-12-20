@@ -101,7 +101,9 @@ func (e Execution) currentMergeCheck() *MergeCheck {
 
 func (c MergeCheck) next(id string) *CodeNext {
 	n := &CodeNext{Owner: "operator", Action: "reconcile", DeliveryID: c.DeliveryID, OperationID: id, MergeRequestID: id, Reasons: []string{"merge_check_failed"}}
-	if !c.RetryAt.IsZero() {
+	if accessDenied(c.Failure.Reason) {
+		n.Reasons = []string{"merge_permission_denied"}
+	} else if !c.RetryAt.IsZero() {
 		n.Owner, n.Action, n.Reasons = "service", "automatic_merge", []string{"merge_check_retry"}
 		if c.Failure.Reason == "timeout" {
 			n.Reasons = []string{"merge_check_timeout"}
