@@ -31,6 +31,14 @@ type remoteDevice struct {
 }
 type remoteWorker = server.Proxy
 
+func (s collaborationSelection) remoteRepository() string {
+	if s.CodePolicy != nil {
+		r := s.CodePolicy.Bindings.Repository.Repository
+		return r.Provider + "|" + r.Instance + "|" + r.RepositoryID
+	}
+	return remoteRepo(s.Root)
+}
+
 func remoteRepo(ref taskapi.TaskRef) string {
 	return ref.Provider + "|" + ref.Instance + "|" + ref.Scope
 }
@@ -190,10 +198,10 @@ func (m *roomManager) ownsRemote(x *managedCollaboration) bool {
 
 // Only waiting human cards discover devices. Dispatch uses the frozen set.
 func (m *roomManager) offeredDevices(ref taskapi.TaskRef) []remoteDevice {
-	return m.remoteDevices(ref, m.workers.hosts())
+	return m.remoteDevices(remoteRepo(ref), m.workers.hosts())
 }
 
-func (m *roomManager) remoteDevices(ref taskapi.TaskRef, allowed map[string]string) []remoteDevice {
+func (m *roomManager) remoteDevices(repo string, allowed map[string]string) []remoteDevice {
 	if len(allowed) == 0 {
 		return nil
 	}
@@ -206,7 +214,7 @@ func (m *roomManager) remoteDevices(ref taskapi.TaskRef, allowed map[string]stri
 			if s.Scope.Account != m.config.access.space.OwnerUserID || s.Scope.Space != m.config.access.space.SpaceID || s.Revoked && d.Host == "" {
 				continue
 			}
-			d.refresh(s, remoteRepo(ref), used)
+			d.refresh(s, repo, used)
 		}
 		if d.Host != "" {
 			devices = append(devices, d)
@@ -267,7 +275,7 @@ func (m *roomManager) reserveDevice(x *managedCollaboration) (string, error) {
 	if !m.ownsRemote(x) {
 		return "", ErrIdentity
 	}
-	id := chooseRemote(m.remoteDevices(x.Definition.Root, x.deviceHosts()))
+	id := chooseRemote(m.remoteDevices(x.Request.remoteRepository(), x.deviceHosts()))
 	if id == "" {
 		return "", errRemoteFull
 	}
@@ -281,7 +289,7 @@ func (m *roomManager) checkWorker(ctx context.Context, c *managedCollaboration) 
 	if !m.ownsRemote(c) {
 		return ErrIdentity
 	}
-	for _, d := range m.remoteDevices(c.Definition.Root, c.deviceHosts()) {
+	for _, d := range m.remoteDevices(c.Request.remoteRepository(), c.deviceHosts()) {
 		if d.Online && !d.Paused {
 			return nil
 		}

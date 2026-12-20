@@ -12,7 +12,7 @@ function encode(data) {
 
 // Task operations always use the source captured when the dialog opened.
 // A versioned package never resolves links against a member's working tree.
-export function createTaskSets({env,runtime}) {
+export function createTaskSets({env,runtime,roomsUI}) {
   const {document,window,request} = env, {$,state} = runtime;
   const dialog=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
   let scope, pending, dirty=false, release=[];
@@ -57,7 +57,7 @@ export function createTaskSets({env,runtime}) {
   const write = v=>({task_set:v.task_set,expected_revision:v.revision});
   const get = async v=>detail(await call("get",{task_set:v.task_set}));
   const update = async (v,action,data={})=>detail(await call(action,{...write(v),...data}));
-  const caption = v=>`v${v.version} · 已完成 ${v.completed}/${v.count}`+(v.cancelled?` · 已取消 ${v.cancelled}`:"")+(v.archived?" · 已归档":"");
+  const caption = v=>`v${v.version} · 已完成 ${v.completed}/${v.count}`+(v.cancelled?` · 已取消 ${v.cancelled}`:"")+(v.reserved?" · 已冻结":"")+(v.archived?" · 已归档":"");
   function importButton(v) {
     const file=el("input"); file.type="file"; file.accept=".zip";
     const s=scope;
@@ -139,13 +139,35 @@ export function createTaskSets({env,runtime}) {
     }
     return section;
   }
+  function startup(v) {
+    reset();
+    const source=el("select","","field-control"),repo=el("input","","field-control"),target=el("input","","field-control");
+    for(const message of [...state.messages.values()].sort((a,b)=>b.seq-a.seq)){
+      if(message.author.kind!=="human"||message.author.id!==state.operator||message.event||message.directed)continue;
+      const option=el("option",message.text.slice(0,120));option.value=message.seq;source.append(option);
+    }
+    repo.type="url";repo.placeholder="仓库 URL";target.placeholder="留空使用仓库默认分支";
+    body.append(el("h3",v.title+" · v"+v.version));
+    for(const [label,input] of [["原始请求",source],["代码仓库",repo],["目标分支",target]]){
+      const row=el("label",label);row.append(input);body.append(row);
+    }
+    const id=randomUUID();
+    body.append(bar(button("返回",()=>detail(v)),button("生成启动卡",async()=>{
+      if(!source.value||!repo.value.trim())throw Error("请选择原会话中的请求并填写仓库地址。");
+      const s=scope;
+      await request("/v1/collaboration/startup",{...s,service_epoch:state.catalog.service_epoch,operation_id:id,input:{source_seq:Number(source.value),task_set:v.task_set,task_version:v.version,repository_url:repo.value.trim(),target_branch:target.value.trim()}},undefined,55000);
+      if(current(s)){close(true);await runtime.refresh();}
+    },"primary")));
+  }
   function detail(v) {
     reset();
     const actions=bar(button("返回列表",list,"text-button"),button("刷新",()=>get(v),"text-button"));
     const copyID=randomUUID();
     actions.append(button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID}))));
-    if (!v.archived && !v.completed && !v.cancelled) actions.append(button("编辑",()=>edit(v)),importButton(v));
-    if (!v.archived) actions.append(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");},"text-button"));
+    if (!v.reserved && !v.archived && !v.completed && !v.cancelled) actions.append(button("编辑",()=>edit(v)),importButton(v));
+    if (!v.reserved && !v.archived) actions.append(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");},"text-button"));
+    if(v.collaboration_room)actions.append(button("进入协作",()=>{if(roomsUI.openRoomLink(v.collaboration_room))close(true);}));
+    if(v.can_start_code)actions.append(button("准备代码协作",()=>startup(v),"primary"));
     body.append(actions,el("h3",v.title),el("p",caption(v)+(v.all_cancelled?" · 全部取消":v.all_completed?" · 待整体验收":""),"quiet"));
     const version=el("select","","field-control"); version.setAttribute("aria-label","定义版本");
     for(let i=v.version;i>0;i--){const option=el("option","v"+i);option.value=i;version.append(option);}
@@ -156,7 +178,7 @@ export function createTaskSets({env,runtime}) {
     for(const task of v.tasks) {
       const result=Object.hasOwn(v.results||{},task.id)?v.results[task.id]:null;
       const ready=v.ready?.includes(task.id);
-      const status=result?.state==="completed"?"已完成":result?.state==="cancelled"?"已取消 · "+result.reason:ready?"可开始":"等待 "+v.blocked_by[task.id].join("、");
+      const status=result?.state==="completed"?"已完成":result?.state==="cancelled"?"已取消 · "+result.reason:ready?"可开始":v.blocked_by?.[task.id]?.length?"等待 "+v.blocked_by[task.id].join("、"):"执行中";
       const row=el("details"), summary=el("summary",task.title);
       summary.append(el("span",task.id+" · "+status,ready?"quiet task-ready":"quiet"));
       row.append(summary);
@@ -165,7 +187,7 @@ export function createTaskSets({env,runtime}) {
         if(task.depends_on?.length)row.append(el("p","前置任务 · "+task.depends_on.join("、"),"quiet"));
         row.append(documentView(v,task,task.file));
         const commands=bar(button("原文",()=>original(v,task.file),"text-button"));
-        if(!result&&!v.archived) {
+        if(!result&&!v.reserved&&!v.archived) {
           if(ready)commands.append(button("标记完成",()=>{if(window.confirm("确认完成后将锁定任务定义。继续？"))return update(v,"complete",{task:task.id});},"primary"));
           commands.append(button("取消任务",()=>{
             const reason=window.prompt("取消后依赖此项的任务会继续阻塞，任务定义将锁定。请输入原因。");

@@ -12,7 +12,7 @@ import (
 // The executor comes from the frozen workflow. An ordinary auto task with
 // an explicit reviewed operation keeps its original verifier-owned path.
 func (d Definition) serviceReviewedTask(task taskapi.TaskRef) bool {
-	if d.Version != CodeDefinitionVersion || d.CodePolicy == nil || d.CodePolicy.Version != CodePolicyVersion {
+	if d.Version != CodeDefinitionVersion || d.CodePolicy == nil || d.CodePolicy.Version != CodePolicyVersion && d.CodePolicy.Version != IndependentPolicyVersion {
 		return false
 	}
 	mode, err := d.EffectiveCodeMergeMode(task)

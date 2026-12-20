@@ -17,6 +17,9 @@ func (m *roomManager) resolveCollaborationDefaults(ctx context.Context, in colla
 	if err != nil {
 		return in, err
 	}
+	if in.TaskSet != "" || in.TaskVersion != 0 || in.RepositoryURL != "" || in.Root.Provider == "builtin" && in.CodePolicy == nil {
+		return in, ErrRequest
+	}
 	if in.CodePolicy != nil {
 		if in.DeliveryMode != "" && in.DeliveryMode != "code" {
 			return in, ErrRequest
@@ -60,6 +63,12 @@ func (m *roomManager) resolveCollaborationDefaults(ctx context.Context, in colla
 	bindings, err := source.DefaultCodeBindings(in.Root, codeapi.AccessRef{SpaceID: space, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion})
 	if err != nil {
 		return in, err
+	}
+	return m.resolveCodeDestination(ctx, in, human, mode, bindings)
+}
+func (m *roomManager) resolveCodeDestination(ctx context.Context, in collaborationSelection, human Caller, mode collaboration.SubtaskMergeMode, bindings codeapi.Bindings) (collaborationSelection, error) {
+	if !validCollaborationTarget(in.TargetBranch) {
+		return in, ErrRequest
 	}
 	repository, ok := m.platformCatalog.CodeRepository(bindings.Repository.Repository.Provider)
 	if !ok || repository.Workspace == nil {

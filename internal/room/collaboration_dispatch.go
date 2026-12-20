@@ -229,16 +229,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		return err
 	}
 	definition := c.Collaboration.Definition
-	if !m.collaborationProviderAvailable(definition.Root.Provider) {
-		m.mu.Unlock()
-		return hostToolUnavailable("managed_repository")
-	}
-	source, ok := m.platformCatalog.TaskSource(definition.Root.Provider)
-	if !ok {
-		m.mu.Unlock()
-		return taskapi.ErrUnsupported
-	}
-	account, _, err := m.resolvePlatformAccountLocked(id, collaborationTaskAccess(definition).PlatformID, definition.Root.Provider)
+	binding, err := m.collaborationTasksLocked(id, definition)
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -280,7 +271,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 			}
 		}
 	}
-	binding := &collaborationTaskBinding{m: m, definition: definition, account: account, source: source}
+
 	var scope taskapi.Observation
 	startedRead := time.Now()
 	if loop != nil {
@@ -453,7 +444,7 @@ func (m *roomManager) dispatchCollaboration(ctx context.Context, id RoomIdentity
 		}
 		available := true
 		for _, v := range deps {
-			if err = binding.VerifyVersion(ctx, v.Task, v.Commit); err != nil {
+			if err = binding.verifyDependency(ctx, c, v.Task, v.Commit); err != nil {
 				blocked = errors.Join(blocked, err)
 				available = false
 				recordDecision(candidate.Ref, "dependency_version_unavailable")

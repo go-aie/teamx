@@ -15,6 +15,7 @@ import (
 // A source Agent may prepare/start only a new, linked collaboration under an
 // original human request. It receives no cross-Room member/control authority.
 type collaborationConversationRequest struct {
+	taskInput string
 	ServiceInfo
 	Caller           Caller                 `json:"caller"`
 	OperationID      string                 `json:"operation_id,omitempty"`
@@ -89,6 +90,16 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	m.mu.Unlock()
 	req.Input.Source = req.RoomIdentity
+	if req.Input.TaskSet != "" && req.TaskURL != "" {
+		return nil, ErrRequest
+	}
+	if old, e := m.resolveTaskRequest(ctx, &req, human, epoch); e != nil || old != nil {
+		return old, e
+	}
+	if req.Input.Root.Provider == "builtin" {
+		req.StartImmediately = false
+		req.Input.ConfirmStart = true
+	}
 	if _, err := collaborationMergeModeInput(req.Input); err != nil {
 		return nil, err
 	}

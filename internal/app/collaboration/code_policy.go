@@ -10,6 +10,16 @@ import (
 )
 
 const CodePolicyVersion = 2
+
+// IndependentPolicyVersion pins an immutable task publication. Older hosts
+// reject this policy even when they ignore unknown JSON fields.
+const IndependentPolicyVersion = 3
+
+type TaskPublication struct {
+	Version uint64 `json:"version"`
+	Digest  string `json:"digest"`
+}
+
 const LeadFinishDefinitionVersion = 3 // Existing Rooms keep explicit Lead finish.
 
 // New code Rooms freeze service handoff and completion together.
@@ -50,7 +60,7 @@ func (p CodePolicy) MergeMode() (SubtaskMergeMode, error) {
 	if p.Version == 1 && p.SubtaskMergeMode == "" {
 		return SubtaskMergeLeadReview, nil
 	}
-	if p.Version == CodePolicyVersion && p.SubtaskMergeMode.Valid() {
+	if (p.Version == CodePolicyVersion || p.Version == IndependentPolicyVersion) && p.SubtaskMergeMode.Valid() {
 		return p.SubtaskMergeMode, nil
 	}
 	return "", taskapi.ErrInvalid
@@ -81,6 +91,7 @@ func (d Definition) EffectiveCodeMergeMode(task taskapi.TaskRef) (SubtaskMergeMo
 // inferred from Root, and task scope is never interpreted as a repository.
 // Only code-bearing tasks belong in this fixed workflow.
 type CodePolicy struct {
+	Publication      *TaskPublication      `json:"publication,omitempty"`
 	Version          int                   `json:"version"`
 	SubtaskMergeMode SubtaskMergeMode      `json:"subtask_merge_mode,omitempty"`
 	Bindings         codeapi.Bindings      `json:"bindings"`
@@ -114,6 +125,13 @@ func validCodeAccess(a codeapi.AccessRef) bool {
 }
 func (p CodePolicy) Validate(root taskapi.TaskRef, source identity.RoomIdentity, seq uint64) error {
 	b, a := p.Bindings, p.Authorization
+	if p.Version == IndependentPolicyVersion {
+		if p.Publication == nil || p.Publication.Version == 0 || len(p.Publication.Digest) != 64 || strings.Trim(p.Publication.Digest, "0123456789abcdef") != "" || b.Task.Access.PlatformID != "" || b.Task.Instance != b.Task.Access.SpaceID || b.Repository.Access.PlatformID == "" || b.Review.Access.PlatformID == "" {
+			return taskapi.ErrInvalid
+		}
+	} else if p.Publication != nil {
+		return taskapi.ErrInvalid
+	}
 	_, modeErr := p.MergeMode()
 	if modeErr != nil || !codeText(b.Task.Provider) || !codeText(b.Task.Instance) || !codeText(b.Task.Scope) ||
 		b.Task.Provider != root.Provider || b.Task.Instance != root.Instance || b.Task.Scope != root.Scope ||
@@ -177,6 +195,7 @@ func (d Definition) CodePreflight(c CodeCapabilities) CodePreflight {
 }
 
 type CodeLaunchSummary struct {
+	Publication                  *TaskPublication      `json:"publication,omitempty"`
 	ReviewedExecution            string                `json:"reviewed_execution,omitempty"`
 	SubtaskMergeMode             SubtaskMergeMode      `json:"subtask_merge_mode"`
 	FinalIndependentVerification bool                  `json:"final_independent_verification"`
@@ -200,7 +219,7 @@ func (p CodePolicy) preflight(c CodeCapabilities) CodePreflight {
 	// Public startup and runtime assembly share the complete-workflow checks.
 	// Merge mode changes subtask verification, never platform or authorization gates.
 	mode, _ := p.MergeMode()
-	r := CodePreflight{Summary: CodeLaunchSummary{Bindings: p.Bindings, Target: p.Target, Epic: p.Epic, TaskBranchPrefix: p.TaskBranchPrefix, Strategy: p.Strategy,
+	r := CodePreflight{Summary: CodeLaunchSummary{Publication: p.Publication, Bindings: p.Bindings, Target: p.Target, Epic: p.Epic, TaskBranchPrefix: p.TaskBranchPrefix, Strategy: p.Strategy,
 		SubtaskMergeMode: mode, MandatoryReview: true, IndependentVerification: mode == SubtaskMergeLeadReview, FinalIndependentVerification: true, Authorization: p.Authorization, FinalAuthorizationRequired: !p.Authorization.MergeFinal}, Missing: []string{}}
 	bindingRoot := taskapi.TaskRef{Provider: p.Bindings.Task.Provider, Instance: p.Bindings.Task.Instance, Scope: p.Bindings.Task.Scope}
 	checks := []struct {

@@ -3,11 +3,12 @@ package room
 import (
 	"context"
 	"errors"
+	"time"
+
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"time"
 )
 
 // Admission still requires each selected binding and its closure contract.
@@ -40,7 +41,7 @@ func collaborationCodePreflight(input collaborationSelection, humanID string) (c
 		return collaboration.CodePreflight{}, err
 	}
 	p := input.CodePolicy
-	if p == nil || p.Validate(input.Root, input.Source, input.SourceSeq) != nil {
+	if p == nil || (input.Root.Provider == "builtin") != (p.Version == collaboration.IndependentPolicyVersion) || input.TargetBranch != "" && input.TargetBranch != p.Target.Name || input.TaskSet != "" || input.TaskVersion != 0 || input.RepositoryURL != "" || p.Validate(input.Root, input.Source, input.SourceSeq) != nil {
 		return collaboration.CodePreflight{}, ErrRequest
 	}
 	if p.Authorization.HumanID != humanID || input.PlatformID != p.Bindings.Task.Access.PlatformID || input.PlatformVersion != p.Bindings.Task.Access.PlatformVersion {
@@ -87,32 +88,23 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	task := p.Bindings.Task
 	taskSource, ok := m.platformCatalog.TaskSource(task.Provider)
 	err = codeapi.ErrUnsupported
-	if ok && checkAccess(task.Access) && m.collaborationProviderAvailable(task.Provider) {
-		_, err = m.readQueryAccount(ctx, task.Provider, query(task.Access), false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
-			if a.Account.Identity.Instance != task.Instance {
-				return ErrIdentity
-			}
-			f, e := taskSource.Facts(a, input.Root)
-			if e != nil {
-				return e
-			}
-			o, e := f.ReadScope(ctx, taskapi.Scope{Root: input.Root, Limit: collaboration.MaxTasks})
-			if e != nil {
-				return e
-			}
-			if o.Root != input.Root || o.Truncated || o.ObservedAt.IsZero() || len(o.Tasks) == 0 || len(o.Tasks) > collaboration.MaxTasks {
-				return taskapi.ErrInvalidResponse
-			}
+	local := task.Provider == "builtin" && p.Version == collaboration.IndependentPolicyVersion
+	if m.collaborationProviderAvailable(p.Bindings.Repository.Repository.Provider) && (local || ok && checkAccess(task.Access)) {
+		var o taskapi.Observation
+		o, err = m.previewTasks(ctx, input, human, epoch)
+		if err == nil && (o.Root != input.Root || o.Truncated || o.ObservedAt.IsZero() || len(o.Tasks) == 0 || len(o.Tasks) > collaboration.MaxTasks) {
+			err = taskapi.ErrInvalidResponse
+		}
+		if err == nil {
 			taskObserved = o.ObservedAt
 			graphErr = collaboration.CheckCodeIntegration(input.Root, input.Integration, o)
 			if errors.Is(graphErr, taskapi.ErrUnavailable) {
-				return graphErr
+				err = graphErr
 			}
-			return nil
-		})
+		}
 		if err == nil {
 			caps.Bindings.Task = task
-			caps.TaskAuthority = taskSource.Authority != nil
+			caps.TaskAuthority = local || taskSource.Authority != nil
 		}
 	}
 	record("task", err)
@@ -131,6 +123,9 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 			w := workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: repo.Kind, URL: source.URL, Branch: p.Target.Name}, Binding: binding}
 			repoObserved, _, err = m.collaborationWorkspacePreflight(ctx, input.Source, w, repo.Access.PlatformVersion)
 		}
+		if err == nil && (repoObserved.Branch != p.Target.Name || repoObserved.Changeset == "" || !collaborationCodeFresh(repoObserved.ObservedAt)) {
+			err = ErrConflict
+		}
 		if err == nil {
 			caps.Bindings.Repository = repo
 			caps.Repository = repository.Bind != nil && repository.ManagedCommit
@@ -145,24 +140,25 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	review := p.Bindings.Review
 	reviews, ok := m.platformCatalog.CodeReviews(review.Provider)
 	err = codeapi.ErrUnsupported
-	if ok && checkAccess(review.Access) && m.collaborationProviderAvailable(review.Provider) {
+	if ok && checkAccess(review.Access) && m.collaborationRuntimeAvailable() {
 		_, err = m.readQueryAccount(ctx, review.Provider, query(review.Access), false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
 			if err := reviews.Validate(review, a.Account); err != nil {
 				return err
 			}
-			// Independent binding resolution can succeed while their selected
-			// combination is unsupported. Keep closure blockers in that case.
-			if reviews.Combination != nil && taskSource.Authority != nil && taskSource.SafeCodeCompletion {
-				if closure, err := reviews.Combination(ctx, a, p.Bindings); err == nil {
+			if caps.TaskAuthority {
+				closure, e := reviewClosure(ctx, a, p, reviews, taskSource, local)
+				if e == nil {
 					caps.Closure = closure
+				} else if local {
+					caps.Closure.SafeTaskCompletion = closure.SafeTaskCompletion
 				}
 			}
 			return nil
 		})
 		if err == nil {
 			caps.Bindings.Review = review
-			caps.Reviews = reviews.Bind != nil
-			caps.MergeCommit = reviews.Bind != nil && reviews.MergeCommit
+			caps.Reviews = local && reviews.Independent != nil || !local && reviews.Bind != nil
+			caps.MergeCommit = caps.Reviews && reviews.MergeCommit
 		}
 	}
 	record("review", err)
@@ -189,17 +185,24 @@ func collaborationTaskAccess(d collaboration.Definition) codeapi.AccessRef {
 	return codeapi.AccessRef{PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion}
 }
 
-// Member tools operate on code; task calls resolve their own account separately.
-// This temporary value is never persisted or passed to the core Runner.
-func collaborationToolDefinition(d collaboration.Definition) collaboration.Definition {
-	if p := d.CodePolicy; p != nil {
-		b := p.Bindings.Repository
-		d.PlatformID, d.PlatformVersion = b.Access.PlatformID, b.Access.PlatformVersion
-		d.Root.Provider, d.Root.Instance, d.Root.Scope = b.Repository.Provider, b.Repository.Instance, b.Repository.RepositoryID
-		d.CodePolicy = nil
+// Legacy launches used the task project for their Workspace.
+func collaborationRepositoryBinding(d collaboration.Definition) codeapi.RepositoryBinding {
+	if d.CodePolicy != nil {
+		return d.CodePolicy.Bindings.Repository
 	}
-	return d
+	return codeapi.RepositoryBinding{Kind: d.Root.Provider, Repository: codeapi.RepositoryRef{Provider: d.Root.Provider, Instance: d.Root.Instance, RepositoryID: d.Root.Scope}, Access: collaborationTaskAccess(d)}
 }
+
+func (m *roomManager) matchesCollaborationWorkspace(d collaboration.Definition, w workspaceConfig) bool {
+	expected, _, err := m.collaborationPolicyWorkspace(collaborationSelection{Root: d.Root, PlatformID: d.PlatformID, CodePolicy: d.CodePolicy})
+	if err != nil || expected.Binding == nil || expected.Repository == nil || w.Binding == nil || w.Repository == nil {
+		return false
+	}
+	a, b := expected.Binding, w.Binding
+	return a.Provider == b.Provider && a.URL == b.URL && a.Project == b.Project && a.PlatformID == b.PlatformID &&
+		expected.Repository.Kind == w.Repository.Kind && expected.Repository.URL == w.Repository.URL
+}
+
 func (m *roomManager) collaborationPolicyWorkspace(input collaborationSelection) (workspaceConfig, uint64, error) {
 	if input.CodePolicy == nil {
 		return collaborationWorkspace(input.Root, input.PlatformID), input.PlatformVersion, nil

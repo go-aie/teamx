@@ -46,9 +46,9 @@ func (d Definition) Validate() error {
 			return taskapi.ErrInvalid
 		}
 	} else {
-		knownVersion := d.Version == LeadFinishDefinitionVersion ||
+		knownVersion := d.Version == LeadFinishDefinitionVersion && d.CodePolicy.Version != IndependentPolicyVersion ||
 			d.Version == 2 && d.CodePolicy.Version == 1 ||
-			d.Version == CodeDefinitionVersion && d.CodePolicy.Version == CodePolicyVersion
+			d.Version == CodeDefinitionVersion && (d.CodePolicy.Version == CodePolicyVersion || d.CodePolicy.Version == IndependentPolicyVersion)
 		if !knownVersion || d.CodePolicy.Validate(d.Root, d.Source, d.SourceSeq) != nil {
 			return taskapi.ErrInvalid
 		}

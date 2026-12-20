@@ -143,6 +143,7 @@ func (s collaborationPrivateClaims) Save(ctx context.Context, ref taskapi.ClaimR
 // preparation and physical process/HTTP settlement. Only this retained owner
 // may finish its accepted cleanup while the manager is closing.
 type collaborationTaskBinding struct {
+	local      taskapi.TaskFacts
 	m          *roomManager
 	definition collaboration.Definition
 	account    registry.Account
@@ -184,6 +185,9 @@ func (m *roomManager) collaborationAccountCall(ctx context.Context, owner RoomId
 	return e
 }
 func (b *collaborationTaskBinding) ReadScope(ctx context.Context, s taskapi.Scope) (v taskapi.Observation, e error) {
+	if b.local != nil {
+		return b.local.ReadScope(ctx, s)
+	}
 	e = b.call(ctx, func(ctx context.Context, a platforms.SelectionAccess) error {
 		f, x := b.source.Facts(a, b.definition.Root)
 		if x != nil {
@@ -249,6 +253,9 @@ func (p *submissionScope) read(ctx context.Context, b *collaborationTaskBinding,
 }
 
 func (b *collaborationTaskBinding) Ready(ctx context.Context, s taskapi.Scope) (v taskapi.Observation, e error) {
+	if b.local != nil {
+		return b.local.Ready(ctx, s)
+	}
 	e = b.call(ctx, func(ctx context.Context, a platforms.SelectionAccess) error {
 		f, x := b.source.Facts(a, b.definition.Root)
 		if x != nil {
@@ -496,23 +503,16 @@ func (m *roomManager) reserveCollaborationStartLocked(req collaborationExecution
 		return collaboration.ExecutionView{}, ErrIdentity
 	}
 	d := c.Collaboration.Definition
-	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
-		return collaboration.ExecutionView{}, taskapi.ErrUnsupported
+	tasks, e := m.collaborationTasksLocked(req.RoomIdentity, d)
+	if e != nil {
+		return collaboration.ExecutionView{}, e
 	}
-	if !m.collaborationProviderAvailable(d.Root.Provider) {
-		return collaboration.ExecutionView{}, hostToolUnavailable("managed_repository")
-	}
-	if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil || c.Workspace.Binding.PlatformID != collaborationToolDefinition(d).PlatformID {
-		return collaboration.ExecutionView{}, ErrConflict
-	}
-	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
-	if e != nil || account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
+	if c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil || c.Workspace.Binding.PlatformID != collaborationRepositoryBinding(d).Access.PlatformID {
 		return collaboration.ExecutionView{}, ErrConflict
 	}
 	baseline := ""
 	if d.CodePolicy == nil {
-		baseline, e = source.WorkspaceVersion(selected.Task, resolveMemberWorkspace(m.roomDir(req.RoomID), *c.Workspace, selected.Member).Directory)
+		baseline, e = tasks.source.WorkspaceVersion(selected.Task, resolveMemberWorkspace(m.roomDir(req.RoomID), *c.Workspace, selected.Member).Directory)
 	}
 	if e != nil {
 		return collaboration.ExecutionView{}, ErrConflict
@@ -570,18 +570,20 @@ func beginCollaborationExecution(ctx context.Context, record collaboration.Execu
 // Bind only its declared tool through the original owner before acquiring a
 // claim. Never inherit sibling tools, action grants or notification inputs.
 func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecutionRequest, d collaboration.Definition, member MemberIdentity) error {
-	codePolicy := d.CodePolicy != nil
-	d = collaborationToolDefinition(d)
+
+	repo := collaborationRepositoryBinding(d)
 	if member.RoomIdentity != req.RoomIdentity || d.Lead.RoomIdentity != req.RoomIdentity {
 		return ErrIdentity
 	}
-	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
+	typ, ok := m.platformCatalog.Types().LookupType(repo.Repository.Provider)
 	if !ok || typ.ToolType == "" {
 		return taskapi.ErrUnsupported
 	}
-	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !codePolicy && (!ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
-		return taskapi.ErrUnsupported
+	if d.CodePolicy == nil {
+		source, ok := m.platformCatalog.TaskSource(repo.Repository.Provider)
+		if !ok || source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil {
+			return taskapi.ErrUnsupported
+		}
 	}
 	if _, err := m.toolDefinition(typ.ToolType); err != nil {
 		return err
@@ -590,11 +592,11 @@ func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecuti
 	if err != nil {
 		return err
 	}
-	account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
-	if err != nil || account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
+	account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, repo.Access.PlatformID, repo.Repository.Provider)
+	if err != nil || account.PlatformVersion != repo.Access.PlatformVersion || account.Identity.Instance != repo.Repository.Instance {
 		return ErrConflict
 	}
-	b := tool.Binding{AgentID: member.AgentID, MembershipID: member.MembershipID, Tool: typ.ToolType, PlatformID: collaborationTaskAccess(d).PlatformID}
+	b := tool.Binding{AgentID: member.AgentID, MembershipID: member.MembershipID, Tool: typ.ToolType, PlatformID: repo.Access.PlatformID}
 	for _, old := range f.Disabled {
 		if old.AgentID == b.AgentID && old.MembershipID == b.MembershipID && old.Tool == b.Tool {
 			return ErrConflict // A saved revocation is never undone by dispatch.
@@ -608,7 +610,7 @@ func (m *roomManager) bindCollaborationMemberToolLocked(req collaborationExecuti
 			return nil
 		}
 	}
-	_, waits, err := m.changeToolBindingLocked(context.Background(), toolBindingChange{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: true, PlatformVersion: collaborationTaskAccess(d).PlatformVersion})
+	_, waits, err := m.changeToolBindingLocked(context.Background(), toolBindingChange{ServiceEpoch: req.ServiceEpoch, RoomIdentity: req.RoomIdentity, Caller: req.Caller, ExpectedBindingRevision: new(uint64), Binding: b, Enabled: true, PlatformVersion: repo.Access.PlatformVersion})
 	if err == nil && len(waits) != 0 {
 		return ErrBusy
 	}
@@ -908,24 +910,20 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 	if x := c.Collaboration; x.remote() && (!m.ownsRemote(x) || record.Initiator != d.CodePolicy.Authorization.HumanID || req.Caller.ID != record.Initiator || !x.allowsDevice(selected.Device)) {
 		return nil, nil, ErrIdentity
 	}
-	if !m.collaborationProviderAvailable(d.Root.Provider) {
-		return nil, nil, hostToolUnavailable("managed_repository")
-	}
-	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil) {
-		return nil, nil, taskapi.ErrUnsupported
-	}
-	platformID, platformVersion := collaborationTaskAccess(d).PlatformID, collaborationTaskAccess(d).PlatformVersion
-	if d.CodePolicy != nil {
-		platformID, platformVersion = d.CodePolicy.Bindings.Task.Access.PlatformID, d.CodePolicy.Bindings.Task.Access.PlatformVersion
-	}
 	m.mu.Lock()
-	account, _, e := m.resolvePlatformAccountLocked(req.RoomIdentity, platformID, d.Root.Provider)
+	binding, e := m.collaborationTasksLocked(req.RoomIdentity, d)
 	m.mu.Unlock()
-	if e != nil || account.PlatformVersion != platformVersion || account.Identity.Instance != d.Root.Instance {
-		return nil, nil, ErrConflict
+	if e != nil {
+		return nil, nil, e
 	}
-	binding := &collaborationTaskBinding{m: m, definition: d, account: account, private: collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}, source: source, catalog: m.platformCatalog}
+	var claims taskapi.TaskClaims
+	var deliveries taskapi.TaskDeliveries
+	if binding.local == nil {
+		binding.private = collaborationPrivateClaims{m, req.RoomIdentity, selected.ID}
+	}
+	if d.CodePolicy == nil {
+		claims, deliveries = binding, binding
+	}
 	var code *collaboration.CodeServices
 	if d.CodePolicy != nil {
 		ctx := rt.operationContext
@@ -946,7 +944,7 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 	}
 	if e == nil {
 		pauseOwner := &collaborationWorkerPause{service: func() *service { return svc }, id: selected.Worker}
-		runner, e = collaboration.NewRunner(d, record, binding, binding, binding, collaboration.ExecutionHost{
+		runner, e = collaboration.NewRunner(d, record, binding, claims, deliveries, collaboration.ExecutionHost{
 			Code:        code,
 			SharedFacts: true,
 			CheckStart: func(continueID string) error {
@@ -1376,7 +1374,7 @@ func (m *roomManager) restoreCollaborationExecution(req collaborationExecutionRe
 		m.mu.Unlock()
 		return e
 	}
-	if !m.collaborationProviderAvailable(c.Collaboration.Definition.Root.Provider) {
+	if !m.collaborationProviderAvailable(collaborationRepositoryBinding(c.Collaboration.Definition).Repository.Provider) {
 		m.mu.Unlock()
 		return hostToolUnavailable("managed_repository")
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/go-aie/teamx/internal/platform/notification"
 	"io"
 	"maps"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
 var errWorkspaceOperationNotFound = errors.New("workspace operation not recorded")
@@ -273,9 +274,7 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	}
 	if saved.Collaboration != nil {
 		if canonical.Repository != nil {
-			d := collaborationToolDefinition(saved.Collaboration.Definition)
-			b := canonical.Binding
-			if b == nil || b.Provider != d.Root.Provider || b.URL != d.Root.Instance || b.Project != d.Root.Scope || b.PlatformID != d.PlatformID {
+			if !m.matchesCollaborationWorkspace(saved.Collaboration.Definition, canonical) {
 				return workspaceOperation{}, ErrConflict
 			}
 		}

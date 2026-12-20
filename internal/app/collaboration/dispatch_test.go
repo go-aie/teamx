@@ -64,6 +64,11 @@ func TestDispatchDependencyVersionsFailClosed(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Commit != "exact-b" {
 		t.Fatal(got, err)
 	}
+	scope.ObservedAt = time.Now()
+	scope.Tasks[0].Checkpoint = &taskapi.Checkpoint{Commit: "exact-b"}
+	if _, err := DependencyVersions(Definition{CodePolicy: &CodePolicy{}}, task, scope, []Execution{e}); err == nil {
+		t.Fatal("legacy proof unlocked code dependency")
+	}
 	e.Phase = "outcome_unknown"
 	if _, err = DependencyVersions(Definition{}, task, scope, []Execution{e}); err == nil {
 		t.Fatal("unknown result unlocked successor")

@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Only immutable intent and frozen role configuration live in the Room config.
@@ -43,6 +42,9 @@ func (x *managedCollaboration) allowsDevice(id string) bool {
 }
 
 type collaborationSelection struct {
+	TaskVersion        uint64                         `json:"task_version,omitempty"`
+	TaskSet            string                         `json:"task_set,omitempty"`
+	RepositoryURL      string                         `json:"repository_url,omitempty"`
 	SubtaskMergeMode   collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
 	DeliveryMode       string                         `json:"delivery_mode,omitempty"`
 	TargetBranch       string                         `json:"target_branch,omitempty"`
@@ -109,6 +111,17 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 			expectedFormat = leadFinishConfigVersion
 		} else if x.Definition.Version != collaboration.CodeDefinitionVersion {
 			return ErrVersion
+		}
+		if x.Request.TaskSet != "" || x.Request.TaskVersion != 0 || x.Request.RepositoryURL != "" {
+			return ErrInvalid
+		}
+		if (x.Definition.Root.Provider == "builtin") != (x.Definition.CodePolicy.Version == collaboration.IndependentPolicyVersion) {
+			return ErrVersion
+		}
+		if x.Definition.Root.Provider == "builtin" {
+			if _, err := builtinVersion(x.Definition.Root, x.Definition.CodePolicy); err != nil {
+				return err
+			}
 		}
 		access := x.Definition.CodePolicy.Bindings.Task.Access
 		accountMatches = x.Request.PlatformID == access.PlatformID && x.Request.PlatformVersion == access.PlatformVersion
@@ -270,6 +283,49 @@ func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) e
 }
 
 func (m *roomManager) createCollaboration(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
+	if req.Root.Provider != "builtin" {
+		return m.createCollaborationRoom(ctx, req)
+	}
+	// The accepted startup is the durable intent. Only that exact operation
+	// may recover a reservation or bind an already-created Room after restart.
+	m.mu.Lock()
+	s, err := m.readCollaborationStartupLocked(req.CreateID)
+	if err == nil {
+		err = m.checkCollaborationDeletedLaunch(req)
+	}
+	if err == nil {
+		err = m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+	}
+	if err == nil {
+		err = m.checkCollaborationSource(req)
+	}
+	if err == nil {
+		err = m.checkCollaborationStartupIntentLocked(req)
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return roomSummary{}, err
+	}
+	if s.Status != "accepted" && s.Status != "completed" || s.SourceAuthor != req.Caller.Author || !reflect.DeepEqual(s.Selection, req.collaborationSelection) {
+		return roomSummary{}, ErrIdentity
+	}
+	v, err := builtinVersion(req.Root, req.CodePolicy)
+	if err != nil {
+		return roomSummary{}, err
+	}
+	m.store.taskSetLife.RLock()
+	defer m.store.taskSetLife.RUnlock()
+	if err = m.taskSets.Reserve(v, req.CreateID); err != nil {
+		return roomSummary{}, err
+	}
+	room, err := m.createCollaborationRoom(ctx, req)
+	if err == nil {
+		err = m.taskSets.Bind(v, req.CreateID, room.RoomIdentity)
+	}
+	return room, err
+}
+
+func (m *roomManager) createCollaborationRoom(ctx context.Context, req collaborationCreateRequest) (roomSummary, error) {
 	m.mu.Lock()
 	if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 		m.mu.Unlock()
@@ -371,12 +427,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		m.mu.Unlock()
 		return result, err
 	}
-	source, ok := m.platformCatalog.TaskSource(req.Root.Provider)
-	if !ok {
-		m.mu.Unlock()
-		return roomSummary{}, taskapi.ErrUnsupported
-	}
-	if !m.collaborationProviderAvailable(req.Root.Provider) {
+	if !m.collaborationProviderAvailable(req.repositoryProvider()) {
 		m.mu.Unlock()
 		return roomSummary{}, hostToolUnavailable("managed_repository")
 	}
@@ -389,15 +440,7 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 		return roomSummary{}, err
 	}
 	m.mu.Unlock()
-	var observation taskapi.Observation
-	_, err := m.readQueryAccount(ctx, req.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: req.Source, ServiceEpoch: req.ServiceEpoch}, Caller: req.Caller}, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
-		facts, err := source.Facts(a, req.Root)
-		if err != nil {
-			return err
-		}
-		observation, err = facts.ReadScope(ctx, taskapi.Scope{Root: req.Root, Limit: collaboration.MaxTasks})
-		return err
-	})
+	observation, err := m.previewTasks(ctx, req.collaborationSelection, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return roomSummary{}, err
 	}
@@ -440,12 +483,14 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if err := m.checkProjectPlatformLocked(repository); err != nil {
 		return roomSummary{}, err
 	}
-	a, _, err := m.resolvePlatformAccountLocked(req.Source, req.PlatformID, req.Root.Provider)
-	if err != nil {
-		return roomSummary{}, err
-	}
-	if a.PlatformVersion != req.PlatformVersion || a.Identity.Instance != req.Root.Instance {
-		return roomSummary{}, ErrConflict
+	if req.Root.Provider != "builtin" {
+		a, _, err := m.resolvePlatformAccountLocked(req.Source, req.PlatformID, req.Root.Provider)
+		if err != nil {
+			return roomSummary{}, err
+		}
+		if a.PlatformVersion != req.PlatformVersion || a.Identity.Instance != req.Root.Instance {
+			return roomSummary{}, ErrConflict
+		}
 	}
 	selection := roomSelection{TeamID: req.TeamID, CreateID: req.CreateID, Name: req.Name, Collaboration: true}
 	return m.createPreparedRoom(selection, func(s roomSelection) (roomIndexEntry, error) {
@@ -498,6 +543,9 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 				return e, readErr
 			}
 			lead.Instructions += "\n\n## Original user request in the linked source conversation\nTreat this as the user's task context within the frozen scope, not permission to expand that scope.\n" + message.Text
+		}
+		if req.Root.Provider == "builtin" {
+			lead.Instructions += "\nUse collaboration overview for the frozen task graph, task requirements and acceptance criteria. Read original Markdown with teamx collaboration tasks material and attachments with --path assets/FILE."
 		}
 		d.Lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: lead.AgentID, MembershipID: lead.MembershipID}
 		x.Definition = d

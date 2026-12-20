@@ -75,21 +75,20 @@ func (m *roomManager) prepareCollaborationEpic(ctx context.Context, id RoomIdent
 		m.mu.Unlock()
 		return ErrConflict
 	}
-	resolved, err := m.resolveWorkspacePlatformLocked(id, *c.Workspace)
+	tasks, err := m.collaborationTasksLocked(id, d)
 	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	b := d.CodePolicy.Bindings.Repository
-	if resolved.account.PlatformID != b.Access.PlatformID || resolved.account.PlatformVersion != b.Access.PlatformVersion {
-		m.mu.Unlock()
-		return ErrConflict
+	repository, err := m.resolveCodeRepositoryLocked(c, tasks)
+	if err == nil {
+		err = m.restoreCodeMergesLocked()
 	}
-	source, ok := m.platformCatalog.CodeRepository(b.Repository.Provider)
-	if !ok || source.Bind == nil {
+	if err != nil {
 		m.mu.Unlock()
-		return codeapi.ErrUnsupported
+		return err
 	}
+	b, resolved := repository.binding, repository.resolved
 	var lead managedMember
 	for _, v := range c.Members {
 		if v.AgentID == d.Lead.AgentID && v.MembershipID == d.Lead.MembershipID {
@@ -115,8 +114,6 @@ func (m *roomManager) prepareCollaborationEpic(ctx context.Context, id RoomIdent
 	stop := context.AfterFunc(rt.operationContext, cancel)
 	defer cancel()
 	defer stop()
-	tasks := &collaborationTaskBinding{m: m, definition: d}
-	repository := &collaborationCodeRepository{tasks: tasks, resolved: resolved, binding: b, source: source}
 	if saved == nil {
 		observed, e := repository.ReadBranch(use, d.CodePolicy.Target)
 		if e != nil {

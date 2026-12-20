@@ -190,7 +190,16 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if saved.Collaboration == nil {
 			return serviceConfig{}, collaboration.ErrPrepared
 		}
-		if _, ok := m.platformCatalog.TaskSource(saved.Collaboration.Definition.Root.Provider); !ok {
+		d := saved.Collaboration.Definition
+		if d.Root.Provider == "builtin" {
+			v, err := m.builtinRoomVersion(id, d)
+			if err != nil {
+				return serviceConfig{}, err
+			}
+			if _, err = m.taskSets.BoundPackage(v, id); err != nil {
+				return serviceConfig{}, err
+			}
+		} else if _, ok := m.platformCatalog.TaskSource(d.Root.Provider); !ok {
 			return serviceConfig{}, taskapi.ErrUnsupported
 		}
 		j, err := m.loadCollaborationJournal(id)

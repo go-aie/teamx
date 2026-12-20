@@ -37,6 +37,23 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const integration=field('集成验证',node('select'),'最终集成和验证任务');
  const backend=field('执行者',node('select'),'任务执行者');
  const options=initial.data||initial;
+ const publication=options.selection.code_policy?.publication;
+ if(publication){
+  const download=node('button','下载确认版本');
+  download.type='button';download.className='text-button';
+  download.addEventListener('click',async()=>{
+   const generation=scope.generation();
+   download.disabled=true;
+   try{
+    const file=await request('/v1/collaboration/tasksets',{...state.info,caller:{kind:'human',id:state.operator},action:'export',task_set:options.selection.root.scope,version:publication.version},undefined,55000);
+    if(disposed||!scope.current(generation))return;
+    const link=node('a'),url=URL.createObjectURL(new Blob([Uint8Array.from(atob(file.data),c=>c.charCodeAt(0))],{type:'application/zip'}));
+    link.href=url;link.download='tasks-v'+publication.version+'.zip';link.click();env.window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+   }catch(e){feedback.textContent=e.message;}
+   finally{download.disabled=false;}
+  });
+  settings.append(download);
+ }
  const canAdd=state.workerManagement&&options.schema===2&&!options.selection.team_id;
  const hasRemote=canAdd||options.devices?.length;
  for(const [value,label] of [['dsh','DSH（默认）'],...(options.codex_model?[['codex','本机 Codex']]:[]),...(hasRemote?[['remote','远程 Codex']]:[])]){const o=node('option',label);o.value=value;backend.append(o);}
@@ -167,9 +184,10 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   if(terminal)scope.clearError(op.operation_id);
   title.textContent=op.status==='completed'?'协作已启动':op.status==='cancelled'?'已取消协作启动':waiting?'开始协作开发':'协作启动待核对';
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
-  summary.textContent=`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
+  const repo=op.selection.code_policy?.bindings?.repository_binding?.repository;
+  summary.textContent=publication?`内置任务 · ${root?.title||op.selection.root.scope} · v${publication.version} · ${publication.digest.slice(0,12)}\n仓库 ${repo.instance}/${repo.repository_id}`:`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
   for(const control of [mode,target,integration,backend])control.disabled=!waiting||busy;
-  for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy;
+  for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy&&!publication;
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;}
   settings.hidden=terminal;start.hidden=terminal;cancel.hidden=!waiting;open.hidden=!op.launch?.room;
   start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?(remote()?'正在核对远程设备与协作环境…':usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';

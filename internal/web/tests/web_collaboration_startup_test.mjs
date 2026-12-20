@@ -225,3 +225,24 @@ test('remote Codex freezes explicit destinations and Lead review, DSH sends no d
  assert.equal(h.recipients.textContent,'');assert.equal(h.permission.textContent,'本次授权不含部署。');
  assert.equal(calls[1].devices,undefined);assert.equal(calls[1].max_parallel_workers,3);
 });
+
+test('built-in card names the frozen package and independent repository, with human final authorization',async()=>{
+ const op=operation(),calls=[];
+ const repo={provider:'fixture',instance:'https://code.example',repository_id:'team/code'};
+ const policy={version:3,publication:{version:4,digest:'b'.repeat(64)},bindings:{repository_binding:{repository:repo}},authorization:{merge_final:false}};
+ op.initial.code_policy=op.selection.code_policy=policy;
+ op.selection.root={provider:'builtin',instance:'space',scope:'set',native_id:'/set'};
+ op.tasks[0].ref=op.selection.root;
+ const h=await harness(async(path,body)=>{calls.push({path,body});return {...op,status:'completed',version:2};},op);
+ const summary=h.element.children.find(n=>n.tag==='p').textContent;
+ assert.match(summary,/内置任务.*Epic.*v4.*bbbbbbbbbbbb/);
+ assert.match(summary,/https:\/\/code.example\/team\/code/);
+ assert.ok(h.settings.children.some(n=>n.textContent==='下载确认版本'));
+ assert.ok(h.fields[0].disabled&&h.fields[1].disabled);
+ const final=h.element.children.filter(n=>n.tag==='fieldset')[1].children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+ assert.equal(final[1].disabled,false);
+ final[0].checked=false;final[1].checked=true;
+ await h.start.emit('click');
+ assert.equal(calls[0].body.merge_final,true);
+ assert.equal(calls[0].body.target_branch,'main');
+});

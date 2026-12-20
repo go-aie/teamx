@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -193,7 +194,7 @@ func (r *Runner) beginCode(ctx context.Context) error {
 	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
-	return r.handoffCode(ctx, task, "")
+	return r.handoffCode(ctx, o, task, "")
 }
 func (r *Runner) checkCodeDependencies(t taskapi.Task) error {
 	r.mu.Lock()
@@ -427,7 +428,7 @@ func (r *Runner) recordStartID() string { r.mu.Lock(); defer r.mu.Unlock(); retu
 
 // Called with controlMu held. No model runs before both the accurate receipt
 // and the stable directed-message sequence have been durably saved.
-func (r *Runner) handoffCode(ctx context.Context, task taskapi.Task, continueID string) error {
+func (r *Runner) handoffCode(ctx context.Context, scope taskapi.Observation, task taskapi.Task, continueID string) error {
 	r.mu.Lock()
 	p := r.record.CodePreparation
 	if r.record.StopRequested || r.externallyPaused.Load() || (continueID == "" && (r.record.Paused || r.record.ControlPending != "")) || !r.codeAllowed() || r.record.PendingID != "" || p == nil || p.State != "prepared" || p.Receipt == nil {
@@ -441,7 +442,23 @@ func (r *Runner) handoffCode(ctx context.Context, task taskapi.Task, continueID 
 		}
 	}
 	if r.record.HandoffText == "" {
-		r.record.HandoffText = r.handoffText(task) + fmt.Sprintf("\nAccurate preparation: branch=%s base=%s operation=%s", p.Request.Branch.Name, p.Receipt.Base.ID, p.Request.RequestID)
+		text := r.handoffText(task)
+		if publication := r.definition.CodePolicy.Publication; publication != nil {
+			for _, root := range scope.Tasks {
+				if root.Ref != r.definition.Root {
+					continue
+				}
+				shared, _ := json.Marshal(root)
+				text += "\nShared task requirements: " + string(shared)
+				break
+			}
+			if len(text) > 10<<10 {
+				// Keep execution scope and dependency evidence even for a large package.
+				text = r.handoffText(taskapi.Task{Ref: task.Ref, Kind: task.Kind, State: task.State}) + "\nRead the full requirements before starting."
+			}
+			text += fmt.Sprintf("\nFrozen task package v%d. Read shared and assigned Markdown with teamx collaboration tasks material. For an attachment add --path assets/FILE.", publication.Version)
+		}
+		r.record.HandoffText = text + fmt.Sprintf("\nAccurate preparation: branch=%s base=%s operation=%s", p.Request.Branch.Name, p.Receipt.Base.ID, p.Request.RequestID)
 		if r.record.ConstraintRevision > 0 {
 			r.record.HandoffText += fmt.Sprintf("\nSupplemental constraints revision %d (does not grant permissions):\n%s", r.record.ConstraintRevision, r.record.Constraints)
 		}
@@ -1061,7 +1078,7 @@ func (r *Runner) controlCode(ctx context.Context, id, action string, revision ui
 				return err
 			}
 		} else if !awaiting {
-			if e = r.handoffCode(ctx, task, id); e != nil {
+			if e = r.handoffCode(ctx, o, task, id); e != nil {
 				return e
 			}
 		}

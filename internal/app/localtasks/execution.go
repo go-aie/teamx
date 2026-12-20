@@ -69,30 +69,47 @@ func (s *Store) pinned(v Version) (snapshot, *Package, error) {
 	return st, p, nil
 }
 
+// CheckReservation rejects stale confirmations before recording acceptance.
+// Reserve repeats the check under the same lock as the write.
+func (s *Store) CheckReservation(v Version, intent string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.reservable(v, intent)
+	return err
+}
+
+func (s *Store) reservable(v Version, intent string) (st snapshot, err error) {
+	if intent == "" || len(intent) > 4096 {
+		return st, ErrDenied
+	}
+	st, p, err := s.pinned(v)
+	if err != nil {
+		return st, err
+	}
+	if st.Run != nil {
+		if st.Run.Intent != intent {
+			return st, ErrConflict
+		}
+		return st, s.writer.Check(true)
+	}
+	if len(st.Results) != 0 {
+		return st, ErrConflict
+	}
+	for _, t := range p.Tasks {
+		if len(t.ID) > 4096 {
+			return st, ErrConflict
+		}
+	}
+	return st, nil
+}
+
 // Reserve is idempotent only for the original durable creation intent.
 func (s *Store) Reserve(v Version, intent string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if intent == "" || len(intent) > 4096 {
-		return ErrDenied
-	}
-	st, p, err := s.pinned(v)
-	if err != nil {
+	st, err := s.reservable(v, intent)
+	if err != nil || st.Run != nil {
 		return err
-	}
-	if st.Run != nil {
-		if st.Run.Intent != intent {
-			return ErrConflict
-		}
-		return s.writer.Check(true)
-	}
-	if len(st.Results) != 0 {
-		return ErrConflict
-	}
-	for _, t := range p.Tasks {
-		if len(t.ID) > 4096 {
-			return ErrConflict
-		}
 	}
 	st.Run = &runState{Intent: intent, Version: v.Version, Digest: v.Digest, Active: map[string]holding{}, Receipts: map[string]receipt{}}
 	return s.saveRun(&st, false)
@@ -221,4 +238,16 @@ func (st snapshot) fact(root taskapi.TaskRef, t Task) taskapi.Task {
 		x.Relations = append(x.Relations, taskapi.Relation{Kind: "blocked_by", Target: &ref, State: st.state(id)})
 	}
 	return x
+}
+
+// BoundPackage verifies the publication and run together, including after a
+// restart. No Room or member identity is accepted from a package path.
+func (s *Store) BoundPackage(v Version, room identity.RoomIdentity) (*Package, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room.RoomInstance == "" {
+		return nil, ErrDenied
+	}
+	_, p, _, err := (facts{s, v, room}).read()
+	return p, err
 }

@@ -21,8 +21,8 @@ type collaborationLeadPreparation struct {
 }
 
 func (p collaborationLeadPreparation) matches(d collaboration.Definition) bool {
-	d = collaborationToolDefinition(d)
-	return p.Member == d.Lead && p.PlatformID == collaborationTaskAccess(d).PlatformID && p.PlatformVersion == collaborationTaskAccess(d).PlatformVersion
+	repo := collaborationRepositoryBinding(d)
+	return p.Member == d.Lead && p.PlatformID == repo.Access.PlatformID && p.PlatformVersion == repo.Access.PlatformVersion
 }
 
 // Both the human HTTP creation flow and source-conversation launch use the
@@ -69,7 +69,8 @@ func (m *roomManager) prepareCollaborationLead(req collaborationExecutionRequest
 	if v.Paused || v.DispatchPaused || v.Ended || v.Pending != "" || v.DispatchEnabled {
 		return v, nil
 	}
-	d := collaborationToolDefinition(c.Collaboration.Definition)
+	d := c.Collaboration.Definition
+	repo := collaborationRepositoryBinding(d)
 	if v.LeadPreparation != nil {
 		if !v.LeadPreparation.matches(d) {
 			return v, ErrIdentity
@@ -99,14 +100,13 @@ func (m *roomManager) prepareCollaborationLead(req collaborationExecutionRequest
 	if !m.collaborationEpicReady(c, v) || c.Workspace == nil || c.Workspace.Repository == nil || c.Workspace.Binding == nil {
 		return v, ErrConflict
 	}
-	if !m.collaborationProviderAvailable(d.Root.Provider) {
+	if !m.collaborationProviderAvailable(repo.Repository.Provider) {
 		return v, hostToolUnavailable("managed_repository")
 	}
 	if _, err := m.normalizeWorkspaceDirectories(c, *c.Workspace, true); err != nil {
 		return v, err
 	}
-	b := c.Workspace.Binding
-	if b.Provider != d.Root.Provider || b.URL != d.Root.Instance || b.Project != d.Root.Scope || b.PlatformID != collaborationTaskAccess(d).PlatformID || c.Workspace.Repository.Kind != d.Root.Provider || c.Workspace.Repository.URL != d.Root.Instance+"/"+d.Root.Scope {
+	if !m.matchesCollaborationWorkspace(d, *c.Workspace) {
 		return v, ErrConflict
 	}
 	if err := m.bindCollaborationMemberToolLocked(req, d, d.Lead); err != nil {
@@ -120,7 +120,7 @@ func (m *roomManager) prepareCollaborationLead(req collaborationExecutionRequest
 	if err != nil {
 		return v, err
 	}
-	v.LeadPreparation = &collaborationLeadPreparation{d.Lead, collaborationTaskAccess(d).PlatformID, collaborationTaskAccess(d).PlatformVersion, f.Revision}
+	v.LeadPreparation = &collaborationLeadPreparation{d.Lead, repo.Access.PlatformID, repo.Access.PlatformVersion, f.Revision}
 	v.Revision++
 	return v, m.saveCollaborationControl(v)
 }
@@ -145,7 +145,8 @@ func (m *roomManager) notifyCollaborationLeadToolLocked(ctx context.Context, id 
 	if err != nil {
 		return err
 	}
-	d := collaborationToolDefinition(c.Collaboration.Definition)
+	d := c.Collaboration.Definition
+	repo := collaborationRepositoryBinding(d)
 	if m.collaborationLeadToolReasonLocked(d) != "" {
 		return nil
 	}
@@ -153,8 +154,8 @@ func (m *roomManager) notifyCollaborationLeadToolLocked(ctx context.Context, id 
 	if err != nil {
 		return err
 	}
-	typ, _ := m.platformCatalog.Types().LookupType(d.Root.Provider)
-	b := tool.Binding{AgentID: d.Lead.AgentID, MembershipID: d.Lead.MembershipID, Tool: typ.ToolType, PlatformID: collaborationTaskAccess(d).PlatformID}
+	typ, _ := m.platformCatalog.Types().LookupType(repo.Repository.Provider)
+	b := tool.Binding{AgentID: d.Lead.AgentID, MembershipID: d.Lead.MembershipID, Tool: typ.ToolType, PlatformID: repo.Access.PlatformID}
 	revision := f.TargetRevisions[toolBindingKey(b)]
 	if revision == 0 {
 		return nil

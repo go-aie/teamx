@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"context"
+
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/platform"
@@ -13,6 +14,8 @@ import (
 // account Call. They are not registrations of task scopes as repositories.
 // Constructors must be pure; access is valid only inside the host's Call.
 type CodeRepositorySource struct {
+	// ResolveURL validates a user URL against a connected instance without I/O.
+	ResolveURL    func(instance, link string, access codeapi.AccessRef) (codeapi.RepositoryBinding, codeapi.ReviewBinding, error)
 	ManagedCommit bool
 	// Preparation supplies partial code steps (prepare, inspect, publish) in the
 	// original Workspace Call; it does not imply complete-workflow launch readiness.
@@ -20,7 +23,15 @@ type CodeRepositorySource struct {
 	Workspace   func(codeapi.RepositoryBinding) (workspace.Source, *platform.ProjectBinding, error)
 	Bind        func(WorkspaceHost, codeapi.RepositoryBinding) (codeapi.Repository, error)
 }
+
+// IndependentReviews receives no task claims. Protect checks the exact
+// repository, review account and destination before admitting a write.
+type IndependentReviews struct {
+	Bind    func(SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding) (codeapi.Reviews, error)
+	Protect func(context.Context, SelectionAccess, codeapi.RepositoryBinding, codeapi.ReviewBinding, codeapi.BranchRef) error
+}
 type CodeReviewSource struct {
+	Independent *IndependentReviews
 	// ReviewURL is a pure presentation contribution for this review provider.
 	// Empty means that it has no supported web page; it never calls a backend.
 	ReviewURL func(codeapi.ReviewRef) string
@@ -34,6 +45,16 @@ type CodeReviewSource struct {
 	Combination      func(context.Context, SelectionAccess, codeapi.Bindings) (codeapi.ClosureGates, error)
 	MergeCommit      bool
 	TargetProtection bool
+}
+
+func (r CodeReviewSource) valid() bool {
+	if r.Validate == nil || (r.Bind == nil) != (r.Combination == nil) {
+		return false
+	}
+	if i := r.Independent; i != nil && (i.Bind == nil || i.Protect == nil) {
+		return false
+	}
+	return !r.MergeCommit && !r.TargetProtection || r.Bind != nil || r.Independent != nil
 }
 
 func (c *Catalog) CodeRepository(provider string) (CodeRepositorySource, bool) {

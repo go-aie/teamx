@@ -26,6 +26,9 @@ Lost response: retain the original ID/body/revision. outcome=attempt_saved means
 
 func collaborationHelpText(action string) (string, bool) {
 	text, ok := collaborationOperationHelpText(action)
+	if ok && (action == "plan" || action == "launch") {
+		text += "\nFor an existing built-in draft use {\"source_seq\":1,\"task_set\":\"SET_ID\",\"repository_url\":\"https://code.example/team/project\"}. Use task_version to pin a specific publication. Use tasks create for a new draft. Omit task_url, root and task account fields. Requires an independent code provider and human card confirmation. If unsupported, keep the draft and report the blocker.\n"
+	}
 	if ok && action == "plan" {
 		text += "\nCode policy preview: plan returns resolved sources, summary, missing capabilities and steps. Task/code/PR bindings remain independent. For a new launch, omit subtask_merge_mode unless the human explicitly chooses a mode. Never infer lead_review from earlier launches or the mandatory final Lead verification. Scion code development defaults to subtask_merge_mode=auto; auto keeps versioned PR and final independent verification; both modes use the same complete-workflow capability and authorization gates; do not invent access IDs or downgrade delivery_mode to bypass a blocker. Preview grants no startup or write authority. Use launch --help for normal startup.\n"
 	}

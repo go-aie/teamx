@@ -14,6 +14,8 @@ func TestCollaborationSelectedPlatformClosures(t *testing.T) {
 		scion bool
 	}{
 		{"./boot", false},
+		{"./internal/app/localtasks", false},
+		{"./internal/room", false},
 		{"./builtin/platforms/scion", true},
 		{"./builtin/platforms/gitlab", false},
 		{"./builtin/platforms/lark", false},

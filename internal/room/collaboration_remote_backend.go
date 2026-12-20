@@ -41,7 +41,7 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	if !x.allowsDevice(id) || !m.ownsRemote(x) {
 		return nil
 	}
-	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: remoteRepo(x.Definition.Root)}
+	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
 func (f remoteFactory) ready() bool { return f.readyVersion() != "" }
 func (f remoteFactory) readyVersion() string {

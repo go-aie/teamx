@@ -30,6 +30,7 @@ type collaborationUIRequest struct {
 	Target          string          `json:"target_membership,omitempty"`
 }
 type collaborationTaskView struct {
+	DesignDoc     string                      `json:"design_doc,omitempty"`
 	Parent        *taskapi.TaskRef            `json:"parent,omitempty"`
 	Relations     []collaborationRelationView `json:"relations,omitempty"`
 	Claimed       bool                        `json:"claimed"`
@@ -104,7 +105,7 @@ type collaborationUIView struct {
 }
 
 func (m *roomManager) collaborationTaskProjection(t taskapi.Task) collaborationTaskView {
-	v := collaborationTaskView{Claimed: t.Claimed, Checkpoint: t.Checkpoint, Handoff: t.Handoff, Kind: t.Kind, Ref: t.Ref, Title: t.Title, Body: t.Body, Acceptance: t.Acceptance, State: t.State, NativeState: t.NativeState, Parent: t.Parent, ReviewPending: t.AwaitingIndependentReview || t.Handoff != nil && t.State != taskapi.Completed}
+	v := collaborationTaskView{DesignDoc: t.DesignDoc, Claimed: t.Claimed, Checkpoint: t.Checkpoint, Handoff: t.Handoff, Kind: t.Kind, Ref: t.Ref, Title: t.Title, Body: t.Body, Acceptance: t.Acceptance, State: t.State, NativeState: t.NativeState, Parent: t.Parent, ReviewPending: t.AwaitingIndependentReview || t.Handoff != nil && t.State != taskapi.Completed}
 	if source, ok := m.platformCatalog.TaskSource(t.Ref.Provider); ok && source.TaskURL != nil {
 		v.URL = source.TaskURL(t.Ref)
 	}
@@ -226,20 +227,8 @@ func (m *roomManager) collaborationPreview(ctx context.Context, req collaboratio
 		}
 		req.Root = root
 	}
-	source, ok := m.platformCatalog.TaskSource(req.Root.Provider)
 	m.mu.Unlock()
-	if !ok {
-		return nil, taskapi.ErrUnsupported
-	}
-	var observation taskapi.Observation
-	_, err := m.readQueryAccount(ctx, req.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: req.RoomIdentity, ServiceEpoch: req.ServiceEpoch}, Caller: req.Caller}, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
-		facts, e := source.Facts(a, req.Root)
-		if e != nil {
-			return e
-		}
-		observation, e = facts.ReadScope(ctx, taskapi.Scope{Root: req.Root, Limit: collaboration.MaxTasks})
-		return e
-	})
+	observation, err := m.previewTasks(ctx, collaborationSelection{Source: req.RoomIdentity, Root: req.Root, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion}, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +282,8 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 		}
 		option := m.collaborationCodeWorkflowOption(platformID, taskProvider, reviewProvider)
 		if base.Scope.CodePolicy != nil {
+			option.DefaultDeliveryMode = "code"
+			option.PlatformID = base.Scope.CodePolicy.Bindings.Repository.Access.PlatformID
 			option.Missing = nil
 		} // Already admitted; per-step observations carry current blockers.
 		v.CodeWorkflow = &option
@@ -315,7 +306,7 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 			var names, reasons []string
 			var devices []remoteDevice
 			if m.ownsRemote(x) {
-				devices = m.remoteDevices(x.Definition.Root, x.deviceHosts())
+				devices = m.remoteDevices(x.Request.remoteRepository(), x.deviceHosts())
 			}
 			private := len(devices) > 0 && req.Caller.ID == x.Definition.CodePolicy.Authorization.HumanID
 			for _, d := range devices {

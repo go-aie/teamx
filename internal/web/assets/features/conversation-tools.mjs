@@ -5,7 +5,7 @@ import { createListIcon, createFolderIcon, createSettingsIcon, createCollaborati
 // One registry drives desktop shortcuts and the complete conversation menu.
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI, membersUI }) {
   const { document, window } = env, { $, state } = runtime;
-  const sets = createTaskSets({env,runtime});
+  const sets = createTaskSets({env,runtime,roomsUI});
   const tools = [
     {key:"collaboration", label:"协作", shortcut:"collaboration-open", action:"conversation-open-collaboration", open:()=>collaborationUI.open(), active:()=>collaborationUI.relatedCount?collaborationUI.relatedOpen:collaborationUI.isOpen},
     {key:"files", label:"文件", shortcut:"conversation-files", action:"conversation-open-files", open:opener=>filesUI.open(opener), active:()=>filesUI.isOpen},

@@ -127,7 +127,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		if d.CodeRepository != nil && (d.CodeRepository.Workspace == nil || d.Workspace == nil) {
 			return nil, fmt.Errorf("incomplete code repository source")
 		}
-		if d.CodeReviews != nil && (d.CodeReviews.Validate == nil || d.Connection == nil || d.Connection.Bind == nil || (d.CodeReviews.MergeCommit || d.CodeReviews.TargetProtection) && (d.CodeReviews.Bind == nil || d.CodeReviews.Combination == nil)) {
+		if r := d.CodeReviews; r != nil && (d.Connection == nil || d.Connection.Bind == nil || !r.valid()) {
 			return nil, fmt.Errorf("incomplete code review source")
 		}
 		if d.Collaboration != nil && d.Collaboration.SafeCodeCompletion && d.Collaboration.Authority == nil {

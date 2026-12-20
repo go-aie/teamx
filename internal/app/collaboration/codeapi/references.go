@@ -1,6 +1,6 @@
 // Package codeapi defines frozen consumer contracts for the first code-review
 // workflow. Contract fixtures do not establish native support. These contracts
-// are not wired into production; lifecycle and launch gates precede integration.
+// are admitted only through the host lifecycle and launch gates.
 // The package owns no runtime, persistence, account access or command execution.
 package codeapi
 

@@ -163,8 +163,9 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 		}
 	}
 	if e.Status == "ready" {
-		d := collaborationToolDefinition(c.Collaboration.Definition)
-		v.Lead = &collaborationLaunchLead{Member: d.Lead, PlatformID: collaborationTaskAccess(d).PlatformID, PlatformVersion: collaborationTaskAccess(d).PlatformVersion, Status: "not_started"}
+		d := c.Collaboration.Definition
+		repo := collaborationRepositoryBinding(d)
+		v.Lead = &collaborationLaunchLead{Member: d.Lead, PlatformID: repo.Access.PlatformID, PlatformVersion: repo.Access.PlatformVersion, Status: "not_started"}
 		v.Effects.Lead = "not_started"
 		if control.LeadPreparation != nil {
 			if !control.LeadPreparation.matches(d) {

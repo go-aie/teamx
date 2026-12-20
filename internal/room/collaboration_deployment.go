@@ -1,15 +1,19 @@
 package room
 
+func (in collaborationSelection) repositoryProvider() string {
+	if in.CodePolicy != nil {
+		return in.CodePolicy.Bindings.Repository.Repository.Provider
+	}
+	return in.Root.Provider
+}
+
 // Restricted deployments reuse the selected Workspace and account capabilities.
 // Admission requires the registered owner and verified execution assembly;
 // availability is never a mutable Space setting.
 func (m *roomManager) collaborationProviderAvailable(provider string) bool {
-	if !m.config.hostTools.restricted {
-		return true
-	}
-	source, ok := m.platformCatalog.TaskSource(provider)
-	return m.config.execution != nil &&
-		m.config.ownerUserID != "" &&
-		ok && source.Claims != nil && source.Deliveries != nil && source.WorkspaceVersion != nil &&
-		m.workspaceProviderAvailable(provider)
+	return m.collaborationRuntimeAvailable() && (!m.config.hostTools.restricted || m.workspaceProviderAvailable(provider))
+}
+
+func (m *roomManager) collaborationRuntimeAvailable() bool {
+	return !m.config.hostTools.restricted || m.config.execution != nil && m.config.ownerUserID != ""
 }

@@ -39,6 +39,27 @@ const {execFileSync}=require("node:child_process");
     const downloading=page.waitForEvent("download");
     await click("导出 ZIP");
     assert.equal(await (await downloading).failure(),null);
+    if(process.argv[4]){
+      await click("准备代码协作");
+      await dialog.getByLabel("代码仓库").fill(process.argv[4]);
+      await click("生成启动卡");
+      const card=page.locator(".collaboration-startup-card");
+      await card.waitFor();
+      assert.match(await card.innerText(),/内置任务.*第二版.*v2/);
+      assert.ok((await card.innerText()).includes(process.argv[4]));
+      for(const width of [360,1280]){
+        await page.setViewportSize({width,height:800});
+        assert.ok(await card.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+      }
+      await card.locator("summary").click();
+      const download=page.waitForEvent("download");
+      await card.getByRole("button",{name:"下载确认版本"}).click();
+      assert.equal((await download).suggestedFilename(),"tasks-v2.zip");
+      await card.getByRole("button",{name:"取消",exact:true}).click();
+      await card.getByText("已取消协作启动").waitFor();
+      assert.deepEqual(errors,[]);
+      return;
+    }
     await dialog.locator("summary").filter({hasText:"导出接口"}).click();
     await click("标记完成");
     await dialog.getByText(/已完成 1\/3/).waitFor();

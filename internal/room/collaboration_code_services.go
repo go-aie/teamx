@@ -14,6 +14,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/platform/registry"
 )
@@ -47,6 +48,14 @@ type collaborationCodeReviews struct {
 
 func collaborationReviewCall[T any](ctx context.Context, b *collaborationCodeReviews, fn func(context.Context, codeapi.Reviews) (T, error)) (value T, err error) {
 	err = b.tasks.m.collaborationAccountCall(ctx, b.tasks.definition.Lead.RoomIdentity, b.account, 45*time.Second, func(ctx context.Context, access platforms.SelectionAccess) error {
+		if b.tasks.local != nil {
+			r, e := b.source.Independent.Bind(access, b.bindings.Repository, b.bindings.Review)
+			if e != nil {
+				return e
+			}
+			value, e = fn(ctx, r)
+			return e
+		}
 		e, err := b.tasks.m.loadCollaborationExecution(b.tasks.definition.Lead.RoomIdentity, b.assignment)
 		if err != nil || e.Claim == "" {
 			return errors.Join(taskapi.ErrOutcomeUnknown, err)
@@ -131,26 +140,22 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 		return nil, codeapi.ErrUnsupported
 	}
 	b := p.Bindings
-	repository, ok := m.platformCatalog.CodeRepository(b.Repository.Repository.Provider)
-	if !ok || repository.Bind == nil || repository.Workspace == nil {
-		return nil, codeapi.ErrUnsupported
-	}
 	reviews, ok := m.platformCatalog.CodeReviews(b.Review.Provider)
-	if !ok || reviews.Bind == nil || reviews.Combination == nil || tasks.source.Authority == nil || !tasks.source.SafeCodeCompletion {
+	if !ok {
 		return nil, codeapi.ErrUnsupported
 	}
 	m.mu.Lock()
 	checkSpace := func(a codeapi.AccessRef) bool {
 		return m.config.access != nil && a.SpaceID == m.config.access.space.SpaceID && a.PlatformID != "" && a.PlatformVersion > 0
 	}
-	if !checkSpace(b.Task.Access) || !checkSpace(b.Repository.Access) || !checkSpace(b.Review.Access) {
+	if tasks.local == nil && !checkSpace(b.Task.Access) || !checkSpace(b.Repository.Access) || !checkSpace(b.Review.Access) {
 		m.mu.Unlock()
 		return nil, ErrIdentity
 	}
 	reviewAccount, _, err := m.resolvePlatformAccountLocked(c.RoomIdentity, b.Review.Access.PlatformID, b.Review.Provider, true)
-	var resolved projectPlatformResolution
+	var repository *collaborationCodeRepository
 	if err == nil {
-		resolved, err = m.resolveWorkspacePlatformLocked(c.RoomIdentity, *c.Workspace)
+		repository, err = m.resolveCodeRepositoryLocked(c, tasks)
 	}
 	if err == nil {
 		err = m.restoreCodeMergesLocked()
@@ -159,18 +164,35 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 	if err != nil {
 		return nil, err
 	}
-	if tasks.account.PlatformID != b.Task.Access.PlatformID || tasks.account.PlatformVersion != b.Task.Access.PlatformVersion || tasks.account.Identity.Provider != b.Task.Provider || tasks.account.Identity.Instance != b.Task.Instance || reviewAccount.PlatformVersion != b.Review.Access.PlatformVersion || resolved.account.PlatformID != b.Repository.Access.PlatformID || resolved.account.PlatformVersion != b.Repository.Access.PlatformVersion {
+	resolved := repository.resolved
+	if reviewAccount.PlatformVersion != b.Review.Access.PlatformVersion || tasks.definition.ManagedCommit && !repository.source.ManagedCommit {
 		return nil, ErrConflict
 	}
-	_, expected, err := repository.Workspace(b.Repository)
-	if err != nil || expected.Provider != c.Workspace.Binding.Provider || expected.URL != c.Workspace.Binding.URL || expected.Project != c.Workspace.Binding.Project || expected.PlatformID != c.Workspace.Binding.PlatformID {
-		return nil, errors.Join(ErrConflict, err)
+	var authority taskapi.Authority = &collaborationCodeAuthority{tasks}
+	if tasks.local != nil {
+		v, e := builtinVersion(tasks.definition.Root, p)
+		if e != nil || v.Owner.Space != b.Repository.Access.SpaceID || selected.Worker.RoomIdentity != c.RoomIdentity {
+			return nil, ErrIdentity
+		}
+		target := p.Epic
+		if selected.Task == tasks.definition.Integration {
+			target = p.Target
+		}
+		authority = m.taskSets.Authority(v, selected.Task, localtasks.Holder{Assignment: selected.ID, Worker: selected.Worker}, b.Review, target)
+	} else if tasks.account.PlatformID != b.Task.Access.PlatformID || tasks.account.PlatformVersion != b.Task.Access.PlatformVersion || tasks.account.Identity.Provider != b.Task.Provider || tasks.account.Identity.Instance != b.Task.Instance {
+		return nil, ErrConflict
 	}
 	var closure codeapi.ClosureGates
 	err = m.collaborationAccountCall(ctx, c.RoomIdentity, reviewAccount, 45*time.Second, func(ctx context.Context, access platforms.SelectionAccess) error {
+		if err := reviews.Validate(b.Review, access.Account); err != nil {
+			return err
+		}
 		var err error
-		closure, err = reviews.Combination(ctx, access, b)
-		return err
+		closure, err = reviewClosure(ctx, access, p, reviews, tasks.source, tasks.local != nil)
+		if err != nil {
+			return err
+		}
+		return closure.Check()
 	})
 	if err != nil {
 		return nil, err
@@ -201,18 +223,29 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 	if err != nil {
 		return nil, err
 	}
-	encoded, _ := json.Marshal(struct {
-		Bindings                 codeapi.Bindings
-		Task, Repository, Review registry.Account
-	}{b, tasks.account, resolved.account, reviewAccount})
+	var encoded []byte
+	if tasks.local != nil {
+		encoded, _ = json.Marshal(struct {
+			Protocol           int
+			Publication        *collaboration.TaskPublication
+			Bindings           codeapi.Bindings
+			Repository, Review registry.Account
+		}{p.Version, p.Publication, b, resolved.account, reviewAccount})
+	} else {
+		// Existing Scion receipts depend on this exact field order.
+		encoded, _ = json.Marshal(struct {
+			Bindings                 codeapi.Bindings
+			Task, Repository, Review registry.Account
+		}{b, tasks.account, resolved.account, reviewAccount})
+	}
 	sum := sha256.Sum256(encoded)
 	bindingID := hex.EncodeToString(sum[:])
 	if e.CodePreparation != nil && (e.CodePreparation.BindingID != bindingID || !reflect.DeepEqual(e.CodePreparation.Bindings, b)) {
 		return nil, ErrConflict
 	}
 	return &collaboration.CodeServices{Directory: resolveMemberWorkspace(m.roomDir(c.RoomID), *c.Workspace, selected.Member).Directory, BindingID: bindingID,
-		ReadExecutions: readExecutions, Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: &collaborationCodeAuthority{tasks},
-		Repository: &collaborationCodeRepository{tasks: tasks, resolved: resolved, binding: b.Repository, source: repository}, Reviews: &collaborationCodeReviews{tasks: tasks, account: reviewAccount, bindings: b, assignment: selected.ID, source: reviews},
+		ReadExecutions: readExecutions, Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: authority,
+		Repository: repository, Reviews: &collaborationCodeReviews{tasks: tasks, account: reviewAccount, bindings: b, assignment: selected.ID, source: reviews},
 		Closure: closure, MergeCommit: reviews.MergeCommit, Merges: &m.codeMerges, ManagedWrites: true}, nil
 }
 
@@ -407,4 +440,64 @@ func (b *collaborationCodeRepository) InspectCommit(ctx context.Context, q codea
 		}
 		return repo.InspectCommit(ctx, q)
 	})
+}
+
+func (m *roomManager) resolveCodeRepositoryLocked(c managedRoomConfig, tasks *collaborationTaskBinding) (*collaborationCodeRepository, error) {
+	d := tasks.definition
+	b := d.CodePolicy.Bindings.Repository
+	source, ok := m.platformCatalog.CodeRepository(b.Repository.Provider)
+	if !ok || source.Bind == nil || !m.collaborationProviderAvailable(b.Repository.Provider) {
+		return nil, codeapi.ErrUnsupported
+	}
+	if c.RoomIdentity != d.Lead.RoomIdentity || c.Workspace == nil || b.Access.SpaceID != m.collaborationSpaceID() || !m.matchesCollaborationWorkspace(d, *c.Workspace) {
+		return nil, ErrConflict
+	}
+	r, err := m.resolveWorkspacePlatformLocked(c.RoomIdentity, *c.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	if r.account.PlatformID != b.Access.PlatformID || r.account.PlatformVersion != b.Access.PlatformVersion || r.account.Identity.Instance != b.Repository.Instance {
+		return nil, ErrConflict
+	}
+	return &collaborationCodeRepository{tasks: tasks, resolved: r, binding: b, source: source}, nil
+}
+
+func (b *collaborationTaskBinding) verifyDependency(ctx context.Context, c managedRoomConfig, t taskapi.TaskRef, commit string) error {
+	if b.definition.CodePolicy == nil {
+		return b.VerifyVersion(ctx, t, commit)
+	}
+	b.m.mu.Lock()
+	r, err := b.m.resolveCodeRepositoryLocked(c, b)
+	b.m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	q := codeapi.VersionRef{Repository: r.binding.Repository, ID: commit}
+	o, err := r.InspectVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	if o.Version != q || commit == "" || !collaborationCodeFresh(o.ObservedAt) {
+		return codeapi.ErrConflict
+	}
+	return nil
+}
+
+func reviewClosure(ctx context.Context, a platforms.SelectionAccess, p *collaboration.CodePolicy, r platforms.CodeReviewSource, native platforms.TaskSource, local bool) (codeapi.ClosureGates, error) {
+	b := p.Bindings
+	if p.Version == collaboration.IndependentPolicyVersion {
+		if !local || r.Independent == nil || !r.TargetProtection {
+			return codeapi.ClosureGates{}, codeapi.ErrUnsupported
+		}
+		for _, branch := range []codeapi.BranchRef{p.Target, p.Epic} {
+			if err := r.Independent.Protect(ctx, a, b.Repository, b.Review, branch); err != nil {
+				return codeapi.ClosureGates{SafeTaskCompletion: true}, err
+			}
+		}
+		return codeapi.ClosureGates{SafeTaskCompletion: true, TargetProtection: true}, nil
+	}
+	if r.Bind == nil || r.Combination == nil || native.Authority == nil || !native.SafeCodeCompletion {
+		return codeapi.ClosureGates{}, codeapi.ErrUnsupported
+	}
+	return r.Combination(ctx, a, b)
 }

@@ -14,6 +14,7 @@ import (
 
 const taskSetHelp = `Usage: teamx collaboration tasks ACTION [--room ROOM] [--endpoint URL] [flags]
 Built-in task sets belong to the current human and source conversation. No repository, execution or startup authorization is involved.
+Collaboration Lead and Worker: material [--path assets/FILE] writes frozen Markdown or exact attachment bytes. The Worker receives shared and assigned text.
 Source Agent: create only, using the original visible human message and a stable operation ID.
 teamx collaboration tasks create --source-seq 1 --id export-draft --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
@@ -55,6 +56,17 @@ func taskSetCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
+	if q.Action == "material" {
+		invalid := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "path" {
+				invalid = true
+			}
+		})
+		if invalid {
+			return ErrRequest
+		}
+	}
 	if flags.NArg() != 0 || *input != "" && *archive != "" {
 		return ErrRequest
 	}
@@ -95,7 +107,7 @@ func taskSetCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr
 		return err
 	}
 	q.Caller, q.ServiceInfo = id.Caller, id.ServiceInfo
-	if q.Action == "export" || q.Action == "file" {
+	if q.Action == "export" || q.Action == "file" || q.Action == "material" {
 		var f taskSetFile
 		if err := c.request(ctx, taskSetsPath, q, &f); err != nil {
 			return err

@@ -55,15 +55,17 @@ type Result struct {
 }
 
 type Summary struct {
-	ID        string `json:"task_set"`
-	Version   uint64 `json:"version"`
-	Revision  uint64 `json:"revision"`
-	Digest    string `json:"digest"`
-	Archived  bool   `json:"archived"`
-	Title     string `json:"title"`
-	Count     int    `json:"count"`
-	Done      int    `json:"completed"`
-	Cancelled int    `json:"cancelled"`
+	Reserved  bool                   `json:"reserved,omitempty"`
+	Room      *identity.RoomIdentity `json:"collaboration_room,omitempty"`
+	ID        string                 `json:"task_set"`
+	Version   uint64                 `json:"version"`
+	Revision  uint64                 `json:"revision"`
+	Digest    string                 `json:"digest"`
+	Archived  bool                   `json:"archived"`
+	Title     string                 `json:"title"`
+	Count     int                    `json:"count"`
+	Done      int                    `json:"completed"`
+	Cancelled int                    `json:"cancelled"`
 }
 
 type View struct {
@@ -144,6 +146,13 @@ func (s *Store) Read(o Owner, id string, version uint64) (*Package, error) {
 func (v snapshot) view(p *Package) (View, error) {
 	version := uint64(len(v.Versions))
 	summary := Summary{ID: v.ID, Version: version, Revision: v.Revision, Digest: v.Versions[version-1], Archived: v.Archived, Title: p.Title, Count: len(p.Tasks)}
+	if v.Run != nil {
+		summary.Reserved = true
+		if v.Run.Room.RoomInstance != "" {
+			room := v.Run.Room
+			summary.Room = &room
+		}
+	}
 	states := map[string]State{}
 	for _, t := range p.Tasks {
 		r, ok := v.Results[t.ID]

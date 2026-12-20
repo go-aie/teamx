@@ -230,7 +230,7 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 				s.Devices = nil
 			}
 			if owner && s.Status == "waiting" && s.Schema == 2 && s.Selection.TeamID == "" {
-				s.Devices = m.offeredDevices(s.Selection.Root)
+				s.Devices = m.remoteDevices(s.Selection.remoteRepository(), m.workers.hosts())
 			}
 		}
 		operations, err := m.collaborationRoomOperationsLocked(req.RoomIdentity, req.Caller.ID)

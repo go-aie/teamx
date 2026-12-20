@@ -12,11 +12,13 @@ import (
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 )
 
 // A startup card stores only the choice awaiting the original human. Execution
 // receipts, recovery, Workspace and dispatch stay with the original launch.
 type collaborationStartup struct {
+	TaskInput     string         `json:"task_input,omitempty"`
 	Devices       []remoteDevice `json:"devices,omitempty"`
 	Remote        *remoteDevice  `json:"remote,omitempty"`
 	CodexHost     string         `json:"codex_host,omitempty"`
@@ -70,6 +72,9 @@ func (m *roomManager) checkCollaborationStartupIntentLocked(req collaborationCre
 	}
 	for _, s := range startups {
 		if s.SourceSeq != req.SourceSeq || s.Initial.Root != req.Root {
+			continue
+		}
+		if req.Root.Provider == "builtin" && s.Status == "waiting" && s.ID != req.CreateID && req.CodePolicy != nil && req.CodePolicy.Publication != nil && s.Selection.CodePolicy.Publication.Version < req.CodePolicy.Publication.Version {
 			continue
 		}
 		if s.ID != req.CreateID || s.Status == "waiting" || s.Status == "cancelled" {
@@ -134,6 +139,21 @@ func (m *roomManager) readCollaborationStartupLocked(id string) (collaborationSt
 	}
 	if !validInteractionMessage(s.Message) || s.validateMergeFormat() != nil || s.ID != id || s.Version == 0 || s.SourceSeq == 0 || s.CreatedAt.IsZero() || s.SourceAuthor.Kind != "human" || !validText(s.SourceAuthor.ID) || !safeMembershipID(s.MembershipID) || s.Initial.Source != s.RoomIdentity || s.Initial.SourceSeq != s.SourceSeq || s.Selection.Source != s.RoomIdentity || s.Selection.SourceSeq != s.SourceSeq {
 		return s, ErrInvalid
+	}
+	if s.Initial.Root.Provider == "builtin" {
+		if _, err := collaborationCodePreflight(s.Initial, s.SourceAuthor.ID); err != nil || s.Initial.CodePolicy.Authorization.MergeFinal {
+			return s, ErrIdentity
+		}
+		expected := *s.Initial.CodePolicy
+		if s.Status == "accepted" || s.Status == "completed" {
+			if s.Selection.CodePolicy == nil {
+				return s, ErrIdentity
+			}
+			expected.Authorization.MergeFinal = s.Selection.CodePolicy.Authorization.MergeFinal
+		}
+		if _, err := collaborationCodePreflight(s.Selection, s.SourceAuthor.ID); err != nil || !reflect.DeepEqual(s.Selection.CodePolicy, &expected) {
+			return s, ErrIdentity
+		}
 	}
 	if s.Selection.Root != s.Initial.Root || s.Selection.PlatformID != s.Initial.PlatformID || s.Selection.PlatformVersion != s.Initial.PlatformVersion {
 		return s, ErrIdentity
@@ -276,11 +296,31 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 	if err != nil || !safeMembershipID(owner.MembershipID) {
 		return nil, ErrIdentity
 	}
-	value, err := m.collaborationPreview(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, Root: in.Root})
-	if err != nil {
-		return nil, err
+	var preview collaborationPreviewView
+	if in.Root.Provider == "builtin" {
+		if in.CodePolicy == nil || in.CodePolicy.Authorization.MergeFinal {
+			return nil, ErrIdentity
+		}
+		if _, err := collaborationCodePreflight(in, human.ID); err != nil {
+			return nil, err
+		}
+		o, e := m.previewTasks(ctx, in, human, epoch)
+		if e != nil {
+			return nil, e
+		}
+		for _, t := range o.Tasks {
+			v := m.collaborationTaskProjection(t)
+			// The card links to the immutable package instead of copying its contents.
+			v.Body, v.Acceptance, v.DesignDoc = "", "", ""
+			preview.Tasks = append(preview.Tasks, v)
+		}
+	} else {
+		value, err := m.collaborationPreview(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, Root: in.Root})
+		if err != nil {
+			return nil, err
+		}
+		preview = value.(collaborationPreviewView)
 	}
-	preview := value.(collaborationPreviewView)
 	selection := in
 	selection.ConfirmStart = false
 	if selection.Integration == (taskapi.TaskRef{}) {
@@ -310,7 +350,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		}
 		selection.SubtaskMergeMode = mode
 	}
-	s := collaborationStartup{Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	s := collaborationStartup{TaskInput: req.taskInput, Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
 	if selection.TeamID == "" && m.offersCodex() {
 		s.CodexModel, s.CodexHost = codex.Model, codexHost()
 	}
@@ -374,7 +414,11 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		}
 		in := *req.Input
 		in.Source = req.RoomIdentity
-		return m.prepareCollaborationStartup(ctx, collaborationConversationRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, OperationID: req.OperationID, Message: req.Message, Input: in}, req.Caller)
+		launch := collaborationConversationRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, OperationID: req.OperationID, Message: req.Message, Input: in}
+		if old, e := m.resolveTaskRequest(ctx, &launch, req.Caller, req.ServiceEpoch); e != nil || old != nil {
+			return old, e
+		}
+		return m.prepareCollaborationStartup(ctx, launch, req.Caller)
 	}
 	s, err := m.readCollaborationStartupLocked(req.OperationID)
 	if err != nil {
@@ -391,7 +435,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			return nil, ErrIdentity
 		}
 		if s.Status == "waiting" {
-			s.Devices = m.offeredDevices(s.Selection.Root)
+			s.Devices = m.remoteDevices(s.Selection.remoteRepository(), m.workers.hosts())
 		}
 	}
 	var selected map[string]string
@@ -500,7 +544,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 				s.WorkerBackend = "dsh"
 			}
 		case "remote":
-			devices := m.remoteDevices(selection.Root, selected)
+			devices := m.remoteDevices(selection.remoteRepository(), selected)
 			valid := len(devices) == len(selected)
 			for _, d := range devices {
 				valid = valid && d.Online && !d.Paused
@@ -544,6 +588,11 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			m.mu.Unlock()
 			return nil, ErrRequest
 		}
+		if selection.Root.Provider == "builtin" && s.Status == "waiting" {
+			p := *selection.CodePolicy
+			p.Authorization.MergeFinal = *req.MergeFinal
+			selection.CodePolicy = &p
+		}
 		if selection.CodePolicy != nil && selection.CodePolicy.Authorization.MergeFinal != *req.MergeFinal {
 			m.mu.Unlock()
 			return nil, ErrConflict
@@ -553,6 +602,17 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	resolved, err := m.resolveCollaborationDefaults(ctx, selection, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return nil, err
+	}
+	if resolved.Root.Provider == "builtin" {
+		v, e := builtinVersion(resolved.Root, resolved.CodePolicy)
+		if e != nil || v.Owner.Human != req.Caller.ID || v.Owner.RoomIdentity != req.RoomIdentity || v.Owner.Space != m.collaborationSpaceID() || m.taskSets == nil {
+			return nil, ErrIdentity
+		}
+		if e = m.taskSets.CheckReservation(v, s.ID); errors.Is(e, localtasks.ErrConflict) {
+			return nil, conflictReason("task_set", "任务集版本或执行状态已变化。", "请重新查看正文、附件和任务状态，再准备启动卡。")
+		} else if e != nil {
+			return nil, e
+		}
 	}
 	// Only a human confirmation can grant the newly resolved target. Existing
 	// policies (including accepted retries) already own their authorization.

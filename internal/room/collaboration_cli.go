@@ -18,7 +18,7 @@ import (
 
 const collaborationCLIHelp = `Usage: teamx collaboration COMMAND [flags]
 Read COMMAND --help for its offline syntax, exact input example and recovery rules.
-Built-in tasks: tasks --help (drafts and manual management in the source conversation).
+Built-in tasks: tasks --help (source drafts, manual management and frozen Room materials).
 Source Agent: launch (normal startup), plan (optional preview), launch-status (saved lifecycle), end, delete.
 Worker: status, checkpoint, message, question, submit_delivery (code delivery including PR title and body).
 Lead: overview, status, message, question, question_read, publish_question, acceptance, request_changes, merge, finish.
@@ -39,7 +39,7 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 		return writeOutput(out, []byte(collaborationCLIHelp))
 	}
 	action, args := args[0], args[1:]
-	if action == "tasks" && sandbox == nil {
+	if action == "tasks" && (sandbox == nil || len(args) > 0 && args[0] == "material") {
 		return taskSetCLI(ctx, args, stdin, out, stderr, env)
 	}
 	help, known := collaborationHelpText(action)

@@ -1,6 +1,6 @@
 # Collaboration 架构与流程
 
-Collaboration 将一组有依赖的原生任务组织为一个协作 Room：Lead 面向用户协调，worker 在独立 Workspace 执行，后端负责派发、执行权维护、交付回执与结清。模型回合经 `Room → MemberAgent → Backend / Session` 运行。默认后端是 DSH，个人部署的受管代码 Worker 可通过[启动卡片](scion.zh.md#按任务协作开发)在同机使用 Codex。
+Collaboration 将一组有依赖的任务组织为一个协作 Room：Lead 面向用户协调，worker 在独立 Workspace 执行，后端负责派发、执行权维护、交付回执与结清。模型回合经 `Room → MemberAgent → Backend / Session` 运行。默认后端是 DSH，个人部署的受管代码 Worker 可通过[启动卡片](scion.zh.md#按任务协作开发)在同机使用 Codex。
 
 本文是当前源码的核心阅读入口，覆盖后端、Agent 上下文和工具协议。部署是否支持某种任务／代码来源，以实际能力预检为准；阶段验收与已部署版本另行核对。日常入口见[会话使用](conversations.zh.md)和 [Scion 使用指南](scion.zh.md)。
 
@@ -26,9 +26,15 @@ flowchart TD
 | [Scion 适配](../internal/app/builtinplatforms/scion/collaboration_code.go) | 将通用合同映射到 Scion 原生任务、认领、仓库与 Review；调用复用既有账号 Call 和固定 CLI |
 | [Room / Agent 运行时](room-architecture.zh.md) | 公共消息、定向可见性、正式输入消费、回合名额、Session／工具取消与物理结清；Collaboration 不另建模型执行器 |
 
-原生平台拥有任务正文、依赖、业务状态与执行责任；TeamX 拥有本次协作范围、控制意愿、任务到成员的关联及本地回执。Progress 是这些事实的只读聚合，不是另一份持久任务状态，也不授予执行权。浏览器查看与 `overview/status` 不负责推进任务；来源刷新、维护和自动步骤由保留的后台 owner 执行。
+任务源拥有正文、依赖、业务状态与执行责任。平台任务由原生平台管理，内置任务由 [localtasks](../internal/app/localtasks/execution.go) 管理。Room 保存本次协作范围、控制意愿、任务到成员的关联及本地回执。Progress 是这些事实的只读聚合，不是另一份持久任务状态，也不授予执行权。浏览器查看与 `overview/status` 不负责推进任务；来源刷新、维护和自动步骤由保留的后台 owner 执行。
 
 代码流程分别绑定任务源、仓库源和 Review 源，不把任务 scope 当仓库 ID。每次外部调用重新进入账号 Call，不把已经结束的账号访问对象保存在 Runner 中。具备某个平台工具，不代表已具备完整协作流程；完整启动还要验证选定组合的执行责任、目标保护、安全完成、Workspace 和权限合同。
+
+### 内置任务与独立代码服务
+
+[Room 任务入口](../internal/room/collaboration_tasks.go)在预览时核对 Space、来源会话和原用户，执行时按已绑定的协作 Room 读取冻结版本。内置任务无需平台账号，Runner 与代码服务共用任务事实，执行责任由内置任务库维护。仓库和 Review 分别解析账号，Workspace 与成员工具使用仓库绑定。当前独立组合仅在受控测试中装配，生产平台仍须单独接入和验收。
+
+启动卡按代码策略 v3 保存任务集身份、版本、摘要、仓库、Review 和目标分支。确认时重新检查任务版本和分支保护。接受后以原操作 ID 占用任务集，再创建 Room 并绑定回执。中断后沿原卡重试，缺失版本时停止恢复。旧 Scion 策略沿用原绑定指纹。降版前先关闭新建入口，保留可读取 v3 的服务，直至未决写入和活动责任全部结清。
 
 ## 2. 身份、持久化与生命周期
 

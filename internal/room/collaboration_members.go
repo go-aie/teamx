@@ -334,21 +334,12 @@ func (m *roomManager) changeCollaborationMember(req collaborationMemberRequest, 
 			}
 		}
 		d := c.Collaboration.Definition
-		account, _, bindingErr := m.resolvePlatformAccountLocked(c.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
-		if bindingErr != nil {
+		if _, err := m.collaborationTasksLocked(c.RoomIdentity, d); err != nil {
 			m.mu.Unlock()
-			return j.view(), bindingErr
-		}
-		if account.PlatformVersion != collaborationTaskAccess(d).PlatformVersion || account.Identity.Instance != d.Root.Instance {
-			m.mu.Unlock()
-			return j.view(), ErrConflict
+			return j.view(), err
 		}
 	}
-	if _, ok := m.platformCatalog.TaskSource(c.Collaboration.Definition.Root.Provider); !ok {
-		m.mu.Unlock()
-		return j.view(), taskapi.ErrUnsupported
-	}
-	if !m.collaborationProviderAvailable(c.Collaboration.Definition.Root.Provider) {
+	if !m.collaborationRuntimeAvailable() {
 		m.mu.Unlock()
 		return j.view(), hostToolUnavailable("managed_repository")
 	}

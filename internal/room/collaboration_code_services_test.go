@@ -2,7 +2,10 @@ package room
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 func TestCodeExecutionHostUsesFreshOriginalCalls(t *testing.T) {
@@ -75,6 +79,19 @@ func TestCodeExecutionHostUsesFreshOriginalCalls(t *testing.T) {
 	}
 	if services.Merges != &m.codeMerges || !services.Capabilities().ManagedWrites || !services.Closure.TargetProtection || !services.Closure.SafeTaskCompletion || services.BindingID == "" || !filepath.IsAbs(services.Directory) {
 		t.Fatal("incomplete original host assembly")
+	}
+	// Pin the original on-disk fingerprint independently of new protocols.
+	original, _ := json.Marshal(struct {
+		Bindings                 codeapi.Bindings
+		Task, Repository, Review registry.Account
+	}{d.CodePolicy.Bindings, account, account, account})
+	want := fmt.Sprintf("%x", sha256.Sum256(original))
+	if services.BindingID != want {
+		t.Fatal("legacy fingerprint changed")
+	}
+	saved := collaboration.Execution{CodePreparation: &collaboration.CodePreparation{Bindings: d.CodePolicy.Bindings, BindingID: want}}
+	if _, err = m.assembleCollaborationCode(t.Context(), c, selected, saved, tasks); err != nil {
+		t.Fatal("legacy recovery", err)
 	}
 	grant, err := services.Authority.Acquire(t.Context(), taskapi.AcquireRequest{Task: selected.Task, RequestID: "code-original", AgentLabel: "worker"})
 	if err != nil || !grant.Allows(taskapi.EditCode, time.Now()) {

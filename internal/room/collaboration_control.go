@@ -117,7 +117,7 @@ func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.Task
 	if selected != nil {
 		assignment = selected.ID
 	}
-	if !m.collaborationProviderAvailable(task.Provider) {
+	if !m.collaborationRuntimeAvailable() {
 		return hostToolUnavailable("managed_repository")
 	}
 	v, e := m.loadCollaborationControl(id)

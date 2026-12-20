@@ -29,3 +29,16 @@ func TestTaskSetsBrowser(t *testing.T) {
 		t.Fatalf("%v\n%s", err, output)
 	}
 }
+
+func TestBuiltinStartupBrowser(t *testing.T) {
+	if os.Getenv("TEAMX_TASK_SETS_BROWSER") != "1" {
+		t.Skip("optional task set Chromium acceptance")
+	}
+	t.Setenv("USER", humanCaller.ID)
+	m, in, _, _ := builtinRoomFixture(t)
+	server := browserTestServer(t, m)
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, in.Source.RoomInstance, in.Root.Instance+"/"+in.Root.Scope)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Chromium: %v\n%s", err, output)
+	}
+}

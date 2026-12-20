@@ -81,7 +81,7 @@ func (m *roomManager) workspaceCommandDirectory(owner RoomIdentity, path string)
 			return false
 		}
 		if p := j.Pending; p != nil {
-			if !m.collaborationProviderAvailable(saved.Collaboration.Definition.Root.Provider) || m.checkCollaborationJournal(entry, j) != nil {
+			if !m.collaborationProviderAvailable(collaborationRepositoryBinding(saved.Collaboration.Definition).Repository.Provider) || m.checkCollaborationJournal(entry, j) != nil {
 				return false
 			}
 			if p.Action == "prepare" && p.Phase == "preparing" {

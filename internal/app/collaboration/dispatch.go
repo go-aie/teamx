@@ -157,6 +157,16 @@ func DependencyVersions(d Definition, t taskapi.Task, scope taskapi.Observation,
 		return direct, nil
 	}
 	var out []taskapi.DependencyVersion
+	if d.CodePolicy != nil {
+		deps, err := CompletedCodeDependencies(d, t, scope, executions)
+		if err != nil {
+			return nil, err
+		}
+		for _, dep := range deps {
+			out = append(out, dep.Delivery)
+		}
+		return out, nil
+	}
 	for _, rel := range t.Relations {
 		if rel.Kind != "blocked_by" {
 			continue
@@ -179,16 +189,6 @@ func DependencyVersions(d Definition, t taskapi.Task, scope taskapi.Observation,
 			if executions[i].Assignment.Task == *rel.Target {
 				latest = &executions[i]
 			}
-		}
-		if latest != nil && latest.CodePreparation != nil {
-			one := t
-			one.Relations = []taskapi.Relation{rel}
-			deps, err := CompletedCodeDependencies(d, one, scope, executions)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, deps[0].Delivery)
-			continue
 		}
 		if latest != nil {
 			if !latest.BusinessCompleted() {

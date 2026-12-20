@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/go-aie/teamx/internal/app/localtasks"
 )
@@ -92,6 +93,9 @@ func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (an
 	if err := dec.Decode(&q); err != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, ErrRequest
 	}
+	if q.Action == "material" {
+		return m.taskMaterial(r.Context(), q, requestSpaceID(r))
+	}
 	o, err := m.taskSetOwner(r.Context(), q)
 	if err != nil {
 		return nil, err
@@ -119,6 +123,16 @@ func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (an
 		return nil, ErrIdentity
 	case errors.Is(err, localtasks.ErrConflict):
 		return nil, conflictReason("task_set", err.Error(), "请重新查看当前任务集。")
+	}
+	if view, ok := result.(localtasks.View); ok && err == nil && !view.Reserved && !view.Archived && view.Done+view.Cancelled == 0 {
+		for _, d := range m.platformCatalog.Definitions() {
+			if d.CodeRepository != nil && d.CodeRepository.ResolveURL != nil && d.CodeRepository.ManagedCommit && d.CodeRepository.Bind != nil && d.CodeReviews != nil && d.CodeReviews.Independent != nil && d.CodeReviews.MergeCommit && d.CodeReviews.TargetProtection && m.collaborationProviderAvailable(d.Type.Provider) {
+				return struct {
+					localtasks.View
+					CanStartCode bool `json:"can_start_code"`
+				}{view, true}, nil
+			}
+		}
 	}
 	return result, err
 }
@@ -218,4 +232,74 @@ func runTaskSet(ctx context.Context, store *localtasks.Store, o localtasks.Owner
 		return view.Summary, nil
 	}
 	return view, nil
+}
+
+// Read-only access inside the execution Room. Derive the publication and
+// assigned item from current membership; never accept a source or version.
+func (m *roomManager) taskMaterial(ctx context.Context, q taskSetRequest, space string) (taskSetFile, error) {
+	var result taskSetFile
+	if q.Change != (localtasks.Change{}) || q.SourceSeq != 0 || q.Version != 0 || q.Plan != nil || q.ZIP != nil || q.Files != nil {
+		return result, ErrRequest
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.workspaceRoom(q.RoomIdentity)
+	if err != nil || !entry.Selection.Collaboration || space != m.collaborationSpaceID() {
+		return result, ErrIdentity
+	}
+	c, err := m.readWorkspaceRoomConfig(entry)
+	if err != nil {
+		return result, err
+	}
+	d := c.Collaboration.Definition
+	v, err := builtinVersion(d.Root, d.CodePolicy)
+	if err != nil || v.Owner.Space != space {
+		return result, ErrIdentity
+	}
+	member := MemberIdentity{RoomIdentity: q.RoomIdentity, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}
+	check := func() error {
+		return m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: q.ServiceInfo, Caller: q.Caller})
+	}
+	if err = check(); err != nil {
+		return result, err
+	}
+	var item string
+	if member != d.Lead {
+		j, e := m.loadCollaborationJournal(q.RoomIdentity)
+		if e != nil {
+			return result, e
+		}
+		for _, a := range j.Assignments {
+			if a.Phase == "prepared" && a.Worker == member {
+				item = a.Task.NativeID
+			}
+		}
+		if item == "" {
+			return result, ErrIdentity
+		}
+	}
+	m.mu.Unlock()
+	p, err := m.taskSets.BoundPackage(v, q.RoomIdentity)
+	m.mu.Lock()
+	if err != nil {
+		return result, err
+	}
+	if err = check(); err != nil {
+		return result, err
+	}
+	if q.Path != "" {
+		data, ok := p.Files[q.Path]
+		if !ok || !strings.HasPrefix(q.Path, "assets/") {
+			return result, ErrRequest
+		}
+		return taskSetFile{q.Path, data}, nil
+	}
+	result = taskSetFile{"README.md", slices.Clone(p.Files["README.md"])}
+	for _, t := range p.Tasks {
+		if item == "" || t.ID == item {
+			result.Data = append(result.Data, []byte("\n\n# "+t.File+"\n")...)
+			result.Data = append(result.Data, p.Files[t.File]...)
+		}
+	}
+	return result, nil
 }

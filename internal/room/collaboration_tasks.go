@@ -1,0 +1,212 @@
+package room
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
+	"github.com/go-aie/teamx/internal/app/platforms"
+)
+
+func builtinVersion(root taskapi.TaskRef, p *collaboration.CodePolicy) (localtasks.Version, error) {
+	if p == nil || p.Version != collaboration.IndependentPolicyVersion || p.Publication == nil {
+		return localtasks.Version{}, ErrIdentity
+	}
+	v := localtasks.Version{Owner: localtasks.Owner{RoomIdentity: p.Authorization.Source, Human: p.Authorization.HumanID, Space: p.Bindings.Task.Access.SpaceID}, ID: root.Scope, Version: p.Publication.Version, Digest: p.Publication.Digest}
+	if v.Root() != root || v.Owner.Space == "" || p.Bindings.Task.Access.PlatformID != "" || p.Bindings.Task.Access.PlatformVersion != 0 {
+		return v, ErrIdentity
+	}
+	return v, nil
+}
+
+// Preview always uses the source author. It never grants responsibility.
+func (m *roomManager) previewTasks(ctx context.Context, in collaborationSelection, human Caller, epoch string) (o taskapi.Observation, err error) {
+	q := taskapi.Scope{Root: in.Root, Limit: collaboration.MaxTasks}
+	if in.Root.Provider == "builtin" {
+		v, e := builtinVersion(in.Root, in.CodePolicy)
+		if e != nil || v.Owner.RoomIdentity != in.Source || v.Owner.Human != human.ID || in.PlatformID != "" || in.PlatformVersion != 0 {
+			return o, ErrIdentity
+		}
+		m.mu.Lock()
+		e = m.checkCollaborationHuman(epoch, human)
+		if e == nil {
+			e = m.checkCollaborationSource(collaborationCreateRequest{Caller: human, collaborationSelection: in})
+		}
+		space := m.collaborationSpaceID()
+		m.mu.Unlock()
+		if e != nil || space != v.Owner.Space || m.taskSets == nil {
+			return o, ErrIdentity
+		}
+		return m.taskSets.Facts(v, RoomIdentity{}).ReadScope(ctx, q)
+	}
+	source, ok := m.platformCatalog.TaskSource(in.Root.Provider)
+	if !ok {
+		return o, taskapi.ErrUnsupported
+	}
+	_, err = m.readQueryAccount(ctx, in.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: epoch}, Caller: human}, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
+		if a.Account.Identity.Instance != in.Root.Instance {
+			return ErrIdentity
+		}
+		f, e := source.Facts(a, in.Root)
+		if e != nil {
+			return e
+		}
+		o, e = f.ReadScope(ctx, q)
+		return e
+	})
+	return
+}
+
+func (m *roomManager) builtinRoomVersion(id RoomIdentity, d collaboration.Definition) (localtasks.Version, error) {
+	v, err := builtinVersion(d.Root, d.CodePolicy)
+	if err != nil || id != d.Lead.RoomIdentity || id.RoomInstance == "" || v.Owner.Space != m.collaborationSpaceID() || m.taskSets == nil || d.Source != v.Owner.RoomIdentity {
+		return v, ErrIdentity
+	}
+	return v, nil
+}
+
+func (m *roomManager) collaborationTasksLocked(id RoomIdentity, d collaboration.Definition) (*collaborationTaskBinding, error) {
+	if id != d.Lead.RoomIdentity || id.RoomInstance == "" {
+		return nil, ErrIdentity
+	}
+	if !m.collaborationProviderAvailable(collaborationRepositoryBinding(d).Repository.Provider) {
+		return nil, hostToolUnavailable("managed_repository")
+	}
+	b := &collaborationTaskBinding{m: m, definition: d, catalog: m.platformCatalog}
+	if d.Root.Provider == "builtin" {
+		v, err := m.builtinRoomVersion(id, d)
+		if err != nil {
+			return nil, err
+		}
+		b.local = m.taskSets.Facts(v, id)
+		return b, nil
+	}
+	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
+	if !ok || d.CodePolicy == nil && (source.Claims == nil || source.Deliveries == nil || source.WorkspaceVersion == nil) {
+		return nil, taskapi.ErrUnsupported
+	}
+	access := collaborationTaskAccess(d)
+	account, _, err := m.resolvePlatformAccountLocked(id, access.PlatformID, d.Root.Provider)
+	if err != nil {
+		return nil, err
+	}
+	if account.PlatformVersion != access.PlatformVersion || account.Identity.Instance != d.Root.Instance {
+		return nil, ErrConflict
+	}
+	b.account, b.source = account, source
+	return b, nil
+}
+
+// A lost card response is replayed before resolving a mutable draft or account.
+// Keep only a checksum of the short request alongside the resolved policy.
+func (m *roomManager) resolveTaskRequest(ctx context.Context, req *collaborationConversationRequest, human Caller, epoch string) (any, error) {
+	if req.Input.TaskSet != "" && req.OperationID != "" {
+		encoded, err := json.Marshal([]any{req.Input, req.IntegrationID, req.Caller, req.Message})
+		if err != nil {
+			return nil, err
+		}
+		req.taskInput = fmt.Sprintf("%x", sha256.Sum256(encoded))
+		m.mu.Lock()
+		old, err := m.readCollaborationStartupLocked(req.OperationID)
+		m.mu.Unlock()
+		if err == nil {
+			if old.TaskInput != req.taskInput || old.SourceAuthor != human.Author || old.RoomIdentity != req.RoomIdentity {
+				return nil, ErrConflict
+			}
+			return old, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	var err error
+	req.Input, err = m.resolveTaskSet(ctx, req.Input, human, epoch)
+	return nil, err
+}
+
+// Resolve a short request only for a new card or read-only plan. Confirmation
+// and recovery must use the exact saved policy, never the current defaults.
+func (m *roomManager) resolveTaskSet(ctx context.Context, in collaborationSelection, human Caller, epoch string) (collaborationSelection, error) {
+	if in.TaskSet == "" {
+		if in.RepositoryURL != "" || in.TaskVersion != 0 {
+			return in, invalidField("repository_url", "请指定内置任务集，平台任务的独立仓库组合尚未开放。")
+		}
+		return in, nil
+	}
+	if in.Root != (taskapi.TaskRef{}) || in.CodePolicy != nil || in.PlatformID != "" || in.PlatformVersion != 0 || in.DeliveryMode != "" && in.DeliveryMode != "code" {
+		return in, ErrRequest
+	}
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(epoch, human)
+	if err == nil {
+		err = m.checkCollaborationSource(collaborationCreateRequest{Caller: human, collaborationSelection: in})
+	}
+	owner := localtasks.Owner{RoomIdentity: in.Source, Human: human.ID, Space: m.collaborationSpaceID()}
+	m.mu.Unlock()
+	if err != nil {
+		return in, err
+	}
+	view, err := m.taskSets.Get(owner, in.TaskSet)
+	if err != nil {
+		return in, err
+	}
+	if in.TaskVersion != 0 && view.Version != in.TaskVersion {
+		return in, conflictReason("task_set", "任务版本已更新。", "请重新查看任务集并确认新版本。")
+	}
+	if view.Archived || view.Done+view.Cancelled != 0 || view.Reserved {
+		return in, conflictReason("task_set", "任务集已归档、执行或占用。", "请复制为新草稿后启动。")
+	}
+	if in.RepositoryURL == "" {
+		return in, invalidField("repository_url", "请选择支持独立代码协作的仓库。")
+	}
+	m.mu.Lock()
+	connections, err := m.readPlatforms()
+	m.mu.Unlock()
+	if err != nil {
+		return in, err
+	}
+	var bindings codeapi.Bindings
+	for _, c := range connections.Platforms {
+		r, ok := m.platformCatalog.CodeRepository(c.Provider)
+		if !ok || r.ResolveURL == nil {
+			continue
+		}
+		access := codeapi.AccessRef{SpaceID: owner.Space, PlatformID: c.ID, PlatformVersion: c.Version}
+		repo, review, e := r.ResolveURL(c.URL, in.RepositoryURL, access)
+		if e != nil {
+			continue
+		}
+		if repo.Access != access || repo.Repository.Provider != c.Provider || repo.Repository.Instance != c.URL || review.Access != access {
+			return in, ErrIdentity
+		}
+		if bindings.Repository.Kind != "" {
+			return in, invalidField("repository_url", "多个连接匹配该仓库，请明确账号。")
+		}
+		bindings.Repository, bindings.Review = repo, review
+	}
+	if bindings.Repository.Kind == "" {
+		return in, invalidField("repository_url", "当前连接不支持该仓库的独立代码协作。任务集仍可单独管理。")
+	}
+	in.Root = (localtasks.Version{Owner: owner, ID: in.TaskSet}).Root()
+	bindings.Task = codeapi.TaskBinding{Provider: in.Root.Provider, Instance: owner.Space, Scope: view.ID, Access: codeapi.AccessRef{SpaceID: owner.Space}}
+	mode, err := collaborationMergeModeInput(in)
+	if err != nil {
+		return in, err
+	}
+	in, err = m.resolveCodeDestination(ctx, in, human, mode, bindings)
+	if err != nil {
+		return in, err
+	}
+	in.CodePolicy.Version = collaboration.IndependentPolicyVersion
+	in.CodePolicy.Publication = &collaboration.TaskPublication{Version: view.Version, Digest: view.Digest}
+	in.TaskSet, in.RepositoryURL, in.TaskVersion = "", "", 0
+	return in, nil
+}

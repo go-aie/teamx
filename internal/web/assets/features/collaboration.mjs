@@ -331,7 +331,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const criteria=t?.acceptance?.trim();
   $('collaboration-requirement-heading').textContent=!t?.body?.trim()&&criteria?'验收标准':'任务要求';
   $('collaboration-criteria').hidden=!criteria||criteria===t?.body?.trim()||!t?.body?.trim();
-  for(const [id,text] of [['requirement',t?.body?.trim()||criteria||'暂未获取任务要求'],['criteria-body',criteria||'']]){
+  for(const [id,text] of [['requirement',[t?.body?.trim()||criteria||'暂未获取任务要求',t?.design_doc&&'## 设计说明\n\n'+t.design_doc].filter(Boolean).join('\n\n')],['criteria-body',criteria||'']]){
    const box=$('collaboration-'+id);
    if(box.dataset.source!==text){box.innerHTML=markdownHTML(text);box.dataset.source=text;}
   }

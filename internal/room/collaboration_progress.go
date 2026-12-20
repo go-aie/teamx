@@ -67,21 +67,14 @@ func (m *roomManager) refreshCollaborationProjection(ctx context.Context, req co
 			return nil, nil, ErrBusy
 		}
 		d := *base.Scope
-		if !m.collaborationProviderAvailable(d.Root.Provider) {
-			return nil, nil, hostToolUnavailable("managed_repository")
-		}
-		source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
-		if !ok {
-			return nil, nil, taskapi.ErrUnsupported
-		}
-		account, _, err := m.resolvePlatformAccountLocked(req.RoomIdentity, collaborationTaskAccess(d).PlatformID, d.Root.Provider)
+		binding, err := m.collaborationTasksLocked(req.RoomIdentity, d)
 		if err != nil {
 			return nil, nil, err
 		}
 		if m.collaborationDispatchers[req.RoomIdentity] == nil {
 			m.startCollaborationDispatchLocked(req.RoomIdentity)
 		}
-		return &collaborationTaskBinding{m: m, definition: d, account: account, source: source}, m.collaborationDispatchers[req.RoomIdentity], nil
+		return binding, m.collaborationDispatchers[req.RoomIdentity], nil
 	}()
 	m.mu.Unlock()
 	if err != nil {
@@ -244,8 +237,8 @@ func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collabo
 // This describes saved binding facts only. It never calls Prepare, acquires a
 // credential, enables a tool, or promises that a remote call will succeed.
 func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definition) string {
-	d = collaborationToolDefinition(d)
-	typ, ok := m.platformCatalog.Types().LookupType(d.Root.Provider)
+	repo := collaborationRepositoryBinding(d)
+	typ, ok := m.platformCatalog.Types().LookupType(repo.Repository.Provider)
 	if !ok || typ.ToolType == "" {
 		return "lead_tool_unsupported"
 	}
@@ -265,7 +258,7 @@ func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definiti
 		if !matches(b) {
 			continue
 		}
-		if b.PlatformID != collaborationTaskAccess(d).PlatformID {
+		if b.PlatformID != repo.Access.PlatformID {
 			return "lead_tool_account_mismatch"
 		}
 		platforms, err := m.readPlatforms()
@@ -273,8 +266,8 @@ func (m *roomManager) collaborationLeadToolReasonLocked(d collaboration.Definiti
 			return "lead_tool_unknown"
 		}
 		for _, p := range platforms.Platforms {
-			if p.ID == collaborationTaskAccess(d).PlatformID {
-				if p.Provider != d.Root.Provider || p.Version != collaborationTaskAccess(d).PlatformVersion || p.Generation != b.PlatformGeneration {
+			if p.ID == repo.Access.PlatformID {
+				if p.Provider != repo.Repository.Provider || p.Version != repo.Access.PlatformVersion || p.Generation != b.PlatformGeneration {
 					return "lead_tool_account_mismatch"
 				}
 				return ""

@@ -8,11 +8,9 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
-	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 // Resolve human-facing input before entering the original launch owner. This
@@ -45,13 +43,6 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 		}
 		in.Integration = task
 	}
-	if _, ok := m.platformCatalog.TaskSource(in.Root.Provider); !ok {
-		return req, nil, taskapi.ErrUnsupported
-	}
-	if !m.collaborationProviderAvailable(in.Root.Provider) {
-		return req, nil, hostToolUnavailable("managed_repository")
-	}
-
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
@@ -104,6 +95,16 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 			in.Integration = original.Integration
 		}
 		return req, nil, nil
+	}
+	if !m.collaborationProviderAvailable(in.repositoryProvider()) {
+		return req, nil, hostToolUnavailable("managed_repository")
+	}
+	if in.Root.Provider == "builtin" {
+		_, err := builtinVersion(in.Root, in.CodePolicy)
+		return req, nil, err
+	}
+	if _, ok := m.platformCatalog.TaskSource(in.Root.Provider); !ok {
+		return req, nil, taskapi.ErrUnsupported
 	}
 	file, err := m.readPlatforms()
 	if err != nil {
@@ -252,30 +253,17 @@ func (m *roomManager) resolveCollaborationLaunchIntegration(ctx context.Context,
 	if !req.StartImmediately || req.Input.ConfirmStart || req.Input.Integration != (taskapi.TaskRef{}) {
 		return req, nil
 	}
-	source, ok := m.platformCatalog.TaskSource(req.Input.Root.Provider)
-	if !ok {
-		return req, taskapi.ErrUnsupported
+	observation, err := m.previewTasks(ctx, req.Input, human, epoch)
+	if err != nil {
+		return req, err
 	}
 	var tasks []collaborationTaskView
-	_, err := m.readQueryAccount(ctx, req.Input.Root.Provider, platforms.AccountQueryRequest{QueryIdentity: platforms.QueryIdentity{ServiceInfo: ServiceInfo{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch}, Caller: human}, PlatformID: req.Input.PlatformID, PlatformVersion: req.Input.PlatformVersion}, false, 45*time.Second, func(ctx context.Context, a platforms.SelectionAccess) error {
-		facts, err := source.Facts(a, req.Input.Root)
-		if err != nil {
-			return err
-		}
-		observation, err := facts.ReadScope(ctx, taskapi.Scope{Root: req.Input.Root, Limit: collaboration.MaxTasks})
-		if err != nil {
-			return err
-		}
-		if observation.Root != req.Input.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
-			return taskapi.ErrInvalidResponse
-		}
-		for _, t := range observation.Tasks {
-			tasks = append(tasks, m.collaborationTaskProjection(t))
-		}
-		return nil
-	})
-	if err == nil {
-		req.Input.Integration = defaultCollaborationIntegration(tasks)
+	if observation.Root != req.Input.Root || observation.Truncated || observation.ObservedAt.IsZero() || len(observation.Tasks) == 0 || len(observation.Tasks) > collaboration.MaxTasks {
+		return req, taskapi.ErrInvalidResponse
 	}
+	for _, t := range observation.Tasks {
+		tasks = append(tasks, m.collaborationTaskProjection(t))
+	}
+	req.Input.Integration = defaultCollaborationIntegration(tasks)
 	return req, err
 }
