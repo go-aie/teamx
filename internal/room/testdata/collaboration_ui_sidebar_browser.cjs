@@ -28,6 +28,61 @@ const fs=require('node:fs');
   }
   async function open(){await page.waitForFunction(instance=>{const b=document.querySelector('#collaboration-open'),selected=document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey;return selected?.includes(instance)&&!document.querySelector('#conversation-tool-collaboration').hidden&&b?.getAttribute('aria-controls')==='collaboration-page'&&!b.disabled;},fixture.collaboration.room_instance).catch(async e=>{await shot('open-failure');console.log('OPEN_PAGE',await page.locator('body').innerText(),'BUTTON',await page.locator('#collaboration-open').evaluate(n=>n.outerHTML));throw e;});if(page.viewportSize().width<=640){await page.locator('#room-menu-label').click();await page.locator('#conversation-open-collaboration').click();}else await page.locator('#collaboration-open').click();}
   await require('./collaboration_browser_launch.cjs').sourceEntry(page,endpoint,fixture);await privateEntry();await shot('private-desktop');
+  // Keep the real Scion Room, source and view. Only the additional draft,
+  // historical row and attention response are synthetic directory facts.
+  const dialog=page.locator('#task-sets'),directory=dialog.locator('.task-directory-row');
+  const tasks='**/v1/collaboration/tasksets',catalog='**/v1/rooms',summary='**/v1/collaboration/attention';
+  const drafts=Array.from({length:12},(_,i)=>({task_set:'draft-'+i,title:fixture.collaboration_name,version:1,count:2}));
+  let summaries=0,denied=false;
+  await page.route(tasks,r=>r.fulfill(denied?{status:403,json:{code:'identity'}}:{json:drafts}));
+  await page.route(catalog,async r=>{
+    const response=await r.fetch(),json=await response.json();
+    const current=json.rooms.find(x=>x.room_instance===fixture.collaboration.room_instance);
+    json.rooms.push({...current,room_id:'history',room_instance:'historic',name:'历史协作'.repeat(20),service:null,
+      collaboration:{...current.collaboration,control_status:'ended'}});
+    await r.fulfill({response,json});
+  });
+  await page.route(summary,r=>{summaries++;return r.fulfill({json:{attention:'answer',total:5}});});
+  await page.setViewportSize({width:360,height:800});
+  await page.locator('#room-menu-label').click();await page.locator('#conversation-open-tasks').click();
+  const active=directory.filter({hasText:'待你答复'});
+  await directory.first().waitFor();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  assert.equal(summaries,0);
+  await directory.nth(drafts.length).scrollIntoViewIfNeeded();
+  await active.waitFor();
+  assert.equal(summaries,1);
+  assert.match(await active.innerText(),/Scion/);
+  assert.equal(await directory.count(),drafts.length+2);
+  await dialog.getByText('历史与归档').click();
+  await dialog.getByRole('button',{name:'查看协作记录'}).waitFor();
+  assert.ok(await dialog.locator('#task-sets-body').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  const read=page.waitForResponse(r=>r.url().endsWith('/v1/collaboration/view'));
+  await active.locator('button.collaboration-task').press('Enter');
+  const view=await (await read).json();
+  assert.equal(view.room_instance,fixture.collaboration.room_instance);
+  assert.equal(view.assignments.length,1);
+  await dialog.locator('#task-set-list .collaboration-task').first().waitFor();
+  assert.equal(await dialog.getByText('编辑',{exact:true}).count(),0);
+  const assignment=view.assignments[0];
+  const assigned=dialog.locator('#task-set-list .collaboration-task');
+  const index=view.progress.findIndex(p=>p.assignment_id===assignment.id);
+  await assigned.nth(index).click();
+  const record=dialog.getByRole('link',{name:/查看执行记录/});
+  assert.ok((await record.getAttribute('href')).endsWith('/'+[view.room_id,view.room_instance,assignment.id,'assignment'].map(encodeURIComponent).join('/')));
+  await dialog.getByRole('button',{name:'返回任务列表'}).click();
+  await page.route('**/v1/collaboration/view',r=>r.fulfill({status:403,json:{code:'identity'}}));
+  await dialog.getByRole('button',{name:'刷新'}).click();
+  await dialog.getByText(/协作进展暂不可用/).waitFor();
+  assert.equal(await dialog.locator('#task-set-list').count(),0);
+  denied=true;
+  await dialog.getByRole('button',{name:'返回列表'}).click();
+  await dialog.getByText(/内置任务集未加载/).waitFor();
+  await active.waitFor();
+  assert.equal(await directory.count(),2);
+  await page.locator('#task-sets-close').click();
+  for(const path of [catalog,tasks,summary,'**/v1/collaboration/view'])await page.unroute(path);
+  await page.setViewportSize({width:1440,height:1000});
   await page.reload();await choose(fixture.source);await privateEntry();
   await page.setViewportSize({width:390,height:844});await privateEntry();await shot('private-phone');
   await page.context().setOffline(true);await page.waitForTimeout(200);await page.context().setOffline(false);await page.reload();await choose(fixture.source);await privateEntry();

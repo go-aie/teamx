@@ -1,3 +1,4 @@
+import { relatedRooms, observeRelated as observeRows, readCollaboration } from "./collaboration-related.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
 import { dependencyGraph } from "./collaboration-graph.mjs";
 import { createTopology } from "./collaboration-topology.mjs";
@@ -8,13 +9,14 @@ import {collaborationLink,parseCollaborationLink} from '../collaboration-links.m
 import {renderCollaborationViewer} from './collaboration-viewer.mjs';
 import { agentName, compactAgentName } from "../agent-names.mjs";
 import { markdownHTML } from "../markdown.mjs";
-import { createMoreIcon, createListIcon, createTopologyIcon } from "../icons.mjs";
-import { taskKey, sameTask, withWorkerWait, recoveryCheck, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, codeHandlerLabel, matchesFilter, summaryLabel, taskVisual, createStageBadge, taskWorker, createTaskWorkerLabel, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
+import { createMoreIcon } from "../icons.mjs";
+import { bindTaskViews, createTaskRow, taskKey, sameTask, withWorkerWait, recoveryCheck, stageLabel, runtimeLabel, reasonLabel, nextLabel, taskListSummary, codeHandlerLabel, matchesFilter, summaryLabel, taskVisual, createStageBadge, taskWorker, createTaskWorkerLabel, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
 
 // One inspector over managed operations. Pending writes retain their original
 // identities and payloads; navigation never changes a saved recipient.
 export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conversationToolsUI}) {
  const {document,request,window}=env, {$,state,storage}=runtime;
+ let updateTaskViews;
  let detailLoading=false;
  let sourceRefreshing=false;
  let opened=false,view=null,selected='',busy=false,generation=0,error='',listScroll=0;
@@ -60,43 +62,18 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  function saveDraft(){if(draftKey)remember(draftKey,$('collaboration-input').value);if(selected)detailScroll.set(JSON.stringify([view?.room_instance,selected]),$('collaboration-detail').scrollTop);}
  function targetChanged(){saveDraft();const a=assignment(),t=task();draftKey=JSON.stringify(['teamx.collaboration.draft',state.installationID,state.operator,room()?.room_instance,a?.id||taskKey(t?.ref),$('collaboration-target').value]);$('collaboration-input').value=recall(draftKey)||'';}
  function connectionChanged(){if(view)render();}
- let relatedCount=0,attentionCount=0,associated=[],observer,disclosure=0;
- const statuses={pending:'控制结果待确认',ended:'已结束',paused:'已暂停',dispatch_paused:'派发已暂停',dispatch_enabled:'派发已开启',dispatch_disabled:'尚未启用派发'};
- function showRelatedStatus(row,linked,{attention,total,completed=0}={}){
-  const label={answer:'待你答复',final_authorization:'等待你授权',native_approval:'等待平台批准',operator_reconcile:'待你核对'}[attention];
-  const status=linked.collaboration.control_status;
-  row.dataset.status=label?'attention':status||'';
-  const progress=total>0&&status==='dispatch_enabled'?`已完成 ${completed}/${total} 项任务`:'';
-  row.children[1].textContent=label||progress||statuses[status]||'状态待同步';
- }
+ let relatedCount=0,attentionCount=0,associated=[],stopObserving;
  function observeRelated(){
-  observer?.disconnect();
-  const token=++disclosure;
-  const links=$('collaboration-links'),rows=[...$('collaboration-links-list').children];
-  const load=async row=>{
-   const linked=associated[rows.indexOf(row)];
-   if(!linked||token!==disclosure)return;
-   try{
-    const summary=await call('attention',{},{room_id:linked.room_id,room_instance:linked.room_instance});
-    if(token===disclosure)showRelatedStatus(row,linked,summary);
-   }catch{ /* Keep the catalog status when saved progress is unavailable. */ }
-  };
-  if(window.IntersectionObserver)observer=new window.IntersectionObserver(entries=>{
-   if(token!==disclosure)return;
-   for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);void load(entry.target);}
-  },{root:links});
-  rows.forEach((row,i)=>{
-   const linked=associated[i];
-   showRelatedStatus(row,linked);
-   if(linked.status==='ready'&&!['ended','pending','paused'].includes(linked.collaboration.control_status)){
-    if(observer)observer.observe(row);else void load(row);
-   }
-  });
+  stopObserving?.();
+  const rows=[...$('collaboration-links-list').children].map((row,i)=>({
+   row,room:associated[i],display:text=>{row.children[1].textContent=text;}
+  }));
+  stopObserving=observeRows({window,request,state,root:$('collaboration-links'),rows});
  }
  function closeRelated(focus=false){
   if($('collaboration-links').hidden)return;
   $('collaboration-links').hidden=true;
-  disclosure++;observer?.disconnect();observer=null;
+  stopObserving?.();stopObserving=null;
   conversationToolsUI.render?.();
   runtime.navigationChanged();
   if(focus)($('collaboration-open').hidden?$('room-menu-label'):$('collaboration-open')).focus({preventScroll:true});
@@ -119,11 +96,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  }
  function syncEntry(){
   const r=room(),links=$('collaboration-links'),list=$('collaboration-links-list');
-  associated=!r||r.collaboration?[]:(state.catalog?.rooms||[]).filter(linked=>{
-   const source=linked.collaboration?.source;
-   return source&&source.room_instance===r.room_instance&&source.room_id===r.room_id;
-  })
-   .sort((a,b)=>Number(a.collaboration.control_status==='ended')-Number(b.collaboration.control_status==='ended')||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+  associated=relatedRooms(r,state.catalog?.rooms);
   relatedCount=associated.length;
   const sourceKey=JSON.stringify([key(),r?.room_id]);
   if(links.dataset.source!==sourceKey){closeRelated();links.dataset.source=sourceKey;}
@@ -209,17 +182,10 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
     const p=progress(t);
     if(p?.container){list.append(node('h3',`#${t.ref.native_id} ${title(t)}`));continue;}
     if(!matchesFilter(p,filter,{operator:state.operator,operations:view.operations||[]}))continue;
-    const a=currentAssignment(t),b=button('',()=>select(a?.id||taskSelection(t.ref)),taskDOM(t.ref));b.className='collaboration-task';b.dataset.stage=p?.stage||'unknown';
-    const row=node('div',undefined,'collaboration-task-row');row.id=taskDOM(t.ref)+'-row';row.append(b);
-    if(t.parent)b.dataset.parent=taskKey(t.parent);
-    if(t.parent)row.dataset.parent=b.dataset.parent;
-    row.dataset.tone=b.dataset.tone=taskVisual(p).tone;
-    const fullTitle=`#${t.ref.native_id}\u00a0${title(t)}`,heading=node('span',undefined,'collaboration-task-heading'),name=node('span',fullTitle,'collaboration-task-title');name.title=fullTitle;
-    const worker=taskWorker(p,view.assignments,state.members),meta=node('span',undefined,'collaboration-task-meta'),workerName=createTaskWorkerLabel(document,worker,{id:taskDOM(t.ref)+'-worker',disabled:!state.connected,onOpen:(member,opener)=>openActivity(member,'activity',opener)});
-    meta.append(createStageBadge(document,p));if(workerName)meta.append(workerName);heading.append(name,meta);row.append(heading);
-    const summary=taskListSummary(p);if(summary){const reason=node('span',summary,'collaboration-task-reason');reason.title=summary;row.append(reason);}
-    b.setAttribute('aria-label',[fullTitle,worker?'执行者：'+worker.name:'',stageLabel(p),summary].filter(Boolean).join(' · '));
-    list.append(row);visible++;
+    const a=currentAssignment(t),id=taskDOM(t.ref),worker=taskWorker(p,view.assignments,state.members);
+    const workerName=createTaskWorkerLabel(document,worker,{id:id+'-worker',disabled:!state.connected,onOpen:(member,opener)=>openActivity(member,'activity',opener)});
+    list.append(createTaskRow(document,{id,fullTitle:`#${t.ref.native_id}\u00a0${title(t)}`,p,parent:t.parent,worker,workerName,onSelect:()=>select(a?.id||taskSelection(t.ref))}));
+    visible++;
    }
    if(!visible)list.append(node('p',tasks().length?'没有符合筛选的任务。':'正在核对任务来源，暂不推断就绪或完成状态。'));
   }
@@ -493,7 +459,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   $('collaboration-list').hidden=!!selected;$('collaboration-detail').hidden=!selected;$('collaboration-back').hidden=!selected;$('collaboration-overview').hidden=!!selected;
   $('collaboration-info').hidden=!!selected;$('collaboration-controls').hidden=!!selected;
   for(const name of ['tasks','members']){const active=name==='tasks'?tab!=='members':tab==='members',b=$('collaboration-'+name+'-tab');b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;}
-  for(const [name,id] of [['tasks','collaboration-list-view'],['topology','collaboration-topology-tab']]){const b=$(id);b.setAttribute('aria-checked',String(taskView===name));b.tabIndex=taskView===name?0:-1;}
+  updateTaskViews(taskView);
   $('collaboration-task-tools').hidden=tab==='members';$('collaboration-filter').value=filter;
   const global=[view.control.ended?'协作已结束':view.control.paused?'协作已暂停':'',view.control.dispatch_paused?'派发已暂停':!view.control.dispatch_enabled?'尚未启用自动派发':'',view.control.pending?'控制结果待确认，等待原执行结清':''].filter(Boolean).join(' · ');
   $('collaboration-global-status').textContent=global;$('collaboration-global-status').hidden=!global;
@@ -508,7 +474,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  async function refresh({current=()=>true,onFailure,force=false}={}){
   syncEntry();if(!room()?.collaboration||(busy||sourceRefreshing)&&!force)return;
   const k=key(),g=generation;
-  try{const v=await call('view',assignment()?{assignment_id:selected}:selected?{task:task()?.ref}:{});if(k!==key()||g!==generation||!current())return;view=v;detailLoading=false;render();}
+  try{const v=await readCollaboration(request,state,room(),'view',assignment()?{assignment_id:selected}:selected?{task:task()?.ref}:{});if(k!==key()||g!==generation||!current())return;view=v;detailLoading=false;render();}
   catch(e){if(k===key()&&g===generation&&current()){error=`更新延迟：${e.message}`;message(error);onFailure?.(e);}}
  }
  async function refreshSource(){
@@ -785,7 +751,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!$('collaboration-links').hidden){event.preventDefault();closeRelated(true);}});
   window.addEventListener('resize',()=>closeRelated());
   window.addEventListener('hashchange',()=>void restoreLink());
-  $('collaboration-list-view').append(createListIcon(document));$('collaboration-topology-tab').append(createTopologyIcon(document));
+  updateTaskViews=bindTaskViews(document,$('collaboration-list-view'),$('collaboration-topology-tab'),switchView);
   $('collaboration-refresh').addEventListener('click',refreshSource);
   $('collaboration-limitations-open').addEventListener('click',()=>{const report=$('collaboration-delivery-report');report.open=true;report.querySelector('summary').focus({preventScroll:true});report.scrollIntoView({block:'nearest'});});
   for(const name of ['tasks','members']){
@@ -793,10 +759,6 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
    b.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?'tasks':event.key==='End'?'members':name==='tasks'?'members':'tasks';tab=next;listScroll=0;render();$('collaboration-'+next+'-tab').focus();});
   }
   function switchView(name){taskView=name;tab='tasks';listScroll=0;remember(JSON.stringify(['teamx.collaboration.task-view',state.installationID,state.operator]),name);render();}
-  for(const [name,id] of [['tasks','collaboration-list-view'],['topology','collaboration-topology-tab']]){
-   $(id).addEventListener('click',()=>switchView(name));
-   $(id).addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;event.preventDefault();switchView(event.key==='Home'?'tasks':event.key==='End'?'topology':name==='tasks'?'topology':'tasks');$(taskView==='tasks'?'collaboration-list-view':'collaboration-topology-tab').focus();});
-  }
   $('collaboration-delivery-open').addEventListener('click',()=>{$('collaboration-info').open=true;$('collaboration-info-summary').focus();});
   document.addEventListener('pointerdown',event=>{if(!opened)return;for(const menu of [$('collaboration-info'),$('collaboration-controls').firstElementChild,taskMenu()])if(menu?.open&&!menu.contains(event.target)){menu.open=false;if(menu!==$('collaboration-info'))moreOpen=false;}});
   $('collaboration-expand').addEventListener('click',()=>layoutUI.toggleAuxiliaryExpanded());

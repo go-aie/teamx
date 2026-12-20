@@ -47,6 +47,9 @@ func TestFrozenScope(t *testing.T) {
 	if err := s.Reserve(v, "launch"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.BoundPackage(v, room); err == nil {
+		t.Fatal("reservation alone proved a Room binding")
+	}
 	if s.Reserve(v, "other") == nil || s.Bind(v, "other", room) == nil {
 		t.Fatal("replaced intent")
 	}
@@ -56,7 +59,17 @@ func TestFrozenScope(t *testing.T) {
 	if s.Bind(v, "launch", room) != nil || s.Reserve(v, "launch") != nil {
 		t.Fatal("lost launch response")
 	}
+	wrongDigest := v
+	wrongDigest.Digest = "wrong"
+	for _, wrong := range []Version{stale, wrongDigest} {
+		if _, err := s.BoundPackage(wrong, room); err == nil {
+			t.Fatal("unverified frozen definition")
+		}
+	}
 	room.RoomInstance = "replacement"
+	if _, err := s.BoundPackage(v, room); err == nil {
+		t.Fatal("verified another Room instance")
+	}
 	if s.Bind(v, "launch", room) == nil {
 		t.Fatal("rebound")
 	}

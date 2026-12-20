@@ -162,6 +162,7 @@ export async function createApp(overrides = {}) {
     if (!state.suspended) viewVersion++;
     state.suspended = true; state.connected = false; state.catalogConnected = false;
     collaborationUI.connectionChanged?.();
+    conversationToolsUI.render?.();
     $("connection").textContent = window.navigator?.onLine === false ? "网络已断开 · 草稿已保留" : "页面已暂停刷新";
     $("connection").classList.add("offline");
     if (window.navigator?.onLine === false) notice("sync-error", "网络已断开，草稿已保留。");
@@ -606,6 +607,7 @@ export async function createApp(overrides = {}) {
     enterRoom,
     navigationChanged: navigation.sync,
     replaceNavigationURL: navigation.replaceURL,
+    refreshCatalog: () => resources.catalog.refresh(),
     conversationToolsChanged: () => conversationToolsUI.render?.(),
     conversationVisibilityChanged: () => {
       conversationUI.conversationVisibilityChanged();
@@ -715,7 +717,10 @@ export async function createApp(overrides = {}) {
       initialViewFailed();
       syncFailureSince ??= env.performance.now();
       if (error.code === "busy" && env.performance.now() - syncFailureSince < 4500) return;
-      if (["settings", "catalog"].includes(topic)) state.catalogConnected = false;
+      if (["settings", "catalog"].includes(topic)) {
+        state.catalogConnected = false;
+        conversationToolsUI.render?.();
+      }
       state.connected = false;
       $("connection").textContent = "暂时无法同步，正在核对；已有消息和草稿已保留。";
       $("connection").classList.add("offline"); conversationUI.composerState();

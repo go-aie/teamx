@@ -92,6 +92,30 @@ func TestCollaborationProgressEightTasksReadOnly(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ui) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	sourceRead := human
+	sourceRead.TaskSource = &scope.Source
+	reduced := managerHTTP(m, "/v1/collaboration/view", sourceRead)
+	var tasks conversationTaskView
+	if reduced.Code != 200 || json.Unmarshal(reduced.Body.Bytes(), &tasks) != nil || len(tasks.Progress) != len(ui.Progress.Tasks) || len(tasks.Assignments) != 1 || tasks.Assignments[0].ID != current.ID || tasks.Progress[1].Delivery.Commit != delivery.Commit || tasks.Freshness != ui.Progress.Freshness {
+		t.Fatal("wrong conversation projection", reduced.Code, reduced.Body.String())
+	}
+	t.Logf("eight tasks: Room %d bytes, conversation %d bytes", w.Body.Len(), reduced.Body.Len())
+	for _, key := range []string{"messages", "questions", "operations", "executions", "code_policy", "prepare_id", "checkpoint", "history"} {
+		if bytes.Contains(reduced.Body.Bytes(), []byte(`"`+key+`":`)) {
+			t.Fatal("unexpected Room detail", key)
+		}
+	}
+	wrong := scope.Source
+	wrong.RoomInstance += "other"
+	sourceRead.TaskSource = &wrong
+	if bad := managerHTTP(m, "/v1/collaboration/view", sourceRead); bad.Code != 403 {
+		t.Fatal("accepted another source instance", bad.Code)
+	}
+	sourceRead.TaskSource = &scope.Source
+	sourceRead.RoomInstance += "other"
+	if bad := managerHTTP(m, "/v1/collaboration/view", sourceRead); bad.Code == 200 {
+		t.Fatal("accepted another target instance")
+	}
 	overview, err := m.readCollaborationProgress(t.Context(), room.RoomIdentity)
 	if err != nil {
 		t.Fatal(err)

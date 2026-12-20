@@ -18,6 +18,7 @@ import (
 // Browser projections are human-only and contain neither runtime configuration
 // nor private claim records. Native facts stay behind the selected contribution.
 type collaborationUIRequest struct {
+	TaskSource       *RoomIdentity                  `json:"task_source,omitempty"`
 	SubtaskMergeMode collaboration.SubtaskMergeMode `json:"subtask_merge_mode,omitempty"`
 	CodePolicy       *collaboration.CodePolicy      `json:"code_policy,omitempty"`
 	collaborationMemberRequest

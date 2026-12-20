@@ -30,6 +30,7 @@ import "embed"
 //go:embed assets/features/calendar.mjs
 //go:embed assets/features/collaboration-graph.mjs
 //go:embed assets/features/collaboration-presentation.mjs
+//go:embed assets/features/collaboration-related.mjs
 //go:embed assets/features/collaboration-topology.mjs
 //go:embed assets/features/collaboration-viewer.mjs
 //go:embed assets/features/collaboration-workers.mjs

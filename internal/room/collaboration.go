@@ -712,7 +712,11 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 		case "/v1/collaboration/attention":
 			result, err = m.collaborationAttentionSummary(req)
 		case "/v1/collaboration/view":
-			result, err = m.collaborationProjection(req)
+			if req.TaskSource != nil {
+				result, err = m.conversationTasks(r.Context(), req)
+			} else {
+				result, err = m.collaborationProjection(req)
+			}
 		case "/v1/collaboration/refresh":
 			result, err = m.refreshCollaborationProjection(r.Context(), req)
 		}

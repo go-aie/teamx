@@ -271,3 +271,42 @@ test('ended code lease offers explicit archive without reclaim, takeover stays r
   assert.equal(ui.api.calls.filter(c=>c.path==='/v1/collaboration/control').length,0);
  }
 });
+
+import {relatedRooms, taskDirectory, observeRelated, relatedStatus} from '../assets/features/collaboration-related.mjs';
+import {executionGraph} from '../assets/features/task-sets.mjs';
+
+test('conversation directory joins only exact bindings, keeps repeated roots and discards late attention',async()=>{
+  const source={room_id:'source',room_instance:'now'};
+  const root={provider:'scion',instance:'host',scope:'repo',native_id:'1'};
+  const room=(room_instance,control_status='dispatch_enabled')=>({room_id:'run',room_instance,name:'same',status:'ready',collaboration:{source,root,control_status}});
+  const ended=room('end','ended'),current=room('1'),other=room('2'),previous=room('old');
+  previous.collaboration.source={...source,room_instance:'previous'};
+  const rooms=relatedRooms(source,[ended,current,previous,other]);
+  assert.deepEqual(rooms,[current,other,ended]);
+  const item={title:'same',collaboration_room:{room_id:'run',room_instance:'1'}};
+  const missing={...item,collaboration_room:{room_id:'other',room_instance:'2'}};
+  assert.deepEqual(taskDirectory([item,missing],rooms),[{item,room:current},{item:missing,room:undefined},{room:other},{room:ended}]);
+  let trigger,resolve;
+  const calls=[],observed=[];
+  class IntersectionObserver{
+    constructor(fn){trigger=fn;}
+    observe(row){observed.push(row);}
+    disconnect(){}
+    unobserve(){}
+  }
+  const rows=rooms.map(room=>({room,row:{dataset:{}},display(text){this.text=text;}}));
+  const stop=observeRelated({window:{IntersectionObserver},state:{info:source,catalogConnected:true,catalog:{service_epoch:'epoch'}},rows,
+    request:(path,q)=>new Promise(done=>{calls.push([path,q.room_instance]);resolve=done;})});
+  assert.deepEqual(observed,rows.slice(0,2).map(r=>r.row));
+  assert.equal(calls.length,0);
+  trigger([{target:rows[1].row,isIntersecting:true}]);
+  assert.deepEqual(calls,[['/v1/collaboration/attention','2']]);
+  stop();resolve({attention:'answer'});await Promise.resolve();
+  assert.equal(rows[1].text,'派发已开启');
+  assert.equal(relatedStatus('dispatch_enabled',{total:2,attention:'answer'}).text,'待你答复');
+  assert.equal(relatedStatus('dispatch_enabled',{total:2}).text,'已完成 0/2 项任务');
+  const ref={...root,native_id:'2'},foreign={...ref,scope:'elsewhere'};
+  const data=executionGraph({root,tasks:[{ref:foreign,title:'foreign'}],progress:[{task_ref:ref},{task_ref:foreign}]},
+    {tasks:[{id:'2',title:'local'}]});
+  assert.deepEqual(data.tasks.map(t=>t.title),['local','foreign']);
+});

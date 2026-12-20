@@ -27,6 +27,7 @@
     "assets/features/calendar.mjs",
     "assets/features/collaboration-graph.mjs",
     "assets/features/collaboration-presentation.mjs",
+    "assets/features/collaboration-related.mjs",
     "assets/features/collaboration-topology.mjs",
     "assets/features/collaboration-viewer.mjs",
     "assets/features/collaboration-workers.mjs",

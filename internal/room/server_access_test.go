@@ -100,8 +100,10 @@ func TestAccessAllPrivateRoutesAndCallerBinding(t *testing.T) {
 	}
 	for _, caller := range []Caller{{Author: Author{Kind: "human", ID: "forged"}}, {Author: Author{Kind: "agent", ID: "agent"}, MembershipID: "membership"}} {
 		body, _ := json.Marshal(apiRequest{Caller: caller})
-		if w := accessRequest(h, "POST", "/v1/send", token, "", string(body), nil); w.Code != 403 {
-			t.Fatal(w.Code)
+		for _, path := range []string{"/v1/send", "/v1/collaboration/view", "/v1/collaboration/attention"} {
+			if w := accessRequest(h, "POST", path, token, "", string(body), nil); w.Code != 403 {
+				t.Fatal(path, w.Code)
+			}
 		}
 	}
 	if w := accessRequest(h, "GET", "/v1/info?caller_id=forged", token, "", "", nil); w.Code != 403 {

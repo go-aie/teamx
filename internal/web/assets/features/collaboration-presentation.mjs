@@ -1,7 +1,7 @@
 // Presentation of the server's progress facts. No dispatch or completion rules live here.
 import { agentName, compactAgentName } from '../agent-names.mjs';
 import { renderAvatar } from '../avatars.mjs';
-import {createStateIcon,updateStateIcon} from '../icons.mjs';
+import {createListIcon,createTopologyIcon,createStateIcon,updateStateIcon} from '../icons.mjs';
 
 export const taskKey = ref => JSON.stringify([ref?.provider, ref?.instance, ref?.scope, ref?.native_id]);
 export const sameTask = (a,b) => !!a && !!b && taskKey(a) === taskKey(b);
@@ -123,8 +123,8 @@ export function taskVisual(p) {
  return {tone,mark,moving,hint:stageLabel(p)+(working?' · '+runtimeLabel(p):'')};
 }
 
-export function updateStageBadge(badge,p,{label=stageLabel(p),visual=taskVisual(p)}={}) {
- badge.title=visual.hint;updateStateIcon(badge.firstChild,visual);badge.children[1].textContent=label;return badge;
+export function updateStageBadge(badge,p,{label=stageLabel(p),visual=taskVisual(p),hint=visual.hint}={}) {
+ badge.title=hint;updateStateIcon(badge.firstChild,visual);badge.children[1].textContent=label;return badge;
 }
 export function createStageBadge(document,p,options={}) {
  const badge=document.createElement('span');badge.className='collaboration-stage';
@@ -286,4 +286,51 @@ export function codeReceiptRows(code,finalPolicy) {
  rows.push(['作者执行结清',code.local_settled?'已物理结清':'尚未确认物理结清']);
  rows.push(['核验与完成','作者版本结论、合入结果核验、任务来源完成分别确认；负责人报告不等于后端自动测试证明。']);
  return rows;
+}
+
+export function bindTaskViews(document,list,graph,onChange) {
+ const buttons={tasks:list,topology:graph};
+ list.append(createListIcon(document));
+ graph.append(createTopologyIcon(document));
+ for(const [name,button] of Object.entries(buttons)){
+  button.addEventListener('click',()=>onChange(name));
+  button.addEventListener('keydown',event=>{
+   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+   event.preventDefault();
+   const next=event.key==='Home'?'tasks':event.key==='End'?'topology':name==='tasks'?'topology':'tasks';
+   onChange(next);
+   buttons[next].focus();
+  });
+ }
+ return current=>{
+  for(const [name,button] of Object.entries(buttons)){
+   button.setAttribute('aria-checked',String(current===name));
+   button.tabIndex=current===name?0:-1;
+  }
+ };
+}
+
+export function taskDescription(p,incoming) {
+ return {label:stageLabel(p),summary:taskListSummary(p,incoming)};
+}
+
+export function createTaskRow(document,{id,fullTitle,p,onSelect,parent,worker,workerName,description=taskDescription(p)}) {
+ const {label,summary}=description;
+ const node=(tag,cls,text='')=>{
+  const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;
+ };
+ const row=node('div','collaboration-task-row'),b=node('button','collaboration-task');
+ row.id=id+'-row';b.id=id;b.type='button';b.addEventListener('click',onSelect);
+ b.dataset.stage=p?.stage||'unknown';
+ if(parent)row.dataset.parent=b.dataset.parent=taskKey(parent);
+ row.dataset.tone=b.dataset.tone=taskVisual(p).tone;
+ const heading=node('span','collaboration-task-heading'),name=node('span','collaboration-task-title',fullTitle);
+ name.title=fullTitle;
+ const meta=node('span','collaboration-task-meta');
+ meta.append(createStageBadge(document,p,description));
+ if(workerName)meta.append(workerName);
+ heading.append(name,meta);row.append(b,heading);
+ if(summary){const reason=node('span','collaboration-task-reason',summary);reason.title=summary;row.append(reason);}
+ b.setAttribute('aria-label',[fullTitle,worker?'执行者：'+worker.name:'',label,summary].filter(Boolean).join(' · '));
+ return row;
 }

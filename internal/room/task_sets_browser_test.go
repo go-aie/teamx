@@ -40,5 +40,7 @@ func TestBuiltinStartupBrowser(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, in.Source.RoomInstance, in.Root.Instance+"/"+in.Root.Scope)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Chromium: %v\n%s", err, output)
+	} else {
+		t.Log(string(output))
 	}
 }

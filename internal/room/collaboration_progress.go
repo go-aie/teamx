@@ -301,3 +301,98 @@ func collaborationLegacyTaskSourceRef(d collaboration.Definition, ref taskapi.Ta
 	}
 	return "task:" + ref.NativeID
 }
+
+// The source conversation needs task progress, never the Room's messages,
+// operation handles, execution histories or code policy.
+type conversationTaskView struct {
+	RoomIdentity
+	collaborationSummary
+	Publication *collaboration.TaskPublication  `json:"publication,omitempty"`
+	Tasks       []collaborationTaskView         `json:"tasks"`
+	Freshness   collaboration.ProgressFreshness `json:"freshness"`
+	Progress    []conversationTaskProgress      `json:"progress"`
+	Assignments []conversationAssignment        `json:"assignments"`
+}
+
+type conversationTaskProgress struct {
+	Code         bool                            `json:"code,omitempty"`
+	Task         taskapi.TaskRef                 `json:"task_ref"`
+	Container    bool                            `json:"container"`
+	AssignmentID string                          `json:"assignment_id,omitempty"`
+	Stage        string                          `json:"stage"`
+	Reasons      []collaboration.ProgressReason  `json:"reasons"`
+	Next         collaboration.ProgressNext      `json:"next"`
+	Delivery     *collaboration.ProgressDelivery `json:"delivery,omitempty"`
+	Freshness    collaboration.ProgressFreshness `json:"freshness"`
+}
+
+type conversationWorker struct {
+	MemberIdentity
+	AgentName string `json:"agent_name"`
+}
+
+type conversationAssignment struct {
+	ID     string             `json:"id"`
+	Task   taskapi.TaskRef    `json:"task"`
+	Worker conversationWorker `json:"worker"`
+	Phase  string             `json:"phase"`
+}
+
+func (m *roomManager) conversationTasks(ctx context.Context, req collaborationUIRequest) (conversationTaskView, error) {
+	var v conversationTaskView
+	m.mu.Lock()
+	err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller)
+	m.mu.Unlock()
+	if err != nil {
+		return v, err
+	}
+	f, err := m.readCollaborationProgress(ctx, req.RoomIdentity)
+	if err != nil {
+		return v, err
+	}
+	if req.TaskSource == nil || f.Scope.Source != *req.TaskSource {
+		return v, ErrIdentity
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err = m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
+		return v, err
+	}
+	control, err := m.loadCollaborationControl(req.RoomIdentity)
+	if err != nil {
+		return v, err
+	}
+	v.RoomIdentity = req.RoomIdentity
+	v.collaborationSummary = collaborationSummary{Source: f.Scope.Source, Root: f.Scope.Root, ControlStatus: control.catalogStatus()}
+	if v.Root.Provider == "builtin" {
+		version, e := m.builtinRoomVersion(req.RoomIdentity, *f.Scope)
+		if e == nil && version.Owner.Human == req.Caller.ID {
+			if _, e = m.taskSets.BoundPackage(version, req.RoomIdentity); e == nil {
+				v.Publication = f.Scope.CodePolicy.Publication
+			}
+		}
+	}
+	v.Tasks = f.Tasks
+	for i := range v.Tasks {
+		v.Tasks[i].Checkpoint = nil
+		v.Tasks[i].Handoff = nil
+	}
+	v.Freshness = f.Progress.Freshness
+	current := make(map[string]collaboration.Assignment)
+	for _, a := range f.Assignments {
+		current[a.ID] = a
+	}
+	v.Assignments = []conversationAssignment{}
+	for _, p := range f.Progress.Tasks {
+		next := collaboration.ProgressNext{Owner: p.Next.Owner, Action: p.Next.Action, Task: p.Next.Task}
+		v.Progress = append(v.Progress, conversationTaskProgress{
+			Task: p.Task, Container: p.Container, AssignmentID: p.AssignmentID, Stage: p.Stage,
+			Reasons: p.Reasons, Next: next, Delivery: p.Delivery, Freshness: p.Freshness, Code: p.Code != nil,
+		})
+		if a, ok := current[p.AssignmentID]; ok && a.Task == p.Task {
+			worker := conversationWorker{a.Worker, m.agentNames.name(a.Worker)}
+			v.Assignments = append(v.Assignments, conversationAssignment{a.ID, a.Task, worker, a.Phase})
+		}
+	}
+	return v, nil
+}

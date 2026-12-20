@@ -1,3 +1,4 @@
+import {taskSetGraph} from "../assets/features/task-sets.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dependencyGraph,layoutGraph} from '../assets/features/collaboration-graph.mjs';
@@ -67,4 +68,22 @@ test('same-layer order reduces crossing branches and is independent of input ord
  assert.deepEqual(Object.fromEntries(layoutGraph(dependencyGraph(tasks,progress)).nodes.map(n=>[n.key,[n.x,n.y]])),first);
  const disconnected=layoutGraph(dependencyGraph([task(10),task(2),task(1)]));
  assert.deepEqual([...disconnected.nodes].sort((a,b)=>a.y-b.y).map(n=>n.task.ref.native_id),['1','2','10']);
+});
+
+test('task sets keep definition edges, manual blockers and versioned identities separate',()=>{
+ const v={task_set:'set',version:1,tasks:[
+  {id:'a'},{id:'b',depends_on:['a']},{id:'c',depends_on:['a']},{id:'d',depends_on:['b','c']}
+ ],results:{a:{state:'completed'},b:{state:'cancelled',reason:'撤销'}},ready:['c'],blocked_by:{d:['b','c']}};
+ const {tasks,progress,filter}=taskSetGraph(v);
+ const graph=dependencyGraph(tasks,progress,undefined,256,filter==='all');
+ assert.deepEqual(graph.edges.map(e=>[e.from,e.to]),[[0,1],[0,2],[1,3],[2,3]].map(pair=>pair.map(i=>taskKey(tasks[i].ref))));
+ assert.deepEqual(graph.nodes.map(({progress:{description:{label,summary}}})=>({label,summary})),[
+  {label:'已完成',summary:''},{label:'已取消',summary:'撤销'},
+  {label:'可开始',summary:''},{label:'等待依赖',summary:'等待 b、c'}
+ ]);
+ for(const change of [{version:2},{task_set:'other'}]){
+  const other=taskSetGraph({...v,...change});
+  assert.notEqual(taskKey(tasks[0].ref),taskKey(other.tasks[0].ref));
+ }
+ assert.equal(taskSetGraph({...v,ready:null}).progress[2].description.label,'待核对');
 });

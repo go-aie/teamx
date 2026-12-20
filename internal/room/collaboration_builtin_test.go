@@ -293,6 +293,17 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 		return len(j.Assignments) == 1 && j.Assignments[0].Phase == "archived"
 	})
 	restart()
+	readTasks := func() *collaboration.TaskPublication {
+		t.Helper()
+		result, err := m.conversationTasks(t.Context(), collaborationUIRequest{TaskSource: &in.Source, collaborationMemberRequest: collaborationMemberRequest{Caller: in.Caller, ServiceEpoch: m.epoch, RoomIdentity: id}})
+		if err != nil || !result.Freshness.Stale {
+			t.Fatal("expected saved progress before source recovery", err, result.Freshness)
+		}
+		return result.Publication
+	}
+	if publication := readTasks(); publication == nil || publication.Digest != view.Digest || publication.Version != view.Version {
+		t.Fatal("lost frozen definition", publication)
+	}
 	// The successor works from the applied Epic head in its own clean checkout.
 	base := &codeInputBackend{base: code.merge.Result.ID, commit: "c1" + strings.Repeat("c", 64)}
 	code.codeInputBackend = base
@@ -302,6 +313,9 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	versionPath := filepath.Join(m.store.dir, "tasksets", view.ID, "versions", view.Digest)
 	if err = os.Rename(versionPath, versionPath+".offline"); err != nil {
 		t.Fatal(err)
+	}
+	if readTasks() != nil {
+		t.Fatal("verified missing frozen version")
 	}
 	beginManagedOpen(t, m, roomSummary{RoomIdentity: id}, "missing-version")
 	if op := awaitLatestOpen(t, m); op.Status != "failed" {
