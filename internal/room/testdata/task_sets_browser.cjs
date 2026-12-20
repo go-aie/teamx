@@ -23,11 +23,24 @@ const {execFileSync}=require("node:child_process");
     await (await chooser).setFiles({name:"export.zip",mimeType:"application/zip",buffer:zip});
     const rows=dialog.locator("#task-set-list"),graph=dialog.locator("#task-set-topology");
     const listView=dialog.getByRole("radio",{name:"列表"}),graphView=dialog.getByRole("radio",{name:"依赖图"});
-    await rows.getByRole("button",{name:/联调/}).click();
-    await click("返回任务列表");
+    const filter=dialog.getByLabel("筛选任务");
+    assert.equal(await filter.inputValue(),"all");
+    await filter.selectOption("dependencies");
+    assert.equal(await rows.locator(".collaboration-task").count(),1);
+    const verifyRow=rows.getByRole("button",{name:/联调/});
+    await verifyRow.click();
+    const material=dialog.locator("#task-set-material");
+    const ordered=host=>host.evaluate(n=>[...n.children].map(c=>c.querySelector("h4")?.textContent||c.textContent));
+    const expected=["任务要求","设计说明","前置任务 · api、ui","验收标准"];
+    assert.deepEqual(await ordered(material),expected);
+    await page.keyboard.press("Escape");
+    assert.ok(await verifyRow.evaluate(n=>document.activeElement===n));
+    assert.equal(await filter.inputValue(),"dependencies");
     await listView.press("ArrowRight");
     const verify=graph.getByRole("button",{name:/联调/});
     assert.equal(await verify.getAttribute("aria-pressed"),"true");
+    assert.equal(await graph.locator(".collaboration-graph-node[data-dimmed=true]").count(),2);
+    await filter.selectOption("all");
     for(const width of [1280,360]){
       await page.setViewportSize({width,height:800});
       await click("放大");
@@ -53,6 +66,7 @@ const {execFileSync}=require("node:child_process");
     await readme.fill((await readme.inputValue()).replace("导出筛选结果","第二版"));
     await click("保存草稿");
     await dialog.getByText("第二版",{exact:true}).waitFor();
+    assert.equal(await rows.locator('[aria-pressed=true]').count(),0);
     await page.setViewportSize({width:360,height:740});
     assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
     await click("查看原文");
@@ -138,8 +152,61 @@ const {execFileSync}=require("node:child_process");
       assert.equal(reads.filter(([p])=>p==="view").length,1);
       assert.equal(reads.filter(([p])=>p==="refresh").length,0);
       assert.ok((await page.locator('.room-choice[aria-current="true"]').evaluate(n=>n.parentElement.dataset.roomKey)).includes(process.argv[3]));
+      // The controlled workers finish their first turns while we browse. Compare
+      // the two views after both have reached the same stable observation.
+      const deadline=Date.now()+8000;
+      while(await rows.locator('[data-stage=needs_check]').count()!==2){
+        assert.ok(Date.now()<deadline,"workers did not finish their first turns");
+        const observed=page.waitForResponse(r=>r.url().endsWith("/v1/collaboration/view"));
+        await click("刷新");
+        await observed;
+        await rows.getByRole("button",{name:/联调/}).waitFor();
+      }
+      assert.equal(await filter.inputValue(),"active");
+      assert.equal(await filter.locator("option[value=mine],option[value=attention],option[value=questions]").count(),0);
+      const scope=host=>host.evaluate(n=>({
+        nodes:[...n.querySelectorAll(".collaboration-graph-node")].map(b=>[b.dataset.taskKey,b.dataset.stage,b.dataset.dimmed]),
+        edges:[...n.querySelectorAll("path[data-from]")].map(b=>[b.dataset.from,b.dataset.to,b.dataset.state])
+      }));
+      await filter.selectOption("dependencies");
+      await graphView.click();
+      const sourceSummary=await dialog.locator("p.quiet").filter({hasText:"已完成 0/3"}).textContent();
+      const source=await scope(graph);
+      assert.equal(source.nodes.length,3);
+      assert.equal(source.edges.length,2);
+      await click("放大");
+      await verify.click();
+      const refreshed=page.waitForResponse(r=>r.url().endsWith("/v1/collaboration/view"));
+      await click("刷新");
+      assert.equal((await refreshed).request().postDataJSON().task_source.room_instance,process.argv[3]);
+      await page.waitForFunction(()=>!document.querySelector("#task-sets-body").inert);
+      assert.deepEqual(await ordered(material),expected);
+      const requirement=await dialog.locator("#task-set-body .files-markdown").innerText();
+      await click("返回任务依赖图");
+      assert.equal(await filter.inputValue(),"dependencies");
+      assert.equal(await graph.locator(".collaboration-graph-scale").innerText(),"120%");
+      assert.ok(await verify.evaluate(n=>document.activeElement===n));
       await click("返回列表");await click("进入协作");
       await page.waitForFunction(()=>document.querySelector("#collaboration-open").getAttribute("aria-controls")==="collaboration-page"&&!document.querySelector("#task-sets").open);
+      await page.locator("#collaboration-open").click();
+      const room=page.locator("#collaboration-list"),roomFilter=page.locator("#collaboration-filter");
+      await room.locator(".collaboration-graph-node").first().waitFor();
+      const roomSummary=await page.locator("#collaboration-summary").textContent();
+      assert.match(roomSummary,/^已完成 0\/3/);
+      assert.ok(sourceSummary.endsWith(roomSummary),sourceSummary);
+      assert.equal(await roomFilter.inputValue(),"active");
+      assert.equal(await room.locator('[aria-pressed=true]').count(),0);
+      await roomFilter.selectOption("dependencies");
+      assert.deepEqual(await scope(room),source);
+      await page.locator("#collaboration-list-view").click();
+      assert.deepEqual(await room.locator(".collaboration-task").evaluateAll(rows=>rows.map(b=>b.dataset.taskKey).sort()),
+        source.nodes.filter(n=>n[2]==="false").map(n=>n[0]).sort());
+      const roomVerify=room.getByRole("button",{name:/联调/});
+      await roomVerify.click();
+      assert.deepEqual(await ordered(page.locator("#collaboration-material")),expected);
+      assert.equal(await page.locator("#collaboration-requirement").innerText(),requirement);
+      await page.locator("#collaboration-back").click();
+      assert.ok(await roomVerify.evaluate(n=>document.activeElement===n));
       assert.deepEqual(errors,[]);
       return;
     }

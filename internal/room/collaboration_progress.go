@@ -305,6 +305,10 @@ func collaborationLegacyTaskSourceRef(d collaboration.Definition, ref taskapi.Ta
 // The source conversation needs task progress, never the Room's messages,
 // operation handles, execution histories or code policy.
 type conversationTaskView struct {
+	Total        int            `json:"total"`
+	Cancelled    int            `json:"cancelled"`
+	Unclassified int            `json:"unclassified"`
+	Counts       map[string]int `json:"counts"`
 	RoomIdentity
 	collaborationSummary
 	Publication *collaboration.TaskPublication  `json:"publication,omitempty"`
@@ -315,6 +319,7 @@ type conversationTaskView struct {
 }
 
 type conversationTaskProgress struct {
+	Native       bool                            `json:"native,omitempty"`
 	Code         bool                            `json:"code,omitempty"`
 	Task         taskapi.TaskRef                 `json:"task_ref"`
 	Container    bool                            `json:"container"`
@@ -378,6 +383,8 @@ func (m *roomManager) conversationTasks(ctx context.Context, req collaborationUI
 		v.Tasks[i].Handoff = nil
 	}
 	v.Freshness = f.Progress.Freshness
+	v.Total, v.Cancelled = f.Progress.Total, f.Progress.Cancelled
+	v.Counts, v.Unclassified = f.Progress.Counts, f.Progress.Unclassified
 	current := make(map[string]collaboration.Assignment)
 	for _, a := range f.Assignments {
 		current[a.ID] = a
@@ -386,7 +393,7 @@ func (m *roomManager) conversationTasks(ctx context.Context, req collaborationUI
 	for _, p := range f.Progress.Tasks {
 		next := collaboration.ProgressNext{Owner: p.Next.Owner, Action: p.Next.Action, Task: p.Next.Task}
 		v.Progress = append(v.Progress, conversationTaskProgress{
-			Task: p.Task, Container: p.Container, AssignmentID: p.AssignmentID, Stage: p.Stage,
+			Native: p.Native != nil, Task: p.Task, Container: p.Container, AssignmentID: p.AssignmentID, Stage: p.Stage,
 			Reasons: p.Reasons, Next: next, Delivery: p.Delivery, Freshness: p.Freshness, Code: p.Code != nil,
 		})
 		if a, ok := current[p.AssignmentID]; ok && a.Task == p.Task {

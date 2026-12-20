@@ -142,5 +142,5 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID,pre
   }
   emphasizeEdges();
  }
- return {render,select,resetRoom(){cardSize?.disconnect();remember();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){cardSize?.disconnect();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
+ return {render,select,get selected(){return selected;},resetRoom(){cardSize?.disconnect();remember();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){cardSize?.disconnect();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
 }

@@ -1,8 +1,8 @@
 import { relatedRooms, roomKey, sameRoom, roomIdentity, readCollaboration, taskDirectory, relatedStatus, observeRelated } from "./collaboration-related.mjs";
 import { collaborationViewURL } from "../collaboration-links.mjs";
 import { spaceCacheCurrent, spaceURL } from "../space-context.mjs";
-import { createTopology } from "./collaboration-topology.mjs";
-import { bindTaskViews, createTaskRow, taskKey, taskRefLabel, sameTask, taskDescription, taskWorker, createTaskWorkerLabel, nextLabel, acceptanceLabel } from "./collaboration-presentation.mjs";
+import { createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
+import { taskKey, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { markdownHTML, openImagePreview } from "../markdown.mjs";
 import { dismissOnBackdrop } from "../dialogs.mjs";
@@ -37,14 +37,14 @@ export function taskSetGraph(v) {
 
 // Progress defines the selected scope, including tasks without a fresh observation.
 export function executionGraph(view,verified){
-  const native=new Map(view.tasks.map(t=>[taskKey(t.ref),t]));
+  const progress=view.progress||[];
   const local=new Map(verified?.tasks.map(t=>[taskKey({...view.root,native_id:t.id}),t]));
-  const tasks=view.progress.map(({task_ref:ref})=>{
-    const task=native.get(taskKey(ref)),definition=local.get(taskKey(ref));
-    return {title:"任务来源待同步",...task,...definition,ref,
+  const tasks=scopedTasks(view.tasks||[],progress).map(task=>{
+    const ref=task.ref,definition=local.get(taskKey(ref));
+    return {...task,...definition,ref,
       relations:task?.relations||definition?.depends_on?.map(native_id=>({kind:"blocked_by",target:{...ref,native_id}}))};
   });
-  return {tasks,progress:view.progress,root:view.root,assignments:view.assignments,filter:"all"};
+  return {tasks,progress,root:view.root,assignments:view.assignments||[]};
 }
 
 // Task operations always use the source captured when the dialog opened.
@@ -52,12 +52,12 @@ export function executionGraph(view,verified){
 export function createTaskSets({env,runtime,roomsUI}) {
   const {document,window,request} = env, {$,state} = runtime;
   const dialog=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
-  let context, syncCatalog, scope, pending, dirty=false, release=[];
+  let context, syncCatalog, scope, pending, backToOverview, dirty=false, release=[];
   const shortcuts=new Map();
   const identity=()=>JSON.stringify([spaceURL("/"),state.installationID,state.catalog?.service_epoch,state.catalog?.operator]);
   const current = s => s && scope===s && spaceCacheCurrent() && context===identity() && s.caller.id===state.operator && sameService(s,state.info);
   function reset() {
-    syncCatalog=null;shortcuts.clear();
+    syncCatalog=null;backToOverview=null;shortcuts.clear();
     for (const close of release) close();
     release=[]; body.replaceChildren(); body.scrollTop=0; error.textContent=""; dirty=false;
   }
@@ -67,7 +67,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     runtime.navigationChanged();
   }
   $("task-sets-close").addEventListener("click",()=>close());
-  dialog.addEventListener("cancel",e=>{e.preventDefault(); close();});
+  dialog.addEventListener("cancel",e=>{e.preventDefault(); if(!pending&&backToOverview)backToOverview();else close();});
   dismissOnBackdrop(dialog,()=>close());
   function el(tag,text="",style="") {
     const n=document.createElement(tag); n.className=style; n.textContent=text; return n;
@@ -178,7 +178,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       [...body.querySelectorAll("[data-directory]")].find(n=>n.dataset.directory===focus)?.focus({preventScroll:true});
     }
   }
-  async function get(item,target){
+  async function get(item,target,resume){
     const s=scope;
     let v;
     if(item){
@@ -208,9 +208,9 @@ export function createTaskSets({env,runtime,roomsUI}) {
     }
     const verified=v&&view.publication&&view.root.provider==="builtin"&&view.root.scope===v.task_set&&
       view.publication.version===v.version&&view.publication.digest===v.digest;
-    if(verified)detail(v,room,view);
+    if(verified)detail(v,room,view,false,resume);
     else if(v)detail(v,room,null,true);
-    else execution(room,view);
+    else execution(room,view,resume);
     syncCatalog=()=>{
       const current=targetRoom();
       if(!current)unavailable();
@@ -223,18 +223,27 @@ export function createTaskSets({env,runtime,roomsUI}) {
     body.append(bar(button("返回列表",list,"text-button"),...(room?[button("刷新",()=>get(null,room)),shortcut(room)]:[])),
       el("p","协作进展暂不可用，请返回目录核对访问权限。","quiet"));
   }
-  function freshness(view){
-    const f=view.freshness,at=f?.observed_at;
-    return el("p",[relatedStatus(view.control_status).text,f?.error?"来源读取失败":f?.stale?"来源状态陈旧":"",
-      !f?.complete?"范围待同步":"",at&&!at.startsWith("0001")?"来源更新时间 "+new Date(at).toLocaleString():"尚未取得来源时间"].filter(Boolean).join(" · "),"quiet");
+  function renderOverview(overview,v,room,view){
+    const heading=el("h3"),summary=el("p","","quiet"),observation=view&&el("p","","quiet");
+    const root=view?.tasks?.find(t=>sameTask(t.ref,view.root));
+    const goal=!v&&root?.kind==="epic"&&el("p");
+    const local=v&&(view?"TeamX 内置 · v"+v.version+" · 已冻结":caption(v)+(v.all_cancelled?" · 全部取消":v.all_completed?" · 待整体验收":""));
+    const progress=view&&{tasks:view.progress,counts:view.counts,total:view.total,cancelled:view.cancelled,
+      unclassified:view.unclassified,freshness:view.freshness};
+    renderTaskOverview(document,{heading,summary,observation,goal},{title:v?.title||root?.title||room.name,
+      body:root?.body,caption:local,progress,status:view&&relatedStatus(view.control_status).text});
+    overview.append(heading,summary);
+    if(observation)overview.append(observation);
+    if(goal)overview.append(goal);
+    return observation;
   }
-  function execution(room,view){
+  function execution(room,view,resume){
     reset();
     const overview=el("div"),panel=el("div");
-    overview.append(bar(button("返回列表",list,"text-button"),button("刷新",()=>get(null,room)),shortcut(room)),
-      el("h3",room.name),freshness(view));
+    overview.append(bar(button("返回列表",list,"text-button"),button("刷新",()=>get(null,room)),shortcut(room)));
+    const observation=renderOverview(overview,null,room,view);
     body.append(overview,panel);
-    taskViews(null,overview,panel,room,view);
+    taskViews(null,overview,panel,room,view,observation,resume);
   }
   async function create(data,id=randomUUID()) {
     const s=scope;
@@ -283,17 +292,12 @@ export function createTaskSets({env,runtime,roomsUI}) {
     body.append(bar(button("返回详情",()=>get(v),"text-button"),toggle,button("下载",()=>download(file,path.split("/").pop()))),
       el("p",path+" · v"+v.version,"quiet"),source,rendered);
   }
-  function documentView(v,t,path) {
+  function documentView(v) {
     const section=el("div");
-    for (const [title,text] of [["",t.body],["设计说明",t.design_doc],["验收标准",t.acceptance]]) {
+    for (const [title,text] of [["",v.body],["设计说明",v.design_doc],["验收标准",v.acceptance]]) {
       if (!text) continue;
       if (title) section.append(el("strong",title));
-      if(v)section.append(preview(v,path,text));
-      else{
-        const content=el("div","","message-text files-markdown");
-        content.innerHTML=markdownHTML(text);
-        section.append(content);
-      }
+      section.append(preview(v,"README.md",text));
     }
     return section;
   }
@@ -317,7 +321,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       if(current(s)){close(true);await runtime.refresh();}
     },"primary")));
   }
-  function detail(v,room,view,separate=false) {
+  function detail(v,room,view,separate=false,resume) {
     reset();
     const actions=bar(button("返回列表",list,"text-button"),button("刷新",()=>get(v),"text-button"));
     const copyID=randomUUID();
@@ -327,8 +331,8 @@ export function createTaskSets({env,runtime,roomsUI}) {
     if(room)actions.append(shortcut(room));
     if(v.can_start_code)actions.append(button("准备代码协作",()=>startup(v),"primary"));
     const overview=el("div"), panel=el("div");
-    overview.append(actions,el("h3",v.title),el("p",view?"TeamX 内置 · v"+v.version+" · 已冻结":caption(v)+(v.all_cancelled?" · 全部取消":v.all_completed?" · 待整体验收":""),"quiet"));
-    if(view)overview.append(freshness(view));
+    overview.append(actions);
+    const observation=renderOverview(overview,v,room,view);
     if(!view&&v.collaboration_room&&!separate)overview.append(el("p","暂时无法读取关联协作，请返回目录刷新或核对权限。","quiet"));
     if(separate)overview.append(el("p","无法核实冻结版本，请分别核对定义和协作记录。","quiet"),
       button("单独查看协作进展",()=>get(null,room)));
@@ -337,18 +341,15 @@ export function createTaskSets({env,runtime,roomsUI}) {
     const selected=()=>({task_set:v.task_set,version:Number(version.value)});
     overview.append(bar(version,button("查看原文",()=>files(selected())),button("导出 ZIP",async()=>{
       const item=selected();download(await call("export",read(item)),`tasks-v${item.version}.zip`);
-    })),documentView(v,v,"README.md"));
+    })),documentView(v));
     body.append(overview,panel);
-    taskViews(v,overview,panel,room,view);
+    taskViews(v,overview,panel,room,view,observation,resume);
   }
-  function taskViews(v,overview,panel,room,view){
+  function taskViews(v,overview,panel,room,view,observation,resume){
     const data=view?executionGraph(view,v):taskSetGraph(v);
     if(!view&&v.reserved)for(const p of data.progress){
       p.stage="unknown";p.description={label:"已冻结",summary:"执行状态待核对"};
     }
-    const preference=JSON.stringify(["teamx.task-sets.view",state.installationID,state.operator]);
-    let mode="tasks";
-    try {if(runtime.storage?.getItem(preference)==="topology")mode="topology";}catch{}
     const views=el("div","","collaboration-page"), list=el("div"), graph=el("div","","collaboration-topology");
     list.id="task-set-list"; graph.id="task-set-topology";
     const controls=el("div","","collaboration-view-switch");
@@ -359,52 +360,52 @@ export function createTaskSets({env,runtime,roomsUI}) {
       b.setAttribute("role","radio");b.setAttribute("aria-controls",target.id);
       controls.append(b);return b;
     }
-    const updateViews=bindTaskViews(document,radio("列表",list),radio("依赖图",graph),name=>{
-      try {runtime.storage?.setItem(preference,name);}catch{}
-      show(name);
-    });
-    views.append(controls,list,graph);overview.append(views);
+    const filter=el("select","","field-control");
+    filter.setAttribute("aria-label","筛选任务");
+    views.append(bar(controls,filter),list,graph);overview.append(views);
     const id=ref=>"task-set-"+encodeURIComponent(taskKey(ref));
-    const topology=createTopology({document,window,prefix:"task-set",nodeID:ref=>"graph-"+id(ref),
-      describe:view?taskDescription:p=>p.description,onSelect:openTask,onClear:()=>selectRow(""),
-      helpText:"箭头从前置指向后继。绿色实线表示前置已完成，虚线表示尚未完成或待核对。取消不会解除阻塞。可拖动、双指缩放或用方向键平移，打开节点查看详情。"});
-    release.push(()=>topology.resetRoom());
-    function show(name){
-      mode=name;updateViews(mode);
-      list.hidden=mode!=="tasks";graph.hidden=mode!=="topology";
-      if(!graph.hidden)topology.render(graph,data);
-    }
-    for(const [i,task] of data.tasks.entries()){
-      const p=data.progress[i],ref=p.task_ref,worker=taskWorker(p,data.assignments);
-      list.append(createTaskRow(document,{id:id(ref),fullTitle:`#${ref.native_id} ${task.title}`,p,
-        worker,workerName:createTaskWorkerLabel(document,worker),description:p.description,onSelect:()=>openTask(ref)}));
-    }
-    show(mode);
+    const browser=createTaskPanel({document,window,prefix:"task-set",preference:runtime.taskViewPreference,
+      list,graph,listButton:radio("列表",list),graphButton:radio("依赖图",graph),filter,id,draft:!view,
+      onSelect:openTask,onChange:()=>browser.render(data)});
+    release.push(browser.reset);
+    const restoring=resume&&sameRoom(room,resume.room)&&v?.version===resume.version&&
+      data.tasks.some(t=>sameTask(t.ref,resume.ref)&&t.kind!=="epic")&&
+      data.progress.some(p=>sameTask(p.task_ref,resume.ref)&&!p.container);
+    browser.restore(restoring?resume.snapshot:null);
+    browser.render(data);
+    if(restoring)openTask(resume.ref);
+    else if(resume){resume=null;error.textContent="原任务已不可见或定义版本已变化，请重新选择。";}
 
-    function selectRow(selected){
-      for(const b of list.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.id===selected));
-    }
     function openTask(ref){
       const i=data.tasks.findIndex(t=>sameTask(t.ref,ref)),task=view?data.tasks[i]:v.tasks[i],p=data.progress[i];
-      const description=p.description||taskDescription(p);
-      const scroll=body.scrollTop,opener=$(mode==="tasks"?id(ref):"graph-"+id(ref)+"-open");
-      if(mode==="tasks")topology.select(taskKey(ref));
-      selectRow(id(ref));
-      const back=el("button",mode==="tasks"?"返回任务列表":"返回任务依赖图","text-button");
+      const scroll=resume?.scroll??body.scrollTop,detailScroll=resume?.detailScroll||0;
+      resume=null;
+      const back=el("button",browser.backLabel,"text-button");
       back.type="button";
       const firstRelease=release.length;
-      back.addEventListener("click",()=>{
+      backToOverview=()=>{
+        backToOverview=null;
         for(const close of release.splice(firstRelease))close();
         panel.replaceChildren();overview.hidden=false;body.scrollTop=scroll;
-        opener.focus({preventScroll:true});
-      });
+        browser.focusTask(ref);
+      };
+      back.addEventListener("click",backToOverview);
       overview.hidden=true;
-      panel.append(back,el("h3",task.title),el("p",[ref.native_id,description.label,description.summary].filter(Boolean).join(" · "),"quiet"));
+      const heading=el("h3"),status=el("div"),member=el("p","","quiet"),reasons=el("p"),next=el("p","","quiet"),material=el("div");
+      const navigation=bar(back);
+      panel.className="collaboration-page task-detail";material.id="task-set-material";
+      panel.append(navigation,heading,bar(el("span",ref.native_id,"quiet"),status,member),reasons,next,material);
+      renderTaskDetail(document,{heading,status,member,reasons,next,material},{
+        task:{...task,ref},p,worker:taskWorker(p,data.assignments)?.name,delivery:p.delivery,
+        prerequisites:prerequisiteLabels(task,data.tasks),prefix:"task-set",
+        markdown:text=>{
+          if(task.file)return preview(v,task.file,text);
+          const content=el("div","","message-text files-markdown");
+          content.innerHTML=markdownHTML(text);return content;
+        }
+      });
       if(view){
-        const worker=taskWorker(p,data.assignments);
-        if(worker)panel.append(el("p","执行者 · "+worker.name));
-        panel.append(freshness(view),el("p",nextLabel(p)));
-        if(p.delivery)panel.append(el("p","交付 · "+[p.delivery.commit,p.delivery.acceptance==="automatic_completed"?"按策略完成":acceptanceLabel(p.delivery.acceptance)].filter(Boolean).join(" · ")));
+        navigation.append(button("刷新",()=>get(v,room,{room,version:v?.version,ref,snapshot:browser.snapshot(),scroll,detailScroll:body.scrollTop}),"text-button"));
         const jump=shortcut(room),actions=bar(jump);
         release.push(()=>shortcuts.delete(jump));
         if(p.assignment_id&&data.assignments.some(a=>a.id===p.assignment_id&&sameTask(a.task,ref))){
@@ -415,19 +416,13 @@ export function createTaskSets({env,runtime,roomsUI}) {
         if(task.url){
           const link=el("a","查看原任务 ↗");link.href=task.url;link.target="_blank";link.rel="noopener noreferrer";actions.append(link);
         }
-        panel.append(actions);
         if(task.native_state)panel.append(el("p","来源状态 · "+task.native_state,"quiet"));
-        if(!task.file){
-          const deps=(task.relations||[]).filter(r=>r.kind==="blocked_by").map(r=>r.target?taskRefLabel(r.target,ref):r.unresolved||"未知");
-          if(deps.length)panel.append(el("p","前置任务 · "+deps.join("、"),"quiet"));
-          if(task.parent)panel.append(el("p","父任务 · "+taskRefLabel(task.parent,ref),"quiet"));
-          panel.append(documentView(null,task));
-        }
+        if(!task.file&&task.parent)panel.append(el("p","父任务 · "+taskRefLabel(task.parent,ref),"quiet"));
+        panel.append(observation.cloneNode(true),actions);
       }
-      if(task.depends_on?.length)panel.append(el("p","前置任务 · "+task.depends_on.join("、"),"quiet"));
-      body.scrollTop=0;back.focus({preventScroll:true});
-      if(!task.file)return;
-      panel.append(documentView(v,task,task.file));
+      if(pending)window.requestAnimationFrame(()=>{if(back.isConnected)back.focus({preventScroll:true});});
+      else back.focus({preventScroll:true});
+      if(!task.file){body.scrollTop=detailScroll;return;}
       const commands=bar(button("原文",()=>original(v,task.file),"text-button"));
       if(!Object.hasOwn(v.results||{},task.id)&&!v.reserved&&!v.archived) {
         if(p.stage==="ready")commands.append(button("标记完成",()=>{if(window.confirm("确认完成后将锁定任务定义。继续？"))return update(v,"complete",{task:task.id});},"primary"));
@@ -436,7 +431,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
           if(reason!==null)return update(v,"cancel",{task:task.id,reason});
         },"text-button"));
       }
-      panel.append(commands);
+      panel.append(commands);body.scrollTop=detailScroll;
     }
   }
   async function files(v) {

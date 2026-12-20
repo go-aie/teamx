@@ -122,6 +122,8 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 #task-sets .task-bar > :is(button,select) { font-size:var(--font-small); }
 #task-sets .task-bar > select { width:auto; max-width:100%; }
 #task-sets .quiet { line-height:1.6; font-size:var(--font-small); }
+#task-sets .task-detail h4 { margin:16px 0 6px; font-size:var(--font-small); }
+#task-sets .task-detail .task-bar { overflow-wrap:anywhere; }
 #task-sets .files-markdown { margin:12px 0; line-height:1.65; }
 #task-sets .message-image { max-width:100%; }
 #task-sets .field-control { width:100%; }

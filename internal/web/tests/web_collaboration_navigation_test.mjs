@@ -46,6 +46,32 @@ test('task rows and topology follow the current worker, member rename and reassi
   p.stage='executing';p.assignment_id='missing';await ui.reads.details();assert.equal(label(),null,'never guesses a historical worker');
 });
 
+test('refresh keeps the original attempt and discards it when the same number belongs to another scope',async()=>{
+  const ui=await setup(),v=ui.api.view,a=v.assignments[0],p=v.progress.tasks[0];
+  Object.assign(v.tasks[0],{body:'任务正文',design_doc:'设计',acceptance:'准确验收'});
+  await ui.open();await ui.click('collaboration-task-2');
+  const material=ui.el('collaboration-material');
+  const sections=material.children.map(n=>n.firstChild.textContent);
+  assert.deepEqual(sections,['任务要求','设计说明','验收标准']);
+  const first=material.firstChild;
+  a.phase='archived';
+  v.assignments.push({...a,id:'replacement',phase:'prepared'});
+  p.assignment_id='replacement';p.delivery={commit:'replacement-version'};
+  await ui.reads.details();
+  assert.equal(material.firstChild,first);
+  assert.equal(ui.el('collaboration-worker').hidden,true);
+  assert.match(ui.el('collaboration-status').firstChild.textContent,/历史执行/);
+  const request=ui.api.calls.filter(c=>c.path==='/v1/collaboration/view').at(-1).body;
+  assert.equal(request.assignment_id,a.id);assert.deepEqual(request.task,a.task);
+  const foreign={...a.task,scope:'other'};
+  v.tasks[0].ref=foreign;p.task_ref=foreign;a.task=foreign;
+  await ui.reads.details();
+  assert.equal(ui.el('collaboration-detail').hidden,true);
+  assert.equal(material.children.length,0);
+  assert.match(ui.el('collaboration-error').textContent,/已不可见/);
+  assert.equal(ui.api.calls.some(c=>c.path.startsWith('/v1/collaboration/')&&!c.path.endsWith('/view')),false);
+});
+
 for(const view of ['collaboration-list-view','collaboration-topology-tab'])test(`worker control opens exact member activity and returns to ${view}`,async()=>{
   const ui=await setup();await ui.open();await ui.click(view);
   const control=()=>ui.el('collaboration-list').querySelectorAll('button.collaboration-task-worker')[0];

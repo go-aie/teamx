@@ -96,6 +96,7 @@
     "assets/features/scion-settings.mjs",
     "assets/features/scion-workspace.mjs",
     "assets/features/settings.mjs",
+    "assets/features/task-panel.mjs",
     "assets/features/task-sets.mjs",
     "assets/features/user-menu.mjs",
     "assets/features/workspace-selector.mjs",

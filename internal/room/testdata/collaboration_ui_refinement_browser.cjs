@@ -24,9 +24,9 @@ const path=require('node:path');
    });
   }
   await page.goto(endpoint);await page.locator('#app-loading').waitFor({state:'hidden'});
-  await choose(fixture.direct);await page.locator('#conversation-calendar').waitFor({state:'visible'});
+  await choose(fixture.direct);await page.waitForFunction(()=>!document.querySelector("#message-input").disabled);await page.locator('#conversation-calendar').waitFor({state:'visible'});
   assert.deepEqual(await shortcuts(),['文件','日历','电脑','设置']);
-  assert.deepEqual(await menuOrder(),await shortcuts());
+  assert.deepEqual(await menuOrder(),['文件','日历','任务集','电脑','设置']);
   await choose(fixture.room);await page.locator('#collaboration-open').waitFor({state:'visible'});
   assert.deepEqual(await shortcuts(),['协作','文件','电脑','设置']);assert.deepEqual(await menuOrder(),await shortcuts());
   await page.locator('#room-menu-label').focus();await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.id),'conversation-open-collaboration');

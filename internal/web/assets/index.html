@@ -241,6 +241,7 @@
               <details id="collaboration-info" class="collaboration-menu" name="collaboration-summary">
                 <summary id="collaboration-info-summary" class="text-button">详情</summary>
                 <div class="collaboration-menu-body">
+                  <h3 id="collaboration-task-title"></h3><p id="collaboration-goal" class="collaboration-text"></p>
                   <p id="collaboration-freshness" class="muted"></p>
                   <p id="collaboration-occupancy" class="muted"></p>
                   <p id="collaboration-scope" class="muted"></p>
@@ -257,7 +258,7 @@
             <div id="collaboration-task-tools" class="collaboration-task-tools">
               <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
               <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" title="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" title="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
-              <select id="collaboration-filter" class="field-control" aria-label="筛选任务"><option value="active">有效任务</option><option value="all">全部任务</option><option value="cancelled">已取消</option><option value="executing">执行中</option><option value="acceptance">待验收</option><option value="dependencies">等待依赖</option><option value="mine">需要我处理</option><option value="attention">需处理</option><option value="questions">待你答复</option><option value="blocked">异常／配置</option></select>
+              <select id="collaboration-filter" class="field-control" aria-label="筛选任务"></select>
             </div>
           </nav>
         </div>
@@ -266,7 +267,7 @@
           <div class="collaboration-detail-content">
           <div id="collaboration-task-content">
           <section class="collaboration-detail-overview" aria-label="任务概览">
-            <div class="collaboration-status-line"><div id="collaboration-status"></div><p id="collaboration-reasons" class="collaboration-text"></p><a id="collaboration-native" target="_blank" rel="noopener noreferrer" hidden></a></div><p id="collaboration-next"></p><div id="collaboration-next-actions" class="collaboration-actions"></div>
+            <div class="collaboration-status-line"><div id="collaboration-status"></div><span id="collaboration-worker" class="muted"></span><p id="collaboration-reasons" class="collaboration-text"></p><a id="collaboration-native" target="_blank" rel="noopener noreferrer" hidden></a></div><p id="collaboration-next"></p><div id="collaboration-next-actions" class="collaboration-actions"></div>
             <div id="collaboration-task-controls" class="collaboration-actions"></div>
             <details id="collaboration-execution-details"><summary hidden>执行详情</summary>
               <p id="collaboration-execution-meta" class="collaboration-text muted"></p>
@@ -278,6 +279,7 @@
           </section>
           <div id="collaboration-questions"></div>
           <details id="collaboration-progress-details" class="collaboration-detail-section"><summary>当前进展</summary><p id="collaboration-progress" class="collaboration-text"></p></details>
+          <section id="collaboration-material" class="collaboration-detail-section" aria-label="任务内容"></section>
           <section id="collaboration-delivery-section" class="collaboration-detail-section" aria-labelledby="collaboration-delivery-heading">
             <h3 id="collaboration-delivery-heading">交付结果</h3><p id="collaboration-delivery-summary" class="collaboration-text"></p>
             <dl id="collaboration-delivery-facts" class="collaboration-facts"></dl><p id="collaboration-operation-scope" class="muted"></p>
@@ -287,7 +289,6 @@
           </div>
           <div id="collaboration-object-view" hidden></div>
           <div id="collaboration-task-info">
-          <section class="collaboration-detail-section" aria-labelledby="collaboration-requirement-heading"><h3 id="collaboration-requirement-heading">任务要求</h3><div id="collaboration-requirement" class="markdown-body"></div><div id="collaboration-criteria" hidden><h4>验收标准</h4><div id="collaboration-criteria-body" class="markdown-body"></div></div></section>
           <section class="collaboration-detail-section collaboration-record-group" aria-labelledby="collaboration-verification-heading">
             <h3 id="collaboration-verification-heading" class="sr-only">任务记录</h3>
             <details id="collaboration-verification-report"><summary>验证记录与证据</summary><div id="collaboration-author-verification" class="collaboration-text"></div><div id="collaboration-acceptances" class="collaboration-text"></div></details>

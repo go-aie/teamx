@@ -296,3 +296,27 @@ test('platform denial requires account recovery before reconciliation',()=>{
  assert.match(nextLabel(p),/核对执行权/);
  assert.match(reasonLabel(p.reasons[0]),/恢复原账号和所需权限/);
 });
+
+import {createTaskViewPreference} from '../assets/features/task-panel.mjs';
+
+test('task view migrates the first entry’s valid preference and shares only the mode per account',()=>{
+ const state={installationID:'one',operator:'alice'};
+ const key=name=>JSON.stringify([name,state.installationID,state.operator]);
+ const dialog=key('teamx.task-sets.view'),room=key('teamx.collaboration.task-view');
+ for(const fromRoom of [false,true]){
+  const values=new Map([[dialog,'topology'],[room,'"tasks"']]);
+  const storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
+  const preference=createTaskViewPreference(storage,state);
+  const expected=fromRoom?'tasks':'topology';
+  assert.equal(preference.get(fromRoom),expected);
+  assert.equal(createTaskViewPreference(storage,state).get(!fromRoom),expected);
+  preference.set('topology');
+  assert.equal(createTaskViewPreference(storage,state).get(true),'topology');
+  state.operator='bob';assert.equal(preference.get(true),'tasks');
+  state.operator='alice';state.installationID='two';assert.equal(preference.get(false),'tasks');
+  state.installationID='one';assert.equal(preference.get(false),'topology');
+ }
+ const blocked=createTaskViewPreference({getItem:k=>k===room?'malformed':'topology',setItem(){throw Error();}},state);
+ assert.equal(blocked.get(true),'topology');
+ blocked.set('tasks');assert.equal(blocked.get(false),'tasks');
+});

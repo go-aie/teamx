@@ -204,7 +204,8 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 #collaboration-detail .markdown-body { font-size:14px; line-height:1.7; }
 #collaboration-detail .markdown-body > :first-child { margin-top:0; }
 #collaboration-detail .markdown-body > :last-child { margin-bottom:0; }
-#collaboration-criteria { margin-top:14px; }
+#collaboration-material > * + * { margin-top:14px; }
+#collaboration-worker { overflow-wrap:anywhere; }
 .collaboration-composer { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; justify-items:end; }
 .collaboration-composer-header { width:100%; display:flex; gap:8px; align-items:center; }
 #collaboration-detail .collaboration-composer-header h3 { margin:0 auto 0 0; flex:none; }

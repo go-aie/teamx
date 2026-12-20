@@ -314,13 +314,14 @@ export function taskDescription(p,incoming) {
  return {label:stageLabel(p),summary:taskListSummary(p,incoming)};
 }
 
-export function createTaskRow(document,{id,fullTitle,p,onSelect,parent,worker,workerName,description=taskDescription(p)}) {
+export function createTaskRow(document,{id,key,selected,fullTitle,p,onSelect,parent,worker,workerName,description=taskDescription(p)}) {
  const {label,summary}=description;
  const node=(tag,cls,text='')=>{
   const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;
  };
  const row=node('div','collaboration-task-row'),b=node('button','collaboration-task');
  row.id=id+'-row';b.id=id;b.type='button';b.addEventListener('click',onSelect);
+ b.dataset.taskKey=key;b.setAttribute('aria-pressed',String(selected));
  b.dataset.stage=p?.stage||'unknown';
  if(parent)row.dataset.parent=b.dataset.parent=taskKey(parent);
  row.dataset.tone=b.dataset.tone=taskVisual(p).tone;

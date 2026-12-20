@@ -7,6 +7,7 @@ import { dismissOnBackdrop } from "./dialogs.mjs";
 import { request, sameService, compactViewport } from "./client.mjs";
 import { renderMessageBody } from "./markdown.mjs";
 import { createSettings } from "./features/settings.mjs";
+import { createTaskViewPreference } from "./features/task-panel.mjs";
 import { createCollaboration } from "./features/collaboration.mjs";
 import { createRooms } from "./features/rooms.mjs";
 import { createConversationTools } from "./features/conversation-tools.mjs";
@@ -602,6 +603,7 @@ export async function createApp(overrides = {}) {
     notice,
     state,
     storage,
+    taskViewPreference: createTaskViewPreference(storage, state),
     selectView,
     forgetRoomView: room => roomViews.forget(room),
     enterRoom,
