@@ -22,6 +22,7 @@ type memberScheduling struct {
 	UserStop           *userStop        `json:"user_stop,omitempty"`
 	Used               uint64           `json:"used"`
 	SessionGeneration  string           `json:"session_generation"`
+	Reclaimed          bool             `json:"session_reclaimed,omitempty"`
 	SessionStartUsed   uint64           `json:"session_start_used"`
 	Limit              uint64           `json:"limit,omitempty"` // Absent in older snapshots: use the Room's original limit.
 	InboxRecovery      *inboxRecovery   `json:"inbox_recovery,omitempty"`
@@ -111,7 +112,7 @@ func (m *MemberAgent) persistSchedulingLimit(enabled bool, used, limit uint64) e
 	if m.automaticRotation() {
 		limit = 0
 	}
-	err := m.Store.saveScheduling(memberScheduling{Version: version, MemberIdentity: m.Options.MemberIdentity, Enabled: enabled, RecoveryAttempted: m.recoveryAttempted, SessionRecovery: m.sessionRecovery, UserStop: m.userStop, Used: used, Limit: limit, SessionGeneration: m.sessionGeneration, SessionStartUsed: m.sessionStartUsed, InboxRecovery: m.inboxRecovery, InboxContinuedAt: m.inboxContinuedAt, InboxContinueCount: m.inboxContinueCount})
+	err := m.Store.saveScheduling(memberScheduling{Version: version, MemberIdentity: m.Options.MemberIdentity, Enabled: enabled, RecoveryAttempted: m.recoveryAttempted, SessionRecovery: m.sessionRecovery, UserStop: m.userStop, Used: used, Limit: limit, SessionGeneration: m.sessionGeneration, SessionStartUsed: m.sessionStartUsed, Reclaimed: m.reclaimed, InboxRecovery: m.inboxRecovery, InboxContinuedAt: m.inboxContinuedAt, InboxContinueCount: m.inboxContinueCount})
 	if err != nil {
 		m.fault, m.paused = true, true
 		m.lastError = "collaboration checkpoint failed: " + err.Error()
@@ -205,6 +206,14 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 			return err
 		}
 	}
+	// A reclaimed generation must never fall through to automatic replacement,
+	// even if startup can prove settlement but cannot resume its context.
+	if state.Reclaimed {
+		member.recovery = false
+		if !member.backendResume && member.blocked == "" {
+			member.blocked = "reclaimed Session requires verified original backend"
+		}
+	}
 	member.resume = state.Enabled && safe && member.blocked == "" && (member.automatic || state.Used < member.limit) && (state.SessionRecovery == nil || !state.SessionRecovery.Blocked)
 	member.recovery = member.recovery && state.Enabled && (state.SessionRecovery == nil || !state.SessionRecovery.Blocked)
 	return nil
@@ -265,6 +274,7 @@ func (m *MemberAgent) initializeScheduling() error {
 	m.enabled, m.recoveryAttempted = state.Enabled, state.RecoveryAttempted
 	m.inboxRecovery, m.inboxContinuedAt, m.inboxContinueCount = state.InboxRecovery, state.InboxContinuedAt, state.InboxContinueCount
 	m.turnsUsed, m.turnLimit = state.Used, max(m.turnLimit, state.Limit)
+	m.reclaimed = state.Reclaimed
 	m.sessionRecovery = state.SessionRecovery
 	m.userStop = state.UserStop
 	if m.sessionRecovery == nil && state.RecoveryAttempted {

@@ -340,6 +340,7 @@ func (m *MemberAgent) rotate() {
 	opts := m.Options
 	record := *m.rotationRecord
 	lease := m.rotationLease
+	m.withdrawIdle()
 	work := &memberRotation{session: m.session}
 	failed := m.state.Turn
 	pending := m.pendingContinuation()
@@ -401,6 +402,7 @@ func (m *MemberAgent) rotate() {
 			return true
 		}
 		m.session = nil
+		m.reclaimed = false
 		m.currentGeneration = record.To
 		m.Backend = r.backend
 		m.schedulingVersion, m.sessionGeneration, m.sessionStartUsed = schedulingVersion, record.To, record.BaseUsed

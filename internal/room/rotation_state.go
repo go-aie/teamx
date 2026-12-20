@@ -160,6 +160,7 @@ func reconcileRotation(store *Store, opts SessionOptions, r *rotationRecord, sta
 	if _, err := b.switchPreparedSession(opts, r.From, r.To, r.ModelTarget); err != nil {
 		return err
 	}
+	state.Reclaimed = false
 	state.Version, state.SessionGeneration, state.SessionStartUsed = schedulingVersion, r.To, r.BaseUsed
 	if err := store.saveScheduling(*state); err != nil {
 		return err

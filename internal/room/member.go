@@ -76,6 +76,12 @@ type MemberAgent struct {
 	state             AgentSnapshot
 	session           *ownedSession
 	capacityWait      *sessionCapacityError
+	capacitySince     time.Time
+	idleOffer         *idleSession
+	idleChecking      bool
+	reclaiming        bool
+	reclaimed         bool // Only a verified resume may reopen the idle generation.
+	idleRetry         time.Time
 	work              *memberTurn
 	active            bool
 	paused            bool
@@ -187,6 +193,8 @@ func (m *MemberAgent) Inspect(_ actorx.Context, msg InspectMember) (MemberStatus
 func (m *MemberAgent) status() MemberStatus {
 	status := "idle"
 	switch {
+	case m.reclaiming:
+		status = "closing"
 	case m.rotation != nil && (m.rotation.Status == "waiting" || m.rotation.Status == "closing"):
 		status = "rotating"
 	case m.fault:
@@ -347,11 +355,15 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 	}
 	// Shutdown cancels retained work without changing durable collaboration intent.
 	if msg.Action == "settle" {
+		m.cancelCapacityWait()
 		m.withdrawTurn()
 		if m.cancel != nil {
 			m.cancel()
 		}
 		return m.status(), nil
+	}
+	if m.reclaiming && msg.Action != "pause" {
+		return m.status(), ErrBusy
 	}
 	if !m.schedulingReady {
 		if err := m.initializeScheduling(); err != nil {
@@ -435,7 +447,12 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 			return MemberStatus{}, err
 		}
 		m.paused, m.retry = true, false
-		m.capacityWait = nil
+		// Keep the nomination until an in-flight close settles. Otherwise a
+		// second waiter could close another session for the same shortage.
+		if !m.reclaiming {
+			m.withdrawIdle()
+		}
+		m.cancelCapacityWait()
 		m.withdrawTurn()
 		if msg.Cancel && m.cancel != nil {
 			m.lastError = "cancellation requested; waiting for turn settlement"
@@ -526,6 +543,7 @@ func (m *MemberAgent) maintain() error {
 			if err := m.maintain(); err != nil {
 				m.owner.Stop(fmt.Errorf("member maintenance unavailable: %w", err))
 			} else {
+				m.maintainIdleSession()
 				m.pollInbox()
 				m.schedule()
 			}
@@ -700,6 +718,9 @@ func (m *MemberAgent) withdrawTurn() {
 }
 
 func (m *MemberAgent) schedule() {
+	if m.reclaiming {
+		return
+	}
 	defer m.observeStatus()
 	if m.userStop != nil && m.userStop.WorkID != "" && m.userStop.Outcome == "" {
 		m.withdrawTurn()
@@ -784,6 +805,7 @@ func (m *MemberAgent) schedule() {
 		case <-m.capacityWait.released:
 			m.capacityWait = nil
 		default:
+			m.capacityWait.requestIdle(m.now())
 			return
 		}
 	}
@@ -957,6 +979,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			var capacity *sessionCapacityError
 			if errors.As(err, &capacity) {
 				m.capacityWait = capacity
+				if m.capacitySince.IsZero() {
+					m.capacitySince = m.now()
+				}
 				id := m.Options.MemberIdentity
 				slog.InfoContext(m.owner, "waiting for Session capacity", "scope", capacity.scope, "used", capacity.used, "limit", capacity.limit, "room", id.RoomID, "member", id.AgentID)
 			} else {
@@ -964,6 +989,10 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			}
 			return
 		}
+	}
+	if !m.capacitySince.IsZero() {
+		slog.InfoContext(m.owner, "Session capacity acquired", "room", m.Options.RoomID, "member", m.Options.AgentID, "wait", m.now().Sub(m.capacitySince))
+		m.capacitySince = time.Time{}
 	}
 	// Reserve budget before execution. A crash or failed task admission may
 	// conservatively consume one attempt, but can never renew the allowance.
@@ -987,6 +1016,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 	continuation := m.pendingContinuation()
 	generation := m.currentGeneration
 	inputWork := unified && generation != "" && (continuation != nil || m.roomReady() || m.inboxReady())
+	resumingIdle := m.reclaimed
 	work := &memberTurn{session: m.session, state: m.state}
 	// Capture immutable inputs before transferring the Session to the task.
 	cancel, err := actorx.StartTask(m.owner, func(ctx context.Context) (_ struct{}, runErr error) {
@@ -1092,6 +1122,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		}()
 		if work.session == nil {
 			var session Session
+			openedAt := time.Now()
 			var err error
 			if release != nil {
 				reserved := release
@@ -1099,6 +1130,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 				session, err = admission.openReservedSession(ctx, opts, reserved)
 			} else {
 				session, err = backend.OpenSession(ctx, opts)
+			}
+			if resumingIdle {
+				slog.InfoContext(ctx, "reclaimed Session resume", "room", opts.RoomID, "member", opts.AgentID, "success", err == nil && session != nil, "elapsed", time.Since(openedAt))
 			}
 			if session != nil {
 				work.session = &ownedSession{Session: session}
@@ -1132,6 +1166,14 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			defer signalDispatch(work.wake)
 		}
 		m.session = work.session
+		resumeFailed := m.reclaimed && work.started && work.session == nil && err != nil
+		if m.reclaimed && work.session != nil {
+			m.reclaimed = false
+			if e := m.persistScheduling(m.enabled, m.turnsUsed); e != nil {
+				work.ended = false
+				err = errors.Join(err, e)
+			}
+		}
 		m.state = work.state
 		if work.userStopped.Load() && m.state.Turn != nil && m.state.Turn.StopIntent != stopIntentUser {
 			m.state.Turn.StopIntent = stopIntentUser
@@ -1149,7 +1191,10 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			if errors.Is(err, errBackendDisabled) {
 				m.BackendBlocked = m.lastError
 			}
-			if m.healthyContinuation(work) {
+			if resumeFailed {
+				m.paused = true
+				m.BackendBlocked = m.lastError
+			} else if m.healthyContinuation(work) {
 				m.paused = !m.enabled
 				m.lastError = ""
 				m.RecoveryPending, m.recoveryArmed = false, false
@@ -1193,6 +1238,8 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 	if continuation != nil && pendingInputDelivery(m.lastError) {
 		m.lastError = ""
 	}
+	m.withdrawIdle()
+	m.idleRetry = time.Time{}
 	m.session = nil
 	m.ResumeContinuation = false
 	m.work = work
@@ -1204,6 +1251,8 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 }
 
 func (m *MemberAgent) Stopped(_ actorx.Context, _ actorx.Stopped) error {
+	m.cancelCapacityWait()
+	m.withdrawIdle()
 	defer m.releaseTurn()
 	defer m.rotationLease.close()
 	if m.rotationWork != nil {

@@ -3,11 +3,13 @@ package room
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // These are deployment admission limits, shared by every Space and Room.
 // They count owned Sessions (including idle and incompletely closed processes),
-// rather than only active prompts. No queue or automatic eviction is introduced.
+// rather than only active prompts. Only the owning member may close an idle Session.
 type executionResourceLimits struct {
 	Spaces              int `toml:"spaces"`
 	ActiveSpaces        int `toml:"active_spaces"`
@@ -33,7 +35,8 @@ type executionResources struct {
 	sessions int
 	users    map[string]int
 	spaces   map[string]int
-	released map[sessionScope]chan struct{} // one notification per saturated quota, no member registry
+	released map[sessionScope]chan struct{}
+	idle     map[*idleSession]struct{}
 }
 
 func newExecutionResources(l executionResourceLimits) *executionResources {
@@ -48,6 +51,10 @@ type sessionCapacityError struct {
 	scope       string
 	used, limit int
 	released    <-chan struct{}
+	resources   *executionResources
+	user, space string
+	cancelled   atomic.Bool
+	next        time.Time // waiting actor only
 }
 
 func (e *sessionCapacityError) Unwrap() error { return ErrBusy }
@@ -81,7 +88,7 @@ func (r *executionResources) acquireSession(user, space string) (func(), error) 
 			if r.released[scope] == nil {
 				r.released[scope] = make(chan struct{})
 			}
-			return nil, &sessionCapacityError{scope.kind, used, limit, r.released[scope]}
+			return nil, &sessionCapacityError{scope: scope.kind, used: used, limit: limit, released: r.released[scope], resources: r, user: user, space: space}
 		}
 	}
 	r.sessions++
