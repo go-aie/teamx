@@ -106,7 +106,17 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Independent task ownership cannot substitute for an admitted repository runtime.
+	m.config.hostTools.restricted = true
+	before, _ := os.ReadFile(filepath.Join(dir, "queries"))
 	var out bytes.Buffer
+	err = runCollaborationCLI(t.Context(), []string{"launch", "--id", "restricted-draft"}, bytes.NewReader(body), &out, io.Discard, code.env)
+	m.config.hostTools.restricted = false
+	after, _ := os.ReadFile(filepath.Join(dir, "queries"))
+	if err == nil || !strings.Contains(err.Error(), "managed_repository") || !bytes.Equal(before, after) {
+		t.Fatal("restricted draft reached repository", err, out.String())
+	}
+	out.Reset()
 	if err = runCollaborationCLI(t.Context(), []string{"plan"}, bytes.NewReader(body), &out, io.Discard, code.env); err != nil || !strings.Contains(out.String(), view.Digest) {
 		t.Fatal("plan", err, out.String())
 	}

@@ -4,6 +4,7 @@
 
 ## What's changed
 
+- Conversations support versioned Markdown task sets with dependencies and images. A confirmed set can drive code collaboration in a connected Scion repository without creating Issues. Existing task links and startup cards retain their original scope.
 - The default core package now provides platform-free collaboration with Node, DSH and team templates. Platform business code, dedicated resources, helpers and platform CLIs are excluded.
 - The ordinary development executable and default full package include GitLab, Gmail, Lark and Scion. Standard retains its original three platforms, with Gmail available through an explicit recipe. Gmail supports personal deployments; full retains its existing target restrictions.
 - Default full now uses `selected/v1` resources and has a different composition from historical full packages. Use an explicit compatible recipe for existing installations; cross-composition upgrades remain rejected.
@@ -12,6 +13,7 @@
 
 ## 更新内容
 
+- 会话支持带依赖和图片的 Markdown 任务集，可按版本导入、导出。确认任务集和已连接的 Scion 仓库后即可开展代码协作，无需创建 Issue。原有任务链接和启动卡沿用原范围。
 - 默认 core 改为无平台基础协作产品，保留 Node、DSH 和团队模板，排除平台业务、专属资源、helper 及平台 CLI。
 - 普通开发入口和默认 full 包包含 GitLab、Gmail、飞书、Scion；standard 保留原三平台，可通过显式配方选择 Gmail。Gmail 当前仅支持个人部署，full 保留原目标限制。
 - 默认 full 使用 `selected/v1` 资源，与历史 full 属于不同组合；已有安装应使用显式兼容配方，跨组合升级仍拒绝。

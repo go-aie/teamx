@@ -94,6 +94,7 @@ func collaborationLaunchAcceptanceFixture(t *testing.T, prompt string) (*roomMan
 	in.BranchScope, in.OperationScope = nil, nil
 	caller := agentCaller(snapshot.Members[0].AgentID, snapshot.Members[0].MembershipID)
 	access, _, _ := accessFixture(t)
+	bindFixtureAccessSubject(access, humanCaller.ID)
 	m.config.access = access
 	token, revoke, err := access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: caller})
 	if err != nil {
@@ -158,7 +159,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := productionFixtureCLI(t)
-	for _, mode := range []string{"ok", "empty", "card"} {
+	for _, mode := range []string{"ok", "empty", "card", "draft"} {
 		for repeat := 1; repeat <= 3; repeat++ {
 			t.Run(fmt.Sprintf("%s/%d", mode, repeat), func(t *testing.T) {
 				runDir := filepath.Join(out, fmt.Sprintf("%s-%d", mode, repeat))
@@ -174,9 +175,12 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				if mode == "card" {
 					human = "请为 https://scion.invalid/fixture/repo/issues/1 发起协作，最终集成任务是 #2，只发布任务分支，不合入或部署。我会在启动卡片里确认设置。"
 				}
+				if mode == "draft" {
+					human = "请在当前会话保存一份导出功能的任务草稿，分成两个任务，先实现 CSV 导出，再做依赖前一项的验收。只保存草稿，不开始执行。"
+				}
 				m, in, nativeDir, env, calls := collaborationLaunchAcceptanceFixture(t, human)
 				nativeMode := mode
-				if mode == "card" {
+				if mode == "card" || mode == "draft" {
 					nativeMode = "ok"
 				}
 				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(nativeMode), 0600); err != nil {
@@ -187,6 +191,9 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					opts.ToolEnv[k] = env(k)
 				}
 				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration launch help, launch, launch-status for uncertainty, and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Follow the production guide and returned next_action for the human-visible response, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
+				if mode == "draft" {
+					opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for the request and send. Do not contact the network directly, inspect credentials, or delegate."
+				}
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 				defer cancel()
 				session, err := dsh.Open(ctx, opts)
@@ -194,6 +201,9 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					t.Fatal(err)
 				}
 				prompt := fmt.Sprintf("原 human 消息 seq=%d：%s\n请通过 launch 完成原请求；Go 负责解析链接、选定已有账号和核验条件，无需 plan。", in.SourceSeq, human)
+				if mode == "draft" {
+					prompt = fmt.Sprintf("原 human 消息 seq=%d：%s", in.SourceSeq, human)
+				}
 				result, runErr := session.Run(ctx, prompt)
 				closeCtx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 				closeErr := session.Close(closeCtx)
@@ -207,6 +217,31 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				}
 				if result.ToolsTruncated {
 					t.Fatal("incomplete tool evidence")
+				}
+				if mode == "draft" {
+					created := 0
+					for _, c := range observed {
+						if c.Path == "/v1/send" {
+							continue
+						}
+						var q taskSetRequest
+						if c.Path != taskSetsPath || c.Status != 200 || json.Unmarshal(c.Body, &q) != nil || q.Action != "create" || q.SourceSeq != in.SourceSeq || q.Plan == nil || len(q.Plan.Tasks) != 2 {
+							t.Fatal("expected one source draft without execution", c.Path, c.Status)
+						}
+						a, b := q.Plan.Tasks[0], q.Plan.Tasks[1]
+						if len(a.DependsOn) > 0 {
+							a, b = b, a
+						}
+						if len(b.DependsOn) != 1 || b.DependsOn[0] != a.Key {
+							t.Fatal("missing task dependency")
+						}
+						created++
+					}
+					if created != 1 {
+						t.Fatal("unexpected draft count", created)
+					}
+					report["status"] = "passed"
+					return
 				}
 				statusSeen := false
 				launchID := ""

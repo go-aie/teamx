@@ -2,6 +2,12 @@
 
 在「软件开发」团队中使用 Scion，可以让 developer 开发并创建 Review、reviewer 独立测试和评论，再由 developer 修正并更新同一个 Review，交 reviewer 复审。复杂需求由 architect 先交付设计。GitLab 与 Scion 共用这套团队，根据 Workspace 和成员工具绑定选择对应流程。
 
+## 选择任务来源
+
+已有 Scion Epic 或任务时，把原链接发到私信或普通房间，并说明要发起协作。TeamX 沿用原任务、认领和关闭流程。已有启动卡请在原会话继续确认。
+
+也可以从[内置任务集](conversations.zh.md#任务集)选择 Scion 仓库。任务、依赖和执行责任保存在 TeamX，Scion 负责代码、Review 和合入。此路径无需创建 Issue。仓库和 Review 使用同一个连接。目标为开启合入自动关闭 Issue 的默认分支时，或无法证明当前账号有权合入时，启动检查会阻止执行。请核对仓库设置和授权，或选择经确认的其他目标分支。
+
 ## 首次配置
 
 ### 1. 准备程序并启动服务

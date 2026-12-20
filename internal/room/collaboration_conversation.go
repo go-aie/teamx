@@ -91,7 +91,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	m.mu.Unlock()
 	req.Input.Source = req.RoomIdentity
 	if req.Input.TaskSet != "" && req.TaskURL != "" {
-		return nil, ErrRequest
+		return nil, invalidField("task_set", "内置任务集与平台任务链接不能同时使用。请保留用户指定的一个来源。")
 	}
 	if old, e := m.resolveTaskRequest(ctx, &req, human, epoch); e != nil || old != nil {
 		return old, e

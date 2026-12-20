@@ -37,7 +37,8 @@ an account or action is ready; a general introduction needs no tool inventory.
   failure or lost responses. The source association returns to that existing
   collaboration after refresh. Use
   `"$TEAMX_CLI" collaboration launch --help` for the single normal startup entry.
-  The Agent uses the original human request and task link; no preliminary plan,
+  For a built-in draft use its task_set, task_version and confirmed repository_url.
+  For a platform task use the original human request and task link. No preliminary plan,
   complete form or internal policy/connection versions are required. If the human
   names the final task, the Agent passes integration_id as its exact native number
   string. Go resolves account/task/defaults and checks scope, repository and

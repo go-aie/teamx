@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
@@ -40,14 +41,72 @@ import (
 	"golang.org/x/net/http2"
 )
 
+type entryWorkerStats struct {
+	turns, steps, failures, truncated atomic.Int32
+}
+type entryWorkerFactory struct {
+	agent.Factory
+	stats *entryWorkerStats
+}
+
+func (f entryWorkerFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
+	return agent.OpenSession(ctx, f, host, resume)
+}
+
+func (f entryWorkerFactory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
+	c, err := f.Factory.Open(ctx, launch, resume)
+	if err != nil {
+		return c, err
+	}
+	return &entryWorkerSession{c, f.stats}, nil
+}
+
+type entryWorkerSession struct {
+	agent.Component
+	stats *entryWorkerStats
+}
+
+func (s *entryWorkerSession) RunPrompt(ctx context.Context, blocks []agent.ContentBlock) (agent.TurnResult, error) {
+	result, err := s.Component.RunPrompt(ctx, blocks)
+	s.stats.turns.Add(1)
+	if result.ToolsTruncated {
+		s.stats.truncated.Add(1)
+	}
+	// DSH reports progress and terminal updates for the same tool ID.
+	for _, tool := range result.Tools {
+		if tool.Status != "completed" && tool.Status != "failed" {
+			continue
+		}
+		s.stats.steps.Add(1)
+		if tool.Status == "failed" {
+			s.stats.failures.Add(1)
+		}
+	}
+	return result, err
+}
+
 // Real authenticated entry, Account Calls, Workspace, Runner and official
 // Core/Hub. The verifier is deterministic. The optional online path runs a
 // native Worker instead of the fixture author in the isolated repository.
 func TestCodeEntryRetainedClaimRealHub(t *testing.T) { codeEntryRealHub(t, false) }
 func TestCodeEntryBuiltinRealHub(t *testing.T)       { codeEntryRealHub(t, true) }
 func codeEntryRealHub(t *testing.T, builtin bool) {
-	onlineWorker := os.Getenv("TEAMX_CODEX_ONLINE") == "1" && os.Getenv("TEAMX_INTERNAL_WORKER") == "codex"
-	newSubmission := os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1" || onlineWorker
+	codex := os.Getenv("TEAMX_CODEX_ONLINE") == "1" && os.Getenv("TEAMX_INTERNAL_WORKER") == "codex"
+	modelConfig := os.Getenv("TEAMX_CODE_ENTRY_DSH_CONFIG")
+	diamond := os.Getenv("TEAMX_CODE_ENTRY_DIAMOND") == "1" || modelConfig != ""
+	if diamond && codex {
+		t.Fatal("diamond requires two DSH worker slots")
+	}
+	onlineWorker := codex || modelConfig != ""
+	parallel := 1
+	names := []string{"first", "final"}
+	parents := [][]int{nil, {0}}
+	if diamond {
+		parallel = 2
+		names = []string{"first", "left", "right", "final"}
+		parents = [][]int{nil, {0}, {0}, {1, 2}}
+	}
+	newSubmission := diamond || os.Getenv("TEAMX_SCION_TEST_DELIVERY_SUBMISSION") == "1" || onlineWorker
 	path := os.Getenv("TEAMX_SCION_TEST_ISOLATED_CONFIG")
 	if path == "" {
 		t.Skip("explicit isolated official Core/Hub fixture required")
@@ -141,22 +200,25 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		return ""
 	}
 	var base string
-	if builtin {
+	if builtin || diamond {
 		base = mainHead()
 		target = "isolated-final"
 		command("branch", "create", target, base)
 	}
 	root := taskapi.TaskRef{Provider: "scion", Instance: origin, Scope: repo}
-	newTask := func(name, kind, parent string) taskapi.TaskRef {
-		description := "Isolated deterministic entry integration"
-		if onlineWorker && kind == "task" {
-			content := "initial"
-			if name == "final" {
-				content = "final"
-			}
-			description = "Create only proof-" + name + ".txt containing the word " + content + " and a newline. Test the exact file content with collaboration status --check -- cat proof-" + name + ".txt and submit_delivery. On rework change only that same file to the requested word with newline, repeat verification and submit."
+	description := func(name string) string {
+		word := name
+		if name == "first" {
+			word = "initial"
 		}
-		args := []string{"issue", "create", name, "--kind", kind, "--body", description, "--idempotency-key", stamp + "-" + name}
+		return "Create only proof-" + name + ".txt containing the word " + word + " and a newline. Test the exact file content with collaboration status --check -- cat proof-" + name + ".txt and submit_delivery. On rework change only that same file to the requested word with newline, repeat verification and submit."
+	}
+	newTask := func(name, kind, parent string) taskapi.TaskRef {
+		text := "Isolated deterministic entry integration"
+		if kind == "task" {
+			text = description(name)
+		}
+		args := []string{"issue", "create", name, "--kind", kind, "--body", text, "--idempotency-key", stamp + "-" + name}
 		if parent != "" {
 			args = append(args, "--parent", parent)
 		}
@@ -168,16 +230,28 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		r.NativeID = strconv.FormatInt(issue.Number, 10)
 		return r
 	}
-	var first, final taskapi.TaskRef
+	tasks := make([]taskapi.TaskRef, len(names))
+	plan := localtasks.Plan{Document: localtasks.Document{Title: "Code entry"}}
 	if !builtin {
 		root = newTask("epic", "epic", "")
-		first = newTask("first", "task", root.NativeID)
-		final = newTask("final", "task", root.NativeID)
-		command("issue", "dep", "add", final.NativeID, "--blocked-by", first.NativeID)
+	}
+	for i, name := range names {
+		if !builtin {
+			tasks[i] = newTask(name, "task", root.NativeID)
+		}
+		item := localtasks.PlanTask{Key: name, Document: localtasks.Document{Title: name, Body: description(name)}}
+		for _, parent := range parents[i] {
+			item.DependsOn = append(item.DependsOn, names[parent])
+			if !builtin {
+				command("issue", "dep", "add", tasks[i].NativeID, "--blocked-by", tasks[parent].NativeID)
+			}
+		}
+		plan.Tasks = append(plan.Tasks, item)
 	}
 	m := activationTestManager(t)
 	m.defaultRuntime = m.teams["software-development"].Runtime
 	m.config.environment = append(os.Environ(), "TEAMX_SCION_TLS_CA_FILE="+ca)
+	var claims, heartbeats, links atomic.Int32
 	var closeWrites, mergeWrites, issueCalls, minted, revoked atomic.Int32
 	nativeHTTP := server.Client().Transport
 	m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
@@ -201,6 +275,15 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		d.TempRoot = private
 		d.Execute = func(ctx context.Context, r executioncommand.Request) executioncommand.Result {
 			for i, arg := range r.Args {
+				if arg == "--issue" {
+					links.Add(1)
+				}
+				if arg == "issue" && i+1 < len(r.Args) && r.Args[i+1] == "claim" {
+					claims.Add(1)
+					if i+2 < len(r.Args) && r.Args[i+2] == "heartbeat" {
+						heartbeats.Add(1)
+					}
+				}
 				if arg == "issue" || arg == "--issue" {
 					issueCalls.Add(1)
 				}
@@ -270,6 +353,13 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		env["SCION_TLS_CA_FILE"] = ca
 		return runPreparation(ctx, dir, env, bin, args...)
 	}
+	var workerProfile dshProfile
+	var stats entryWorkerStats
+	if modelConfig != "" {
+		workerProfile = settingsRealProfile(t, modelConfig, t.TempDir())
+		m.config.cliPath = productionFixtureCLI(t)
+		t.Log("DSH Worker", workerProfile.Model.ModelID)
+	}
 	m.factory = func(dir, id string, c serviceConfig) (*service, error) {
 		var svc *service
 		f := controlledActivationFactory(func(member MemberIdentity, ctx context.Context) error {
@@ -281,8 +371,16 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			}
 			<-ctx.Done()
 			return ctx.Err()
-		}, nil, func(_ *MemberAgent, b *dshBackend) {
-			if onlineWorker && b.nativePage {
+		}, nil, func(member *MemberAgent, b *dshBackend) {
+			if modelConfig != "" && strings.HasPrefix(member.Options.AgentID, "worker-") {
+				b.open = nil
+				b.factory = entryWorkerFactory{b.selectedFactory(), &stats}
+				b.profile.BinaryPath, b.profile.BinaryArgs, b.profile.Artifact = workerProfile.BinaryPath, workerProfile.BinaryArgs, workerProfile.Artifact
+				b.profile.Model = workerProfile.Model.Clone()
+				b.environment = append(b.environment, workerProfile.Model.APIKeyEnv+"="+os.Getenv(workerProfile.Model.APIKeyEnv))
+				b.turnTimeout = 3 * time.Minute
+			}
+			if codex && b.nativePage {
 				b.open = nil
 				b.turnTimeout = 3 * time.Minute
 			}
@@ -299,6 +397,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		t.Fatal(err)
 	}
 	access, _, _ := accessFixture(t)
+	bindFixtureAccessSubject(access, humanCaller.ID)
 	m.config.access = access
 	profile := &platform.CLIProfile{Version: 1, Brand: "scion", Profile: strings.Repeat("c", 32), CLIVersion: native.CLIVersion, Executable: config.CLI}
 	savedCredential := filepath.Join(m.store.dir, "scion-profiles", profile.Profile, "credentials.json")
@@ -319,8 +418,8 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	account = verifyScion(t, m, account)
 	a := codeapi.AccessRef{SpaceID: access.space.SpaceID, PlatformID: account.ID, PlatformVersion: account.Version}
 	repository := codeapi.RepositoryRef{Provider: "scion", Instance: origin, RepositoryID: repo}
-	policy := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, Bindings: codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: a}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: a}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Repository: repository, Access: a}}, Target: codeapi.BranchRef{Repository: repository, Name: "main"}, Epic: codeapi.BranchRef{Repository: repository, Name: "epics/entry"}, TaskBranchPrefix: "tasks/entry/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, HumanID: humanCaller.ID, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
-	in := collaborationSelection{SourceSeq: state.LatestSeq, Root: root, Integration: final, PlatformID: account.ID, PlatformVersion: account.Version, CodePolicy: policy, MaxParallelWorkers: 1}
+	policy := &collaboration.CodePolicy{Version: collaboration.CodePolicyVersion, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, Bindings: codeapi.Bindings{Task: codeapi.TaskBinding{Provider: "scion", Instance: origin, Scope: repo, Access: a}, Repository: codeapi.RepositoryBinding{Repository: repository, Kind: "scion", Access: a}, Review: codeapi.ReviewBinding{Provider: "scion", Instance: origin, Scope: repo, Repository: repository, Access: a}}, Target: codeapi.BranchRef{Repository: repository, Name: target}, Epic: codeapi.BranchRef{Repository: repository, Name: "epics/entry"}, TaskBranchPrefix: "tasks/entry/", Strategy: codeapi.MergeCommit, Authorization: collaboration.CodeAuthorization{Source: source.RoomIdentity, SourceSeq: state.LatestSeq, HumanID: humanCaller.ID, CreateEpic: true, MergeEpic: true, MergeFinal: true}}
+	in := collaborationSelection{SourceSeq: state.LatestSeq, Root: root, Integration: tasks[len(tasks)-1], PlatformID: account.ID, PlatformVersion: account.Version, CodePolicy: policy, MaxParallelWorkers: parallel}
 	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.RoomIdentity, AgentID: state.Members[0].AgentID, MembershipID: state.Members[0].MembershipID})
 	_, env := collaborationDiagnosticEndpoint(t, m, sourceService, caller, func(h http.Handler) http.Handler { return h })
 	if onlineWorker {
@@ -342,24 +441,28 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	policy.Bindings.Review.Access.SpaceID = options.SpaceID
 	if builtin {
 		owner := localtasks.Owner{RoomIdentity: source.RoomIdentity, Human: humanCaller.ID, Space: options.SpaceID}
-		pkg, err := (localtasks.Plan{Document: localtasks.Document{Title: "Code entry"}, Tasks: []localtasks.PlanTask{
-			{Key: "first", Document: localtasks.Document{Title: "first", Body: "Create proof-first.txt containing initial and a newline. On rework change only that word as requested."}},
-			{Key: "final", DependsOn: []string{"first"}, Document: localtasks.Document{Title: "final", Body: "Create proof-final.txt containing final and a newline."}},
-		}}).Package()
+		data, err := json.Marshal(plan)
 		if err != nil {
 			t.Fatal(err)
 		}
-		view, err := m.taskSets.Apply(owner, "create", localtasks.Change{Operation: "draft"}, pkg)
-		if err != nil {
-			t.Fatal(err)
+		var draft bytes.Buffer
+		args := []string{"tasks", "create", "--source-seq", strconv.FormatUint(in.SourceSeq, 10), "--id", "draft", "--input", "-"}
+		if err := runCollaborationCLI(t.Context(), args, bytes.NewReader(data), &draft, &draft, func(k string) string { return env[k] }); err != nil {
+			t.Fatal("source draft", err, draft.String())
+		}
+		var view localtasks.Summary
+		if json.Unmarshal(draft.Bytes(), &view) != nil || view.ID == "" || view.Version != 1 || view.Count != len(tasks) {
+			t.Fatal("missing source draft")
 		}
 		root = (localtasks.Version{Owner: owner, ID: view.ID}).Root()
-		first, final = root, root
-		first.NativeID, final.NativeID = "first", "final"
-		in = collaborationSelection{TaskSet: view.ID, TaskVersion: view.Version, SourceSeq: state.LatestSeq, RepositoryURL: origin + "/" + repo, TargetBranch: target, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, MaxParallelWorkers: 1}
+		for i, name := range names {
+			tasks[i] = root
+			tasks[i].NativeID = name
+		}
+		in = collaborationSelection{TaskSet: view.ID, TaskVersion: view.Version, SourceSeq: state.LatestSeq, RepositoryURL: origin + "/" + repo, TargetBranch: target, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview, MaxParallelWorkers: parallel}
 	}
 	body := launchImmediateSelection(t, in)
-	if onlineWorker || builtin {
+	if onlineWorker || builtin || diamond {
 		body, err = json.Marshal(in)
 		if err != nil {
 			t.Fatal(err)
@@ -395,8 +498,14 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	if json.Unmarshal(cli("plan"), &report) != nil || report.Check() != nil {
 		t.Fatal("actual combination preflight", report)
 	}
+	// Exclude fixture construction and the deliberate negative preflight probes.
+	if builtin && issueCalls.Load() != 0 {
+		t.Fatal("builtin preflight called issue API")
+	}
+	issueCalls.Store(0)
+	started := time.Now()
 	var launch collaborationLaunchView
-	if onlineWorker || builtin {
+	if onlineWorker || builtin || diamond {
 		var receipt collaborationLaunchView
 		if json.Unmarshal(cli("launch"), &receipt) != nil || receipt.Status != "awaiting_confirmation" {
 			t.Fatal("expected original startup card", receipt)
@@ -406,17 +515,17 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			t.Fatal(err)
 		}
 		backend := "dsh"
-		if onlineWorker {
+		if codex {
 			backend = "codex"
 		}
 		grant := true
-		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: backend, MergeFinal: &grant, DeliveryMode: "code", TargetBranch: target, MaxParallelWorkers: 1}, "startup-confirm")
+		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: backend, MergeFinal: &grant, DeliveryMode: "code", TargetBranch: target, MaxParallelWorkers: parallel}, "startup-confirm")
 		if err != nil {
 			t.Fatal(err)
 		}
 		confirmed := value.(collaborationStartup)
-		if confirmed.Launch == nil || onlineWorker && confirmed.WorkerBackend != backend {
-			t.Fatal("startup confirmation", confirmed.Blocker)
+		if confirmed.Launch == nil || codex && confirmed.WorkerBackend != backend || !codex && confirmed.WorkerBackend != "" && confirmed.WorkerBackend != "dsh" {
+			t.Fatal("startup confirmation", confirmed.Status, confirmed.WorkerBackend, confirmed.Blocker)
 		}
 		launch = *confirmed.Launch
 	} else if err := json.Unmarshal(cli("launch"), &launch); err != nil {
@@ -426,7 +535,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		t.Fatal("formal launch", launch)
 	}
 	room := *launch.Room
-	t.Log("formal entry launched", room.RoomID, first.NativeID, final.NativeID)
+	t.Log("formal entry launched", room.RoomID, len(tasks), "tasks")
 	// The original launch ID recovers the same Room and startup evidence.
 	var replay collaborationLaunchView
 	if json.Unmarshal(cli("launch"), &replay) != nil || replay.Room == nil || replay.Room.RoomIdentity != room.RoomIdentity {
@@ -442,7 +551,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			if svc != nil {
 				for _, r := range svc.collaborationExecutions() {
 					e := r.Snapshot()
-					if e.Assignment.Task == task && r.Admitted() && e.HandoffSeq != 0 {
+					if e.Assignment.Task == task && e.HandoffSeq != 0 && (r.Admitted() || onlineWorker && e.Phase == "delivery_ready" && e.DeliveryID != "") {
 						return r
 					}
 				}
@@ -450,7 +559,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		p, e := m.readCollaborationProgress(t.Context(), room.RoomIdentity)
-		t.Fatal("task did not enter original Runner", task, p, e)
+		t.Fatal("task did not enter original Runner", task, p.Progress.Counts, e)
 		return nil
 	}
 	operate := func(r *collaboration.Runner, action, id string, caller Caller, change func(*collaborationExecutionRequest)) collaboration.ExecutionView {
@@ -499,25 +608,50 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		return collaboration.ExecutionView{}
 	}
 	var completed []collaboration.Execution
-	for index, task := range []taskapi.TaskRef{first, final} {
+	for index, task := range tasks {
+		if diamond && index == 1 {
+			// Both assignments must start before either can be accepted.
+			waitTask(tasks[2])
+		}
+		t.Log("checking", names[index])
 		r := waitTask(task)
 		initial := r.Snapshot()
+		if !strings.Contains(initial.HandoffText, plan.Tasks[index].Body) {
+			t.Fatal("worker handoff changed the approved task", names[index])
+		}
 		directory := initial.CodePreparation.Request.Directory
 		worker := agentCallerIdentity(initial.Assignment.Worker)
 		lead := agentCallerIdentity(r.Lead())
 		by := "agent:" + lead.ID + "/" + lead.MembershipID
-		if index == 1 {
-			if len(initial.CodePreparation.Dependencies) != 1 || initial.CodePreparation.Dependencies[0].Result != *completed[0].CodeMerges[0].Receipt.Result {
-				t.Fatal("dependency result lost")
-			}
-			if b, err := os.ReadFile(filepath.Join(directory, "proof-first.txt")); err != nil || string(b) != "reworked\n" {
-				t.Fatal("downstream tree omitted required actual result", err)
+		deps := initial.CodePreparation.Dependencies
+		if len(deps) != len(parents[index]) {
+			t.Fatal("wrong dependency count", deps)
+		}
+		for _, parent := range parents[index] {
+			want := *completed[parent].CodeMerges[0].Receipt.Result
+			if !slices.ContainsFunc(deps, func(d collaboration.CodeDependency) bool { return d.Result == want }) {
+				t.Fatal("dependency result lost", want)
 			}
 		}
-		file := "proof-first.txt"
-		if index == 1 {
-			file = "proof-final.txt"
+		checkFile := func(dir string, i int, word string) {
+			t.Helper()
+			data, err := os.ReadFile(filepath.Join(dir, "proof-"+names[i]+".txt"))
+			if err != nil || string(data) != word+"\n" {
+				t.Fatal("wrong proof", names[i], err)
+			}
 		}
+		checkTree := func(dir string) {
+			t.Helper()
+			if index > 0 {
+				checkFile(dir, 0, "reworked")
+			}
+			if diamond && index == 3 {
+				checkFile(dir, 1, "left")
+				checkFile(dir, 2, "right")
+			}
+		}
+		checkTree(directory)
+		file := "proof-" + names[index] + ".txt"
 		// Exact author changes are deterministic fixture work, using the same member
 		// Workspace. Publishing/Review/finish/merge all go through production APIs.
 		publishDelivery := func(round int, supersedes string) collaboration.Execution {
@@ -526,8 +660,8 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			if round == 2 {
 				content = "reworked\n"
 			}
-			if index == 1 {
-				content = "final\n"
+			if index > 0 {
+				content = names[index] + "\n"
 			}
 			if onlineWorker {
 				deadline := time.Now().Add(150 * time.Second)
@@ -634,16 +768,15 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			if json.Unmarshal(run(path, "--json", "rev-parse", "HEAD"), &rev) != nil || rev.ID != version.ID {
 				t.Fatal("independent exact version", rev.ID, version.ID)
 			}
-			b, e := os.ReadFile(filepath.Join(path, file))
-			if e != nil || len(b) == 0 {
-				t.Fatal("independent actual tree", e)
-			}
-			if index == 1 {
-				b, e = os.ReadFile(filepath.Join(path, "proof-first.txt"))
-				if e != nil || string(b) != "reworked\n" {
-					t.Fatal("final result omitted prior work", e)
+			word := names[index]
+			if index == 0 {
+				word = "initial"
+				if len(r.Snapshot().CodeReviews) > 1 {
+					word = "reworked"
 				}
 			}
+			checkFile(path, index, word)
+			checkTree(path)
 		}
 		accept := func(id, decision string, result bool) {
 			t.Helper()
@@ -697,7 +830,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 				q.Technical = &collaboration.TechnicalInput{DeliveryID: firstDelivery.DeliveryID, AcceptanceID: "pre-rework", Kind: "rework", Summary: "Change proof to reworked and verify new version"}
 			})
 			reworked := publishDelivery(2, firstDelivery.DeliveryID)
-			if reworked.Assignment != initial.Assignment || reworked.Claim != initial.Claim || reworked.Baseline != initial.Baseline || reworked.CodeReviews[0].Snapshot.Review != reworked.CodeReviews[1].Snapshot.Review {
+			if len(reworked.CodeReviews) != 2 || reworked.Assignment != initial.Assignment || reworked.Claim != initial.Claim || reworked.Baseline != initial.Baseline || reworked.CodeReviews[0].Snapshot.Review != reworked.CodeReviews[1].Snapshot.Review {
 				t.Fatal("rework replaced original responsibility")
 			}
 			m.mu.Lock()
@@ -718,6 +851,17 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		if r.Snapshot().BusinessCompleted() {
 			t.Fatal("merge completed task before result verification")
 		}
+		if diamond && index == 2 {
+			// A merged branch alone cannot release the integration task.
+			m.mu.Lock()
+			svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
+			m.mu.Unlock()
+			for _, run := range svc.collaborationExecutions() {
+				if run.Snapshot().Assignment.Task == tasks[3] {
+					t.Fatal("integration started before both dependency results settled")
+				}
+			}
+		}
 		accept(fmtID("result", index), "accepted", true)
 		waitFinish(fmtID("result", index), taskapi.CloseCompleted)
 		e = r.Snapshot()
@@ -729,16 +873,24 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 
 	// Refresh the actual human projection, then reconstruct the service using the
 	// same durable source, claim and completion receipts. No business replay.
+	elapsed := time.Since(started)
+	if modelConfig != "" && (stats.turns.Load() < int32(len(tasks)+1) || stats.steps.Load() == 0 || stats.truncated.Load() != 0) {
+		t.Fatal("incomplete DSH turn evidence", stats.turns.Load(), stats.steps.Load(), stats.truncated.Load())
+	}
+	t.Logf("elapsed=%s turns=%d tools=%d failed_tools=%d truncated=%d", elapsed, stats.turns.Load(), stats.steps.Load(), stats.failures.Load(), stats.truncated.Load())
+	reads := issueCalls.Load() - claims.Load() - links.Load() - closeWrites.Load()
+	t.Logf("issue reads=%d claims=%d heartbeats=%d closes=%d", reads, claims.Load(), heartbeats.Load(), closeWrites.Load())
 	projectionReq := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity}}
 	projection, err := m.refreshCollaborationProjection(t.Context(), projectionReq)
-	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != 2 || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
+	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != len(tasks) || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
 		t.Fatal("actual UI projection did not confirm final completion", err, projection.Progress)
 	}
-	wantCloses := int32(2)
+	wantMerges := int32(len(tasks))
+	wantCloses := wantMerges
 	if builtin {
 		wantCloses = 0
 	}
-	if closeWrites.Load() != wantCloses || mergeWrites.Load() != 2 {
+	if closeWrites.Load() != wantCloses || mergeWrites.Load() != wantMerges {
 		t.Fatal("normal flow replayed merge/close", closeWrites.Load(), mergeWrites.Load())
 	}
 	home, configuration, factory, catalog, connections, httpTransport := m.store.dir, m.config, m.factory, m.platformCatalog, m.connectionProviders, m.platformHTTP
@@ -791,15 +943,18 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			}
 		}
 	}
-	if closeWrites.Load() != wantCloses || mergeWrites.Load() != 2 {
+	if closeWrites.Load() != wantCloses || mergeWrites.Load() != wantMerges {
 		t.Fatal("service restore replayed merge/close")
 	}
+	if (builtin || diamond) && mainHead() != base {
+		t.Fatal("main changed")
+	}
 	if builtin {
-		if mainHead() != base || issueCalls.Load() != 0 || minted.Load() != 2 || revoked.Load() != 2 {
+		if issueCalls.Load() != 0 || minted.Load() != wantMerges || revoked.Load() != wantMerges {
 			t.Fatal("independent target, Issue calls or credential settlement", issueCalls.Load(), minted.Load(), revoked.Load())
 		}
 		view, err := m.taskSets.Get(localtasks.Owner{RoomIdentity: source.RoomIdentity, Human: humanCaller.ID, Space: options.SpaceID}, in.TaskSet)
-		if err != nil || view.Done != 2 {
+		if err != nil || view.Done != len(tasks) {
 			t.Fatal("built-in completion after restart", err, view.Done)
 		}
 	}
@@ -811,7 +966,16 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	if err := os.Mkdir(output, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = json.MarshalIndent(map[string]any{"launch": launch, "first": completed[0].View(), "final": completed[1].View(), "real_model": onlineWorker, "archive": false, "projection": projection, "issue_calls": issueCalls.Load(), "minted": minted.Load(), "revoked": revoked.Load(), "close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
+	b, err = json.MarshalIndent(map[string]any{
+		"launch": launch, "first": completed[0].View(), "final": completed[len(tasks)-1].View(), "elapsed_ms": elapsed.Milliseconds(),
+		"issue_reads": reads, "claim_writes": claims.Load(), "heartbeats": heartbeats.Load(),
+		"turns": stats.turns.Load(), "tools": stats.steps.Load(), "failed_tools": stats.failures.Load(), "truncated": stats.truncated.Load(),
+		"model": workerProfile.Model.ModelID, "parallel": parallel, "real_model": onlineWorker, "archive": false, "projection": projection,
+		"issue_calls": issueCalls.Load(), "minted": minted.Load(), "revoked": revoked.Load(),
+		"close_writes": closeWrites.Load(), "merge_writes": mergeWrites.Load(), "service_reconstructed": true, "delivery_submission": newSubmission}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(output, "result.json"), b, 0600); err != nil {
 		t.Fatal(err)
 	}

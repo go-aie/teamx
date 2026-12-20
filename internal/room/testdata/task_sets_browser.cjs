@@ -38,7 +38,13 @@ const {execFileSync}=require("node:child_process");
     await click("返回详情");
     const downloading=page.waitForEvent("download");
     await click("导出 ZIP");
-    assert.equal(await (await downloading).failure(),null);
+    const exported=await (await downloading).path();
+    const entry=(file,name)=>execFileSync("unzip",["-p",file,name]);
+    const readmeText=entry(exported,"README.md").toString();
+    assert.match(readmeText,/第二版/);
+    assert.match(readmeText,/```mermaid/);
+    const files=["assets/export-flow.png","tasks/003-verify.md"];
+    for(const name of files)assert.deepEqual(entry(exported,name),require("node:fs").readFileSync("../../docs/examples/export/"+name));
     if(process.argv[4]){
       await click("准备代码协作");
       await dialog.getByLabel("代码仓库").fill(process.argv[4]);
@@ -49,17 +55,27 @@ const {execFileSync}=require("node:child_process");
       assert.ok((await card.innerText()).includes(process.argv[4]));
       for(const width of [360,1280]){
         await page.setViewportSize({width,height:800});
+        const final=card.getByRole("group",{name:"最终合入",exact:true});
+        const manual=final.getByLabel("手动确认");
+        assert.ok(await manual.isChecked());
+        await final.getByLabel("自动合入").check();
+        assert.ok(!await manual.isChecked());
+        await manual.check();
         assert.ok(await card.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
       }
       await card.locator("summary").click();
       const download=page.waitForEvent("download");
       await card.getByRole("button",{name:"下载确认版本"}).click();
-      assert.equal((await download).suggestedFilename(),"tasks-v2.zip");
+      const pinned=await download;
+      assert.equal(pinned.suggestedFilename(),"tasks-v2.zip");
+      const path=await pinned.path();
+      for(const name of ["README.md",...files])assert.deepEqual(entry(path,name),entry(exported,name));
       await card.getByRole("button",{name:"取消",exact:true}).click();
       await card.getByText("已取消协作启动").waitFor();
       assert.deepEqual(errors,[]);
       return;
     }
+    assert.equal(await dialog.getByRole("button",{name:"准备代码协作"}).count(),0);
     await dialog.locator("summary").filter({hasText:"导出接口"}).click();
     await click("标记完成");
     await dialog.getByText(/已完成 1\/3/).waitFor();

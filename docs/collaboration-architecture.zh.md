@@ -32,7 +32,9 @@ flowchart TD
 
 ### 内置任务与独立代码服务
 
-[Room 任务入口](../internal/room/collaboration_tasks.go)在预览时核对 Space、来源会话和原用户，执行时按已绑定的协作 Room 读取冻结版本。内置任务无需平台账号，Runner 与代码服务共用任务事实，执行责任由内置任务库维护。仓库和 Review 分别解析账号，Workspace 与成员工具使用仓库绑定。当前独立组合仅在受控测试中装配，生产平台仍须单独接入和验收。
+[Room 任务入口](../internal/room/collaboration_tasks.go)在预览时核对 Space、来源会话和原用户，执行时按已绑定的协作 Room 读取冻结版本。内置任务无需平台账号，Runner 与代码服务共用任务事实，执行责任由内置任务库维护。仓库和 Review 分别解析账号，Workspace 与成员工具使用仓库绑定。[Scion 独立代码适配器](../internal/app/builtinplatforms/scion/code_independent.go)要求仓库与 Review 同库、同账号且世代一致。它检查分支保护和实际主体权限，阻止合入自动关闭 Issue，不为内置任务申请平台任务责任。未装配独立代码能力时仍可管理任务集。
+
+原会话通过 `collaboration tasks create` 保存草稿。代码启动沿用 `launch`，传入 `task_set`、`task_version` 和 `repository_url`，始终由原用户确认。平台链接或完整任务引用沿用平台路径。来源冲突、仓库不明或组合缺能力时停止，保留草稿和原请求。
 
 启动卡按代码策略 v3 保存任务集身份、版本、摘要、仓库、Review 和目标分支。确认时重新检查任务版本和分支保护。接受后以原操作 ID 占用任务集，再创建 Room 并绑定回执。中断后沿原卡重试，缺失版本时停止恢复。旧 Scion 策略沿用原绑定指纹。降版前先关闭新建入口，保留可读取 v3 的服务，直至未决写入和活动责任全部结清。
 

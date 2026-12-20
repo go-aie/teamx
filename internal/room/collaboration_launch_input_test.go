@@ -87,14 +87,18 @@ func TestCollaborationLaunchLinkWithoutPlanAndReplay(t *testing.T) {
 func TestCollaborationLaunchMissingLinkHasNoExecutionEffects(t *testing.T) {
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	before := len(m.index.Rooms)
-	v := launchLinkCLI(t, env, "missing-link", map[string]any{"source_seq": in.SourceSeq})
+	draft := launchLinkCLI(t, env, "missing-source", map[string]any{"source_seq": in.SourceSeq})
+	if draft.Status != "needs_input" || len(draft.Missing) != 1 || draft.Missing[0] != "task_set" || !strings.Contains(draft.NextAction, "repository_url") || draft.Room != nil || draft.Effects.Room != "not_started" {
+		t.Fatal(draft)
+	}
+	v := launchLinkCLI(t, env, "missing-link", map[string]any{"source_seq": in.SourceSeq, "platform_id": in.PlatformID, "platform_version": in.PlatformVersion})
 	if v.Status != "needs_input" || len(v.Missing) != 1 || v.Missing[0] != "task_url" || v.Room != nil || v.Effects.Room != "not_started" || len(m.index.Rooms) != before || len(m.index.WorkspaceOperations) != 0 {
 		t.Fatal(v)
 	}
 }
 
 func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
-	for _, mode := range []string{"mismatch", "empty"} {
+	for _, mode := range []string{"mismatch", "two-sources", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			m, in, dir, env := collaborationSourceCLIFixture(t)
 			input := launchImmediateLinkInput(in)
@@ -102,6 +106,9 @@ func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
 				root := in.Root
 				root.NativeID = "999"
 				input["root"] = root
+			} else if mode == "two-sources" {
+				delete(input, "delivery_mode")
+				input["task_set"] = strings.Repeat("a", 64)
 			} else if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("empty"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -109,6 +116,9 @@ func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
 			body, _ := json.Marshal(input)
 			var out bytes.Buffer
 			err := runCollaborationCLI(t.Context(), []string{"launch", "--id", "invalid-link-launch"}, bytes.NewReader(body), &out, io.Discard, env)
+			if mode == "two-sources" && (err == nil || !strings.Contains(err.Error(), "task_set")) {
+				t.Fatal("expected task source conflict", err)
+			}
 			if err == nil || mode == "empty" && !strings.Contains(err.Error(), "repository_empty") || len(m.index.Rooms) != before || len(m.index.WorkspaceOperations) != 0 {
 				t.Fatal("invalid startup created execution resources", err, out.String())
 			}

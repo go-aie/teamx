@@ -15,11 +15,11 @@ import (
 const taskSetHelp = `Usage: teamx collaboration tasks ACTION [--room ROOM] [--endpoint URL] [flags]
 Built-in task sets belong to the current human and source conversation. No repository, execution or startup authorization is involved.
 Collaboration Lead and Worker: material [--path assets/FILE] writes frozen Markdown or exact attachment bytes. The Worker receives shared and assigned text.
-Source Agent: create only, using the original visible human message and a stable operation ID.
+Source Agent: create only, using the original visible human message and a stable operation ID. The returned task_set, version, count and digest confirm the saved draft. Do not call list or get before or after creating it. Only the human can inspect or edit drafts.
 teamx collaboration tasks create --source-seq 1 --id export-draft --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
 JSON
-Human: specify --room ROOM. Omit --source-seq. Open 任务集 in the conversation menu to review.
+Human only: specify --room ROOM. Omit --source-seq. Open 任务集 in the conversation menu to review.
   list
   get --set SET
   create --id ID (--input PLAN.json|- | --zip PACKAGE.zip)

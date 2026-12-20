@@ -30,6 +30,13 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 		req.TaskURL = ""
 	}
 	if in.Root == (taskapi.TaskRef{}) {
+		// A missing source grants no permission to create tasks. Preserve
+		// explicit platform and delivery choices on incomplete requests.
+		platformTask := in.PlatformID != "" || in.PlatformVersion != 0 || in.CodePolicy != nil ||
+			req.IntegrationID != "" || in.Integration != (taskapi.TaskRef{})
+		if !platformTask && (in.DeliveryMode == "" || in.DeliveryMode == "code") {
+			return req, collaborationLaunchNeedsInput(req, "task_set", "用户指定平台任务时请传原链接 task_url。新建任务默认用 collaboration tasks create 保存内置草稿，已有草稿请复用。确认仓库后用 task_set、task_version 和 repository_url 生成启动卡。"), nil
+		}
 		return req, collaborationLaunchNeedsInput(req, "task_url", "请提供要协作的 Epic 或任务链接。"), nil
 	}
 	if !validText(in.Root.Provider) || !validText(in.Root.Instance) || !validText(in.Root.Scope) || !validText(in.Root.NativeID) {
