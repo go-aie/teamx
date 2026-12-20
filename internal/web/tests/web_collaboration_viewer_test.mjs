@@ -49,6 +49,23 @@ for(const kind of ['review','delivery','acceptance'])test(`shareable ${kind} lin
  assert.equal(ui.el('collaboration-task-content').hidden,true);
 });
 
+test('a background read overtaking link restoration still opens the requested record',async()=>{
+ const ui=await setup(collaborationLink(target));
+ const request=ui.api.request,release=[];
+ ui.api.request=async(path,...args)=>{
+  if(path==='/v1/collaboration/view'&&release.length<2)await new Promise(resolve=>release.push(resolve));
+  return request(path,...args);
+ };
+ ui.window.location.hash=collaborationLink({...target,kind:'delivery',object_id:'delivery-old'});
+ await ui.window.emit('hashchange');await settle();
+ const background=ui.reads.details();await settle();
+ assert.equal(release.length,2);
+ release[0]();await settle();
+ release[1]();await background;await settle();
+ assert.match(read(ui),/only-old-author-version.go/);
+ assert.equal(ui.el('room-link-error').textContent,'');
+});
+
 test('stale object never substitutes current data and unavailable web sources retain internal details',async()=>{
  const ui=await setup(collaborationLink({...target,object_id:'missing'}));assert.match(read(ui),/原 Review 快照已不可用/);assert.ok(!read(ui).includes('new-author-version'));
  ui.api.view.review_links=[{review:ui.api.view.executions[0].code_reviews[0].snapshot.review,unavailable:'review_web_unavailable'}];

@@ -136,8 +136,10 @@ export async function createApp(overrides = {}) {
     if (!$("conversation-menu").hidden) layers.push({id:"conversation-menu", close:conversationToolsUI.close});
     if ($("compose-menu").open) layers.push({id:"compose-menu", close:conversationUI.closeComposerMenu});
     if (!$("conversation-filter-menu").hidden) layers.push({ id:"conversation-filter", close:roomsUI.closeFilterMenu });
+    const tasks = conversationToolsUI.taskSets;
+    if (tasks?.active) layers.push({id:tasks.navigationID, close:tasks.back});
     for (const [id, button] of [["calendar-mode-sheet","calendar-mode-close"], ["activity-dialog","close-activity"], ["notification-detail","close-notification"],
-      ["task-sets","task-sets-close"], ["workspace-dialog","close-workspace"], ["create-dialog","close-create"], ["settings-dialog","close-settings"], ["access-confirm-dialog","access-confirm-cancel"]]) {
+      ["workspace-dialog","close-workspace"], ["create-dialog","close-create"], ["settings-dialog","close-settings"], ["access-confirm-dialog","access-confirm-cancel"]]) {
       if ($(id)?.open && !$(id).hidden) {
         const member = id === "activity-dialog" ? membersUI.activityMember : null;
         layers.push({id:id === "activity-dialog" ? membersUI.navigationID : id,

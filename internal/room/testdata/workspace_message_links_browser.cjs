@@ -28,7 +28,8 @@ const fs=require('node:fs');
   assert.equal(await links.first().evaluate(el=>document.activeElement===el),true);
   await open(1);await page.locator('#files-directory').click();await page.locator('#files-body .file-entry').getByText('中文 空格.md',{exact:true}).waitFor();
   assert.equal(await page.locator('#files-path [aria-current=page]').textContent(),'docs');
-  const directoryRead=requests.filter(url=>new URL(url).pathname==='/v1/workspace/files').at(-1);
+  const directoryPath=new URL(requests[0]).pathname.replace(/\/preview$/,'');
+  const directoryRead=requests.filter(url=>new URL(url).pathname===directoryPath).at(-1);
   assert.equal(new URL(directoryRead).searchParams.has('message_seq'),false);
   await page.locator('#files-close').click();
   for(const width of [1000,390]){

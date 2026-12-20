@@ -3,10 +3,13 @@
 package room
 
 import (
-	"github.com/go-aie/teamx/internal/app/platforms"
+	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
 func TestTaskSetsBrowser(t *testing.T) {
@@ -22,6 +25,18 @@ func TestTaskSetsBrowser(t *testing.T) {
 	m.config = serviceConfig{endpoint: "http://127.0.0.1:1", cliPath: os.Args[0], unifiedInputs: true}
 	m.factory = controlledActivationFactory(nil, nil)
 	source := managerCreateWithMembers(t, m, "draft", 1)
+	// Mirror the package paths in the same conversation, with a distinct README.
+	saved, _ := readManagedRoom(t, m, source)
+	for _, path := range []string{"README.md", "tasks/003-verify.md", "assets/export-flow.png"} {
+		data, err := os.ReadFile(filepath.Join("../../docs/examples/export", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path == "README.md" {
+			data = bytes.Replace(data, []byte("导出筛选结果"), []byte("Workspace 版本"), 1)
+		}
+		writeFileFixture(t, filepath.Join(m.roomDir(source.RoomID), saved.Members[0].Workspace, path), data)
+	}
 	openRoomOK(t, m, source, "open")
 	server := browserTestServer(t, m)
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, source.RoomInstance)

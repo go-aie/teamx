@@ -59,6 +59,8 @@ const fs=require('node:fs');
    assert.equal(await page.locator('#files-page').isVisible(),false);
    assert.equal(await page.locator('#message-input').isEditable(),true);
    await page.locator('#member-resizer').focus();await page.keyboard.press('Home');
+   // The calendar closes its mode menu on resize. Wait for the rail transition.
+   await page.waitForFunction(()=>document.querySelector('#member-rail').getBoundingClientRect().width===400);
    await page.locator('#calendar-mode-open').waitFor();
    assert.equal(await page.locator('#calendar-mode').getAttribute('data-mode'),'week');
    await page.locator('#calendar-mode-open').click();await page.locator('#calendar-mode-sheet [data-calendar-mode="month"]').click();

@@ -29,6 +29,13 @@ const fs=require('node:fs');
   await page.locator('#files-body .workspace-image-load').first().click();await page.locator('dialog.message-image-dialog[open] img').waitFor();
   await page.keyboard.press('Escape');assert.equal(await page.locator('#files-page').isVisible(),true);
   const previewReads=()=>requests.filter(url=>url.includes('/v1/workspace/files/preview?')).length;
+  const next=page.locator('#files-body button.workspace-file-link').filter({hasText:'文档导航'});
+  const deny=code=>page.route('**/v1/workspace/files/preview?**',route=>route.fulfill({status:403,json:{code,error:code}}),{times:1});
+  await deny('file_not_allowed');await next.click();
+  await page.locator('#files-error').filter({hasText:'无法读取此路径'}).waitFor();
+  assert.equal(await page.locator('#files-body h1').innerText(),'相对资源预览');
+  assert.equal(await page.locator('#files-back').getAttribute('aria-label'),'返回会话');
+  assert.ok(await next.evaluate(el=>document.activeElement===el));
   const before=previewReads();await page.locator('#files-body button.workspace-file-link').filter({hasText:'本页锚点'}).click();
   assert.equal(previewReads(),before);assert.ok(await page.locator('#files-body').evaluate(el=>el.scrollTop)>0);
   await page.locator('#files-back').click();await page.locator('#files-body button.workspace-file-link').filter({hasText:'文档导航'}).click();
@@ -38,6 +45,7 @@ const fs=require('node:fs');
    const q=new URL(url).searchParams;assert.equal(q.get('message_seq'),'1');assert.equal(q.has('membership_id'),false);
   }
   await page.locator('#files-back').click();await page.locator('#files-body h1').filter({hasText:'相对资源预览'}).waitFor();
+  assert.ok(await next.evaluate(el=>document.activeElement===el));
   // Scroll every placeholder into view. Only the first twenty may load automatically.
   const images=page.locator('#files-body button.workspace-image-load');assert.equal(await images.count(),21);
   for(let i=0;i<21;i++)await images.nth(i).scrollIntoViewIfNeeded();
@@ -69,6 +77,13 @@ const fs=require('node:fs');
    if(width===390)await page.goBack();else await page.keyboard.press('Escape');
    assert.equal(await page.locator('#files-page').isVisible(),false);assert.equal(await page.evaluate(()=>workspaceBlobs.size),0);
   }
+  await openMessage();await next.click();await page.locator('#files-body h1').filter({hasText:'使用指南'}).waitFor();
+  await deny('identity');await page.locator('#files-back').click();
+  await page.locator('#files-error').filter({hasText:'身份已变化'}).waitFor();
+  assert.equal(await page.locator('#files-body h1').count(),0);
+  assert.equal(await page.evaluate(()=>workspaceBlobs.size),0);
+  await page.locator('#files-back').click();
+  assert.equal(await page.locator('#files-page').isVisible(),false);
   // A content response arriving after close must never install a Blob URL.
   await page.setViewportSize({width:1600,height:1000});
   let release;const gate=new Promise(resolve=>release=resolve);let ready;const started=new Promise(resolve=>ready=resolve);

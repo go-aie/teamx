@@ -1,6 +1,5 @@
 import { spaceURL } from "../space-context.mjs";
-import { markdownHTML, openImagePreview } from "../markdown.mjs";
-import { workspaceHeadingID } from "../workspace-file-path.mjs";
+import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { compactViewport } from "../client.mjs";
 
@@ -43,19 +42,30 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
   const directoryViews = new Map();
   let history = [], resources = new Map(), imageQueue = [], imageActive = 0, imageObserver = null, imageClosers = [];
   const blobURL = window.URL || URL;
-  function clearResources() {
-    imageObserver?.disconnect(); imageObserver = null; imageQueue = [];
+  function unbindImages() {
+    imageObserver?.disconnect(); imageObserver = null;
     for (const close of imageClosers) close(); imageClosers = [];
+  }
+  function clearResources() {
+    unbindImages(); imageQueue = [];
     for (const item of resources.values()) if (item.url) blobURL.revokeObjectURL(item.url);
     resources.clear();
   }
   const context = () => JSON.stringify([state.installationID, state.operator, state.catalog?.service_epoch,
     state.info?.room_id, state.info?.room_instance, state.info?.service_epoch]);
   const selected = () => JSON.stringify([messageSeq,source?.membership_id,source?.root_id]);
-  function cancel() { generation++; controller?.abort(); controller = null; loading = false; clearResources(); }
+  function cancel() {
+    generation++; controller?.abort(); controller = null; loading = false;
+    clearResources();
+  }
   function suspend() { if (opened && (loading || imageActive || imageQueue.length)) { cancel(); error = "读取已暂停，请刷新重试。"; render(); } }
-  function begin() {
-    cancel(); controller = new AbortController();
+  function begin(keepImages = false) {
+    if (keepImages) {
+      // Finish displaying the current document until the linked read succeeds.
+      controller?.abort(); imageQueue = [];
+      for (const [path,item] of resources) if (item.loading) resources.delete(path);
+    } else cancel();
+    controller = new AbortController();
     const read = generation, key = context(), membership = selected(), signal = controller.signal;
     return { signal, current: () => opened && !signal.aborted && read === generation && key === context() && membership === selected() };
   }
@@ -204,12 +214,12 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     const markdown = preview?.preview_kind === "markdown";
     $("files-view-mode").hidden = !markdown;
     $("files-source-toggle").hidden = !markdown;
-    $("files-preview-mode").setAttribute("aria-pressed",String(!sourceMode));
-    const download = $("files-download");
-    download.hidden = !source || !preview?.download_available;
-    if (!download.hidden) { const q = query(preview.path); q.set("download","true"); download.href = spaceURL("/v1/workspace/files/content?"+q); download.download = preview.name; }
-    else download.removeAttribute("href");
-    $("files-source-toggle").setAttribute("aria-pressed", String(sourceMode));
+    let target;
+    if (source && preview?.download_available) {
+      const q = query(preview.path); q.set("download","true");
+      target = {href:spaceURL("/v1/workspace/files/content?"+q),name:preview.name};
+    }
+    controls(sourceMode,target);
     $("files-refresh").disabled = !state.managed || !state.info;
     $("files-error").textContent = error; $("files-error").hidden = !error;
     const hasMetadata = preview && !["pending","failed"].includes(preview.preview_kind);
@@ -217,15 +227,13 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-status").title = hasMetadata ? `当前磁盘文件内容 · ${preview.size.toLocaleString()} 字节 · ${new Date(preview.mtime).toLocaleString()}` : "";
     $("files-meta").hidden = !loading && !hasMetadata;
     $("files-truncated").hidden = !listing?.truncated || !!preview;
+    unbindImages();
     const body = $("files-body"), position = {top:body.scrollTop,left:body.scrollLeft}; body.replaceChildren();
     body.setAttribute("aria-busy",String(loading)); body.setAttribute("aria-label",preview ? `文件预览：${preview.name}` : "目录内容");
     if (preview) {
-      if (preview.preview_kind === "markdown" && !sourceMode) {
-        const content = document.createElement("div"); content.className = "message-text files-markdown";
-        content.innerHTML = markdownHTML(preview.text || "", {workspaceDocument:{path:preview.path}}); body.append(content);
-        bindDocument(content);
-      } else if (["text","markdown"].includes(preview.preview_kind)) {
-        const pre = document.createElement("pre"); pre.className = "files-text"; pre.textContent = preview.text || ""; body.append(pre);
+      if (["text","markdown"].includes(preview.preview_kind)) {
+        body.append(documentContent(document,{text:preview.text,path:preview.path,sourceMode:sourceMode || preview.preview_kind === "text",
+          follow,bindImage:(button,index)=>bindImage(button,index < (limits?.auto_images || 0))}));
       } else if (preview.preview_kind === "image") {
         const image = document.createElement("button"); image.type = "button"; image.className = "workspace-image-load";
         image.dataset.filePath = preview.path; image.dataset.imageAlt = preview.name; image.textContent = "加载图片";
@@ -243,62 +251,51 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     body.scrollTop = position.top; body.scrollLeft = position.left;
     runtime.navigationChanged();
   }
-  function remember() {
-    if (preview) { history.push({path:preview.path,scroll:$("files-body").scrollTop,sourceMode}); if (history.length > 100) history.shift(); }
+  function showError(message) {
+    error = message; $("files-error").textContent = error; $("files-error").hidden = !error;
   }
-  function scrollToFragment(fragment) {
-    if (!fragment) { $("files-body").scrollTop = 0; return; }
-    const target = [...$("files-body").querySelectorAll("[data-heading-id]")].find(el => el.dataset.headingId === fragment || el.dataset.headingId === workspaceHeadingID(fragment));
-    if (target) target.scrollIntoView({block:"start"});
-    else { error = "未找到文档中的锚点。"; $("files-error").textContent = error; $("files-error").hidden = false; }
+  function remember(previous) {
+    history.push(previous);
+    if (history.length > 100) history.shift();
   }
-  function bindDocument(content) {
-    const seen = new Map();
-    for (const heading of content.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
-      const id = workspaceHeadingID(heading.textContent), count = seen.get(id) || 0;
-      seen.set(id,count+1); heading.dataset.headingId = id + (count ? `-${count}` : "");
-    }
-    for (const link of content.querySelectorAll("button.workspace-file-link")) link.addEventListener("click",() => {
-      remember();
-      if (link.dataset.filePath === preview.path) scrollToFragment(link.dataset.fileFragment);
-      else void readPreview(link.dataset.filePath,{fragment:link.dataset.fileFragment});
-      runtime.navigationChanged();
-    });
-    imageObserver?.disconnect();
-    if (window.IntersectionObserver) imageObserver = new window.IntersectionObserver(entries => {
-      for (const entry of entries) if (entry.isIntersecting) { imageObserver.unobserve(entry.target); loadImage(entry.target.dataset.filePath); }
-    },{root:$("files-body"),rootMargin:"200px"});
-    let count = 0;
-    for (const button of content.querySelectorAll("button.workspace-image-load")) bindImage(button, count++ < (limits?.auto_images || 0));
+  function follow(path,fragment,link) {
+    if (loading) return;
+    const body = $("files-body");
+    const previous = {path:preview.path,scroll:body.scrollTop,left:body.scrollLeft,sourceMode,
+      link:[...body.querySelectorAll("button.workspace-file-link")].indexOf(link)};
+    if (path !== preview.path) return readPreview(path,{fragment,previous});
+    showError("");
+    scrollDocument(body,fragment,showError);
+    if (!error) { remember(previous); runtime.navigationChanged(); }
   }
-  function showResource(button,item) {
-    button.replaceChildren();
-    if (item.url) {
-      const image = document.createElement("img"); image.src = item.url; image.alt = button.dataset.imageAlt; image.className = "message-image";
-      image.loading = "lazy"; button.classList.add("attachment-preview"); button.append(image);
-      button.setAttribute("aria-label","放大查看图片");
-    } else button.textContent = item.error || (item.loading ? "正在加载图片…" : `加载图片：${button.dataset.imageAlt}`);
+  function restorePosition(previous) {
+    const body = $("files-body");
+    body.scrollTop = previous.scroll; body.scrollLeft = previous.left || 0;
+    const link = body.querySelectorAll("button.workspace-file-link")[previous.link];
+    (link || $("files-back")).focus({preventScroll:true});
   }
   function bindImage(button,automatic) {
     const path = button.dataset.filePath, item = resources.get(path);
-    if (item) showResource(button,item);
-    button.addEventListener("click",() => {
-      const resource = resources.get(path);
-      if (resource?.url) imageClosers.push(openImagePreview(document,resource.url,button.dataset.imageAlt));
-      else loadImage(path,true);
-    });
-    if (automatic && !item && !loading) {
-      if (imageObserver) imageObserver.observe(button); else loadImage(path);
-    }
+    if (item) showDocumentImage(document,button,item);
+    imageClosers.push(bindDocumentImage(document,button,()=>resources.get(path),()=>loadImage(path,true)));
+    if (!automatic || item || loading) return;
+    if (!window.IntersectionObserver) return loadImage(path);
+    imageObserver ??= new window.IntersectionObserver((entries,observer) => {
+      if (observer !== imageObserver) return;
+      for (const entry of entries) if (entry.isIntersecting) {
+        observer.unobserve(entry.target); loadImage(entry.target.dataset.filePath);
+      }
+    },{root:$("files-body"),rootMargin:"200px"});
+    imageObserver.observe(button);
   }
   function loadImage(path,retry = false) {
-    if (!controller || controller.signal.aborted || state.suspended || document.hidden) return;
+    if (loading || !controller || controller.signal.aborted || state.suspended || document.hidden) return;
     const existing = resources.get(path);
     if (existing && (!retry || existing.loading || existing.url)) return;
     const read = generation, key = context(), signal = controller.signal;
     const current = () => opened && !signal.aborted && read === generation && key === context();
     const item = {loading:true}; resources.set(path,item);
-    const update = () => { if (current()) for (const button of $("files-body").querySelectorAll("button.workspace-image-load")) if (button.dataset.filePath === path) showResource(button,item); };
+    const update = () => { if (current()) for (const button of $("files-body").querySelectorAll("button.workspace-image-load")) if (button.dataset.filePath === path) showDocumentImage(document,button,item); };
     update();
     imageQueue.push(async () => {
       if (!current()) return;
@@ -306,18 +303,14 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       const abort = () => local.abort(); signal.addEventListener("abort",abort,{once:true});
       try {
         const response = await fetchFile("/v1/workspace/files/content?"+query(path),{signal:local.signal,cache:"no-store"});
-        if (!response.ok) { const body = await response.json(); throw Object.assign(Error(body.error),{code:body.code}); }
+        if (!response.ok) { const body = await response.json(); throw Object.assign(Error(body.error),{code:body.code,status:response.status}); }
         const blob = await response.blob();
         if (!current()) return;
         if (!/^image\/(png|jpeg|webp)$/.test(blob.type) || blob.size > limits.image_bytes) throw Error("图片类型或大小不符合预览限制。");
         item.url = blobURL.createObjectURL(blob);
       } catch (err) {
         if (!current()) return;
-        if (["workspace_source_changed","workspace_source_unavailable","reference_unavailable","identity"].includes(err.code)) {
-          await failure(err,{current});
-          if (current()) { cancel(); preview = preview ? {path:preview.path,name:preview.name,preview_kind:"failed"} : null; render(); }
-          return;
-        }
+        if (invalidSource(err)) return failure(err,{current});
         item.error = errors[err.code] || "图片加载失败，点击重试。";
       } finally { clearDelay(timer); signal.removeEventListener("abort",abort); item.loading = false; update(); }
     });
@@ -329,19 +322,21 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       void task().finally(() => { imageActive--; pumpImages(); });
     }
   }
+  const invalidSource = err => (err.code !== "file_not_allowed" && [401,403].includes(err.status)) ||
+    ["workspace_source_changed","workspace_source_unavailable","reference_unavailable","identity"].includes(err.code);
   async function failure(err, read) {
     if (!read.current()) return;
     error = errors[err.code] || err.message || "读取失败，请刷新重试。";
+    if (!invalidSource(err)) return;
+    cancel(); history = []; directoryViews.clear(); pathEditing = false; source = null; listing = null;
     if (messageSeq !== null) {
-      if (["workspace_source_changed","workspace_source_unavailable","reference_unavailable"].includes(err.code)) source = null;
-      cancel(); history = [];
-      if (preview) preview = {...preview,preview_kind:"failed",text:undefined,download_available:false};
-      loading = false; render(); return;
+      if (preview) preview = {path:preview.path,name:preview.name,preview_kind:"failed"};
+      render(); return;
     }
-    if (err.code === "workspace_source_changed" || err.code === "workspace_source_unavailable") {
-      cancel(); history = []; directoryViews.clear(); pathEditing = false; source = null; listing = preview = null; selectionRequired = true;
+    preview = null; selectionRequired = true;
+    if (err.code === "workspace_source_changed" || err.code === "workspace_source_unavailable")
       await readSources({ choose:false, keepError:true });
-    }
+    else { sources = []; render(); }
   }
   async function readSources({choose = true, keepError = false} = {}) {
     if (!opened || state.suspended || document.hidden) return;
@@ -353,7 +348,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       if (limits?.path_bytes) $("files-locate-path").maxLength = limits.path_bytes;
       const previous = source;
       if (previous && !sources.some(item => item.membership_id === previous.membership_id && item.root_id === previous.root_id && item.available)) {
-        source = null; listing = preview = null; directoryViews.clear(); pathEditing = false; selectionRequired = true; error = errors.workspace_source_changed;
+        source = null; listing = preview = null; history = []; directoryViews.clear(); pathEditing = false; selectionRequired = true; error = errors.workspace_source_changed;
       } else if (previous) source = sources.find(item => item.membership_id === previous.membership_id);
       if (!source && choose && !selectionRequired) {
         const preferred = membersUI.selectedAgent()?.membership_id;
@@ -362,7 +357,13 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       if (!source && !error) error = errors.workspace_source_unavailable;
       loading = false; render();
       if (choose && source && !listing && !preview) await readDirectory("");
-    } catch (err) { if (read.current()) { loading = false; error = errors[err.code] || err.message; render(); } }
+    } catch (err) {
+      if (!read.current()) return;
+      if (invalidSource(err)) {
+        source = listing = preview = null; history = []; directoryViews.clear(); sources = []; selectionRequired = true;
+      }
+      loading = false; error = errors[err.code] || err.message; render();
+    }
   }
   async function readDirectory(path, {focus = false, focusPath = null} = {}) {
     if (!source || state.suspended || document.hidden) return;
@@ -380,32 +381,48 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       if (focus) focusEntry(focusedPath);
     } catch (err) { await failure(err,read); if (read.current()) { loading = false; render(); } }
   }
-  async function readPreview(path, {refresh = false, fragment = "", restore = null} = {}) {
+  async function readPreview(path, {refresh = false, fragment = "", restore = null, previous = null} = {}) {
     if ((!source && messageSeq === null) || state.suspended || document.hidden) return;
     if (legacyMessage) { error = "旧消息未记录文件来源，请在文件面板查找。"; render(); return; }
     if (!preview) { saveDirectory(); listScroll = $("files-body").scrollTop; }
     closeOptions(); pathEditing = false;
-    const read = begin(); loading = true; error = "";
-    if (!refresh) sourceMode = false;
-    preview = {path,name:path.split("/").at(-1),preview_kind:"pending",size:0,mtime:new Date().toISOString()}; render();
+    const navigating = !!previous || !!restore && !refresh;
+    const read = begin(navigating); loading = true; error = "";
+    if (!navigating) preview = {path,name:path.split("/").at(-1),preview_kind:"pending"};
+    render();
     try {
       const data = await request("/v1/workspace/files/preview?"+query(path), undefined, undefined, 10000, read.signal);
       if (!read.current()) return;
       if (messageSeq !== null && data.source) source = {...data.source};
       limits = data.limits || limits;
+      if (navigating) clearResources();
+      if (previous) remember(previous);
+      if (restore && !refresh) history.pop();
+      sourceMode = restore?.sourceMode ?? (refresh && sourceMode);
       preview = data; loading = false;
-      if (restore) sourceMode = restore.sourceMode;
-      render(); $("files-body").scrollTop = restore?.scroll || 0;
-      if (fragment) scrollToFragment(fragment);
-    } catch (err) { await failure(err,read); if (read.current()) { if (preview) preview.preview_kind = "failed"; loading = false; render(); } }
+      render();
+      if (restore) restorePosition(restore);
+      else {
+        $("files-body").scrollLeft = 0;
+        scrollDocument($("files-body"),fragment,showError);
+        if (!refresh) $("files-back").focus({preventScroll:true});
+      }
+    } catch (err) {
+      await failure(err,read);
+      if (!read.current()) return;
+      if (!navigating && preview) preview.preview_kind = "failed";
+      loading = false; render();
+      if (previous) restorePosition(previous);
+    }
   }
   function returnFromPreview() {
     if (history.length) {
-      const previous = history.pop();
-      if (preview?.path === previous.path && !["pending","failed"].includes(preview.preview_kind)) {
-        sourceMode = previous.sourceMode; render(); $("files-body").scrollTop = previous.scroll;
-      } else void readPreview(previous.path,{restore:previous});
-      runtime.navigationChanged(); return;
+      const previous = history.at(-1);
+      if (preview?.path !== previous.path || ["pending","failed"].includes(preview.preview_kind))
+        return readPreview(previous.path,{restore:previous});
+      history.pop(); error = ""; sourceMode = previous.sourceMode;
+      if (loading) begin();
+      render(); restorePosition(previous); return;
     }
     if (messageSeq !== null) { close(); return; }
     cancel();
@@ -428,14 +445,14 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
   function hide() {
     if (!opened) return;
     hiddenScroll = {top:$("files-body").scrollTop,left:$("files-body").scrollLeft};
-    suspend(); closeOptions(); opened = false; $("files-page").hidden = true;
+    suspend(); clearResources(); $("files-body").replaceChildren(); closeOptions(); opened = false; $("files-page").hidden = true;
   }
   function close({focus = true} = {}) {
     if (!opened && !identity) return;
     cancel(); closeOptions(); directoryViews.clear(); history = []; pathEditing = false; opened = false; identity = null; hiddenScroll = null; source = null; sources = []; limits = null; listing = preview = null;
     messageSeq = null; legacyMessage = false;
     messageMembership = null;
-    $("files-body").replaceChildren(); $("files-page").hidden = true;
+    controls(false,null); $("files-body").replaceChildren(); $("files-page").hidden = true;
     layoutUI.closeAuxiliary("files");
     if (focus) returnView?.restore($("room-menu-label")); returnView = null;
     runtime.navigationChanged();
@@ -512,6 +529,11 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       } else void readSources({choose:false});
     }
   }
+  const controls = documentControls($("files-preview-mode"),$("files-source-toggle"),$("files-download"),value => {
+    if (!loading && preview?.preview_kind === "markdown" && sourceMode !== value) {
+      begin(); sourceMode = value; error = ""; render();
+    }
+  });
   function mount() {
     document.addEventListener("pointerdown", event => {
       if (!$("files-options").contains(event.target) && !$("files-options-toggle").contains(event.target)) closeOptions();
@@ -547,9 +569,6 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     });
     $("files-expand").addEventListener("click",layoutUI.toggleAuxiliaryExpanded);
     $("files-refresh").addEventListener("click",() => messageSeq !== null && preview ? readPreview(preview.path,{refresh:true}) : source ? preview ? readPreview(preview.path,{refresh:true}) : readDirectory(directory) : readSources({choose:false}));
-    const showSource = value => { if (preview?.preview_kind === "markdown" && sourceMode !== value) { begin(); sourceMode = value; render(); } };
-    $("files-source-toggle").addEventListener("click",() => showSource(true));
-    $("files-preview-mode").addEventListener("click",() => showSource(false));
     $("files-filter").addEventListener("input",() => { filter = $("files-filter").value; render(); });
     $("files-hidden").addEventListener("change",() => { closeOptions(); $("files-options-toggle").focus(); return readDirectory(directory); });
     $("files-source").addEventListener("change",() => {

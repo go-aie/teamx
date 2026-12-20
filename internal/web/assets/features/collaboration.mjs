@@ -19,7 +19,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  let taskPanel;
  let detailLoading=false;
  let sourceRefreshing=false;
- let opened=false,view=null,viewKey='',selected=null,busy=false,generation=0,readSequence=0,error='',listScroll=0;
+ let opened=false,view=null,viewKey='',selected=null,busy=false,generation=0,latestRead=null,error='',listScroll=0;
  let historyOpen=false;
  let objectTarget=null,pendingLink=null,handledLink='',restoringLink=false,objectOpener='';
  let draftKey='',operation=null,creation=null,options=null,tab='tasks',moreOpen=false,parallelOpen=false,parallelDraft='';
@@ -490,10 +490,16 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   view=v;viewKey=key();detailLoading=false;
   if(selected&&(!task()||selected.assignment_id&&!sameTask(assignment()?.task,selected.task)))lostSelection();
  }
- async function refresh({current=()=>true,onFailure,force=false}={}){
+ function refresh({current=()=>true,onFailure,force=false}={}){
   syncEntry();if(!room()?.collaboration||(busy||sourceRefreshing)&&!force)return;
-  const k=key(),g=generation,seq=++readSequence;
-  const valid=()=>k===key()&&g===generation&&seq===readSequence&&current();
+  const read={};
+  latestRead=read;
+  read.done=loadView(read,current,onFailure,force);
+  return read.done;
+ }
+ async function loadView(read,current,onFailure,force){
+  const k=key(),g=generation;
+  const valid=()=>k===key()&&g===generation&&read===latestRead&&current();
   try{
    const v=await readCollaboration(request,state,room(),'view',selected||{});
    if(!valid())return;
@@ -528,10 +534,20 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const savedOperation=recall(pendingKey())?.operation;operation=savedOperation?.payload.room_instance===room().room_instance?savedOperation:null;
   $('collaboration-page').hidden=false;layoutUI.openAuxiliary('collaboration');
   const opening=generation;
-  await refresh();if(!opened||opening!==generation||!view)return;
+  // A background refresh may supersede the opening read. Wait for the
+  // accepted observation before deciding whether a deep link is accessible.
+  let pending=refresh();
+  do{
+   await pending;
+   if(!opened||opening!==generation)return;
+   if(!pending||!detailLoading||pending===latestRead.done)break;
+   pending=latestRead.done;
+  }while(true);
+  if(!view)return;
   if(selected)$('collaboration-detail').scrollTop=detailScroll.get(JSON.stringify([viewKey,selectionID()]))||0;
   ($('collaboration-back').hidden?$('collaboration-'+tab+'-tab'):$('collaboration-back')).focus({preventScroll:true});
   runtime.changed('collaboration');runtime.navigationChanged();
+  return true;
  }
  function closeMenus(focus=false){const control=$('collaboration-controls').firstElementChild,task=taskMenu(),menu=task?.open?task:$('collaboration-info').open?$('collaboration-info'):control?.open?control:null;if(!menu)return false;menu.open=false;moreOpen=false;if(focus)menu.querySelector('summary').focus();return true;}
  function select(target){
@@ -783,7 +799,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   }
   pendingLink=null;restoringLink=true;
   try {
-   await open();
+   if(!await open())return;
    if(!opened||room()?.room_instance!==target.room_instance||view?.room_instance!==target.room_instance)return;
    if(detailLoading){selected=null;objectTarget=null;render();runtime.notice('room-link-error','当前无权读取或无法取得原协作记录，请恢复访问后重试原链接。');return;}
    if(!view.assignments.some(a=>a.id===target.assignment_id)){selected=null;objectTarget=null;render();runtime.notice('room-link-error','原执行已不存在或不可用；不会替换为当前执行。');return;}

@@ -38,6 +38,7 @@
     "assets/features/conversation-tools.mjs",
     "assets/features/conversation.mjs",
     "assets/features/directory-picker.mjs",
+    "assets/features/document-reader.mjs",
     "assets/features/environment.mjs",
     "assets/features/files.mjs",
     "assets/features/gitlab-application-form.mjs",

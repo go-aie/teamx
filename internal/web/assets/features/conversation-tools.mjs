@@ -139,5 +139,5 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     });
     render();
   }
-  return { mount, render, close };
+  return { mount, render, close, taskSets:sets };
 }

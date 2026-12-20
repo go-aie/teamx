@@ -41,6 +41,7 @@ import "embed"
 //go:embed assets/features/conversation-tools.mjs
 //go:embed assets/features/conversation.mjs
 //go:embed assets/features/directory-picker.mjs
+//go:embed assets/features/document-reader.mjs
 //go:embed assets/features/environment.mjs
 //go:embed assets/features/files.mjs
 //go:embed assets/features/gitlab-application-form.mjs
