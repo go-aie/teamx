@@ -439,11 +439,12 @@ func (w *spaceResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWr
 func (w *spaceResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return http.NewResponseController(w.ResponseWriter).Hijack()
 }
-func (w *spaceResponseWriter) Flush() {
+func (w *spaceResponseWriter) Flush() { _ = w.FlushError() }
+func (w *spaceResponseWriter) FlushError() error {
 	if !w.wrote {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 func (w *spaceResponseWriter) WriteHeader(status int) {
 	if w.wrote {

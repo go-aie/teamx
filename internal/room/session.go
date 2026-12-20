@@ -12,6 +12,13 @@ type Backend interface {
 	OpenSession(context.Context, SessionOptions) (Session, error)
 }
 
+// Backends with shared capacity reserve before a durable turn. Once called,
+// openReservedSession owns the release, including partial-open cleanup.
+type sessionAdmission interface {
+	reserveSession() (func(), error)
+	openReservedSession(context.Context, SessionOptions, func()) (Session, error)
+}
+
 type Session interface {
 	Run(context.Context, UnreadChanged) error
 	Close(context.Context) error

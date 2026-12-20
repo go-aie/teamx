@@ -3,6 +3,8 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -560,6 +562,41 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	})
 }
 
+// Confirmation includes synchronous preflight and workspace preparation. Allow
+// the browser's longest confirmation wait (95s) plus time to write the receipt.
+func (m *roomManager) confirmCollaborationHTTP(w http.ResponseWriter, r *http.Request, req collaborationStartupRequest) {
+	start := time.Now()
+	controller := http.NewResponseController(w)
+	id := req.OperationID
+	if !safeMembershipID(id) {
+		id = ""
+	}
+	if err := controller.SetWriteDeadline(start.Add(105 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		slog.WarnContext(r.Context(), "collaboration write deadline failed", "path", r.URL.Path, "operation_id", id, "error", err)
+	}
+
+	result, err := m.controlCollaborationStartup(r.Context(), req, "startup-confirm")
+	status := "error"
+	var writeErr error
+	if err != nil {
+		writeAPIError(w, err)
+	} else {
+		status = "ok"
+		if card, ok := result.(collaborationStartup); ok {
+			status = card.Status
+		}
+		writeErr = json.NewEncoder(w).Encode(result)
+	}
+	// Small receipts may still be buffered after Encode succeeds.
+	if writeErr == nil {
+		writeErr = controller.Flush()
+	}
+	if writeErr != nil && !errors.Is(writeErr, http.ErrNotSupported) {
+		slog.WarnContext(r.Context(), "collaboration response failed", "path", r.URL.Path, "operation_id", id,
+			"status", status, "duration_ms", time.Since(start).Milliseconds(), "error", writeErr)
+	}
+}
+
 func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/collaboration/workers" {
 		m.serveWorkers(w, r)
@@ -581,6 +618,10 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	case "/v1/collaboration/startup", "/v1/collaboration/startup-confirm", "/v1/collaboration/startup-cancel":
 		var req collaborationStartupRequest
 		if !decodeToolRequest(w, r, &req) {
+			return
+		}
+		if r.URL.Path == "/v1/collaboration/startup-confirm" {
+			m.confirmCollaborationHTTP(w, r, req)
 			return
 		}
 		result, err = m.controlCollaborationStartup(r.Context(), req, strings.TrimPrefix(r.URL.Path, "/v1/collaboration/"))

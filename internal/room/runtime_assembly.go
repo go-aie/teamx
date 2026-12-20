@@ -120,7 +120,7 @@ func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) er
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if agent.Turn != nil {
+			if agent.Turn != nil && !legacySessionAdmissionFailure(opts, agent) {
 				return fmt.Errorf("%w: previous Room has a recorded turn without backend settlement", ErrInvalid)
 			}
 		}

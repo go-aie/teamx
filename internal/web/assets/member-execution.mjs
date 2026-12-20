@@ -1,6 +1,6 @@
 // Current execution presentation is separate from retained turn diagnostics.
 export const isSessionRecovering = member => member?.status === "recovering" || member?.execution?.notice?.code === "session_recovering";
-export const isExecutionPending = member => isSessionRecovering(member) || ["status_delayed", "session_cleanup"].includes(member?.execution?.notice?.code);
+export const isExecutionPending = member => isSessionRecovering(member) || ["status_delayed", "session_cleanup", "session_capacity"].includes(member?.execution?.notice?.code);
 export const isWorkBlocked = member => !isExecutionPending(member) && !member?.execution?.active && !member?.execution?.paused &&
   member?.execution?.work_continuation?.state === "blocked" && !["paused", "waiting_for_stop_settlement"].includes(member.execution.work_continuation.reason);
 export const memberExecutionFailed = member => !isExecutionPending(member) && (!!member?.execution?.error || isWorkBlocked(member));
@@ -9,6 +9,7 @@ export function memberExecutionDiagnostic(member) {
   return [...new Set([member?.execution?.error, work?.state === "blocked" && !["paused", "waiting_for_stop_settlement"].includes(work.reason) && work.reason].filter(Boolean))].join("\n");
 }
 export function memberExecutionMessage(member, formatDate) {
+  if (member?.execution?.notice?.code === "session_capacity") return member.execution.notice.message;
   if (isSessionRecovering(member)) {
     let message = member?.execution?.notice?.message || "正在恢复助理，恢复后将自动继续。";
     const next = member?.execution?.session_recovery?.next_at;

@@ -85,11 +85,30 @@ func TestExecutionResourcesAggregateAndConcurrentAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.acquireSession(tc.user, tc.space); !errors.Is(err, ErrBusy) {
+			_, err = r.acquireSession(tc.user, tc.space)
+			var capacity *sessionCapacityError
+			if !errors.Is(err, ErrBusy) || !errors.As(err, &capacity) || capacity.scope != tc.name || capacity.used != 1 || capacity.limit != 1 {
 				t.Fatal(err)
+			}
+			if tc.name != "server" {
+				other, err := r.acquireSession("unrelated-user", "unrelated-space")
+				if err != nil {
+					t.Fatal(err)
+				}
+				other()
+				select {
+				case <-capacity.released:
+					t.Fatal("unrelated release woke a saturated quota")
+				default:
+				}
 			}
 			release()
 			release()
+			select {
+			case <-capacity.released:
+			default:
+				t.Fatal("missing release notification")
+			}
 			next, err := r.acquireSession(tc.user, tc.space)
 			if err != nil {
 				t.Fatal(err)

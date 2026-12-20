@@ -181,7 +181,7 @@ func (s *service) restoreScheduling(member *recoveredMember, agent AgentSnapshot
 		(agent.Turn.canContinueSession() || agent.Turn.EndKind == "cancelled")
 	interrupted := agent.Turn != nil && agent.Turn.Status == "interrupted" &&
 		(agent.Turn.WorkID == "" || agent.Turn.EndKind == "cancelled" || agent.Turn.EndKind == "service_interrupted")
-	safe := agent.Turn == nil || member.contextReset || member.runtimeResume && state.UserStop == nil || inputResume || ((agent.Turn.Status == "completed" || interrupted) && member.backendResume)
+	safe := agent.Turn == nil || member.contextReset || (member.runtimeResume || member.retryFreshOpen) && state.UserStop == nil || inputResume || ((agent.Turn.Status == "completed" || interrupted) && member.backendResume)
 	if r := state.SessionRecovery; r != nil && r.Stage == "rotation" && !r.Blocked {
 		rotation, err := s.store.loadRotation(member.id)
 		if err != nil {

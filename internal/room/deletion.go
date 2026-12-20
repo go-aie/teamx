@@ -330,7 +330,7 @@ func (m *roomManager) checkDeletionSettled(target RoomIdentity) error {
 			if agent.validate() != nil || agent.MemberIdentity != identity {
 				return ErrIdentity
 			}
-			if agent.Turn != nil {
+			if agent.Turn != nil && !legacySessionAdmissionFailure(SessionOptions{MemberIdentity: identity, StatePath: path}, agent) {
 				return fmt.Errorf("%w: Room has a recorded turn without backend settlement", ErrInvalid)
 			}
 		}

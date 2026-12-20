@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 type continuationAttempt struct {
@@ -137,6 +138,63 @@ func (f *continuationSchedulerFixture) quiet(t *testing.T) {
 	case <-time.After(350 * time.Millisecond):
 	}
 }
+
+type failedInputPreparation struct{ *Store }
+
+func (failedInputPreparation) prepareInputWork(context.Context, MemberIdentity, inputstream.Execution, *workContinuationView) (workContinuation, error) {
+	return workContinuation{}, errors.New("input preparation failed")
+}
+
+func TestSessionReservationReleasedBeforeOpen(t *testing.T) {
+	resources := newExecutionResources(executionResourceLimits{Sessions: 1})
+	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		b.ownerUserID = b.access.space.OwnerUserID
+		b.executionResources = resources
+		m.Store = failedInputPreparation{f.h.store}
+	})
+	waitMember(t, f.h.ctx, f.addr, f.id, func(s MemberStatus) bool { return s.Status == "checkpoint_failed" })
+	release, err := resources.acquireSession("next", "space")
+	if err != nil || f.opens.Load() != 0 {
+		t.Fatal("reservation retained after preparation failure", err)
+	}
+	release()
+}
+
+func TestMemberSessionCapacityWait(t *testing.T) {
+	resources := newExecutionResources(executionResourceLimits{SessionsPerSpace: 1})
+	var release func()
+	f := continuationSchedulerWith(t, func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
+		b.ownerUserID = b.access.space.OwnerUserID
+		b.executionResources = resources
+		var err error
+		release, err = b.reserveSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+	})
+	waiting := waitMember(t, f.h.ctx, f.addr, f.id, func(s MemberStatus) bool { return s.Notice != nil && s.Notice.Code == "session_capacity" })
+	state, err := f.h.store.loadScheduling(f.id)
+	if err != nil || state.Used != 0 || waiting.Status != "waiting" || waiting.Active || waiting.Paused || waiting.Agent.Turn != nil ||
+		waiting.WorkContinuation != nil || waiting.Agent.LastOfferedUnreadSeq != 0 || f.opens.Load() != 0 || f.h.list(t).Members[0].UnreadCount != 1 ||
+		!strings.Contains(waiting.Notice.Message, "1/1") {
+		t.Fatal("capacity wait changed admission", waiting, state, err)
+	}
+	release()
+	first := f.attempt(t)
+	readInputStream(t, first.input, "request", roomStreamRef(f.id), 20, true)
+	f.finish <- &dsh.StopError{Reason: "max_tokens"}
+	f.settled(t, 1)
+	// A retained Session at the limit needs no second lease.
+	f.advance(16 * time.Second)
+	f.attempt(t)
+	f.finish <- nil
+	done := f.settled(t, 2)
+	if done.WorkContinuation != nil || done.Notice != nil || f.opens.Load() != 1 || done.TurnBudget.Used != 2 {
+		t.Fatal("resumption did not reuse the original Session", done)
+	}
+}
+
 func TestWorkContinuationSchedulerEmptyInboxAndSuccess(t *testing.T) {
 	parallelFixtureTest(t)
 	f := newContinuationSchedulerFixture(t)

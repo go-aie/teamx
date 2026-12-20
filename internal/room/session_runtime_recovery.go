@@ -3,6 +3,8 @@ package room
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -89,4 +91,46 @@ func (s *service) checkRuntimePreflightRecovery(ctx context.Context, b dshBacken
 		}
 	}
 	return s.checkSessionRecovery(opts.MemberIdentity)
+}
+
+// Older servers reserved the first turn and bound input before checking the
+// deployment quota. Only this exact pre-open failure, with the original,
+// untouched input root and no backend artifacts, proves nothing was launched.
+// Preserve both the failed attempt and the work ID for ordinary continuation.
+func legacySessionAdmissionFailure(opts SessionOptions, a AgentSnapshot) bool {
+	const failure = "room commit or unread page already pending: deployment Session capacity exhausted; close an idle Session or increase administrator limits"
+	t := a.Turn
+	if t == nil || t.Status != "failed" || t.Error != failure || t.StopIntent != stopIntentNone ||
+		t.EndKind != "" || a.TurnNumber != 1 || t.Number != 1 || t.StartReadThrough != 0 ||
+		t.WorkID == "" || t.WorkGeneration != initialSessionGeneration(opts) ||
+		a.MemberIdentity != opts.MemberIdentity || a.InputStateRef != "input-state.json" || a.validate() != nil {
+		return false
+	}
+	dir := filepath.Dir(opts.StatePath)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 3 {
+		return false
+	}
+	for _, entry := range files {
+		if !entry.Type().IsRegular() {
+			return false
+		}
+		switch entry.Name() {
+		case "agent.json", "collaboration.json", "continuation.json":
+		default:
+			return false
+		}
+	}
+	var state memberScheduling
+	if readSnapshot(filepath.Join(dir, "collaboration.json"), &state, maxPrivateFileBytes) != nil ||
+		state.Version != schedulingVersion || state.MemberIdentity != opts.MemberIdentity ||
+		state.Used != 1 || state.SessionStartUsed != 0 || state.SessionGeneration != t.WorkGeneration ||
+		state.UserStop != nil || state.SessionRecovery != nil || state.InboxRecovery != nil || state.RecoveryAttempted {
+		return false
+	}
+	var work workContinuation
+	return readSnapshot(filepath.Join(dir, "continuation.json"), &work, workContinuationBytes) == nil &&
+		work.validate(opts.MemberIdentity) == nil && work.WorkID == t.WorkID && work.CurrentExecution == workExecution(t) &&
+		work.Origin.Execution == work.CurrentExecution && work.Origin.Room.Through == t.SnapshotSeq &&
+		work.Closure == nil && len(work.Pages) == 0 && work.AutoResumeAttempts == 0 && work.RetryGrants == 0
 }

@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
@@ -218,6 +222,48 @@ func TestCollaborationLaunchConfirmationDefaultsAndCancellation(t *testing.T) {
 	}
 }
 
+type startupResponseProbe struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *startupResponseProbe) SetWriteDeadline(d time.Time) error {
+	w.deadline = d
+	return nil
+}
+
+func (w *startupResponseProbe) FlushError() error { return os.ErrDeadlineExceeded }
+
+func TestCollaborationConfirmationLogsBufferedWriteFailure(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	// Missing identity rejects the request before any storage or launch work.
+	m := &roomManager{}
+	for _, action := range []string{"startup-cancel", "startup-confirm"} {
+		w := &startupResponseProbe{ResponseRecorder: httptest.NewRecorder()}
+		r := httptest.NewRequest(http.MethodPost, "/v1/collaboration/"+action, strings.NewReader(`{"operation_id":"original"}`))
+		start := time.Now()
+		m.serveCollaboration(&spaceResponseWriter{ResponseWriter: w}, r)
+		if action == "startup-cancel" {
+			if !w.deadline.IsZero() || log.Len() != 0 {
+				t.Fatal("ordinary request changed its deadline or flushed early")
+			}
+			continue
+		}
+		if w.deadline.Before(start.Add(95 * time.Second)) {
+			t.Fatal("confirmation deadline does not cover the browser wait")
+		}
+		var record map[string]any
+		if json.Unmarshal(log.Bytes(), &record) != nil || record["path"] != r.URL.Path || record["operation_id"] != "original" ||
+			record["status"] != "error" || record["duration_ms"] == nil || record["error"] != os.ErrDeadlineExceeded.Error() {
+			t.Fatal("missing confirmation write diagnostic", log.String())
+		}
+	}
+}
+
 func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	// Complete input still waits for the human by default. Full policy/task
@@ -258,12 +304,28 @@ func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
 	if len(m.index.Rooms) != before {
 		t.Fatal("bypassed confirmation created a Room")
 	}
-	confirmed, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller,
-		OperationID: card.ID, Version: card.Version, DeliveryMode: "task_branch", Integration: card.Selection.Integration}, "startup-confirm")
+	// Expire the ordinary server deadline immediately, without sleeping through
+	// a real preflight. Confirmation must still deliver the original receipt.
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.serveCollaboration(&spaceResponseWriter{ResponseWriter: w}, r)
+	}))
+	server.Config.WriteTimeout = time.Nanosecond
+	server.Start()
+	defer server.Close()
+	body, err := json.Marshal(collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller,
+		OperationID: card.ID, Version: card.Version, DeliveryMode: "task_branch", Integration: card.Selection.Integration})
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := confirmed.(collaborationStartup)
+	resp, err := server.Client().Post(server.URL+"/v1/collaboration/startup-confirm", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var done collaborationStartup
+	if err := json.NewDecoder(resp.Body).Decode(&done); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.Status, err)
+	}
 	if done.Status != "completed" || done.Launch == nil || done.Launch.Control == nil {
 		t.Fatal("card did not complete the original launch", done)
 	}

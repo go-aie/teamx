@@ -409,7 +409,11 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 			result.recovery = rotationReady && (failedOpen || recoverableDSHHistory(agent) || s.limitedInputWork(agent)) && b.checkReset(opts, ref.Directory) == nil
 		}
 	} else if !ref.Pending && agent.Turn != nil {
-		result.blocked = "DSH recovery blocked: backend reference missing for recorded turn"
+		if s.unifiedInputs && rotationReady && legacySessionAdmissionFailure(opts, agent) {
+			result.retryFreshOpen = true
+		} else {
+			result.blocked = "DSH recovery blocked: backend reference missing for recorded turn"
+		}
 	}
 	// Older versions persisted only the exit status of the runtime version
 	// probe. Pending references prove the business Session was never started;

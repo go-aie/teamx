@@ -427,7 +427,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 						if err := readSnapshot(filepath.Join(filepath.Dir(name), "agent.json"), &a, maxPrivateFileBytes); err != nil && !errors.Is(err, os.ErrNotExist) {
 							return inventory, err
 						}
-						if a.Turn != nil {
+						if a.Turn != nil && !legacySessionAdmissionFailure(SessionOptions{MemberIdentity: id, StatePath: name}, a) {
 							return inventory, errors.New("recorded turn has no current Session reference")
 						}
 						continue

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -74,6 +75,7 @@ type MemberAgent struct {
 	latest            *UnreadChanged
 	state             AgentSnapshot
 	session           *ownedSession
+	capacityWait      *sessionCapacityError
 	work              *memberTurn
 	active            bool
 	paused            bool
@@ -298,6 +300,10 @@ func (m *MemberAgent) status() MemberStatus {
 		}
 	}
 	result.Notice = executionNotice(result)
+	if w := m.capacityWait; w != nil && (result.Status == "idle" || result.Status == "recovering" || result.Status == "inbox_waiting") && result.Error == "" && m.ModelGate == "" {
+		result.Status = "waiting"
+		result.Notice = &ExecutionNotice{Code: "session_capacity", Message: w.Error()}
+	}
 	if result.Status == "recovering" {
 		if notice := m.recoveryWaitNotice(); notice != nil {
 			result.Notice = notice
@@ -429,6 +435,7 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 			return MemberStatus{}, err
 		}
 		m.paused, m.retry = true, false
+		m.capacityWait = nil
 		m.withdrawTurn()
 		if msg.Cancel && m.cancel != nil {
 			m.lastError = "cancellation requested; waiting for turn settlement"
@@ -770,6 +777,16 @@ func (m *MemberAgent) schedule() {
 	if m.rotationRequest {
 		return
 	}
+	// Maintenance observes the release without holding a scheduler slot or
+	// repeatedly polling the Room. All ordinary admission checks still apply.
+	if m.capacityWait != nil {
+		select {
+		case <-m.capacityWait.released:
+			m.capacityWait = nil
+		default:
+			return
+		}
+	}
 	if m.checked != nil {
 		_ = m.target.Send(m.owner, startGrantedTurn{m.checked.request.ID})
 		return
@@ -930,6 +947,24 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		m.releaseTurn()
 		return
 	}
+	admission, limited := m.Backend.(sessionAdmission)
+	var release func()
+	if m.session == nil && limited {
+		var err error
+		release, err = admission.reserveSession()
+		if err != nil {
+			m.releaseTurn()
+			var capacity *sessionCapacityError
+			if errors.As(err, &capacity) {
+				m.capacityWait = capacity
+				id := m.Options.MemberIdentity
+				slog.InfoContext(m.owner, "waiting for Session capacity", "scope", capacity.scope, "used", capacity.used, "limit", capacity.limit, "room", id.RoomID, "member", id.AgentID)
+			} else {
+				m.paused, m.lastError = true, err.Error()
+			}
+			return
+		}
+	}
 	// Reserve budget before execution. A crash or failed task admission may
 	// conservatively consume one attempt, but can never renew the allowance.
 	if input.Inbox != nil && m.inboxRecovery != nil {
@@ -939,6 +974,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		m.inboxContinuePending = false
 	}
 	if err := m.persistScheduling(m.enabled, m.turnsUsed+1); err != nil {
+		if release != nil {
+			release()
+		}
 		m.releaseTurn()
 		return
 	}
@@ -952,6 +990,12 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 	work := &memberTurn{session: m.session, state: m.state}
 	// Capture immutable inputs before transferring the Session to the task.
 	cancel, err := actorx.StartTask(m.owner, func(ctx context.Context) (_ struct{}, runErr error) {
+		// Preparation, cancellation and checkpoint failures can all precede Open.
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
 		work.state.TurnNumber++
 		work.state.LastOfferedUnreadSeq = input.NewestUnreadSeq
 		work.state.Turn = &TurnRecord{StopIntent: stopIntentNone, Number: work.state.TurnNumber, Status: "running", StartReadThrough: readThrough,
@@ -1047,7 +1091,15 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			}
 		}()
 		if work.session == nil {
-			session, err := backend.OpenSession(ctx, opts)
+			var session Session
+			var err error
+			if release != nil {
+				reserved := release
+				release = nil
+				session, err = admission.openReservedSession(ctx, opts, reserved)
+			} else {
+				session, err = backend.OpenSession(ctx, opts)
+			}
 			if session != nil {
 				work.session = &ownedSession{Session: session}
 			}
@@ -1130,6 +1182,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		}
 	})
 	if err != nil {
+		if release != nil {
+			release()
+		}
 		m.lastError = err.Error() // Pending state is retained for maintenance.
 		_ = m.persistScheduling(m.enabled, m.turnsUsed)
 		m.releaseTurn()

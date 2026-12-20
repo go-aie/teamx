@@ -276,6 +276,73 @@ func settledStartupTurn(t *testing.T, mode string) (*continuationSchedulerFixtur
 	return f, s
 }
 
+func legacyCapacityTurn(t *testing.T) (*continuationSchedulerFixture, MemberStatus) {
+	t.Helper()
+	state := historyRoom(1, "still unread")
+	state.InputLog = &roomLogRoot{Version: 1}
+	h := openRoomHarness(t, filepath.Join(t.TempDir(), "rooms", state.RoomID), state.RoomIdentity, 10*time.Second)
+	if err := h.store.SaveRoom(state); err != nil {
+		t.Fatal(err)
+	}
+	id := h.memberID("A", "generation-A")
+	if _, err := h.store.openPlatformInputStorage(id, storageAdapters()); err != nil {
+		t.Fatal(err)
+	}
+	exec := inputstream.Execution{Generation: "session.json.dsh", Turn: 1}
+	if err := h.store.saveScheduling(memberScheduling{Version: schedulingVersion, MemberIdentity: id, Enabled: true, Used: 1, SessionGeneration: exec.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	work, err := h.store.prepareInputWork(h.ctx, id, exec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := AgentSnapshot{Version: formatVersion, MemberIdentity: id, InputStateRef: "input-state.json", TurnNumber: 1, LastOfferedUnreadSeq: 1,
+		Turn: &TurnRecord{Number: 1, Status: "failed", StopIntent: stopIntentNone, WorkID: work.WorkID, WorkGeneration: exec.Generation, SnapshotSeq: 1, OfferedUnreadSeq: 1,
+			Error: "room commit or unread page already pending: deployment Session capacity exhausted; close an idle Session or increase administrator limits"}}
+	if err := h.store.SaveAgent(failed); err != nil {
+		t.Fatal(err)
+	}
+	f := &continuationSchedulerFixture{h: h, id: id, entered: make(chan continuationAttempt, 1), finish: make(chan error, 1)}
+	f.clock.Store(time.Now().UnixNano())
+	return f, MemberStatus{CurrentGeneration: exec.Generation, WorkContinuation: h.store.continuationStatus(id)}
+}
+
+func TestLegacyCapacityRequiresUnopenedSession(t *testing.T) {
+	f, _ := legacyCapacityTurn(t)
+	opts := adapterOptions(f.h.store, f.id)
+	a, err := f.h.store.LoadAgent(f.id)
+	if err != nil || !legacySessionAdmissionFailure(opts, a) {
+		t.Fatal("expected unopened Session", err)
+	}
+	original := *a.Turn
+	for _, change := range []func(*TurnRecord){
+		func(turn *TurnRecord) { turn.Error += "\ncleanup pending" },
+		func(turn *TurnRecord) { turn.StopIntent = stopIntentUser },
+		func(turn *TurnRecord) { turn.WorkID = "other" },
+	} {
+		turn := original
+		change(&turn)
+		a.Turn = &turn
+		if legacySessionAdmissionFailure(opts, a) {
+			t.Fatal("unsafe recovery", turn)
+		}
+	}
+	if err := f.h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager := roomManager{store: &Store{dir: filepath.Dir(filepath.Dir(f.h.store.dir))}, platformCatalog: defaultPlatformCatalog()}
+	entry := roomIndexEntry{RoomIdentity: f.id.RoomIdentity}
+	if err := manager.checkClosedWorkspaceSettledLocked(entry); err != nil {
+		t.Fatal("unopened Lead blocked worker retirement", err)
+	}
+	if err := os.Mkdir(dshStateDir(opts.StatePath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.checkClosedWorkspaceSettledLocked(entry); err == nil {
+		t.Fatal("backend artifacts require settlement")
+	}
+}
+
 // Reopen the actual directory and original production startup reconciliation.
 // Only the component and its independently stored settlement evidence are controlled.
 func TestWorkContinuationRecoveryStartup(t *testing.T) {
@@ -286,11 +353,13 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 	if err := seed.h.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"normal", "before-input", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
+	for _, mode := range []string{"normal", "capacity", "before-input", "interrupted", "interrupted-reset", "configuration-upgrade", "configuration-limit-upgrade", "configuration-request-limit-upgrade", "prepared", "paused", "stop-intent", "unsettled", "hard-cancel", "hard-cancel-window", "workspace"} {
 		t.Run(mode, func(t *testing.T) {
 			var f *continuationSchedulerFixture
 			s := settled
 			switch mode {
+			case "capacity":
+				f, s = legacyCapacityTurn(t)
 			case "before-input", "paused", "configuration-request-limit-upgrade", "prepared":
 				f, s = settledStartupTurn(t, mode)
 			default:
@@ -358,18 +427,21 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 				saveScheduling()
 			}
 			dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, s.CurrentGeneration)
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			if mode == "interrupted-reset" {
-				if err := os.WriteFile(filepath.Join(dir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
+			var data []byte
+			if mode != "capacity" {
+				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-			}
-			ref := map[string]any{"version": 1, "sessionId": "old-controlled-session", "configSHA256": "test", "stopped": mode != "unsettled" && mode != "interrupted-reset"}
-			data, _ := json.Marshal(ref)
-			if err := os.WriteFile(filepath.Join(dir, "backend.json"), data, 0600); err != nil {
-				t.Fatal(err)
+				if mode == "interrupted-reset" {
+					if err := os.WriteFile(filepath.Join(dir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ref := map[string]any{"version": 1, "sessionId": "old-controlled-session", "configSHA256": "test", "stopped": mode != "unsettled" && mode != "interrupted-reset"}
+				data, _ = json.Marshal(ref)
+				if err := os.WriteFile(filepath.Join(dir, "backend.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			path := f.h.store.dir
 			if err := f.h.store.Close(); err != nil {
@@ -468,7 +540,7 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			if work.WorkID != root || work.AutoResumeAttempts != 1 || (next.input.execution.Generation == s.CurrentGeneration) == rotated {
 				t.Fatal(work)
 			}
-			if mode == "before-input" {
+			if mode == "before-input" || mode == "capacity" {
 				if len(work.Pages) != 0 || f.h.list(t).Members[0].ReadThrough != 0 {
 					t.Fatal("startup invented delivery")
 				}

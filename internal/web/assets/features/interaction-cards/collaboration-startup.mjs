@@ -164,6 +164,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
    integration.value=op.selection.integration?.native_id||'';
   }
   const waiting=op.status==='waiting',busy=scope.busy(op.operation_id),terminal=['completed','cancelled'].includes(op.status);
+  if(terminal)scope.clearError(op.operation_id);
   title.textContent=op.status==='completed'?'协作已启动':op.status==='cancelled'?'已取消协作启动':waiting?'开始协作开发':'协作启动待核对';
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
   summary.textContent=`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
@@ -187,9 +188,26 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   try {
    const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,usingCodex()?95000:55000);
    if(!scope.current(generation)||disposed)return;actions.accept(receipt);
-   if(receipt.status==='completed')await runtime.refresh();
-  }catch(error){if(scope.current(generation)&&!disposed)scope.setError(id,error.code==='code_policy_unsupported'?`完整代码流程暂不可启动：${error.codePreflight?.missing?.length?error.codePreflight.missing.map(codeBlockerLabel).join('；'):'请核对上方缺少的能力'}。尚未开始协作。`:error.message||'启动结果待核对，请继续原操作。');}
-  finally{if(scope.current(generation)&&!disposed){scope.end(id);void actions.reconcile();}}
+  }catch(error){
+   if(!scope.current(generation)||disposed)return;
+   const uncertain=error instanceof SyntaxError||error instanceof TypeError||error.code==='request_timeout'||[502,503,504].includes(error.status);
+   let message=error.message;
+   if(error.code==='code_policy_unsupported'){
+    const missing=error.codePreflight?.missing;
+    message=`完整代码流程暂不可启动：${missing?.length?missing.map(codeBlockerLabel).join('；'):'请核对上方缺少的能力'}。尚未开始协作。`;
+   }else if(uncertain||!message){
+    message=cancelling?'取消结果待核对，请查看原卡片进度。':'启动结果待核对，请查看原卡片进度。';
+   }
+   scope.setError(id,message);
+  }finally{
+   if(scope.current(generation)&&!disposed){
+    // Re-read the original operation before allowing another confirmation.
+    try{await actions.reconcile();}
+    finally{if(scope.current(generation))scope.end(id);}
+   }
+  }
+  // A recovered receipt can also point to a Room missing from the old catalog.
+  if(scope.current(generation)&&!disposed&&op.status==='completed')await runtime.refresh();
  }
  start.addEventListener('click',()=>void submit(false));cancel.addEventListener('click',()=>void submit(true));
  open.addEventListener('click',()=>actions.openCollaboration(op.launch?.room));

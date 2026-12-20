@@ -134,6 +134,7 @@ func cancellationOnly(err error, allowed func(error) bool) bool {
 }
 
 type backendRecovery struct {
+	retryFreshOpen   bool
 	runtimeResume    bool
 	reference        sessionReference
 	resume, recovery bool

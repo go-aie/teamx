@@ -33,6 +33,7 @@ type executionResources struct {
 	sessions int
 	users    map[string]int
 	spaces   map[string]int
+	released map[sessionScope]chan struct{} // one notification per saturated quota, no member registry
 }
 
 func newExecutionResources(l executionResourceLimits) *executionResources {
@@ -40,6 +41,20 @@ func newExecutionResources(l executionResourceLimits) *executionResources {
 }
 
 func withinResourceLimit(limit, count int) bool { return limit == 0 || count <= limit }
+
+type sessionScope struct{ kind, id string }
+
+type sessionCapacityError struct {
+	scope       string
+	used, limit int
+	released    <-chan struct{}
+}
+
+func (e *sessionCapacityError) Unwrap() error { return ErrBusy }
+func (e *sessionCapacityError) Error() string {
+	label := map[string]string{"server": "服务", "user": "用户", "space": "Space"}[e.scope]
+	return fmt.Sprintf("当前%s的 Session 额度已满（%d/%d），释放后将自动继续。", label, e.used, e.limit)
+}
 
 func (r *executionResources) acquireSession(user, space string) (func(), error) {
 	if r == nil {
@@ -50,10 +65,24 @@ func (r *executionResources) acquireSession(user, space string) (func(), error) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !withinResourceLimit(r.limits.Sessions, r.sessions+1) ||
-		!withinResourceLimit(r.limits.SessionsPerUser, r.users[user]+1) ||
-		!withinResourceLimit(r.limits.SessionsPerSpace, r.spaces[space]+1) {
-		return nil, fmt.Errorf("%w: deployment Session capacity exhausted; close an idle Session or increase administrator limits", ErrBusy)
+	scopes := [...]sessionScope{{"space", space}, {"user", user}, {"server", ""}}
+	for _, scope := range scopes {
+		used, limit := r.sessions, r.limits.Sessions
+		switch scope.kind {
+		case "space":
+			used, limit = r.spaces[space], r.limits.SessionsPerSpace
+		case "user":
+			used, limit = r.users[user], r.limits.SessionsPerUser
+		}
+		if !withinResourceLimit(limit, used+1) {
+			if r.released == nil {
+				r.released = make(map[sessionScope]chan struct{})
+			}
+			if r.released[scope] == nil {
+				r.released[scope] = make(chan struct{})
+			}
+			return nil, &sessionCapacityError{scope.kind, used, limit, r.released[scope]}
+		}
 	}
 	r.sessions++
 	r.users[user]++
@@ -64,6 +93,12 @@ func (r *executionResources) acquireSession(user, space string) (func(), error) 
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.sessions--
+			for _, scope := range scopes {
+				if ch := r.released[scope]; ch != nil {
+					close(ch)
+					delete(r.released, scope)
+				}
+			}
 			r.users[user]--
 			r.spaces[space]--
 			if r.users[user] == 0 {

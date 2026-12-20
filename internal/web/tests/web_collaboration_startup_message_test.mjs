@@ -9,12 +9,12 @@ const target={room_id:'C',room_instance:'instance-C',name:'协作目标',status:
 const startup=()=>({schema:2,operation_id:'startup',room_id:'R',room_instance:'instance-R',agent_id:'a',membership_id:'member-a',source_seq:1,source_author:{kind:'human',id:'tester'},created_at:'2026-11-11T01:00:01Z',version:3,status:'completed',message:'请确认本次协作设置。',initial:{source_seq:1,root:ref('1')},selection:{delivery_mode:'code',subtask_merge_mode:'auto',root:ref('1'),integration:ref('2'),target_branch:'main',max_parallel_workers:3},tasks:[],launch:{status:'dispatch_enabled',room:{room_id:target.room_id,room_instance:target.room_instance,status:'ready'},room_link:'#room/C/instance-C'}});
 
 function apiWithStartup({missing=false}={}){
- const api=fixture(),original=api.request.bind(api);api.op=startup();api.navigation={target:{},busy:false,extraRooms:[]};
+ const api=fixture(),original=api.request.bind(api);api.op=startup();api.navigation={missing,target:{},busy:false,extraRooms:[]};
  api.request=async(path,body,...args)=>{
   if(path==='/v1/rooms'){
    const catalog=await original(path,body,...args);
    const rooms=catalog.rooms.map(room=>({...room,runtime_status:"ready"}));
-   return {...catalog,busy:api.navigation.busy,rooms:missing?rooms:[...rooms,{...structuredClone(target),...api.navigation.target},...structuredClone(api.navigation.extraRooms)]};
+   return {...catalog,busy:api.navigation.busy,rooms:api.navigation.missing?rooms:[...rooms,{...structuredClone(target),...api.navigation.target},...structuredClone(api.navigation.extraRooms)]};
   }
   if(path.startsWith('/v1/rooms/open?'))return {status:'running'};
   if(path==='/v1/read')return {messages:[{seq:1,author:{kind:'human',id:'tester'},text:'发起协作',created_at:'2026-11-11T01:00:00Z'}],snapshot_seq:1,cleared_through:0,has_more:false};
@@ -40,6 +40,29 @@ test('startup guidance shares the card timeline row, survives updates and keeps 
  delete api.op.message;await ui.refresh();await settle();
  assert.equal(row(ui).querySelector('.message-text').textContent,'');
  assert.equal(interactionView(api.op).message,'');
+});
+
+test('empty 502 after confirmation recovers the same Room without resubmitting or retaining the transport error',async()=>{
+ const api=apiWithStartup({missing:true}),original=api.request;
+ api.op={...startup(),version:1,status:'waiting',launch:null};
+ let writes=0;
+ api.request=async(path,body,...args)=>{
+  if(path!=='/v1/collaboration/startup-confirm')return original(path,body,...args);
+  writes++;
+  api.navigation.missing=false;
+  api.op=startup();
+  return new Response(null,{status:502}).json();
+ };
+ const ui=await launch(api);await ui.select('Review');await settle();
+ const card=row(ui).querySelector('.message-interactions').children[0];
+ for(const input of card.querySelectorAll('input'))input.reportValidity=()=>true;
+ await card.querySelectorAll('button').find(b=>b.textContent==='开始协作').emit('click');await settle();
+ assert.equal(writes,1);
+ assert.equal(open(ui).hidden,false);
+ assert.equal(card.children.at(-1).textContent,'');
+ await open(ui).emit('click');await settle();
+ assert.equal(ui.el('room-name').textContent,target.name);
+ assert.equal(writes,1);
 });
 
 test('completed startup opens the current catalog room without another rooms/open request',async()=>{

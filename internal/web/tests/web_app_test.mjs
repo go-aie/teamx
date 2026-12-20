@@ -55,6 +55,11 @@ test("Owned execution cleanup stays distinct from running work and recovery back
   assert.equal(ui.el("agent-status").textContent,"清理中");
   assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
   assert.match(ui.el("agent-error").textContent,/正在清理原执行/);
+  member.status="waiting";
+  member.execution={active:false,paused:false,notice:{code:"session_capacity",message:"当前 Space 的 Session 额度已满（4/4），释放后将自动继续。"},work_continuation:{state:"pending"}};
+  await ui.refresh();await settle();
+  assert.equal(ui.el("agent-error").textContent,member.execution.notice.message);
+  assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
 });
 
 test("Session recovery shows progress with pause and keeps internal failures in diagnostic details", async () => {

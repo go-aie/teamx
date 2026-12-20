@@ -195,12 +195,24 @@ func (b dshBackend) OpenSession(ctx context.Context, opts SessionOptions) (Sessi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	release, err := b.reserveSession()
+	if err != nil {
+		return nil, err
+	}
+	return b.openReservedSession(ctx, opts, release)
+}
+
+func (b dshBackend) reserveSession() (func(), error) {
 	space := ""
 	if b.access != nil {
 		space = b.access.space.SpaceID
 	}
-	release, err := b.executionResources.acquireSession(b.ownerUserID, space)
-	if err != nil {
+	return b.executionResources.acquireSession(b.ownerUserID, space)
+}
+
+func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions, release func()) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		release()
 		return nil, err
 	}
 	if b.inputService != nil {

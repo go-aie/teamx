@@ -86,6 +86,7 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 		}
 		recovered.backendResume, recovered.recovery = backend.resume, backend.recovery && rotationErr == nil
 		recovered.runtimeResume = backend.runtimeResume
+		recovered.retryFreshOpen = backend.retryFreshOpen
 		// Rotation reconciliation failures take precedence unless the adapter
 		// has a more specific backend/configuration failure, as before.
 		if backend.blocked != "" {

@@ -47,6 +47,18 @@ test('adjusting delivery scope is an explicit human choice and cannot retain a h
  assert.match(h.errors.get('launch-one'),/original operation unavailable/);
 });
 
+test('timeout keeps the original startup available for reconciliation until a terminal receipt arrives',async()=>{
+ const h=await harness(async()=>{throw Object.assign(Error('请求超时，请稍后重试。'),{code:'request_timeout'});});
+ await h.start.emit('click');await settle();
+ const pending={...operation(),version:2,status:'accepted'};
+ h.card.update(pending);
+ assert.match(h.element.children.at(-1).textContent,/启动结果待核对/);
+ assert.equal(h.start.textContent,'核对并继续原启动');
+ h.card.update({...pending,status:'completed',version:3});
+ assert.equal(h.errors.size,0);
+ assert.equal(h.element.children.at(-1).textContent,'');
+});
+
 test('missing integration keeps the startup card pending and opens its actual choice',async()=>{
  let writes=0;const h=await harness(async()=>{writes++;});h.fields[2].value='';
  await h.start.emit('click');await settle();assert.equal(writes,0);assert.equal(h.settings.open,true);
