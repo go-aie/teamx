@@ -14,7 +14,9 @@ import (
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
-var errExpired = errors.New("设备授权已过期。请在「设置 → 协作」为原设备续期后重连，无需重新配对")
+var errWorkerRunning = errors.New("当前设备的 Worker 已在运行，无需重复启动。\n如需调整并发上限，请先停止原进程，再使用 --max-workers 参数重新启动。")
+
+var errExpired = errors.New("这台设备已绑定，原授权已过期。请在「设置 → 协作」为原设备续期，再用原地址重连，无需 --pair")
 
 var errDenied = link.ErrPairDenied
 
@@ -118,8 +120,8 @@ func (id identity) executionRoot(dir string) string {
 	return dir
 }
 
-func checkBinding(ctx context.Context, c *link.Connector, id identity) (link.BindingState, error) {
-	result, err := c.Pair(ctx, link.PairRequest{Action: "binding", ID: link.Fingerprint(id.Key)}, id.Key)
+func checkBinding(ctx context.Context, c *link.Connector, id identity, pairID string) (link.BindingState, error) {
+	result, err := c.Pair(ctx, link.PairRequest{Action: "binding", ID: link.Fingerprint(id.Key), PairID: pairID}, id.Key)
 	if err != nil {
 		return "", err
 	}
@@ -134,16 +136,39 @@ func checkBinding(ctx context.Context, c *link.Connector, id identity) (link.Bin
 	}
 }
 
+func readDeviceIdentity(path string, c *link.Connector, interactive bool) (identity, error) {
+	var id identity
+	if err := persistence.ReadJSON(path, &id, 4096); err != nil {
+		return identity{}, err
+	}
+	if id.Origin != c.Origin || len(id.Key) < 26 || !id.Scope.Valid() || interactive && !id.Scope.Execution || !interactive && id.Scope != c.Hello.Scope {
+		return identity{}, errors.New("device bound to another origin or scope, use a fresh private directory")
+	}
+	return id, nil
+}
+
+// Only the lock holder may run deviceIdentity, replace a key or connect.
+// A duplicate invocation can still identify the device to the waiting page.
+func duplicatePairing(ctx context.Context, c *link.Connector, dir, pairID string) error {
+	id, err := readDeviceIdentity(filepath.Join(dir, "device.json"), c, true)
+	if err != nil {
+		return errWorkerRunning
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if _, err := checkBinding(ctx, c, id, pairID); err != nil {
+		return fmt.Errorf("%w\n未能核实原设备绑定，请返回设备列表查看状态。", errWorkerRunning)
+	}
+	return errWorkerRunning
+}
+
 func deviceIdentity(ctx context.Context, c *link.Connector, dir string, interactive bool, pairID string) (identity, error) {
 	path := filepath.Join(dir, "device.json")
 	pending := filepath.Join(dir, "pairing.json")
 	writer := persistence.NewWriter(persistence.DefaultOperations())
-	var id identity
 	var previous *identity
-	if err := persistence.ReadJSON(path, &id, 4096); err == nil {
-		if id.Origin != c.Origin || len(id.Key) < 26 || !id.Scope.Valid() || interactive && !id.Scope.Execution || !interactive && id.Scope != c.Hello.Scope {
-			return id, errors.New("device bound to another origin or scope, use a fresh private directory")
-		}
+	id, err := readDeviceIdentity(path, c, interactive)
+	if err == nil {
 		if !interactive {
 			return id, nil
 		}
@@ -156,7 +181,7 @@ func deviceIdentity(ctx context.Context, c *link.Connector, dir string, interact
 				return id, err
 			}
 		}
-		state, err := checkBinding(ctx, c, id)
+		state, err := checkBinding(ctx, c, id, pairID)
 		if err != nil {
 			return id, fmt.Errorf("无法核实已有设备的授权状态，已保留原记录。请检查服务连接及版本：%w", err)
 		}
@@ -165,6 +190,9 @@ func deviceIdentity(ctx context.Context, c *link.Connector, dir string, interact
 			fmt.Println("设备已绑定，无需重新配对。正在使用原绑定重连。")
 			return id, nil
 		case link.BindingExpired:
+			if pairID != "" {
+				return id, fmt.Errorf("%w。本次不会生成 8 位配对码", errExpired)
+			}
 			return id, errExpired
 		case link.BindingRevoked:
 			old := id

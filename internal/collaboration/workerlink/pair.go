@@ -21,10 +21,13 @@ const (
 )
 
 // ID identifies the web application, or the device fingerprint for a
-// read-only binding check. Both require the device's own key.
+// binding check. Both require the device's own key.
 type PairRequest struct {
 	Action, ID string
-	Hello      Hello
+	// On binding checks only, correlate the existing device with the web
+	// command that was run. This never selects or authorizes a candidate.
+	PairID string `json:",omitempty"`
+	Hello  Hello
 }
 
 type PairResult struct {
@@ -38,7 +41,7 @@ type PairResult struct {
 
 var ErrPairDenied = errors.New("配对申请无效、已结束或已选择其他设备。请在「设置 → 协作」中重新添加设备")
 
-// Pair retries only reads. After an ambiguous submission the caller checks
+// Pair retries only idempotent requests. After an ambiguous submission the caller checks
 // the original application with the same device key.
 func (c *Connector) Pair(ctx context.Context, q PairRequest, key string) (PairResult, error) {
 	for delay := time.Second; ; delay = min(2*delay, 8*time.Second) {
@@ -59,6 +62,13 @@ func (c *Connector) pairOnce(ctx context.Context, q PairRequest, key string) (Pa
 	res, err := c.post(ctx, "pair", key, q)
 	if err != nil {
 		return result, err
+	}
+	// Older servers reject unknown JSON fields. Preserve their binding check
+	// without the optional web hint, never retry a refusal as a new pairing.
+	if res.StatusCode == http.StatusBadRequest && q.Action == "binding" && q.PairID != "" {
+		res.Body.Close()
+		q.PairID = ""
+		return c.pairOnce(ctx, q, key)
 	}
 	defer res.Body.Close()
 	if q.Action != "binding" && (res.StatusCode == http.StatusGone || res.StatusCode == http.StatusForbidden && q.Action != "status") {

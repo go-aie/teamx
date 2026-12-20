@@ -60,14 +60,14 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   code.addEventListener("compositionend",updateCode);
   for (const event of ["focus","selectionchange","keyup","click"]) code.addEventListener(event,drawCode);
 
-  function bindCopy(copy, command, available) {
+  function bindCopy(copy, command, available, label = "复制命令") {
     copy.append(createCopyIcon(document));
     let resetTimer, revision = 0;
     function resetCommand() {
       revision++;
       clearTimeout(resetTimer);
       copy.dataset.copied = "false";
-      copy.title = "复制命令";
+      copy.title = label;
       copy.setAttribute("aria-label",copy.title);
     }
     copy.addEventListener("click",async()=>{
@@ -100,16 +100,20 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     pending?.ID && !pending.Device && env.performance.now() < deadline);
 
   const installCommand = $("worker-install-command");
-  const resetInstall = bindCopy($("worker-copy-install"), installCommand, () => !!installCommand.textContent);
+  const resetInstall = bindCopy($("worker-copy-install"), installCommand, () => !!installCommand.textContent, "复制在线安装命令");
+  bindCopy($("worker-copy-offline"), $("worker-offline-command"), () => $("worker-offline").open, "复制离线安装命令");
   function showInstaller(version) {
-    const command = /^v\d+\.\d+\.\d+$/.test(version)
-      ? `curl -fsSL https://github.com/go-aie/teamx/releases/download/${version}/install-worker.sh | bash`
-      : "";
-    $("worker-install-release").hidden = !command;
-    $("worker-install-local").hidden = !!command;
-    if (installCommand.textContent !== command) {
-      resetInstall();
-      installCommand.textContent = command;
+    const release = /^v\d+\.\d+\.\d+$/.test(version);
+    const base = "https://github.com/go-aie/teamx/releases/" + (release ? `download/${version}` : "latest/download");
+    const script = base + "/install-worker.sh";
+    const command = `curl -fsSL ${script} | bash`;
+    if (installCommand.textContent === command) return;
+    resetInstall();
+    installCommand.textContent = command;
+    $("worker-install-local").hidden = release;
+    $("worker-installer").href = script;
+    for (const target of ["darwin-arm64","darwin-amd64","linux-arm64","linux-amd64"]) {
+      $("worker-"+target).href = `${base}/teamx-worker-${target}.tar.gz`;
     }
   }
 
@@ -175,18 +179,30 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     chooseAddress(lanOrigins.includes(currentLAN) ? currentLAN : lanOrigins[0] || origin);
   }
 
-  function showPairing(active) {
-    if (!active || pending?.Device) closeAddresses();
-    $("worker-pair").hidden = $("worker-back").hidden = !active;
-    $("worker-title").textContent = active ? "添加协作设备" : "已绑定的设备";
+  // Preparation and expiry survive polls that return no active request.
+  let step = "list";
+  function showStep(next) {
+    if (next !== "pair") closeAddresses();
+    const adding = next !== "list";
+    const back = $("worker-back");
+    back.hidden = !adding || next === "expired";
+    back.title = next === "pair" ? "取消配对并返回准备设备" : "返回设备列表";
+    back.setAttribute("aria-label",back.title);
+    $("worker-title").textContent = adding ? "添加协作设备" : "已绑定的设备";
+    $("worker-add").hidden = adding || !state.workerManagement;
+    $("worker-list").hidden = adding || !!selected;
+    for (const id of ["prepare","pair","expired"]) $("worker-"+id).hidden = next !== id;
+    if (step === next) return;
+    step = next;
+    $("settings-panels").scrollTop = 0;
+    if (next !== "prepare") {
+      for (const id of ["install","offline","linux"]) $("worker-"+id).open = false;
+    }
   }
 
   function showExpired() {
     clearCode();
-    showPairing(false);
-    $("worker-install").hidden = true;
-    $("worker-expired-message").textContent = "配对申请已过期";
-    $("worker-expired").hidden = false;
+    showStep("expired");
   }
 
   function tick() {
@@ -207,7 +223,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   function busy(value) {
     $("worker-list").inert = $("worker-detail").inert = value;
     $("worker-detail-back").disabled = value;
-    for (const name of ["add","back","match","confirm","cancel","regenerate","dismiss"]) $("worker-"+name).disabled = value;
+    for (const name of ["add","start","back","existing-open","to-list","match","confirm","cancel","regenerate","dismiss"]) $("worker-"+name).disabled = value;
   }
 
   function clear() {
@@ -216,59 +232,82 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     busy(false); clearTimeout(feedbackTimer);
     clearTimeout(countdown); resetCommand();
     generation++; clearTimeout(timer); pending = null;
-    showPairing(false);
-    $("worker-install").open = false;
-    $("worker-install").hidden = $("worker-expired").hidden = true;
+    showStep("list");
     clearCode();
-    $("worker-add").hidden = !state.workerManagement;
     $("worker-disabled").hidden = state.workerManagement;
     $("worker-lan").hidden = $("worker-local").hidden = true;
     $("worker-local").open = $("worker-identity").open = $("worker-device-details").open = false;
-    $("worker-list").hidden = false;
     for (const key of ["list","scope","host","fingerprint","feedback"]) $("worker-"+key).textContent = "";
   }
 
-  function render({devices, pending:pair, origin, lan_origins, lan_origin, restart_required, now, server_version}) {
+  function showExistingDevice(pair,devices) {
+    const device = pair.ExistingDevice && devices.find(d=>d.ID===pair.ExistingDevice && !d.Revoked);
+    $("worker-existing").hidden = !device;
+    $("worker-time").hidden = $("worker-identity").hidden = !!device;
+    $("worker-instructions").hidden = $("worker-match").hidden = !!device || !!pair.Device;
+    $("worker-expired-help").hidden = !devices.some(d=>!d.Revoked && !d.Authorized);
+    if (!device) return;
+    closeAddresses();
+    const name = deviceName(device);
+    $("worker-existing-name").textContent = device.Host && name!==device.Host ? name+" · "+device.Host : name;
+    let message = "这台设备已绑定，原授权已过期。无需输入配对码，请为原设备续期后重连。";
+    if (device.Authorized) {
+      message = device.Online
+        ? "这台设备已绑定，Worker 正在运行。无需重复启动或重新配对。"
+        : "这台设备已绑定，授权仍有效。无需输入配对码，请在原设备查看连接状态。";
+    }
+    const status = $("worker-existing-message");
+    if (status.textContent !== message) status.textContent = message;
+    $("worker-existing-open").textContent = device.Authorized ? "查看原设备" : "为原设备续期";
+  }
+
+  function render({devices, pending:pair, origin, lan_origins, lan_origin, restart_required, now, server_version}, action, addDevice) {
     showInstaller(server_version);
-    if (pair) $("worker-expired").hidden = true;
-    if (pending && !pair) {
-      if (devices.some(d=>d.ID===pending.Device)) {
-        $("worker-expired").hidden = true;
+    if (pair) showStep("pair");
+    else if (addDevice) showStep("prepare");
+    else if (action === "cancel") showStep("list");
+    else if (pending) {
+      if (pending.ExistingDevice) {
+        showStep("list");
+        feedback("配对申请已结束。已绑定的设备可在列表中查看或续期。",true);
+      } else if (devices.some(d=>d.ID===pending.Device)) {
+        showStep("list");
         feedback("设备已绑定。",true);
       } else if (Date.parse(now) >= Date.parse(pending.Expires) || env.performance.now() >= deadline) {
         showExpired();
-      } else feedback("配对已结束。如需重试，请重新添加设备。");
+      } else {
+        showStep("list");
+        feedback("配对已结束。如需重试，请重新添加设备。");
+      }
     }
     const changed = pending?.ID !== pair?.ID;
-    if (changed || pair?.Device) clearCode();
-    if (pending?.ID === pair?.ID && !pending?.Device && pair?.Device) feedback("");
+    if (changed || pair?.Device || pair?.ExistingDevice) clearCode();
+    if (!changed && (pair?.Device !== pending?.Device || pair?.ExistingDevice !== pending?.ExistingDevice)) feedback("");
     clearTimeout(countdown);
     if (changed) {
-      $("worker-install").open = false;
       $("worker-local").open = $("worker-identity").open = $("worker-device-details").open = false;
       resetCommand();
     }
     pending = pair;
+    if (pair?.Device) closeAddresses();
     if (changed && pair && !pair.Device) setupAddresses(origin || window.location.origin, lan_origins, lan_origin);
     if (!pair || pair.Device) $("worker-lan").hidden = !lan_origin;
     $("worker-no-lan").hidden = lan_origins?.length !== 0;
     $("worker-restart").hidden = !restart_required;
     $("worker-local").hidden = !!restart_required || !!lan_origins || !(origin || window.location.origin).startsWith("http://") || !!state.deploymentManaged;
-    showPairing(!!pair);
-    $("worker-install").hidden = pair ? !!pair.Device : devices.length > 0 || !$("worker-expired").hidden;
-    $("worker-add").hidden = !!pair || !$("worker-expired").hidden;
     if (pair) {
       const {Scope:s, Hello:h} = pair;
       $("worker-scope").textContent = `账号 ${s.Account}\n空间 ${s.Space}`;
       $("worker-expiry").title = formatDate(pair.Expires);
-      $("worker-instructions").hidden = $("worker-warning").hidden = $("worker-match").hidden = !!pair.Device;
+      showExistingDevice(pair,devices);
+      $("worker-warning").hidden = !!pair.Device;
       $("worker-review").hidden = $("worker-device-details").hidden = $("worker-confirm").hidden = !pair.Device;
       $("worker-host").textContent = `${h.Host} · ${systemLabel(h)} · 并发 ${h.MaxWorkers}`;
       $("worker-fingerprint").textContent = pair.Device;
       $("worker-cancel").hidden = !pair.Device;
       // Use the server clock for expiry and local elapsed time between polls.
       deadline = env.performance.now() + (Date.parse(pair.Expires) - (now ? Date.parse(now) : Date.now()));
-      tick();
+      if ($("worker-existing").hidden) tick();
     }
     const list = $("worker-list");
     const current = !pair && devices.find(d=>d.ID===selected?.ID);
@@ -278,8 +317,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     }
     const focused = document.activeElement?.dataset?.workerKey;
     list.replaceChildren();
-    list.hidden = !!current || $("worker-add").hidden;
-    if ($("worker-add").hidden) return;
+    list.hidden = !!current || step !== "list";
+    if (step !== "list") return;
     if (!devices.length) {
       const empty = node("div");
       empty.className = "platforms-empty";
@@ -305,6 +344,17 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     return el;
   }
 
+  function reconnectCommand(d, id, available = ()=>true) {
+    const row = node("div"), command = node("code",`teamx-worker connect ${d.Origin} --max-workers ${d.Limit}`);
+    const copy = button("");
+    copy.id = id;
+    copy.className = "icon-button copy-icon-button";
+    row.className = "worker-value";
+    row.append(command,copy);
+    bindCopy(copy,command,()=>selected===d && available());
+    return row;
+  }
+
   function concurrencyFields(fields, d) {
     const value = node("dd",String(d.Limit));
     const help = node("dd");
@@ -322,13 +372,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     value.append(toggle);
     help.append(node("div","所有 Room 共享此上限。先暂停接收任务，等任务结束后，在这台电脑上停止 Worker。"));
     if (d.Origin) {
-      const row = node("div"), command = node("code",`teamx-worker connect ${d.Origin} --max-workers ${d.Limit}`);
-      const copy = button("");
-      copy.id = "worker-limit-copy";
-      copy.className = "icon-button copy-icon-button";
-      row.className = "worker-value";
-      row.append(command,copy);
-      bindCopy(copy,command,()=>selected===d && !help.hidden);
+      const row = reconnectCommand(d,"worker-limit-copy",()=>!help.hidden);
       help.append(row,node("div",`将末尾的 ${d.Limit} 改为所需并发数（1–31），运行命令后恢复接收任务。无需重新配对。`));
     } else {
       help.append(node("div","请沿用原连接地址，去掉 --pair 及配对标识，使用 --max-workers 指定并发数（1–31）。重连后恢复接收任务，无需重新配对。"));
@@ -412,7 +456,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       }
       if (!d.Online) {
         const last = d.LastSync.startsWith("0001") ? "暂无在线记录" : "上次在线 "+formatDate(d.LastSync);
-        info.append(node("small",last+"。若 Worker 已退出，请重新运行连接命令。"));
+        info.append(node("small",d.Authorized ? last+"。若 Worker 已退出，请重新运行连接命令。" : last));
       } else if (d.Checking) {
         info.append(node("small","正在检查 Codex，请保持终端运行。"));
       } else if (d.Authorized && d.Failure==="login") {
@@ -471,6 +515,12 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   }
 
   function back() {
+    if (step !== "list") {
+      if ($("worker-back").disabled) return;
+      if (step === "pair") void load({action:"cancel",id:pending.ID},true);
+      else { clear(); void load(); $("worker-add").focus(); }
+      return;
+    }
     if (!selected || $("worker-detail-back").disabled) return;
     const id = selected.ID;
     const reviewing = !$("worker-name-form").hidden || !$("worker-review-actions").hidden;
@@ -494,6 +544,9 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     const status = $("worker-status");
     status.replaceChildren(statusDot(d),node("span",(d.Online ? "在线" : "离线")+(d.Ready ? " · Codex 已就绪" : "")));
     deviceHints(status,d,Math.ceil((Date.parse(d.Expires)-now)/60000));
+    if (!d.Online && d.Authorized && !d.Revoked && d.Origin && d.Limit && d.Scope.Execution) {
+      status.append(reconnectCommand(d,"worker-reconnect-copy"));
+    }
     const facts = $("worker-facts");
     const expanded = facts.querySelector("details")?.open;
     const focused = document.activeElement;
@@ -563,8 +616,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       if (g!==generation) return;
       if (change) feedback(({revoke:"已解除绑定。请在原设备确认进程已退出，并核对未结清任务。",
         pause:"已暂停接收新任务，已分配的任务继续执行。",resume:"已恢复接收任务。",renew:"已续期。",rename:"设备已重命名。"})[change.action] || "",change.action!=="revoke");
-      render(data);
-      if (addDevice && !pending) return load({action:"create"});
+      render(data,change?.action,addDevice);
+      return data;
     } catch (err) {
       if (g===generation) feedback(change?.action==="match" && err.status===400 ? err.message : err.message+" 将自动刷新设备状态。");
     } finally {
@@ -573,7 +626,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
   }
 
   function match() {
-    if (!pending || pending.Device || $("worker-match").disabled) return;
+    if (!pending || $("worker-match").hidden || $("worker-match").disabled) return;
     const value = normalizeCode(code.value);
     if (!/^[A-HJ-NP-Z2-9]{8}$/.test(value)) {
       feedback("请输入终端显示的 8 位配对码。");
@@ -586,9 +639,21 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     if (event.key==="Enter" && !event.isComposing) { event.preventDefault(); match(); }
   });
   $("worker-match").addEventListener("click",match);
-  $("worker-dismiss").addEventListener("click",()=>{clear();void load();});
-  for (const id of ["worker-add","worker-regenerate"]) $(id).addEventListener("click",()=>void load({action:"create"}));
+  $("worker-add").addEventListener("click",()=>{ feedback(""); showStep("prepare"); $("worker-back").focus(); });
+  $("worker-back").addEventListener("click",back);
+  $("worker-dismiss").addEventListener("click",back);
+  $("worker-to-list").addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
+  $("worker-existing-open").addEventListener("click",async()=>{
+    const device = pending.ExistingDevice;
+    const data = await load({action:"cancel",id:pending.ID,device});
+    if (!data || data.pending) return;
+    const current = data.devices.find(d=>d.ID===device && !d.Revoked);
+    if (!current) return;
+    openDetail(current,Date.parse(data.now));
+    if (!current.Authorized) review("renew");
+  });
+  for (const id of ["worker-start","worker-regenerate"]) $(id).addEventListener("click",()=>void load({action:"create"}));
   $("worker-confirm").addEventListener("click",()=>void load({action:"confirm",id:pending.ID,device:pending.Device}));
-  for (const id of ["worker-back","worker-cancel"]) $(id).addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
-  return {load,clear,back,inDetail:()=>!!selected};
+  $("worker-cancel").addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
+  return {load,clear,back,inDetail:()=>!!selected || step !== "list"};
 }

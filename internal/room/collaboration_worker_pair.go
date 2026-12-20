@@ -18,15 +18,16 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
-// One application per Space. Only the matched device is exposed to the
-// browser. Discard all candidates together on match, cancellation or expiry.
+// One application per Space. Only a matched candidate or a device already
+// belonging to the owner is visible. Never expose candidate codes to the browser.
 type workerPair struct {
 	link.PairResult
-	Device     string
-	Hello      link.Hello
-	subject    userSubject
-	candidates map[string]pairCandidate
-	failures   int
+	Device         string
+	ExistingDevice string `json:",omitempty"` // UI hint, never a matched candidate.
+	Hello          link.Hello
+	subject        userSubject
+	candidates     map[string]pairCandidate
+	failures       int
 }
 
 type pairCandidate struct {
@@ -137,6 +138,14 @@ func (r *workerRouter) exchangeLocked(q link.PairRequest, key string) (link.Pair
 		default:
 			return deny, false
 		}
+		// The device key identifies the owner. The application ID only links
+		// this invocation to a waiting page in the same account and Space.
+		if q.PairID != "" && result.Binding != link.BindingRevoked {
+			if pair := w.currentPair(); pair != nil && pair.ID == q.PairID && pair.subject == subject &&
+				pair.Device == "" && len(pair.candidates) == 0 && pair.ExistingDevice == "" {
+				pair.ExistingDevice = id
+			}
+		}
 		return result, true
 	}
 	if q.Action == "status" {
@@ -188,6 +197,7 @@ func (r *workerRouter) exchangeLocked(q link.PairRequest, key string) (link.Pair
 		if len(p.candidates) >= 8 {
 			break
 		}
+		p.ExistingDevice = ""
 		result.Code = p.newCode()
 		p.candidates[result.Code] = pairCandidate{id, h}
 		return result, true
@@ -408,6 +418,9 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 		}
 		if q.Action == "match" {
 			return w.matchPair(q.Code)
+		}
+		if q.Action == "cancel" && q.Device != "" && q.Device != p.ExistingDevice {
+			return ErrConflict
 		}
 		w.pending = nil
 		if q.Action == "cancel" {

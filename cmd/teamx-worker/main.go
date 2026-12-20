@@ -95,7 +95,7 @@ func run(ctx context.Context, args []string) error {
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。重连时沿用原服务地址和私有目录，无需 --pair。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。已有绑定时不会生成新配对码，授权过期请先在网页续期。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
 	quiet := flags.Bool("quiet", false, "隐藏日常连接和任务进度，保留必要提示与异常")
@@ -223,6 +223,9 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		slot, e := lockDevice(root)
+		if errors.Is(e, errWorkerRunning) && interactive && *pairID != "" {
+			return duplicatePairing(ctx, &c, root, *pairID)
+		}
 		if e != nil {
 			return e
 		}
@@ -271,7 +274,7 @@ func run(ctx context.Context, args []string) error {
 			// A definitive refusal must still end the session if the diagnostic fails.
 			diagnostic, stop := context.WithTimeout(ctx, c.Client.Timeout)
 			defer stop()
-			state, _ := checkBinding(diagnostic, &c, id)
+			state, _ := checkBinding(diagnostic, &c, id, "")
 			switch state {
 			case workerlink.BindingRevoked:
 				return errors.New("设备已解除绑定。请在「设置 → 协作」重新添加设备，运行带 --pair 的新命令")

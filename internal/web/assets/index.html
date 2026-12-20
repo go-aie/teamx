@@ -870,27 +870,64 @@
     <section id="workers-settings" class="platforms-content" role="tabpanel" aria-labelledby="settings-tab-workers" hidden>
       <div id="worker-heading" class="platforms-heading">
         <div class="worker-heading detail-header">
-          <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表并取消配对" title="返回设备列表并取消配对" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表" title="返回设备列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
           <h3 id="worker-title">已绑定的设备</h3>
         </div>
         <button id="worker-add" class="add-button" type="button" aria-label="添加设备" title="添加设备"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
-      <details id="worker-install" hidden>
-        <summary>如何安装 TeamX Worker？</summary>
-        <p>请先在目标电脑上安装 Codex 并用 ChatGPT 登录。支持 macOS 和 Linux（预览）的 arm64、amd64 架构。</p>
-        <p>Linux 请使用普通用户，确保 bubblewrap 和用户命名空间可用。</p>
-        <div id="worker-install-release" hidden>
+      <div id="worker-prepare" hidden>
+        <h4>准备设备</h4>
+        <p class="quiet">TeamX Worker 让电脑能够接收并执行协作任务。请在要添加的电脑上完成以下准备。</p>
+        <p class="worker-step"><span>1</span><strong>安装 Codex 并用 ChatGPT 登录</strong></p>
+        <p class="worker-step"><span>2</span><strong>安装 TeamX Worker</strong></p>
+        <details id="worker-install">
+          <summary>如何安装 TeamX Worker？</summary>
+          <p>支持 macOS 和 Linux（预览），适用于 arm64 和 amd64 架构。</p>
+          <p id="worker-install-local" hidden>下方提供最新正式版。若连接时提示版本不兼容，请联系部署者获取匹配的 Worker 安装包。</p>
+          <p><strong>在线安装</strong> · 在目标电脑的终端运行</p>
           <div class="worker-value">
             <code id="worker-install-command"></code>
-            <button type="button" id="worker-copy-install" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
+            <button type="button" id="worker-copy-install" class="icon-button copy-icon-button"></button>
           </div>
+          <details id="worker-offline">
+            <summary>离线安装</summary>
+            <p>在能访问 GitHub 的电脑上下载 <a id="worker-installer" target="_blank" rel="noopener noreferrer">install-worker.sh</a>，再为目标电脑选择一个安装包。</p>
+            <div class="worker-downloads">
+              <a id="worker-darwin-arm64" target="_blank" rel="noopener noreferrer">macOS · Apple Silicon</a>
+              <a id="worker-darwin-amd64" target="_blank" rel="noopener noreferrer">macOS · Intel</a>
+              <a id="worker-linux-arm64" target="_blank" rel="noopener noreferrer">Linux · arm64</a>
+              <a id="worker-linux-amd64" target="_blank" rel="noopener noreferrer">Linux · amd64</a>
+            </div>
+            <p>将这两个文件传到目标电脑的同一个空目录。在该目录运行以下命令，无需解压。</p>
+            <div class="worker-value">
+              <code id="worker-offline-command">bash install-worker.sh --archive teamx-worker-*.tar.gz</code>
+              <button type="button" id="worker-copy-offline" class="icon-button copy-icon-button"></button>
+            </div>
+          </details>
+          <details id="worker-linux">
+            <summary>Linux 安装要求</summary>
+            <p>请使用普通用户，确保 bubblewrap 和用户命名空间可用。</p>
+          </details>
           <p>安装后若找不到 teamx-worker，请按终端提示设置 PATH。</p>
+        </details>
+        <div class="worker-start">
+          <button type="button" id="worker-start" class="primary" aria-describedby="worker-start-hint">开始配对</button>
+          <span id="worker-start-hint" class="quiet">开始后，请在 5 分钟内完成配对。</span>
         </div>
-        <p id="worker-install-local" hidden>当前 Server 没有正式版本号。请向部署者获取同一构建的 Worker 离线包。</p>
-      </details>
+      </div>
       <small id="worker-lan" class="worker-warning" hidden>局域网 HTTP 会明文传输设备密钥、源码和任务数据，仅限可信网络测试。</small>
       <div id="worker-pair" hidden>
+        <div id="worker-existing" hidden>
+          <p><strong id="worker-existing-name"></strong></p>
+          <p id="worker-existing-message" role="status"></p>
+          <button type="button" id="worker-existing-open" class="primary"></button>
+          <p class="quiet">打开原设备将结束本次配对申请。</p>
+        </div>
+        <p id="worker-time" class="worker-time quiet">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+          <span id="worker-expiry" role="timer"></span>
+        </p>
         <div id="worker-instructions">
           <p id="worker-restart" class="quiet" hidden>访问设置将在重启 TeamX 后生效。下方命令使用当前地址。</p>
           <p id="worker-no-lan" class="quiet" hidden>未检测到局域网地址。请连接局域网后重启 TeamX。</p>
@@ -920,6 +957,8 @@
             <input id="worker-code" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-describedby="worker-code-hint worker-feedback">
             <div id="worker-code-slots" aria-hidden="true"></div>
           </div>
+          <p id="worker-warning" class="quiet">只输入自己设备上的配对码。</p>
+          <p id="worker-expired-help" class="quiet" hidden>终端提示设备授权已过期？<button id="worker-to-list" type="button">取消配对并返回列表续期</button></p>
         </div>
         <div id="worker-review" hidden>
           <p>允许这台设备参与协作吗？</p>
@@ -927,10 +966,6 @@
           <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
           <p>授权后，设备上的 Codex 可接收源码和任务内容，并调用模型和协作工具。</p>
         </div>
-        <p class="worker-time quiet">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-          <span id="worker-expiry" role="timer"></span><span id="worker-warning">只输入自己设备上的配对码</span>
-        </p>
         <details id="worker-device-details" hidden>
           <summary>查看设备指纹</summary>
           <code id="worker-fingerprint"></code>
@@ -944,8 +979,8 @@
         <button type="button" id="worker-cancel" class="secondary-button" hidden>拒绝</button>
       </div>
       <div id="worker-expired" hidden>
-        <p id="worker-expired-message" role="status"></p>
-        <button type="button" id="worker-regenerate" class="primary">重新申请</button>
+        <p id="worker-expired-message" role="status">配对已过期，请重新配对并在电脑上运行新命令。</p>
+        <button type="button" id="worker-regenerate" class="primary">重新配对</button>
         <button type="button" id="worker-dismiss" class="secondary-button">返回</button>
       </div>
       <div id="worker-detail-heading" class="connection-form-heading detail-header" hidden>

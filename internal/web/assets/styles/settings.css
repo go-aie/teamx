@@ -390,13 +390,20 @@
 #workers-settings { overflow-wrap:anywhere; line-height:1.6; }
 #workers-settings p { margin:10px 0; }
 .worker-heading { display:flex; align-items:center; }
-#worker-pair { padding-bottom:16px; }
-#workers-settings #worker-install { margin:16px 0; }
+#worker-prepare, #worker-pair { padding-bottom:16px; }
+#worker-prepare h4 { margin:20px 0 0; }
+#worker-prepare p.worker-step { margin-top:18px; }
+#workers-settings #worker-install { margin:6px 0 20px 30px; }
+.worker-start { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding-top:16px; border-top:1px solid var(--line); }
 #workers-settings #worker-install summary { color:var(--accent); }
 #worker-install .worker-value { padding:10px 12px; }
+#worker-install strong { color:var(--text); font-weight:var(--weight-medium); }
+#worker-offline a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
+.worker-downloads { display:grid; grid-template-columns:max-content auto; column-gap:20px; font-size:var(--font-small); }
+.worker-downloads a { width:fit-content; padding:6px 0; }
 .worker-step { display:flex; align-items:center; gap:8px; }
 .worker-step :is(strong,label) { font-weight:var(--weight-medium); }
-.worker-step span { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--soft); color:var(--accent); font-size:var(--font-small); font-weight:var(--weight-medium); }
+.worker-step span { flex:none; display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--soft); color:var(--accent); font-size:var(--font-small); font-weight:var(--weight-medium); }
 #worker-instructions p.worker-step:not(:first-child) { margin:24px 0 6px; }
 #worker-instructions #worker-code-hint { margin-top:0; }
 #workers-settings details { margin:10px 0 16px; }
@@ -408,7 +415,7 @@
 #worker-address { position:relative; width:100%; padding-right:36px; text-align:left; }
 #worker-address-value { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #worker-address[aria-expanded="true"] svg { transform:rotate(180deg); }
-#worker-access { background:transparent; color:var(--accent); font:inherit; padding:0; text-decoration:underline; text-underline-offset:3px; }
+#worker-access, #worker-to-list { background:transparent; color:var(--accent); font:inherit; padding:0; text-decoration:underline; text-underline-offset:3px; }
 #worker-scope { white-space:pre-line; }
 #worker-feedback:empty { display:none; }
 #worker-list article { display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); }
@@ -440,6 +447,9 @@
 .worker-renewal .worker-facts { margin-bottom:12px; }
 #worker-review-actions button { margin:0 6px 6px 0; }
 @media (max-width:480px) {
+  .worker-downloads a { padding:12px 0; }
+  #workers-settings #worker-install { margin-left:0; }
+  .worker-downloads { grid-template-columns:1fr 1fr; gap:0 10px; }
   .worker-facts dl { column-gap:8px; }
   .worker-facts details dl { display:block; }
   .worker-facts details dd + dt { margin-top:8px; }
@@ -451,12 +461,11 @@
 .worker-value code { min-width:0; overflow-wrap:anywhere; user-select:all; }
 .worker-value button { flex:none; margin-left:auto; }
 .worker-value .copy-icon-button[data-copied="true"]:hover:not(:disabled) { color:var(--accent); }
-.worker-time { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; }
+.worker-time:not([hidden]) { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:4px 6px; }
 .worker-time svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; }
 #worker-expiry { font-variant-numeric:tabular-nums; }
 #worker-expired-message { color:var(--danger); }
 #worker-expiry[data-urgent="true"] { color:#b45309; }
-#worker-warning::before { content:"· "; }
 /* One native input keeps paste, selection and keyboard editing across both groups. */
 .worker-code-field { position:relative; width:min(100%, 358px); container-type:inline-size; }
 #worker-code { position:absolute; inset:0; width:100%; height:100%; padding:0; opacity:0; cursor:text; font:18px monospace; letter-spacing:calc(12.5cqw - 1ch); }

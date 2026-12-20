@@ -38,7 +38,7 @@ func TestWorkerPairing(t *testing.T) {
 		if err := change("create"); err != nil {
 			t.Fatal(err)
 		}
-		p := w.pending
+		p := m.workers.pending
 		if p.Expires.Before(before.Add(5*time.Minute)) || p.Expires.After(time.Now().Add(5*time.Minute)) {
 			t.Fatal("pairing must expire five minutes after creation")
 		}
@@ -230,6 +230,28 @@ func TestWorkerPairing(t *testing.T) {
 		t.Fatal("binding status requires the device key")
 	}
 	m.workers = restored
+	submit = issue()
+	binding.PairID = "stale"
+	if _, ok := r.exchange(binding, key); !ok || restored.pending.ExistingDevice != "" {
+		t.Fatal("an unrelated application must not see the device")
+	}
+	binding.PairID = submit.ID
+	if _, ok := r.exchange(binding, key); !ok || restored.pending.ExistingDevice != q.Device || restored.pending.Device != "" {
+		t.Fatal("binding checks may only suggest the original device")
+	}
+	if _, ok := r.exchange(submit, otherKey); !ok || restored.pending.ExistingDevice != "" {
+		t.Fatal("a fresh candidate must still be able to pair")
+	}
+	if _, ok := r.exchange(binding, key); !ok || restored.pending.ExistingDevice != "" || change("cancel") != ErrConflict {
+		t.Fatal("a stale shortcut must not displace or cancel a pairing code")
+	}
+	device := q.Device
+	q.Device = ""
+	if err := change("cancel"); err != nil {
+		t.Fatal(err)
+	}
+	binding.PairID = issue().ID
+	q.Device = device
 	// Reconnect through the same local HTTP origin as the web application.
 	main := &spaceServer{access: a, workerRouter: r}
 	ts := httptest.NewUnstartedServer(main)
@@ -249,7 +271,7 @@ func TestWorkerPairing(t *testing.T) {
 	if err := change("revoke"); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := r.exchange(binding, key); !ok || got.Binding != link.BindingRevoked || got.Approved {
+	if got, ok := r.exchange(binding, key); !ok || got.Binding != link.BindingRevoked || got.Approved || restored.pending.ExistingDevice != "" {
 		t.Fatal("revocation must be distinguishable from a missing binding")
 	}
 	q.Previous, q.Expires = s.Expires, time.Now().Add(24*time.Hour)

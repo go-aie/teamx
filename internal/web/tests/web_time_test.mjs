@@ -477,9 +477,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   const copied=[];
   ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
   await ui.el("worker-copy-command").emit("click");
-  assert.equal(ui.el("worker-install-release").hidden,false);
-  await ui.el("worker-copy-install").emit("click");
-  assert.deepEqual(copied,[command,"curl -fsSL https://github.com/go-aie/teamx/releases/download/v1.2.3/install-worker.sh | bash"]);
+  assert.deepEqual(copied,[command]);
   assert.equal(ui.el("worker-lan").hidden,true);
   assert.equal(ui.el("worker-expiry").dataset.urgent,"false");
   await ui.clock.advance(1000);
@@ -490,7 +488,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.equal(ui.el("worker-code").value,"");
   assert.equal(ui.el("worker-fingerprint").textContent,"fingerprint");
   assert.equal(ui.el("worker-warning").hidden,true);
-  assert.equal(ui.el("worker-install").hidden,true);
+  assert.equal(ui.el("worker-prepare").hidden,true);
   assert.equal(ui.el("worker-cancel").hidden,false);
   await ui.el("worker-confirm").emit("click"); await settle();
   await ui.clock.advance(2000);
@@ -639,7 +637,7 @@ test("Expired pairing stays available for regeneration after the server drops th
     if(path!=="/v1/collaboration/workers") return;
     if(body?.action==="cancel" && body.id===pending?.ID) pending=null;
     if(body?.action==="create") pending={...first,ID:"new",Expires:"2026-11-08T16:04:59Z"};
-    return {devices:[],origin:"http://127.0.0.1:8088",now:"2026-11-08T15:59:59Z",pending};
+    return {server_version:"dev",devices:[],origin:"http://127.0.0.1:8088",now:"2026-11-08T15:59:59Z",pending};
   };
   const ui=await launch(api);
   await ui.el("open-settings").emit("click");
@@ -648,7 +646,7 @@ test("Expired pairing stays available for regeneration after the server drops th
   await ui.clock.advance(1000);
   assert.equal(ui.el("worker-code").value,"");
   assert.equal(ui.el("worker-pair").hidden,true);
-  assert.equal(ui.el("worker-expired-message").textContent,"配对申请已过期");
+  assert.equal(ui.el("worker-expired").hidden,false);
   await ui.clock.advance(1000);
   assert.equal(ui.el("worker-expired").hidden,false);
   await ui.el("worker-regenerate").emit("click"); await settle();
@@ -657,12 +655,97 @@ test("Expired pairing stays available for regeneration after the server drops th
   assert.match(ui.el("worker-command").textContent,/ --pair new$/);
   assert.equal(ui.el("worker-back").hidden,false);
   assert.equal(ui.el("worker-cancel").hidden,true);
-  assert.equal(ui.el("worker-install").hidden,false);
-  assert.equal(ui.el("worker-install-local").hidden,false);
-  assert.equal(ui.el("worker-install-release").hidden,true);
+  assert.equal(ui.el("worker-prepare").hidden,true);
   await ui.el("worker-back").emit("click"); await settle();
   assert.equal(pending,null);
+  assert.equal(ui.el("worker-feedback").textContent,"");
+  assert.equal(ui.el("worker-prepare").hidden,false);
+  assert.equal(ui.el("worker-install-local").hidden,false);
+  const latest="https://github.com/go-aie/teamx/releases/latest/download";
+  assert.equal(ui.el("worker-install-command").textContent,`curl -fsSL ${latest}/install-worker.sh | bash`);
+  assert.equal(ui.el("worker-installer").href,latest+"/install-worker.sh");
+  assert.equal(ui.el("worker-linux-amd64").href,latest+"/teamx-worker-linux-amd64.tar.gz");
+  ui.el("worker-offline").open=true;
+  await ui.el("worker-back").emit("click"); await settle();
+  assert.equal(ui.el("worker-offline").open,false);
   assert.equal(ui.el("worker-back").hidden,true);
   assert.equal(ui.el("worker-list").hidden,false);
-  assert.equal(ui.el("worker-install").hidden,false);
+  assert.equal(ui.el("worker-prepare").hidden,true);
+});
+
+test("Worker installation stays untimed across polls until pairing starts", async () => {
+  const api=fixture(),actions=[];
+  api.hook=(path,body)=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path!=="/v1/collaboration/workers") return;
+    if(body) actions.push(body.action);
+    return {devices:[],server_version:"v1.2.3",origin:"https://worker.example"};
+  };
+  const ui=await launch(api),copied=[];
+  ui.window.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  await ui.el("worker-add").emit("click");
+  ui.el("worker-install").open=true;
+  await ui.clock.advance(5000);
+  assert.equal(ui.el("worker-install").open,true);
+  assert.equal(ui.el("worker-prepare").hidden,false);
+  assert.equal(ui.el("worker-pair").hidden,true);
+  assert.equal(ui.el("worker-install-local").hidden,true);
+  const release="https://github.com/go-aie/teamx/releases/download/v1.2.3";
+  assert.equal(ui.el("worker-installer").href,release+"/install-worker.sh");
+  for(const target of ["darwin-arm64","darwin-amd64","linux-arm64","linux-amd64"]) {
+    assert.equal(ui.el("worker-"+target).href,`${release}/teamx-worker-${target}.tar.gz`);
+  }
+  await ui.el("worker-copy-install").emit("click");
+  assert.deepEqual(copied,[`curl -fsSL ${release}/install-worker.sh | bash`]);
+  assert.deepEqual(actions,[]);
+  await ui.el("worker-start").emit("click"); await settle();
+  assert.deepEqual(actions,["create"]);
+});
+
+test("An existing device ends code entry and opens renewal only for the identified device", async () => {
+  const api=fixture(),actions=[];
+  const device={ID:"original",Host:"owner@mac",Name:"Studio",Scope:{Execution:true,PerCollaboration:true},
+    Origin:"https://worker.example",Limit:2,LastSync:"0001",Authorized:false,Expires:"2026-11-08T15:00:00Z",RenewUntil:"2026-11-09T15:55:00Z"};
+  let pending={ID:"request",Scope:device.Scope,Hello:{},Expires:"2026-11-08T16:00:00Z"};
+  api.hook=(path,body)=>{
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path!=="/v1/collaboration/workers") return;
+    if(body) actions.push([body.action,body.device]);
+    if(body?.action==="cancel" && body.id===pending.ID) pending=null;
+    if(body?.action==="renew") Object.assign(device,{Authorized:true,Expires:body.expires});
+    return structuredClone({pending,devices:[{...device,ID:"other"},device],origin:device.Origin,now:"2026-11-08T15:55:00Z"});
+  };
+  const ui=await launch(api);
+  await ui.el("open-settings").emit("click");
+  await ui.el("settings-tab-workers").emit("click"); await settle();
+  assert.equal(ui.el("worker-existing").hidden,true);
+  assert.equal(ui.el("worker-expired-help").hidden,false);
+  assert.equal(ui.el("worker-instructions").hidden,false);
+  pending.ExistingDevice=device.ID;
+  await ui.clock.advance(1500);
+  assert.match(ui.el("worker-existing-name").textContent,/Studio.*owner@mac/);
+  assert.match(ui.el("worker-existing-message").textContent,/原授权已过期/);
+  for(const id of ["time","instructions","match","confirm"]) assert.equal(ui.el("worker-"+id).hidden,true);
+  assert.deepEqual(actions,[]);
+  await ui.el("worker-existing-open").emit("click"); await settle();
+  assert.deepEqual(actions,[["cancel","original"]]);
+  const review=ui.el("worker-review-actions");
+  assert.match(textOf(review),/续期至/);
+  await review.querySelectorAll("button").find(b=>b.textContent==="确认续期").emit("click"); await settle();
+  assert.deepEqual(actions,[["cancel","original"],["renew","original"]]);
+  assert.match(textOf(ui.el("worker-status")),/teamx-worker connect https:\/\/worker.example --max-workers 2/);
+
+  pending={ID:"second",ExistingDevice:device.ID,Scope:device.Scope,Hello:{},Expires:"2026-11-08T16:00:00Z"};
+  await ui.clock.advance(5000);
+  assert.doesNotMatch(ui.el("worker-existing-message").textContent,/正在运行/);
+  device.Online=true;
+  await ui.clock.advance(1500);
+  assert.match(ui.el("worker-existing-message").textContent,/Worker 正在运行/);
+  assert.equal(ui.el("worker-existing-open").textContent,"查看原设备");
+  await ui.el("worker-existing-open").emit("click"); await settle();
+  assert.equal(ui.el("worker-review-actions").hidden,true);
+  assert.equal(ui.el("worker-name").textContent,"Studio");
+  assert.deepEqual(actions.slice(2),[["cancel","original"]]);
 });

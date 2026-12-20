@@ -22,6 +22,7 @@ func TestReplaceRevokedDevice(t *testing.T) {
 	fingerprint := link.Fingerprint(old.Key)
 	// Drive the binding checks in order, then simulate an approval whose
 	// response was lost before the new identity could be installed.
+	legacy := true
 	states := []link.BindingState{link.BindingActive, link.BindingExpired, "", link.BindingRevoked, link.BindingRevoked}
 	next := identity{Key: rand.Text(), Scope: old.Scope, Isolated: true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +36,14 @@ func TestReplaceRevokedDevice(t *testing.T) {
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		switch {
 		case q.Action == "binding" && q.ID == fingerprint && key == old.Key && len(states) > 0:
+			if legacy && q.PairID != "" {
+				w.WriteHeader(http.StatusBadRequest) // strict decoder on an older server
+				return
+			}
+			if !legacy && states[0] == link.BindingExpired && q.PairID != "new" {
+				t.Error("binding check lost the web application ID")
+			}
+			legacy = false
 			out.Binding, states = states[0], states[1:]
 			if out.Binding == "" {
 				w.WriteHeader(http.StatusForbidden)
@@ -63,7 +72,7 @@ func TestReplaceRevokedDevice(t *testing.T) {
 	if got, err := connect("new"); err != nil || got != old {
 		t.Fatal("active device must be reused", err)
 	}
-	if _, err := connect("new"); !errors.Is(err, errExpired) {
+	if _, err := connect("new"); !errors.Is(err, errExpired) || !strings.Contains(err.Error(), "不会生成 8 位配对码") {
 		t.Fatal("expired device must renew", err)
 	}
 	if _, err := connect("new"); err == nil || errors.Is(err, errDenied) {
