@@ -124,7 +124,10 @@ func (v *reviewService) Read(_ context.Context, _ codeapi.ReviewRef) (codeapi.Re
 }
 func reviewFixture(t *testing.T) (*preparationHarness, *reviewService, *reviewGit) {
 	t.Helper()
-	h := preparationFixture(t)
+	return beginReviewFixture(t, preparationFixture(t))
+}
+func beginReviewFixture(t *testing.T, h *preparationHarness) (*preparationHarness, *reviewService, *reviewGit) {
+	t.Helper()
 	g := &reviewGit{preparationGit: h.g}
 	v := &reviewService{binding: h.r.host.Code.Bindings.Review}
 	h.r.host.Code.Repository = g

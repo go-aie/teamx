@@ -123,6 +123,10 @@ func (g *mergeRepository) Contains(_ context.Context, q codeapi.ContainmentReque
 func finalReviewFixture(t *testing.T) (*preparationHarness, *mergeReviews) {
 	t.Helper()
 	h, _, independent := codeAcceptanceFixture(t)
+	return h, attachMerger(t, h, independent)
+}
+func attachMerger(t *testing.T, h *preparationHarness, independent *independentReviews) *mergeReviews {
+	t.Helper()
 	clone := filepath.Join(t.TempDir(), "merger")
 	if b, err := exec.Command("git", "clone", h.g.git("remote", "get-url", "origin"), clone).CombinedOutput(); err != nil {
 		t.Fatal(string(b), err)
@@ -140,7 +144,7 @@ func finalReviewFixture(t *testing.T) (*preparationHarness, *mergeReviews) {
 	h.r.host.Code.MergeCommit = true
 	h.r.host.Code.Closure.TargetProtection = true
 	h.r.definition.CodePolicy.Authorization.MergeFinal = true
-	return h, v
+	return v
 }
 
 func mergeFixture(t *testing.T) (*preparationHarness, *mergeReviews, MergeInput) {

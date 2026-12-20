@@ -2,14 +2,90 @@ package collaboration
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
+	"github.com/go-aie/teamx/internal/identity"
+	"github.com/go-aie/teamx/internal/persistence"
 )
+
+type contractAuthority struct {
+	taskapi.Authority
+	h                       *preparationHarness
+	acquired, writes, reads atomic.Int32
+}
+
+func (a *contractAuthority) Acquire(ctx context.Context, q taskapi.AcquireRequest) (taskapi.AuthorityObservation, error) {
+	a.acquired.Add(1)
+	return a.Authority.Acquire(ctx, q)
+}
+
+func (a *contractAuthority) Complete(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	a.writes.Add(1)
+	var durable Execution
+	b, err := os.ReadFile(a.h.journal)
+	if err != nil || json.Unmarshal(b, &durable) != nil || durable.CodeCompletion == nil || durable.CodeCompletion.State != "pending" || !durable.FinishReceipts[string(q.RequestID)].NativeStarted {
+		a.h.g.t.Error("write before saved finish intent")
+	}
+	o, err := a.Authority.Complete(ctx, q)
+	if err != nil {
+		return o, err
+	}
+	return taskapi.CompletionObservation{}, taskapi.ErrOutcomeUnknown
+}
+
+func (a *contractAuthority) InspectCompletion(ctx context.Context, q taskapi.CompletionRequest) (taskapi.CompletionObservation, error) {
+	a.reads.Add(1)
+	return a.Authority.InspectCompletion(ctx, q)
+}
+
+func builtinContract(t *testing.T) (*preparationHarness, *mergeReviews, *contractAuthority) {
+	t.Helper()
+	d, _ := codePolicyFixture()
+	s := localtasks.NewStore(t.TempDir(), persistence.NewWriter(persistence.DefaultOperations()))
+	owner := localtasks.Owner{Space: "space", RoomIdentity: d.Source, Human: "human"}
+	p, err := (localtasks.Plan{Document: localtasks.Document{Title: "Project"}, Tasks: []localtasks.PlanTask{{Key: "work", Document: localtasks.Document{Title: "Work", Body: "Implement and verify"}}}}).Package()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Apply(owner, "create", localtasks.Change{Operation: "draft"}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := localtasks.Version{Owner: owner, ID: v.ID, Version: v.Version, Digest: v.Digest}
+	if err = s.Reserve(version, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Bind(version, d.ID, d.Lead.RoomIdentity); err != nil {
+		t.Fatal(err)
+	}
+	d.Root = version.Root()
+	d.Integration = d.Root
+	d.Integration.NativeID = p.Tasks[0].ID
+	d.Tasks = []taskapi.TaskRef{d.Root, d.Integration}
+	b := &d.CodePolicy.Bindings
+	b.Task = codeapi.TaskBinding{Provider: d.Root.Provider, Instance: owner.Space, Scope: v.ID, Access: codeapi.AccessRef{SpaceID: owner.Space}}
+	g := newPreparationGit(t, b.Repository.Repository)
+	assignment := Assignment{ID: "assignment", Task: d.Integration, Worker: identity.MemberIdentity{RoomIdentity: d.Lead.RoomIdentity, AgentID: "worker", MembershipID: "original-membership"}, PrepareID: "prepare-member", Phase: "prepared"}
+	h := preparationRunner(t, d, g, filepath.Join(t.TempDir(), "execution.json"), Execution{Version: 1, Assignment: assignment, StartID: "original-start", Phase: "reserved"})
+	a := &contractAuthority{h: h, Authority: s.Authority(version, assignment.Task, localtasks.Holder{Assignment: assignment.ID, Worker: assignment.Worker}, b.Review, d.CodePolicy.Target)}
+	h.r.facts = s.Facts(version, d.Lead.RoomIdentity)
+	h.r.host.Code.Facts = h.r.facts
+	h.r.host.Code.Authority = a
+	_, service, _ := beginReviewFixture(t, h)
+	reviews := attachMerger(t, h, deliverReviewFixture(t, h, service, a))
+	acceptCodeFixture(t, h, "ready", "ready_for_review")
+	submitCodeFixture(t, h, "handoff", "ready")
+	acceptCodeFixture(t, h, "accepted", "accepted")
+	return h, reviews, a
+}
 
 // P4.1 joins the existing real-Git fixtures into one durable workflow. Task,
 // repository and review identities are independent; the task source has no
@@ -19,11 +95,11 @@ func TestCodeWorkflowIndependentGitContract(t *testing.T) {
 	// cover historical receipts without repeating the complete Git workflow.
 	t.Setenv("TEAMX_SCN_BIN", "/nonexistent/p41/scn")
 	t.Setenv("SCION_CREDENTIALS_FILE", "/nonexistent/p41/credentials")
-	h, reviews, _ := mergeFixture(t)
+	h, reviews, a := builtinContract(t)
 	h.r.host.Code.Closure.SafeTaskCompletion = true
 	initial := h.r.Snapshot()
 	bindings := h.r.definition.CodePolicy.Bindings
-	if bindings.Task.Scope == bindings.Repository.Repository.RepositoryID || bindings.Review.Scope == bindings.Task.Scope || bindings.Review.Provider == bindings.Task.Provider || !initial.ExpiresAt.IsZero() {
+	if bindings.Task.Access != (codeapi.AccessRef{SpaceID: "space"}) || initial.Claim == "" || bindings.Task.Scope == bindings.Repository.Repository.RepositoryID || bindings.Review.Scope == bindings.Task.Scope || bindings.Review.Provider == bindings.Task.Provider || !initial.ExpiresAt.IsZero() {
 		t.Fatal("fixture coupled independent sources or invented a native lease")
 	}
 	if _, err := strconv.ParseUint(initial.Delivery.ReviewSnapshot.Token, 10, 64); err == nil {
@@ -96,7 +172,7 @@ func TestCodeWorkflowIndependentGitContract(t *testing.T) {
 	submitCodeFixture(t, h, "contract-submit", "contract-ready")
 	accept("contract-accepted", codeAcceptance(h, "accepted"))
 	reworked := h.r.Snapshot()
-	if reworked.Assignment != initial.Assignment || reworked.Baseline != initial.Baseline || reworked.Delivery.ReviewSnapshot.Review != initial.Delivery.ReviewSnapshot.Review || h.a.acquired.Load() != 1 {
+	if reworked.Assignment != initial.Assignment || reworked.Baseline != initial.Baseline || reworked.Delivery.ReviewSnapshot.Review != initial.Delivery.ReviewSnapshot.Review || reworked.Claim != initial.Claim || a.acquired.Load() != 1 {
 		t.Fatal("rework replaced original responsibility, baseline or review")
 	}
 	// Actual Git merge on an independent clone; a lost response cannot lead to
@@ -117,20 +193,17 @@ func TestCodeWorkflowIndependentGitContract(t *testing.T) {
 	if err := h.r.Control(t.Context(), "contract-result-continue", "continue", 0); err != nil {
 		t.Fatal(err)
 	}
-	a := &completionAuthority{Authority: h.r.host.Code.Authority, h: h}
-	h.r.host.Code.Authority = a
-	h.r.host.Code.Closure.SafeTaskCompletion = true
-	h.r.facts = &completionFacts{h.f, a}
+
 	accept("result-accepted", resultAcceptance(t, h)) // Independent exact-result clone.
-	if err := finishResult(h); err != nil {
-		t.Fatal(err)
+	if err := finishResult(h); err == nil {
+		t.Fatal("lost completion response reported success")
 	}
 	completionRestart(t, h)
 	if err := h.r.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	e = h.r.Snapshot()
-	if !e.BusinessCompleted() || !e.LocalSettled || !e.CanArchive() || a.writes.Load() != 1 || reviews.writes.Load() != 1 || h.a.acquired.Load() != 1 {
+	if !e.BusinessCompleted() || !e.LocalSettled || !e.CanArchive() || a.writes.Load() != 1 || a.reads.Load() == 0 || reviews.writes.Load() != 1 || a.acquired.Load() != 1 {
 		t.Fatal("durable completion replayed or did not settle", e.View())
 	}
 	result := e.CodeMerges[0].Receipt.Result

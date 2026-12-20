@@ -129,6 +129,10 @@ func codeAcceptanceFixture(t *testing.T) (*preparationHarness, *codeReviewAuthor
 	t.Helper()
 	h, v, _ := reviewFixture(t)
 	a := &codeReviewAuthority{preparationAuthority: h.a}
+	return h, a, deliverReviewFixture(t, h, v, a)
+}
+func deliverReviewFixture(t *testing.T, h *preparationHarness, v *reviewService, a taskapi.Authority) *independentReviews {
+	t.Helper()
 	h.r.mu.Lock()
 	h.r.host.Code.Authority = a
 	reviews := &independentReviews{reviewService: v}
@@ -148,7 +152,7 @@ func codeAcceptanceFixture(t *testing.T) (*preparationHarness, *codeReviewAuthor
 	if err := h.r.Deliver(t.Context(), "delivery-one", reviewDelivery(h)); err != nil {
 		t.Fatal(err)
 	}
-	return h, a, reviews
+	return reviews
 }
 func codeReviewer(h *preparationHarness) string {
 	l := h.r.Lead()

@@ -35,7 +35,10 @@ type Owner struct {
 	Human string `json:"human"`
 }
 
+const stateLimit = 16 << 20
+
 type snapshot struct {
+	Run      *runState         `json:"run,omitempty"`
 	Schema   int               `json:"schema"`
 	Owner    Owner             `json:"owner"`
 	ID       string            `json:"id"`
@@ -89,7 +92,7 @@ func (s *Store) load(id string) (snapshot, error) {
 	if !validHash(id) {
 		return v, ErrDenied
 	}
-	err := persistence.ReadJSON(filepath.Join(s.root, id, "state.json"), &v, 1<<20)
+	err := persistence.ReadJSON(filepath.Join(s.root, id, "state.json"), &v, stateLimit)
 	if err != nil {
 		return v, err
 	}
@@ -160,7 +163,13 @@ func (v snapshot) view(p *Package) (View, error) {
 	if len(states) != len(v.Results) {
 		return View{}, persistence.ErrInvalid
 	}
-	progress, err := p.Evaluate(states, nil)
+	occupied := map[string]bool{}
+	if v.Run != nil {
+		for id := range v.Run.Active {
+			occupied[id] = true
+		}
+	}
+	progress, err := p.Evaluate(states, occupied)
 	return View{summary, p.Body, p.DesignDoc, p.Acceptance, p.Tasks, v.Results, progress}, err
 }
 
@@ -258,6 +267,9 @@ func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error
 		}
 		if c.Expected != v.Revision {
 			return View{}, fmt.Errorf("%w: 当前版本 v%d，修订号 %d，请重新读取后比较", ErrConflict, len(v.Versions), v.Revision)
+		}
+		if v.Run != nil {
+			return View{}, fmt.Errorf("%w: 任务集已由协作占用", ErrConflict)
 		}
 		if v.Archived {
 			return View{}, fmt.Errorf("%w: 任务集已归档", ErrConflict)
