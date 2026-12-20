@@ -79,6 +79,7 @@ func TestReviewVerificationScope(t *testing.T) {
 	def := native.Definition(os.Args[0])
 	def.TempRoot = root
 	versions, checks := 0, 0
+	refresh := false
 	def.Execute = func(_ context.Context, r command.Request) command.Result {
 		switch r.Args[0] {
 		case "--version":
@@ -86,13 +87,20 @@ func TestReviewVerificationScope(t *testing.T) {
 			r.Stdout.Write([]byte("scn " + native.CLIVersion))
 		case "--json":
 			checks++
-			data, err := os.ReadFile(workspaceEnvironmentValue(r.Environment, "SCION_CREDENTIALS_FILE"))
+			path := workspaceEnvironmentValue(r.Environment, "SCION_CREDENTIALS_FILE")
+			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var creds map[string]string
 			if err = json.Unmarshal(data, &creds); err != nil {
 				t.Fatal(err)
+			}
+			if refresh {
+				updated, _ := json.Marshal(map[string]string{origin: "refreshed"})
+				if err := os.WriteFile(path, updated, 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			json.NewEncoder(r.Stdout).Encode(map[string]string{"schema": "scion.cli.whoami/v1", "endpoint": origin, "subject": creds[origin]})
 		default:
@@ -129,6 +137,12 @@ func TestReviewVerificationScope(t *testing.T) {
 		t.Fatal(err, checks)
 	}
 	env.ManagedProgram = true
+	refresh = true
+	before = checks
+	if _, err := f.a.Read(t.Context(), s.Review); err != nil || checks-before != 2 {
+		t.Fatal("private refresh authorized a fresh copy of the original credential", err, checks)
+	}
+	refresh = false
 	versions, checks = 0, 0
 	// A profile replacement between source inspection and the native write
 	// must fail before the command can use the other account.

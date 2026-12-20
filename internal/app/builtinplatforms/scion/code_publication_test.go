@@ -49,6 +49,7 @@ func (n *nativePublication) run(ctx context.Context, dir string, args ...string)
 	}
 	switch args[3] {
 	case "status":
+		n.checkLocalStatus(dir, args)
 		var pending any
 		count := 0
 		added := []string{}

@@ -1,8 +1,10 @@
 package scion
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,8 +46,8 @@ func isolateExecution(e platforms.ConnectionEnvironment, d tool.Definition) (too
 	return d, nil
 }
 
-// One managed operation owns the evidence, never the account or Space.
-// Every process still receives a separate writable credential snapshot.
+// One operation owns the evidence, never the account or Space.
+// Each request still receives a separate writable credential snapshot.
 type operationVerification struct {
 	mu  sync.Mutex
 	key verificationKey
@@ -78,12 +80,21 @@ func (v *operationVerification) check(ctx context.Context, account platform.Acco
 	if v.key == key {
 		return nil
 	}
+	v.key = verificationKey{}
 	if err := verify(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	v.key = key
+	// whoami can refresh its private copy. In that case the next snapshot
+	// from the managed profile must establish its own identity.
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		current, err := io.ReadAll(io.LimitReader(f, int64(len(data))+1))
+		if err == nil && bytes.Equal(current, data) {
+			v.key = key
+		}
+	}
 	return nil
 }

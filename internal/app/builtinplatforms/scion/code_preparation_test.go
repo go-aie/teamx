@@ -61,6 +61,13 @@ func (f *scionPreparationFixture) state() {
 	}
 	f.write("state.json", state)
 }
+func (f *scionPreparationFixture) checkLocalStatus(dir string, args []string) {
+	f.t.Helper()
+	if dir != f.q.Directory || len(args) != 5 || args[4] != "--no-ahead-behind" {
+		f.t.Fatal("expected local workspace status", dir, args)
+	}
+}
+
 func (f *scionPreparationFixture) run(_ context.Context, dir string, args ...string) ([]byte, error) {
 	if len(args) < 4 || args[0] != "--json" || args[1] != "--repo" || args[2] != f.a.binding.Repository.RepositoryID {
 		f.t.Fatal("unbound native argv", args)
@@ -70,6 +77,7 @@ func (f *scionPreparationFixture) run(_ context.Context, dir string, args ...str
 	case "remote":
 		v = map[string]any{"schema": "scion.cli.remote/v1", "name": "origin", "endpoint": f.a.binding.Repository.Instance, "repo": f.a.binding.Repository.RepositoryID}
 	case "status":
+		f.checkLocalStatus(dir, args)
 		added := []string{}
 		if f.dirty {
 			added = []string{"keep.txt"}

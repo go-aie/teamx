@@ -378,11 +378,12 @@ func (r *Runner) AdvanceCode(ctx context.Context) (err error) {
 		return attention()
 	}
 
-	// Both policies observe the original Review. Reviewed merges stay explicit.
-	// A deferred merge still goes through inspectCodeCandidate, including
-	// a fresh PR read. Avoid spending its next window on two refreshes.
-	skipRefresh := automatic && n != nil && n.Action == "automatic_merge" && (e.currentMergeCheck() != nil || deferred)
-	if e.reviewHandedOff() && e.appliedMerge() == nil && !skipRefresh {
+	// A paired preflight observes the original Review and source together.
+	// Stale and waiting Reviews still need the short refresh to become ready.
+	readyMerge := automatic && n != nil && n.Owner == "service" && n.Action == "automatic_merge"
+	retryMerge := readyMerge && (e.currentMergeCheck() != nil || deferred)
+	pairedRefresh := readyMerge && !retryMerge && r.host.Code.candidateReader() != nil
+	if e.reviewHandedOff() && e.appliedMerge() == nil && !retryMerge && !pairedRefresh {
 		use, cancel := context.WithTimeout(ctx, codeRefreshLimit)
 		started := time.Now()
 		err := r.refreshCodeReview(use)
@@ -422,6 +423,17 @@ func (r *Runner) AdvanceCode(ctx context.Context) (err error) {
 		}
 		if n.MergeRequestID != "" {
 			return r.mergeCode(ctx, n.MergeRequestID, "", e.Revision, MergeInput{DeliveryID: e.DeliveryID}, resumeAutomaticMerge)
+		}
+		if pairedRefresh {
+			err := r.mergeCode(ctx, e.automaticActionID(n.Action), "", e.Revision, MergeInput{DeliveryID: e.DeliveryID}, dispatchAutomaticMerge)
+			if err != errMergeReadinessChanged {
+				return err
+			}
+			e = r.Snapshot()
+			if next := e.CodeReviewNext(r.definition, time.Now()); next != nil && (next.Owner == "lead" || next.Owner == "operator") {
+				return attention()
+			}
+			return nil
 		}
 	}
 	return r.advanceAutomaticAction(ctx, n.Action, e.automaticActionID(n.Action))

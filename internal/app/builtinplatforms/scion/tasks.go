@@ -144,6 +144,14 @@ func scopeReadResult(ctx context.Context, operation string, started time.Time, e
 	return err
 }
 
+type taskReadVerificationKey struct{}
+
+// Only the REST reads of one observation share identity evidence. Each GET
+// still goes through WithPrepared for account admission and a fresh snapshot.
+func taskReadCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, taskReadVerificationKey{}, &operationVerification{})
+}
+
 func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Observation, error) {
 	n, err := a.number(s.Root)
 	if err != nil || s.Limit < 1 || s.Limit > scion.MaxTaskLimit {
@@ -151,6 +159,7 @@ func (a *TaskFacts) ReadScope(ctx context.Context, s taskapi.Scope) (taskapi.Obs
 	}
 	// The total bound includes the root. Even a one-task budget must report
 	// whether descendants were omitted; never silently call it complete.
+	ctx = taskReadCall(ctx)
 	started := time.Now()
 	root, err := a.native.Read(ctx, n)
 	if err := scopeReadResult(ctx, "scope_root", started, err); err != nil {
@@ -180,7 +189,7 @@ func (a *TaskFacts) Ready(ctx context.Context, s taskapi.Scope) (taskapi.Observa
 	if err != nil {
 		return taskapi.Observation{}, err
 	}
-	page, err := a.native.Ready(ctx, n, s.Limit)
+	page, err := a.native.Ready(taskReadCall(ctx), n, s.Limit)
 	if err != nil {
 		return taskapi.Observation{}, taskError(err)
 	}

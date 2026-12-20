@@ -150,6 +150,14 @@ func (r *Runner) deliveryCandidate(ctx context.Context, current codeapi.ReviewSn
 
 // Keep source drift distinct from a changed Review. Adapters with a shared
 // account may prove both tips in one read. Others still check the source first.
+func (c *CodeServices) candidateReader() codeapi.CandidateReader {
+	if c == nil || c.Bindings.Repository.Access != c.Bindings.Review.Access || c.Bindings.Repository.Repository != c.Bindings.Review.Repository {
+		return nil
+	}
+	reader, _ := c.Reviews.(codeapi.CandidateReader)
+	return reader
+}
+
 func (r *Runner) readPublishedReview(ctx context.Context, ref codeapi.ReviewRef, expected codeapi.BranchHead, stale, changed error) (codeapi.ReviewObservation, error) {
 	c := r.host.Code
 	check := func(remote codeapi.BranchObservation) error {
@@ -165,7 +173,7 @@ func (r *Runner) readPublishedReview(ctx context.Context, ref codeapi.ReviewRef,
 		return nil
 	}
 	use := codetiming.Purpose(ctx, "candidate")
-	if reader, ok := c.Reviews.(codeapi.CandidateReader); ok && c.Bindings.Repository.Access == c.Bindings.Review.Access && c.Bindings.Repository.Repository == c.Bindings.Review.Repository {
+	if reader := c.candidateReader(); reader != nil {
 		pair, err := reader.ReadCandidate(use, ref, expected.Branch)
 		if err == nil {
 			return pair.Review, check(pair.Source)

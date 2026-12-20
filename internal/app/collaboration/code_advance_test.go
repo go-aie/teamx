@@ -37,9 +37,17 @@ func TestCodeAdvanceAutomaticStepsAndDependency(t *testing.T) {
 	attention := 0
 	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
 	deliverAutomatic(t, h, d)
+	reads := 0
 	for step := 1; step <= 3; step++ {
+		if step == 2 {
+			v.onRead = func() { reads++ }
+			h.r.host.Code.Reviews = &pairedReviews{Reviews: v, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
+		}
 		if err := h.r.AdvanceCode(t.Context()); err != nil {
 			t.Fatal(step, err)
+		}
+		if step == 2 && reads != 1 {
+			t.Fatalf("automatic merge read Review %d times, want one candidate inspection", reads)
 		}
 		if a.writes.Load() != 1 || (v.writes.Load() == 1) != (step >= 2) || (c.writes.Load() == 1) != (step >= 3) {
 			t.Fatal("more than one step per invocation", step)
@@ -539,6 +547,7 @@ func TestShortReviewRefreshWakesOnlyOnReadiness(t *testing.T) {
 	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	h.r.host.Code.Reviews = &pairedReviews{Reviews: gates, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
 	gates.gate = codeapi.NativeChecksPending
 	if err := h.r.AdvanceCode(t.Context()); err != nil {
 		t.Fatal(err)
@@ -561,5 +570,54 @@ func TestShortReviewRefreshWakesOnlyOnReadiness(t *testing.T) {
 	_ = h.r.AdvanceCode(t.Context())
 	if v.writes.Load() != 0 {
 		t.Fatal("deferred merge bypassed a new gate")
+	}
+}
+
+func TestAutomaticMergeCandidateRefresh(t *testing.T) {
+	h, _, v, _, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pair := &pairedReviews{Reviews: v, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
+	h.r.host.Code.Reviews = pair
+	pair.source.Version.ID += "-changed"
+	v.current.Token += "-changed"
+	attention := 0
+	h.r.host.Attention = func(context.Context, Execution) error { attention++; return nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	v.onRead = cancel
+	if err := h.r.AdvanceCode(ctx); !errors.Is(err, context.Canceled) || attention != 0 || automaticProgress(t, h).Next.Action != "automatic_merge" {
+		t.Fatal("cancelled observation changed readiness", err)
+	}
+	v.onRead = nil
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	n := automaticProgress(t, h).Next
+	if n.Owner != "lead" || n.Action != "request_changes" || attention != 1 || v.writes.Load() != 0 || len(h.r.Snapshot().CodeMerges) != 0 {
+		t.Fatal(n, attention, v.writes.Load())
+	}
+}
+
+func TestAutomaticMergeCandidateTimeout(t *testing.T) {
+	h, _, v, _, d := automaticFixture(t)
+	deliverAutomatic(t, h, d)
+	if err := h.r.AdvanceCode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gates := &automaticGateReviews{Reviews: v, readErr: context.DeadlineExceeded}
+	pair := &pairedReviews{Reviews: gates, source: h.r.Snapshot().currentCodePublication().Receipt.Head}
+	h.r.host.Code.Reviews = pair
+	if err := h.r.AdvanceCode(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	gates.readErr = nil
+	if err := h.r.AdvanceCode(t.Context()); err != nil || pair.reads != 1 || len(h.r.Snapshot().CodeMerges) != 0 || v.writes.Load() != 0 {
+		t.Fatal("expected backoff before saving intent", err, pair.reads)
+	}
+	expireMergeCheck(t, h.r)
+	if err := h.r.AdvanceCode(t.Context()); err != nil || pair.reads != 2 || v.writes.Load() != 1 {
+		t.Fatal("expected fresh inspection and one merge", err, pair.reads)
 	}
 }

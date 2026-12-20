@@ -18,8 +18,13 @@ func (Accounts) ListRepositories(ctx context.Context, run scionsettings.NativeEx
 	return scion.ListRepositories(ctx, run, q, query, token)
 }
 func (Accounts) PrepareCredentials(ctx context.Context, e platforms.ConnectionEnvironment, a registry.Account, execution tool.Definition, private string) (map[string]string, error) {
-	verified, _ := ctx.Value(reviewVerificationKey{}).(*operationVerification)
-	if verified == nil || !e.RequireIsolation || !e.ManagedProgram || execution.Execute == nil {
+	// Task GETs use the verified credential directly. Review also runs native
+	// business commands, so sharing there requires a pinned, isolated program.
+	verified, _ := ctx.Value(taskReadVerificationKey{}).(*operationVerification)
+	if verified == nil && e.RequireIsolation && e.ManagedProgram && execution.Execute != nil {
+		verified, _ = ctx.Value(reviewVerificationKey{}).(*operationVerification)
+	}
+	if verified == nil {
 		return scion.Prepare(ctx, e.DataRoot, a.URL, *a.CLIProfile, a.Identity, private, execution)
 	}
 	path, err := scion.Snapshot(e.DataRoot, a.URL, *a.CLIProfile, private)

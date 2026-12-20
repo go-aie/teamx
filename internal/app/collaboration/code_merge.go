@@ -195,11 +195,14 @@ func (r *Runner) Merge(ctx context.Context, id, by string, revision uint64, inpu
 	return r.mergeCode(ctx, id, by, revision, input, reviewedMerge)
 }
 
+var errMergeReadinessChanged = errors.New("automatic merge readiness changed")
+
 type mergeAdmission int
 
 const (
 	reviewedMerge mergeAdmission = iota
 	automaticMerge
+	dispatchAutomaticMerge
 	resumeAutomaticMerge
 )
 
@@ -321,14 +324,33 @@ recheck:
 	// All preflight I/O runs after target reservation and outside Runner.mu.
 	r.mu.Unlock()
 	started := time.Now()
-	observed, grant, err := r.inspectCodeCandidate(use, before, taskapi.MergeReview)
-	logCodeStep(ctx, use, before, "merge_preflight", started, err)
+	observed, grant, err := r.inspectCandidate(use, before, taskapi.MergeReview, mode == dispatchAutomaticMerge)
+	if err == errMergeReadinessChanged {
+		logCodeStep(ctx, use, before, "refresh_review", started, nil)
+	} else {
+		logCodeStep(ctx, use, before, "merge_preflight", started, err)
+	}
 	if err == nil && r.host.CheckTechnical != nil {
 		// Recheck local admission after potentially slow reads, without
 		// acquiring a Room/manager lock beneath Runner.mu.
 		err = r.host.CheckTechnical()
 	}
 	r.mu.Lock()
+	if err == errMergeReadinessChanged {
+		r.host.Code.Merges.release(m)
+		if use.Err() != nil {
+			return use.Err()
+		}
+		if r.record.ControlRevision != before.ControlRevision || r.record.DeliveryID != before.DeliveryID || r.externallyPaused.Load() {
+			return codeapi.ErrConflict
+		}
+		r.codeReadFailures = 0
+		r.record.CodeReviewObservation = &observed
+		if saveErr := r.saveFreshness(); saveErr != nil {
+			return saveErr
+		}
+		return err
+	}
 	if err == nil {
 		err = use.Err()
 	}
@@ -351,6 +373,9 @@ recheck:
 		err = r.acceptAuthority(grant)
 	}
 	if err == nil {
+		if mode == dispatchAutomaticMerge {
+			r.codeReadFailures = 0
+		}
 		r.record.CodeReviewObservation = &observed
 		err = r.record.requireCodeBasis(r.definition, basis, input.AcceptanceID, taskapi.Action(taskapi.MergeReview), id)
 		if err == nil && (!observed.MergeAllowed || len(observed.Gates) != 0) {

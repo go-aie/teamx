@@ -71,7 +71,7 @@ func (a *scionPreparation) inspectWorkspace(ctx context.Context, q codeapi.Prepa
 		Ahead                                *int
 		Added, Modified, Deleted, Conflicted *[]string
 	}
-	if err := a.read(ctx, q.Directory, &status, "status"); err != nil {
+	if err := a.read(ctx, q.Directory, &status, "status", "--no-ahead-behind"); err != nil {
 		return fail, err
 	}
 	count := len(state.Stack)

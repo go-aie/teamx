@@ -102,7 +102,7 @@ func (a *scionPreparation) check(ctx context.Context, dir string, exact *codeapi
 		Ahead                                *int
 		Added, Modified, Deleted, Conflicted *[]string
 	}
-	if e := a.read(ctx, dir, &status, "status"); e != nil {
+	if e := a.read(ctx, dir, &status, "status", "--no-ahead-behind"); e != nil {
 		return e
 	}
 	if status.Schema != "scion.cli.status/v1" || status.Base == nil || !scionCodeID(*status.Base) || status.Ahead == nil || status.Added == nil || status.Modified == nil || status.Deleted == nil || status.Conflicted == nil {

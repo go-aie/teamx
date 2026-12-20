@@ -3,7 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/execution/command"
+	"github.com/go-aie/teamx/internal/platform/registry"
 )
 
 func TestPreparedTaskSourcePermissionKeepsSafeDomainError(t *testing.T) {
@@ -24,6 +28,67 @@ func TestPreparedTaskSourcePermissionKeepsSafeDomainError(t *testing.T) {
 	var failure apiError
 	if w.Code != 403 || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Code != "task_permission_denied" || strings.Contains(w.Body.String(), "private") || calls != 1 {
 		t.Fatal("task permission was lost, leaked or retried", w.Code, w.Body.String(), calls)
+	}
+}
+
+func TestScionScopeVerification(t *testing.T) {
+	m, req, dir := collaborationMembersFixture(t)
+	scionConsumerIsolation(t, m, filepath.Join(dir, "scn"))
+	b := scionConsumerTaskBinding(t, m, req)
+	scope := taskapi.Scope{Root: req.Root, Limit: 2}
+	run, transport := m.config.commandExecution, m.platformHTTP
+	versions, identities, requests := 0, 0, 0
+	m.config.commandExecution = func(ctx context.Context, r command.Request) command.Result {
+		switch {
+		case len(r.Args) == 1 && r.Args[0] == "--version":
+			versions++
+		case len(r.Args) > 1 && r.Args[1] == "whoami":
+			identities++
+		default:
+			t.Fatal("unexpected native task command", r.Args)
+		}
+		return run(ctx, r)
+	}
+	read := func(afterRoot func(), deny bool) (taskapi.Observation, error) {
+		t.Helper()
+		versions, identities, requests = 0, 0, 0
+		m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
+			requests++
+			if requests == 2 && deny {
+				return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			}
+			response, err := transport.RoundTrip(r)
+			if requests == 1 && afterRoot != nil {
+				afterRoot()
+			}
+			return response, err
+		})
+		return b.ReadScope(t.Context(), scope)
+	}
+	if obs, err := read(nil, false); err != nil || len(obs.Tasks) != 2 || obs.Truncated || requests != 2 || versions != 1 || identities != 1 {
+		t.Fatal("root and descendants", err, len(obs.Tasks), requests, versions, identities)
+	}
+	if obs, err := read(nil, true); !errors.Is(err, taskapi.ErrPermissionDenied) || len(obs.Tasks) != 0 || requests != 2 || versions != 1 || identities != 1 {
+		t.Fatal("new read must verify again and honor denial", err, requests, versions, identities)
+	}
+	profile := b.account.CLIProfile.Profile
+	if obs, err := read(func() { scionWriteCredential(t, m, profile, "bob") }, false); err == nil || len(obs.Tasks) != 0 || requests != 1 || identities != 2 {
+		t.Fatal("changed credentials reached descendants", err, requests, identities)
+	}
+	scionWriteCredential(t, m, profile, "alice")
+	remove := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		plan, err := m.platforms.Plan(registry.Request{ID: req.PlatformID, Version: b.account.PlatformVersion}, true)
+		if err == nil {
+			_, err = m.platforms.Commit(plan)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if obs, err := read(remove, false); err == nil || len(obs.Tasks) != 0 || requests != 1 || identities != 1 {
+		t.Fatal("removed account reached descendants", err, requests, identities)
 	}
 }
 

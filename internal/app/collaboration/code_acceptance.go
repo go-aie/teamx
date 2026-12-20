@@ -113,6 +113,10 @@ func (e Execution) acceptanceAction() taskapi.AuthorityAction {
 // token, author head and authorized target identity must still match; a target
 // tip change only invalidates conclusions explicitly dependent on that input.
 func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action taskapi.AuthorityAction) (codeapi.ReviewObservation, taskapi.AuthorityObservation, error) {
+	return r.inspectCandidate(ctx, e, action, false)
+}
+
+func (r *Runner) inspectCandidate(ctx context.Context, e Execution, action taskapi.AuthorityAction, refreshMerge bool) (codeapi.ReviewObservation, taskapi.AuthorityObservation, error) {
 	var observed codeapi.ReviewObservation
 	var grant taskapi.AuthorityObservation
 	if r.host.CheckTechnical != nil {
@@ -135,7 +139,15 @@ func (r *Runner) inspectCodeCandidate(ctx context.Context, e Execution, action t
 		return observed, grant, codeapi.ErrConflict
 	}
 	expected := codeapi.BranchHead{Branch: e.CodePreparation.Request.Branch, Version: s.Head}
-	observed, err := r.readPublishedReview(ctx, s.Review, expected, codeapi.ErrUnavailable, candidateChanged())
+	changed := candidateChanged()
+	observed, err := r.readPublishedReview(ctx, s.Review, expected, codeapi.ErrUnavailable, changed)
+	// A paired read can report both a changed source and a changed Review.
+	// Only a fresh observation of the same Review can replace the refresh.
+	if refreshMerge && observed.Snapshot.Review == s.Review && freshCode(observed.Snapshot.ObservedAt) &&
+		(err == nil || err == changed) &&
+		(!s.SameCandidate(observed.Snapshot) || err == nil && reviewGateNext(&observed) != nil) {
+		return observed, grant, errMergeReadinessChanged
+	}
 	if err != nil {
 		return observed, grant, err
 	}
