@@ -20,6 +20,7 @@ func collaborationSourceCLIFixture(t *testing.T) (*roomManager, collaborationCre
 	t.Helper()
 	m, in, dir := collaborationMembersFixture(t)
 	access, _, _ := accessFixture(t)
+	bindFixtureAccessSubject(access, humanCaller.ID)
 	m.mu.Lock()
 	m.config.access = access
 	source, _ := m.runtimeServiceLocked(in.Source)

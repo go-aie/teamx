@@ -23,10 +23,11 @@ type taskLinkAccount struct {
 }
 
 type taskLinkOptions struct {
-	AccountsUnavailable bool              `json:"accounts_unavailable,omitempty"`
-	Links               []taskLinkSummary `json:"links,omitempty"`
-	Enabled             bool              `json:"enabled"`
-	Accounts            []taskLinkAccount `json:"accounts"`
+	Executions          map[string][]RoomIdentity `json:"executions,omitempty"`
+	AccountsUnavailable bool                      `json:"accounts_unavailable,omitempty"`
+	Links               []taskLinkSummary         `json:"links,omitempty"`
+	Enabled             bool                      `json:"enabled"`
+	Accounts            []taskLinkAccount         `json:"accounts"`
 }
 
 type taskScopePreview struct {
@@ -40,11 +41,13 @@ const (
 	taskLinkOptionsPath = "/v1/collaboration/task-link-options"
 	taskLinkPreviewPath = "/v1/collaboration/task-link-preview"
 	taskLinkSavePath    = "/v1/collaboration/task-link-save"
+	taskLinkStartupPath = "/v1/collaboration/task-link-startup"
 	taskLinkReadPath    = "/v1/collaboration/task-link-read"
 	taskLinkRemovePath  = "/v1/collaboration/task-link-remove"
 )
 
 type taskLinkRequest struct {
+	SourceSeq uint64 `json:"source_seq,omitempty"`
 	collaborationUIRequest
 	Binding string `json:"binding,omitempty"`
 	LinkID  string `json:"link_id,omitempty"`
@@ -87,7 +90,7 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 		return m.taskLinkOptionsLocked(f), nil
 	case taskLinkRemovePath:
 		return m.removeTaskLink(f, q)
-	case taskLinkReadPath:
+	case taskLinkReadPath, taskLinkStartupPath:
 		i := f.find(q.LinkID)
 		if i < 0 {
 			return nil, ErrIdentity
@@ -97,6 +100,20 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 		a, _, e := m.resolvePlatformAccountLocked(q.RoomIdentity, q.PlatformID, q.Root.Provider)
 		if e != nil || a.Identity != link.Account {
 			return nil, conflictReason("platform_id", "原账号已不可用或身份已变化，请恢复原连接后刷新，或解除关联。", "")
+		}
+		if path == taskLinkStartupPath {
+			if !m.collaborationProviderAvailable(link.Root.Provider) || q.ExpectedRevision != link.Revision || q.SourceSeq == 0 || !safeMembershipID(q.OperationID) {
+				return nil, ErrRequest
+			}
+			if q.Binding != taskLinkBinding(a) || q.PlatformVersion != a.PlatformVersion {
+				return nil, conflictReason("platform_id", "连接已变化，请刷新来源并重新核对账号。", "")
+			}
+			in := collaborationSelection{Source: q.RoomIdentity, SourceSeq: q.SourceSeq, PlatformID: link.PlatformID, PlatformVersion: a.PlatformVersion, Root: link.Root}
+			launch := collaborationConversationRequest{ServiceInfo: source.ServiceInfo, Caller: q.Caller, Input: in, OperationID: q.OperationID, linkedTask: &q}
+			m.mu.Unlock()
+			result, err := m.prepareCollaborationStartup(r.Context(), launch, q.Caller)
+			m.mu.Lock()
+			return result, err
 		}
 		q.PlatformVersion, q.Binding = a.PlatformVersion, taskLinkBinding(a)
 	case taskLinkSavePath:
@@ -138,7 +155,12 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 	if i < 0 || latest.Links[i] != link || a.Identity != link.Account {
 		return nil, ErrIdentity
 	}
-	return v, nil
+	return struct {
+		taskScopePreview
+		CanStart        bool   `json:"can_start"`
+		Binding         string `json:"binding"`
+		PlatformVersion uint64 `json:"platform_version"`
+	}{v, m.collaborationProviderAvailable(link.Root.Provider), q.Binding, q.PlatformVersion}, nil
 }
 
 func taskLinkError(err error) error {
@@ -159,6 +181,32 @@ func taskLinkError(err error) error {
 // requires neither a repository binding nor an execution runtime.
 func (m *roomManager) taskLinkOptionsLocked(f taskLinkFile) taskLinkOptions {
 	v := taskLinkOptions{Accounts: []taskLinkAccount{}}
+	// Intersect with the visible catalog in the client. Older Rooms without
+	// durable subject evidence stay independent even if a connection ID matches.
+	if len(f.Links) > 0 {
+		type key struct {
+			root    taskapi.TaskRef
+			account string
+		}
+		links := make(map[key]string, len(f.Links))
+		for _, l := range f.Links {
+			links[key{l.Root, taskLinkDigest(l.Account)}] = l.ID
+		}
+		v.Executions = map[string][]RoomIdentity{}
+		for _, e := range m.index.Rooms {
+			if !e.Selection.Collaboration {
+				continue
+			}
+			config, err := m.readWorkspaceRoomConfig(e)
+			x := config.Collaboration
+			if err != nil || x == nil || x.Definition.Source != f.Owner.RoomIdentity || x.TaskAccount == "" {
+				continue
+			}
+			if id := links[key{x.Definition.Root, x.TaskAccount}]; id != "" {
+				v.Executions[id] = append(v.Executions[id], e.RoomIdentity)
+			}
+		}
+	}
 	for _, l := range f.Links {
 		summary := l.taskLinkSummary
 		summary.PlatformID = "" // Only label a saved link with a matching current account.

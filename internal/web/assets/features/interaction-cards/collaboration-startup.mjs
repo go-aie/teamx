@@ -54,6 +54,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   });
   settings.append(download);
  }
+ const taskScope=node('div');
+ if(!publication)settings.append(taskScope);
  const canAdd=state.workerManagement&&options.schema===2&&!options.selection.team_id;
  const hasRemote=canAdd||options.devices?.length;
  for(const [value,label] of [['dsh','DSH（默认）'],...(options.codex_model?[['codex','本机 Codex']]:[]),...(hasRemote?[['remote','远程 Codex']]:[])]){const o=node('option',label);o.value=value;backend.append(o);}
@@ -176,6 +178,13 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
    const mergeMode=op.schema===1?'lead_review':op.selection.subtask_merge_mode||op.selection.code_policy?.subtask_merge_mode||(mode.value!=='code'?'auto':'');
    for(const input of mergeInputs)input.checked=input.value===mergeMode;
    selectFinal(op.selection.code_policy?.authorization?.merge_final);
+   if(!publication){
+    taskScope.replaceChildren();
+    for(const task of op.tasks||[]){
+     const item=node('p',`#${task.ref.native_id} ${task.title}`);
+     taskScope.append(item);
+    }
+   }
    integration.replaceChildren();const empty=node('option','请选择最终集成和验证任务');empty.value='';integration.append(empty);
    for(const t of op.tasks||[]){if(t.kind==='epic')continue;const o=node('option',`#${t.ref.native_id} ${t.title}`);o.value=t.ref.native_id;integration.append(o);}
    integration.value=op.selection.integration?.native_id||'';
@@ -186,6 +195,9 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
   const repo=op.selection.code_policy?.bindings?.repository_binding?.repository;
   summary.textContent=publication?`内置任务 · ${root?.title||op.selection.root.scope} · v${publication.version} · ${publication.digest.slice(0,12)}\n仓库 ${repo.instance}/${repo.repository_id}`:`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
+  if(!publication&&op.account_binding){
+   summary.textContent+='\n'+[op.selection.root.instance,op.account_name,`纳入 ${op.tasks.length} 项（含根任务）`].filter(Boolean).join(' · ');
+  }
   for(const control of [mode,target,integration,backend])control.disabled=!waiting||busy;
   for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy&&!publication;
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;}

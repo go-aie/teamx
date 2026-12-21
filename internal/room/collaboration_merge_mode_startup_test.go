@@ -12,8 +12,7 @@ import (
 func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "legacy"}[legacy], func(t *testing.T) {
-			m, in, card := startupPolicyFixture(t)
-			enableMergeModeClosureFixture(t, m)
+			m, in, card := startupPolicyFixture(t, enableMergeModeClosureFixture)
 			if card.Schema != 2 || card.Selection.SubtaskMergeMode != collaboration.SubtaskMergeAuto {
 				t.Fatal(card)
 			}
@@ -145,8 +144,7 @@ func TestCollaborationStartupFinalAuthorization(t *testing.T) {
 	} {
 		mode, grant := tc.mode, tc.grant
 		t.Run(string(mode)+map[bool]string{false: "/manual", true: "/auto"}[grant], func(t *testing.T) {
-			m, in, card := startupPolicyFixture(t)
-			enableMergeModeClosureFixture(t, m)
+			m, in, card := startupPolicyFixture(t, enableMergeModeClosureFixture)
 			req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, SubtaskMergeMode: mode, MergeFinal: &grant}
 			_, launchErr := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")
 			m.mu.Lock()

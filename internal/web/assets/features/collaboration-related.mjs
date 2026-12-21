@@ -9,7 +9,7 @@ export function relatedRooms(source,rooms=[]) {
 }
 
 export const roomKey=room=>JSON.stringify([room.room_id,room.room_instance]);
-export function taskDirectory(items,rooms,links=[]) {
+export function taskDirectory(items,rooms,links=[],executions={}) {
   const remaining=new Map(rooms.map(r=>[roomKey(r),r]));
   const rows=items.map(item=>{
     const key=item.collaboration_room&&roomKey(item.collaboration_room);
@@ -17,7 +17,19 @@ export function taskDirectory(items,rooms,links=[]) {
     remaining.delete(key);
     return {item,room};
   });
-  for(const link of links)rows.push({link});
+  const groups=new Map();
+  for(const link of links){
+    for(const id of executions[link.link_id]||[])groups.set(roomKey(id),link.link_id);
+  }
+  const children=new Map();
+  for(const [key,room] of remaining){
+    const parent=groups.get(key);
+    if(!parent)continue;
+    if(!children.has(parent))children.set(parent,[]);
+    children.get(parent).push({room,parent});
+    remaining.delete(key);
+  }
+  for(const link of links)rows.push({link},...children.get(link.link_id)||[]);
   for(const room of remaining.values())rows.push({room});
   return rows;
 }

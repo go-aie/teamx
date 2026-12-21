@@ -35,8 +35,7 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	if binary == "" {
 		t.Skip("set the corresponding TEAMX_W3D_WORKER or TEAMX_W3E_WORKER")
 	}
-	m, in, card := startupPolicyFixture(t)
-	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	scope := link.Scope{Execution: true, Account: in.Caller.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	roots := map[string]string{}
 	start := func(limit string) *server.Proxy {

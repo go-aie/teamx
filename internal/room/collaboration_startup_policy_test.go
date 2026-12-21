@@ -127,9 +127,12 @@ func TestCollaborationDefaultCodePolicyAuthenticatedCLI(t *testing.T) {
 	}
 }
 
-func startupPolicyFixture(t *testing.T) (*roomManager, collaborationCreateRequest, collaborationStartup) {
+func startupPolicyFixture(t *testing.T, setup ...func(*testing.T, *roomManager)) (*roomManager, collaborationCreateRequest, collaborationStartup) {
 	t.Helper()
 	m, in, _, _ := collaborationSourceCLIFixture(t)
+	for _, prepare := range setup {
+		prepare(t, m)
+	}
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	in.DeliveryMode = ""
 	in.Integration = taskapi.TaskRef{}

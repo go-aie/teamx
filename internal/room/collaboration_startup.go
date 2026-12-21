@@ -13,18 +13,21 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/localtasks"
+	"github.com/go-aie/teamx/internal/platform"
 )
 
 // A startup card stores only the choice awaiting the original human. Execution
 // receipts, recovery, Workspace and dispatch stay with the original launch.
 type collaborationStartup struct {
-	TaskInput     string         `json:"task_input,omitempty"`
-	Devices       []remoteDevice `json:"devices,omitempty"`
-	Remote        *remoteDevice  `json:"remote,omitempty"`
-	CodexHost     string         `json:"codex_host,omitempty"`
-	CodexModel    string         `json:"codex_model,omitempty"`
-	WorkerBackend string         `json:"worker_backend,omitempty"`
-	Schema        int            `json:"schema"`
+	AccountName    string         `json:"account_name,omitempty"`
+	AccountBinding string         `json:"account_binding,omitempty"`
+	TaskInput      string         `json:"task_input,omitempty"`
+	Devices        []remoteDevice `json:"devices,omitempty"`
+	Remote         *remoteDevice  `json:"remote,omitempty"`
+	CodexHost      string         `json:"codex_host,omitempty"`
+	CodexModel     string         `json:"codex_model,omitempty"`
+	WorkerBackend  string         `json:"worker_backend,omitempty"`
+	Schema         int            `json:"schema"`
 	MemberIdentity
 	ID           string                       `json:"operation_id"`
 	Message      string                       `json:"message,omitempty"`
@@ -236,6 +239,45 @@ func (m *roomManager) collaborationStartupsLocked(room RoomIdentity, humanID str
 	return result, nil
 }
 
+// Run before remote reads and again at publication. A new sidebar operation
+// may refer to the same human request as a card prepared from the original URL.
+func (m *roomManager) existingStartupLocked(req collaborationConversationRequest, human Caller, in collaborationSelection) (any, error) {
+	old, err := m.readCollaborationStartupLocked(req.OperationID)
+	if err == nil {
+		if old.SourceAuthor != human.Author || old.RoomIdentity != in.Source || !reflect.DeepEqual(old.Initial, in) || old.Message != req.Message {
+			return nil, ErrConflict
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if req.linkedTask == nil {
+			return nil, m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in})
+		}
+		cards, e := m.collaborationStartupsLocked(in.Source, human.ID)
+		if e != nil {
+			return nil, e
+		}
+		for _, card := range cards {
+			if card.SourceSeq == in.SourceSeq && card.Initial.Root == in.Root {
+				old = card
+				break
+			}
+		}
+		if old.ID == "" {
+			return nil, nil
+		}
+	} else {
+		return nil, err
+	}
+	if req.linkedTask != nil {
+		if old.Status == "cancelled" {
+			return nil, conflictReason("source_seq", "该请求已取消，请在会话中发送新的启动请求。", "")
+		}
+		if old.Initial.PlatformID != in.PlatformID || old.Initial.PlatformVersion != in.PlatformVersion || old.AccountBinding != req.linkedTask.Binding {
+			return nil, conflictReason("platform_id", "原启动卡的账号或连接版本与当前连接不一致，请核对原卡。", "")
+		}
+	}
+	return old, nil
+}
+
 func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req collaborationConversationRequest, human Caller) (any, error) {
 	if !validInteractionMessage(req.Message) {
 		return nil, ErrRequest
@@ -254,19 +296,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		m.mu.Unlock()
 		return nil, err
 	}
-	if s, err := m.readCollaborationStartupLocked(req.OperationID); err == nil {
+	if old, e := m.existingStartupLocked(req, human, in); e != nil || old != nil {
 		m.mu.Unlock()
-		if s.SourceAuthor != human.Author || s.RoomIdentity != req.RoomIdentity || !reflect.DeepEqual(s.Initial, in) || s.Message != req.Message {
-			return nil, ErrConflict
-		}
-		return s, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		m.mu.Unlock()
-		return nil, err
-	}
-	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
-		m.mu.Unlock()
-		return nil, err
+		return old, e
 	}
 	if err := m.checkCollaborationLaunchIntent(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
 		m.mu.Unlock()
@@ -279,6 +311,20 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 			err = ErrConflict
 		}
 		return nil, err
+	}
+	var binding, accountName string
+	if in.Root.Provider != "builtin" {
+		a, _, e := m.resolvePlatformAccountLocked(in.Source, in.PlatformID, in.Root.Provider)
+		if e != nil {
+			m.mu.Unlock()
+			return nil, e
+		}
+		if a.PlatformVersion != in.PlatformVersion || req.linkedTask != nil && req.linkedTask.Binding != taskLinkBinding(a) {
+			m.mu.Unlock()
+			return nil, ErrConflict
+		}
+		binding = taskLinkBinding(a)
+		accountName = a.Username
 	}
 	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
 	snapshot, err := svc.store.LoadRoom()
@@ -350,7 +396,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		}
 		selection.SubtaskMergeMode = mode
 	}
-	s := collaborationStartup{TaskInput: req.taskInput, Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
+	s := collaborationStartup{AccountName: accountName, AccountBinding: binding, TaskInput: req.taskInput, Schema: 2, MemberIdentity: owner, ID: req.OperationID, Message: req.Message, SourceAuthor: human.Author, SourceSeq: in.SourceSeq, CreatedAt: time.Now().UTC(), Version: 1, Status: "waiting", Initial: in, Selection: selection, Tasks: preview.Tasks}
 	if selection.TeamID == "" && m.offersCodex() {
 		s.CodexModel, s.CodexHost = codex.Model, codexHost()
 	}
@@ -365,16 +411,22 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 	if err := m.checkCollaborationHuman(epoch, human); err != nil {
 		return nil, err
 	}
-	if old, err := m.readCollaborationStartupLocked(s.ID); err == nil {
-		if !reflect.DeepEqual(old.Initial, in) || old.SourceAuthor != s.SourceAuthor || old.Message != s.Message {
-			return nil, ErrConflict
-		}
-		return old, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := m.checkStartupAccountLocked(s); err != nil {
 		return nil, err
 	}
-	if err := m.checkCollaborationStartupIntentLocked(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
-		return nil, err
+	if req.linkedTask != nil {
+		owner, err := m.taskSetOwnerLocked(ctx, taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: human})
+		if err != nil {
+			return nil, err
+		}
+		f, err := m.loadTaskLinks(owner)
+		i := f.find(req.linkedTask.LinkID)
+		if err != nil || i < 0 || f.Links[i].Revision != req.linkedTask.ExpectedRevision {
+			return nil, ErrIdentity
+		}
+	}
+	if old, e := m.existingStartupLocked(req, human, in); e != nil || old != nil {
+		return old, e
 	}
 	if err := m.checkCollaborationLaunchIntent(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
 		return nil, err
@@ -506,6 +558,10 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		return nil, invalidField("subtask_merge_mode", "旧启动卡片仅支持评审后合入；新卡片可选择 auto 或 lead_review。")
 	}
 	if s.Status == "waiting" {
+		if err := m.checkStartupAccountLocked(s); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
 		if selection.CodePolicy != nil && (req.DeliveryMode != "" && req.DeliveryMode != "code" || req.TargetBranch != selection.CodePolicy.Target.Name) {
 			m.mu.Unlock()
 			return nil, ErrConflict
@@ -628,22 +684,49 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		resolved.CodePolicy.Version = 1
 		resolved.CodePolicy.SubtaskMergeMode = ""
 	}
+	// Reuse the code preflight observation. Other delivery modes must
+	// independently verify the same scope before accepting the human choice.
+	var observation taskapi.Observation
+	var blocked error
+	recheck := s.Status == "waiting" && s.AccountBinding != ""
 	if resolved.CodePolicy != nil {
-		report, e := m.inspectCollaborationCode(ctx, resolved, req.Caller, req.ServiceEpoch)
+		report, o, e := m.inspectCollaborationCodeScope(ctx, resolved, req.Caller, req.ServiceEpoch)
 		if e != nil {
 			return nil, e
 		}
-		if e = report.Check(); e != nil {
-			return nil, e
-		}
+		observation = o
+		blocked = report.Check()
 		s.Preflight = &report
+	} else {
+		s.Preflight = nil
+		if recheck {
+			observation, err = m.previewTasks(ctx, selection, req.Caller, req.ServiceEpoch, accountQueryPolicy{ValidAccount: func(a platform.AccountSnapshot) bool { return taskLinkBinding(a) == s.AccountBinding }})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var updated []collaborationTaskView
+	var change string
+	if recheck {
+		updated, err = m.projectTaskScope(selection.Root, observation)
+		if err != nil {
+			if blocked != nil {
+				return nil, blocked
+			}
+			return nil, err
+		}
+		change = startupScopeChange(s.Tasks, updated)
+	}
+	if change == "" {
+		if blocked != nil {
+			return nil, blocked
+		}
 		if s.WorkerBackend == "codex" && s.Status == "waiting" {
 			if err := m.preflightCodex(ctx, s); err != nil {
 				return nil, err
 			}
 		}
-	} else {
-		s.Preflight = nil
 	}
 	m.mu.Lock()
 	current, err := m.readCollaborationStartupLocked(s.ID)
@@ -660,6 +743,22 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		err = ErrIdentity
 	}
 	if err == nil && s.Status == "waiting" {
+		err = m.checkStartupAccountLocked(s)
+	}
+	if err == nil && change != "" {
+		defer m.mu.Unlock()
+		current.Tasks = updated
+		current.Selection.Integration = defaultCollaborationIntegration(updated)
+		current.Preflight = nil
+		current.Blocker = "任务范围已变化（" + change + "）。尚未启动，请核对任务和集成选择后重新确认。"
+		current.Version++
+		if err := m.saveCollaborationStartupLocked(current); err != nil {
+			return nil, err
+		}
+		return current, blocked
+	}
+	if err == nil && s.Status == "waiting" {
+		s.Blocker = ""
 		s.Selection = resolved
 		s.Status = "accepted"
 		s.Version++
@@ -700,4 +799,39 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		return nil, err
 	}
 	return s, nil
+}
+
+func (m *roomManager) checkStartupAccountLocked(s collaborationStartup) error {
+	if s.AccountBinding == "" {
+		return nil
+	}
+	in := s.Initial
+	a, _, err := m.resolvePlatformAccountLocked(in.Source, in.PlatformID, in.Root.Provider)
+	if err != nil || a.PlatformVersion != in.PlatformVersion || taskLinkBinding(a) != s.AccountBinding {
+		return conflictReason("platform_id", "启动卡的账号或连接版本已变化。尚未启动，请恢复原连接，或取消后用新请求重新确认。", "")
+	}
+	return nil
+}
+
+// Compare by complete reference, independently of platform list order.
+func startupScopeChange(before, after []collaborationTaskView) string {
+	old := make(map[taskapi.TaskRef]collaborationTaskView, len(before))
+	for _, t := range before {
+		old[t.Ref] = t
+	}
+	var changes []string
+	for _, t := range after {
+		if prev, ok := old[t.Ref]; !ok {
+			changes = append(changes, "新增 #"+t.Ref.NativeID)
+		} else if !reflect.DeepEqual(prev, t) {
+			changes = append(changes, "更新 #"+t.Ref.NativeID)
+		}
+		delete(old, t.Ref)
+	}
+	for _, t := range before {
+		if _, ok := old[t.Ref]; ok {
+			changes = append(changes, "移除 #"+t.Ref.NativeID)
+		}
+	}
+	return strings.Join(changes, "、")
 }

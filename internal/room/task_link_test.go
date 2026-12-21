@@ -2,10 +2,12 @@ package room
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -154,5 +156,166 @@ func TestTaskLinkLifecycle(t *testing.T) {
 	}
 	if _, err = os.Stat(m.taskLinkPath(owner)); !os.IsNotExist(err) {
 		t.Fatal("private receipts survived room deletion", err)
+	}
+}
+
+func TestTaskLinkStartupAndHistory(t *testing.T) {
+	t.Setenv("USER", humanCaller.ID)
+	m, in, dir, env := collaborationSourceCLIFixture(t)
+	m.mu.Lock()
+	svc, _ := m.runtimeServiceLocked(in.Source)
+	m.mu.Unlock()
+	q := taskLinkRequest{collaborationUIRequest: collaborationUIRequest{
+		collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: in.Source, ServiceEpoch: svc.info.ServiceEpoch, Caller: humanCaller, OperationID: "save"},
+		Root:                       in.Root, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, TaskURL: in.Root.Instance + "/fixture/repo/issues/1"}}
+	post := func(path string, input, out any) {
+		t.Helper()
+		w := managerHTTP(m, path, input)
+		if w.Code != 200 || out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+	}
+	var options taskLinkOptions
+	post(taskLinkOptionsPath, q, &options)
+	q.Binding = options.Accounts[0].Binding
+	var link taskLinkSummary
+	post(taskLinkSavePath, q, &link)
+	q.LinkID, q.ExpectedRevision, q.OperationID = link.ID, link.Revision, "first"
+	if w := managerHTTP(m, taskLinkStartupPath, q); w.Code == 200 {
+		t.Fatal("missing source accepted")
+	}
+	q.SourceSeq = in.SourceSeq
+	stale := q
+	stale.Binding = "changed"
+	if w := managerHTTP(m, taskLinkStartupPath, stale); w.Code != 409 {
+		t.Fatal("changed account", w.Code)
+	}
+	stale = q
+	stale.SourceSeq++
+	if w := managerHTTP(m, taskLinkStartupPath, stale); w.Code == 200 {
+		t.Fatal("invalid message accepted")
+	}
+	var card, replay collaborationStartup
+	post(taskLinkStartupPath, q, &card)
+	q.OperationID = "retry"
+	post(taskLinkStartupPath, q, &replay)
+	if card.ID != "first" || replay.ID != card.ID || card.Status != "waiting" || card.AccountBinding == "" || len(m.index.Rooms) != 1 {
+		t.Fatal(card, replay)
+	}
+	path := filepath.Join(dir, "ls.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(strings.Replace(string(data), "Fixture task", "Revised task", 1))
+	confirm := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, DeliveryMode: "task_branch", Integration: in.Integration, MaxParallelWorkers: 1}
+	const endpoint = "/v1/collaboration/startup-confirm"
+	var revised collaborationStartup
+	post(endpoint, confirm, &revised)
+	if revised.Status != "waiting" || revised.Version <= card.Version || !strings.Contains(revised.Blocker, "更新 #2") || len(m.index.Rooms) != 1 {
+		t.Fatal(revised)
+	}
+	if w := managerHTTP(m, endpoint, confirm); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	confirm.Version = revised.Version
+	var first collaborationStartup
+	post(endpoint, confirm, &first)
+	if first.Status != "completed" || first.Launch.Room == nil {
+		t.Fatal(first)
+	}
+	var scope struct {
+		Total  string           `json:"totalCount"`
+		Issues []map[string]any `json:"issues"`
+	}
+	if err := json.Unmarshal(data, &scope); err != nil {
+		t.Fatal(err)
+	}
+	extra := maps.Clone(scope.Issues[0])
+	extra["number"] = "4"
+	scope.Issues = append(scope.Issues, extra)
+	scope.Total = "2"
+	b, err := json.Marshal(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(string(b))
+	var now taskScopePreview
+	post(taskLinkReadPath, q, &now)
+	progress, err := m.refreshCollaborationProjection(t.Context(), collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: first.Launch.Room.RoomIdentity, Caller: humanCaller, ServiceEpoch: m.epoch}})
+	if err != nil || len(now.Tasks) != 3 || len(progress.Tasks) != 2 {
+		t.Fatal(err, now, progress.Tasks)
+	}
+	end := func(run collaborationStartup) {
+		t.Helper()
+		ctl := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: run.Launch.Room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller}
+		dispatchControl(t, m, ctl, "end", "end-"+run.ID, 0)
+	}
+	end(first)
+	managedPost(t, m, svc, "start-again")
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.SourceSeq = state.LatestSeq
+	input := launchLinkInput(in)
+	input["integration_id"] = in.Integration.NativeID
+	if direct := launchLinkCLI(t, env, "second", input); direct.Status != "awaiting_confirmation" {
+		t.Fatal(direct)
+	}
+	q.SourceSeq = state.LatestSeq
+	q.OperationID = "reopen-direct-card"
+	var next collaborationStartup
+	post(taskLinkStartupPath, q, &next)
+	if next.ID != "second" {
+		t.Fatal("new card for the same request", next.ID)
+	}
+	confirm.OperationID, confirm.Version = next.ID, next.Version
+	var done collaborationStartup
+	post(endpoint, confirm, &done)
+	if done.Status != "completed" || done.Launch.Room == nil || len(next.Tasks) != 3 {
+		t.Fatal(done)
+	}
+	end(done)
+	var history taskLinkOptions
+	post(taskLinkOptionsPath, q, &history)
+	ids := history.Executions[link.ID]
+	if len(ids) != 2 || ids[0] == ids[1] || !slices.Contains(ids, first.Launch.Room.RoomIdentity) || !slices.Contains(ids, done.Launch.Room.RoomIdentity) {
+		t.Fatal(ids)
+	}
+	m.mu.Lock()
+	owner := localtasks.Owner{RoomIdentity: in.Source, Human: humanCaller.ID, Space: m.collaborationSpaceID()}
+	f, err := m.loadTaskLinks(owner)
+	if err == nil && len(f.Links) == 1 {
+		original := f.Links[0]
+		f.Links[0].Account.ID.Value += "other"
+		if len(m.taskLinkOptionsLocked(f).Executions) != 0 {
+			t.Error("matched a different account")
+		}
+		f.Links[0] = original
+		f.Links[0].Root.Scope += "other"
+		if len(m.taskLinkOptionsLocked(f).Executions) != 0 {
+			t.Error("matched a different root")
+		}
+		f.Links[0] = original
+		f.Owner.RoomInstance += "other"
+		if len(m.taskLinkOptionsLocked(f).Executions) != 0 {
+			t.Error("matched a different source")
+		}
+	} else {
+		t.Error("missing link", err)
+	}
+	m.mu.Unlock()
+	post(taskLinkRemovePath, q, nil)
+	var unlinked taskLinkOptions
+	post(taskLinkOptionsPath, q, &unlinked)
+	if len(unlinked.Executions) != 0 || len(m.index.Rooms) != 3 {
+		t.Fatal(unlinked)
 	}
 }

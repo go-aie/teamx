@@ -153,5 +153,6 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 #task-set-list [data-stage=ready] + .collaboration-task-heading .collaboration-stage { color:var(--accent); }
 #task-sets .task-directory-row { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--divider); }
 #task-sets .task-directory-row .collaboration-task { min-width:0; flex:1; border:none; }
+#task-sets .task-execution { margin-inline-start:16px; border-inline-start:2px solid var(--divider); padding-inline-start:8px; }
 #task-sets .task-directory-row[data-status=attention] .quiet { color:var(--accent); }
 #task-sets .task-history > summary { padding:14px 0; cursor:pointer; }

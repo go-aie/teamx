@@ -283,11 +283,11 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     if(!connected)body.append(el("p","协作状态暂不可读，请刷新重试。","quiet"));
     if(links?.accounts_unavailable)body.append(el("p","来源账号暂不可读，仍可解除关联。","quiet"));
     if(!links)body.append(el("p","外部关联未加载，请刷新重试。","quiet"));
-    const rows=taskDirectory(items||[],connected?rooms():[],links?.links);
+    const rows=taskDirectory(items||[],connected?rooms():[],links?.links,links?.executions);
     if(!rows.length&&items&&connected&&links)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
     const history=el("details","","task-history"),visible=[];
     history.append(el("summary","历史与归档"));history.open=!!expanded;
-    for(const {item,room,link} of rows){
+    for(const {item,room,link,parent} of rows){
       const row=el("div","","task-directory-row"),status=el("span","","quiet");
       if(link){
         const account=links.accounts.find(a=>a.id===link.platform_id);
@@ -296,12 +296,16 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
           return readLink(link,account);
         },"collaboration-task");
         open.dataset.directory=link.link_id;
-        status.textContent=[link.root.provider,link.root.instance,account?.name,account?.username,"已关联"].filter(Boolean).join(" · ");
+        status.textContent=["查看当前范围",link.root.provider,account?.name,account?.username,link.root.instance,"已关联"].filter(Boolean).join(" · ");
         open.title=open.textContent;open.append(status);row.append(open);body.append(row);
         continue;
       }
       const root=room?.collaboration.root;
-      const title=item?.title||[room.name,root?.provider!=="builtin"&&root?.native_id?"#"+root.native_id:""].filter(Boolean).join(" ");
+      const ended=room?.collaboration.control_status==="ended";
+      if(parent)row.classList.add("task-execution");
+      const title=parent
+        ? [ended?"历史协作":"本次协作",room.created_at&&new Date(room.created_at).toLocaleString(),room.name].filter(Boolean).join(" · ")
+        : item?.title||[room.name,root?.provider!=="builtin"&&root?.native_id?"#"+root.native_id:""].filter(Boolean).join(" ");
       const open=button(title,async()=>{
         const s=scope,saved={expanded:history.open,scroll:body.scrollTop,focus:open.dataset.directory};
         await get(item,room);
@@ -314,7 +318,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
         jump.dataset.directory=open.dataset.directory+"-jump";row.append(jump);
         visible.push({row,room,display:text=>{status.textContent=[item?"TeamX 内置":sourceName(room),text].filter(Boolean).join(" · ");}});
       }else status.textContent="TeamX 内置 · "+caption(item);
-      (item?.archived||room?.collaboration.control_status==="ended"?history:body).append(row);
+      (item?.archived||ended&&!parent?history:body).append(row);
     }
     if(history.childElementCount>1)body.append(history);
     release.push(observeRelated({window,request,state,root:body,rows:visible}));
@@ -408,6 +412,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     let actions;
     if(link){
       linkHeader(link,account);actions=bar();
+      if(source.can_start)actions.append(button("准备协作",()=>linkedStartup(link,account,source),"primary"));
     }else{
       header({name:"preview",back:()=>run(edit),backLabel:"返回关联表单"});
       const operation_id=randomUUID();
@@ -482,7 +487,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const heading=el("h3"),summary=el("p","","quiet"),observation=view&&el("p","","quiet");
     const root=view?.tasks?.find(t=>sameTask(t.ref,view.root));
     const goal=!v&&root?.kind==="epic"&&el("p");
-    const local=v&&(view?"TeamX 内置 · v"+v.version+" · 已冻结":caption(v)+(v.all_cancelled?" · 全部取消":v.all_completed?" · 待整体验收":""));
+    const local=!v?"本次协作 · 启动时纳入的任务":(view?"TeamX 内置 · v"+v.version+" · 已冻结":caption(v)+(v.all_cancelled?" · 全部取消":v.all_completed?" · 待整体验收":""));
     const progress=view&&{tasks:view.progress,counts:view.counts,total:view.total,cancelled:view.cancelled,
       unclassified:view.unclassified,freshness:view.freshness};
     renderTaskOverview(document,{heading,summary,observation,goal},{title:v?.title||root?.title||room.name,
@@ -623,13 +628,36 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     }
     return section;
   }
-  function startup(v) {
-    editorHeader("准备代码协作",v);
-    const source=el("select","","field-control"),repo=el("input","","field-control"),target=el("input","","field-control");
+  function requestMessages(){
+    const source=el("select","","field-control");
     for(const message of [...state.messages.values()].sort((a,b)=>b.seq-a.seq)){
       if(message.author.kind!=="human"||message.author.id!==state.operator||message.event||message.directed)continue;
       const option=el("option",message.text.slice(0,120));option.value=message.seq;source.append(option);
     }
+    return source;
+  }
+  function linkedStartup(link,account,source){
+    reset();
+    header({name:"linked-startup",back:()=>run(()=>readLink(link,account)),backLabel:"返回当前范围"});
+    const messages=requestMessages(),empty=el("option","请选择明确要求启动协作的消息");
+    empty.value="";messages.prepend(empty);messages.value="";
+    const row=el("label","启动请求");row.append(messages);
+    body.append(el("h3","准备协作"),el("p",accountLabelText(account)+" · "+link.root.scope+" #"+link.root.native_id),
+      el("p","如果此前只要求查看或关联，请先在会话中发送启动请求。生成卡片后，还需在会话中确认。","quiet"),row);
+    focusAfterRun=messages;
+    const operations=new Map();
+    body.append(bar(button("生成启动卡",async()=>{
+      if(!messages.value)throw Error("请选择你发出的启动请求。");
+      const source_seq=Number(messages.value);
+      if(!operations.has(source_seq))operations.set(source_seq,randomUUID());
+      await query("task-link-startup",{link_id:link.link_id,expected_revision:link.revision,source_seq,
+        operation_id:operations.get(source_seq),binding:source.binding,platform_version:source.platform_version});
+      close(true);await runtime.refresh();
+    },"primary")));
+  }
+  function startup(v) {
+    editorHeader("准备代码协作",v);
+    const source=requestMessages(),repo=el("input","","field-control"),target=el("input","","field-control");
     repo.type="url";repo.placeholder="仓库 URL";target.placeholder="留空使用仓库默认分支";
     body.append(el("h3",v.title+" · v"+v.version));
     for(const [label,input] of [["原始请求",source],["代码仓库",repo],["目标分支",target]]){

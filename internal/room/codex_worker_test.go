@@ -69,11 +69,10 @@ func TestCodexBoundCLI(t *testing.T) {
 func codexStartupFixture(t *testing.T) (*roomManager, collaborationStartupRequest) {
 	t.Helper()
 	t.Setenv("TEAMX_INTERNAL_WORKER", "codex")
-	m, in, card := startupPolicyFixture(t)
+	m, in, card := startupPolicyFixture(t, enableWorkerStartupFixture)
 	if card.CodexModel == "" || card.WorkerBackend != "" {
 		t.Fatal("missing opt-in choice", card.CodexModel)
 	}
-	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
 	return m, collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 1, WorkerBackend: "codex"}
 }
 

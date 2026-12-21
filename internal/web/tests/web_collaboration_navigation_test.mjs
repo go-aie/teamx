@@ -312,6 +312,10 @@ test('conversation directory joins only exact bindings, keeps repeated roots and
   const item={title:'same',collaboration_room:{room_id:'run',room_instance:'1'}};
   const missing={...item,collaboration_room:{room_id:'other',room_instance:'2'}};
   assert.deepEqual(taskDirectory([item,missing],rooms),[{item,room:current},{item:missing,room:undefined},{room:other},{room:ended}]);
+  const link={link_id:"saved",root};
+  assert.deepEqual(taskDirectory([],rooms,[link],{saved:[ended,previous,current]}),
+    [{link},{room:current,parent:"saved"},{room:ended,parent:"saved"},{room:other}]);
+  assert.deepEqual(taskDirectory([],rooms,[],{saved:[ended,current]}),rooms.map(room=>({room})));
   let trigger,resolve;
   const calls=[],observed=[];
   class IntersectionObserver{

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 // Only immutable intent and frozen role configuration live in the Room config.
 // Native facts remain remote; member operations are owned by the journal below.
 type managedCollaboration struct {
+	TaskAccount    string                   `json:"task_account_digest,omitempty"`
 	Devices        map[string]string        `json:"devices,omitempty"`
 	Device         string                   `json:"device,omitempty"`
 	RemoteParallel bool                     `json:"remote_parallel,omitempty"`
@@ -483,6 +485,7 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 	if err := m.checkProjectPlatformLocked(repository); err != nil {
 		return roomSummary{}, err
 	}
+	var taskAccount string
 	if req.Root.Provider != "builtin" {
 		a, _, err := m.resolvePlatformAccountLocked(req.Source, req.PlatformID, req.Root.Provider)
 		if err != nil {
@@ -490,6 +493,23 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 		}
 		if a.PlatformVersion != req.PlatformVersion || a.Identity.Instance != req.Root.Instance {
 			return roomSummary{}, ErrConflict
+		}
+		if a.Identity.Valid() {
+			taskAccount = taskLinkDigest(a.Identity)
+		}
+		// The platform may change between acceptance and this final observation.
+		if card, err := m.readCollaborationStartupLocked(req.CreateID); err == nil {
+			if card.AccountBinding != "" {
+				tasks, err := m.projectTaskScope(req.Root, observation)
+				if err != nil {
+					return roomSummary{}, err
+				}
+				if card.AccountBinding != taskLinkBinding(a) || startupScopeChange(card.Tasks, tasks) != "" {
+					return roomSummary{}, conflictReason("root", "账号或任务范围在确认后发生变化，未创建协作。请核对原启动记录。", "")
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return roomSummary{}, err
 		}
 	}
 	selection := roomSelection{TeamID: req.TeamID, CreateID: req.CreateID, Name: req.Name, Collaboration: true}
@@ -513,7 +533,7 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 			return e, err
 		}
 		c := &e.Initialization.Config
-		x := &managedCollaboration{Request: req.collaborationSelection}
+		x := &managedCollaboration{Request: req.collaborationSelection, TaskAccount: taskAccount}
 		d := collaboration.Definition{ID: req.CreateID, Source: req.Source, SourceSeq: req.SourceSeq, Root: req.Root, Integration: req.Integration, PlatformID: req.PlatformID, PlatformVersion: req.PlatformVersion, MaxParallelWorkers: req.MaxParallelWorkers, BranchScope: slices.Clone(req.BranchScope), OperationScope: slices.Clone(req.OperationScope)}
 		if req.CodePolicy != nil {
 			d.Version, d.CodePolicy = collaboration.CodeDefinitionVersion, req.CodePolicy
@@ -657,7 +677,7 @@ func (m *roomManager) serveCollaboration(w http.ResponseWriter, r *http.Request)
 	var result any
 	var err error
 	switch r.URL.Path {
-	case taskLinkOptionsPath, taskLinkPreviewPath, taskLinkSavePath, taskLinkReadPath, taskLinkRemovePath:
+	case taskLinkOptionsPath, taskLinkPreviewPath, taskLinkSavePath, taskLinkReadPath, taskLinkRemovePath, taskLinkStartupPath:
 		w.Header().Set("Cache-Control", "no-store")
 		var req taskLinkRequest
 		if !decodeToolRequest(w, r, &req) {

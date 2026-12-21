@@ -275,7 +275,17 @@ func TestCollaborationConfirmationLogsBufferedWriteFailure(t *testing.T) {
 }
 
 func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
-	m, in, _, env := collaborationSourceCLIFixture(t)
+	m, in, dir, env := collaborationSourceCLIFixture(t)
+	// The persisted card and the platform must agree at confirmation.
+	path := filepath.Join(dir, "show.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte("Synthetic task body"), bytes.Repeat([]byte("Long task body. "), 6000), 1)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	// Complete input still waits for the human by default. Full policy/task
 	// bodies stay in the browser API; Go derives the unique integration.
 	input := launchLinkInput(in)
@@ -291,12 +301,8 @@ func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
 	if err != nil || card.Selection.Integration != in.Integration || len(card.Tasks) == 0 || card.SourceAuthor != humanCaller.Author {
 		t.Fatal("compact result lost original card evidence", err)
 	}
-	card.Tasks[0].Body = strings.Repeat("Long task body. ", 6000)
-	m.mu.Lock()
-	err = m.saveCollaborationStartupLocked(card)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(card.Tasks[0].Body, "Long task body") {
+		t.Fatal("large task body missing from card")
 	}
 	again := launchLinkCLI(t, env, "link-confirmation", input)
 	if again.Selection == nil || *again.Selection != *view.Selection {

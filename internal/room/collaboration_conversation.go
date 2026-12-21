@@ -15,7 +15,8 @@ import (
 // A source Agent may prepare/start only a new, linked collaboration under an
 // original human request. It receives no cross-Room member/control authority.
 type collaborationConversationRequest struct {
-	taskInput string
+	taskInput  string
+	linkedTask *taskLinkRequest
 	ServiceInfo
 	Caller           Caller                 `json:"caller"`
 	OperationID      string                 `json:"operation_id,omitempty"`

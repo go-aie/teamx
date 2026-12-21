@@ -36,10 +36,14 @@ func (m *roomManager) remoteAvailable(id string, limit int) int {
 	}
 	return max(0, limit-used[id])
 }
+func enableWorkerStartupFixture(t *testing.T, m *roomManager) {
+	t.Helper()
+	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+}
+
 func TestRemoteStartupAndReservation(t *testing.T) {
 	t.Setenv("TEAMX_INTERNAL_WORKER", "")
-	m, in, card := startupPolicyFixture(t)
-	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+	m, in, card := startupPolicyFixture(t, enableWorkerStartupFixture)
 	p := controlledRemote(t, card, 1)
 	ctx := t.Context()
 	device := p.Status().Device
@@ -294,26 +298,9 @@ func TestRemoteTransferBoundSubmission(t *testing.T) {
 	}
 }
 
-func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateRequest, card collaborationStartup, p *server.Proxy, extra ...*server.Proxy) managedRoomConfig {
+func enableParallelWorkerFixture(t *testing.T, m *roomManager) {
 	t.Helper()
-	m.mu.Lock()
-	if m.workers == nil {
-		m.config.access = workerTestAccess(t.TempDir(), p.Status().Scope)
-		m.workers = &spaceWorkers{access: m.config.access, devices: map[string]*remoteWorker{}}
-	}
-	ids := []string{}
-	for _, w := range append([]*server.Proxy{p}, extra...) {
-		id := w.Status().Device
-		if m.workers.devices[id] == nil {
-			m.workers.devices[id] = w
-		}
-		ids = append(ids, id)
-	}
-	card.Devices = m.offeredDevices(card.Selection.Root)
-	m.mu.Unlock()
-	if len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
-		t.Fatal("device", card.Devices)
-	}
+	enableWorkerStartupFixture(t, m)
 	file, err := m.platforms.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +326,28 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 	data, _ = json.Marshal(page)
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateRequest, card collaborationStartup, p *server.Proxy, extra ...*server.Proxy) managedRoomConfig {
+	t.Helper()
+	m.mu.Lock()
+	if m.workers == nil {
+		m.config.access = workerTestAccess(t.TempDir(), p.Status().Scope)
+		m.workers = &spaceWorkers{access: m.config.access, devices: map[string]*remoteWorker{}}
+	}
+	ids := []string{}
+	for _, w := range append([]*server.Proxy{p}, extra...) {
+		id := w.Status().Device
+		if m.workers.devices[id] == nil {
+			m.workers.devices[id] = w
+		}
+		ids = append(ids, id)
+	}
+	card.Devices = m.offeredDevices(card.Selection.Root)
+	m.mu.Unlock()
+	if len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
+		t.Fatal("device", card.Devices)
 	}
 	q := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 2, WorkerBackend: "remote", Devices: ids, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
 	v, err := m.controlCollaborationStartup(t.Context(), q, "startup-confirm")
@@ -400,8 +409,7 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 }
 
 func TestRemoteLastSlotAcrossRooms(t *testing.T) {
-	m, in, card := startupPolicyFixture(t)
-	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	p := controlledRemote(t, card, 2)
 	config := launchRemotePair(t, m, in, card, p)
 	device := p.Status().Device
@@ -577,8 +585,7 @@ func TestRemoteAllocation(t *testing.T) {
 }
 
 func TestRemoteMultiDeviceRecovery(t *testing.T) {
-	m, in, card := startupPolicyFixture(t)
-	enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	dir := t.TempDir()
 	keys := map[string]string{}
@@ -753,7 +760,7 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 			t.Fatal(err)
 		}
 		in.SourceSeq = state.LatestSeq
-		enableCodeStartupFixture(t, m, &codeInputBackend{base: "original-target-head"})
+		enableParallelWorkerFixture(t, m)
 		scope := link.Scope{Account: name, Space: name + "-space", Repository: remoteRepo(in.Root), Execution: true}
 		access := workerTestAccess(t.TempDir(), scope)
 		access.login = &externalLogin{}

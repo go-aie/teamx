@@ -50,13 +50,19 @@ func collaborationCodePreflight(input collaborationSelection, humanID string) (c
 	return p.Preflight(collaboration.CodeCapabilities{}), nil
 }
 
+func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collaborationSelection, human Caller, epoch string) (collaboration.CodePreflight, error) {
+	report, _, err := m.inspectCollaborationCodeScope(ctx, input, human, epoch)
+	return report, err
+}
+
 // Every provider is selected independently through the normal application
 // Catalog. Each read uses the existing account Call and completion fences.
 // Never retain SelectionAccess or a native object after its Call has settled.
-func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collaborationSelection, human Caller, epoch string) (collaboration.CodePreflight, error) {
+func (m *roomManager) inspectCollaborationCodeScope(ctx context.Context, input collaborationSelection, human Caller, epoch string) (collaboration.CodePreflight, taskapi.Observation, error) {
+	var o taskapi.Observation
 	initial, err := collaborationCodePreflight(input, human.ID)
 	if err != nil {
-		return initial, err
+		return initial, o, err
 	}
 	p := input.CodePolicy
 	caps := collaboration.CodeCapabilities{ManagedWrites: collaborationManagedCodeWrites}
@@ -90,7 +96,6 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	err = codeapi.ErrUnsupported
 	local := task.Provider == "builtin" && p.Version == collaboration.IndependentPolicyVersion
 	if m.collaborationProviderAvailable(p.Bindings.Repository.Repository.Provider) && (local || ok && checkAccess(task.Access)) {
-		var o taskapi.Observation
 		o, err = m.previewTasks(ctx, input, human, epoch)
 		if err == nil && (o.Root != input.Root || o.Truncated || o.ObservedAt.IsZero() || len(o.Tasks) == 0 || len(o.Tasks) > collaboration.MaxTasks) {
 			err = taskapi.ErrInvalidResponse
@@ -106,6 +111,9 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 			caps.Bindings.Task = task
 			caps.TaskAuthority = local || taskSource.Authority != nil
 		}
+	}
+	if err != nil {
+		o = taskapi.Observation{}
 	}
 	record("task", err)
 	taskUnavailable := err != nil && input.Integration != (taskapi.TaskRef{})
@@ -168,7 +176,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	}
 	record("review", err)
 	if err := ctx.Err(); err != nil {
-		return initial, err
+		return initial, o, err
 	}
 	// No static factory or connection preview substitutes for this exact combination.
 	result := p.Preflight(caps)
@@ -185,7 +193,7 @@ func (m *roomManager) inspectCollaborationCode(ctx context.Context, input collab
 	} else if graphErr != nil && !errors.Is(graphErr, taskapi.ErrUnavailable) {
 		result.Missing = append(result.Missing, graphErr.Error())
 	}
-	return result, nil
+	return result, o, nil
 }
 
 // Legacy records keep their original account. New definitions leave those
