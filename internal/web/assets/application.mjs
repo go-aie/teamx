@@ -1,3 +1,4 @@
+import { createRefreshIcon } from "./icons.mjs";
 import {createSelectedPlatformCards, createSelectedPlatformMessages, createSelectedPlatformSettings} from "./platform-contributions.mjs";
 import { installSessionController, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, observeSpaceReset } from "./space-context.mjs";
@@ -864,6 +865,7 @@ export async function createApp(overrides = {}) {
   document.addEventListener("close", wakeDetails, true);
   window.addEventListener("focus", wakeDetails);
 
+  for (const button of document.querySelectorAll("[data-refresh-icon]")) button.replaceChildren(createRefreshIcon(document));
   dateTimeUI.mount();
   calendarUI.mount();
   collaborationUI.mount();

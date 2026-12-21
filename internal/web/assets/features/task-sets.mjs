@@ -89,7 +89,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     label(previous,next.backLabel||"返回列表");
     refresh.hidden=!next.refresh;
     label(refresh,next.refreshLabel||"刷新");
-    add.hidden=!next.add;
+    $("task-sets-toolbar").hidden=!next.add;
     moreTrigger.hidden=!next.more;
     const items=next.add||next.more||[];
     for(const item of items)if(item.tagName==="BUTTON")item.className="conversation-menu-action";
@@ -104,18 +104,23 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     runtime.navigationChanged();
   }
   function menuItems(){return [...menu.querySelectorAll("button,select")];}
-  function toggleMenu(trigger,last=false){
+  function toggleMenu(trigger,{last=false,keyboard=true}={}){
     if(pending)return;
     if(popup)return dismissMenu(true);
+    trigger.parentElement.append(menu);
     popup={trigger};menu.hidden=false;trigger.setAttribute("aria-expanded","true");
-    menuItems().at(last?-1:0)?.focus();
+    if(keyboard)menuItems().at(last?-1:0)?.focus();
     runtime.navigationChanged();
   }
   for(const trigger of [add,moreTrigger]){
-    trigger.addEventListener("click",()=>toggleMenu(trigger));
+    trigger.addEventListener("click",e=>toggleMenu(trigger,{keyboard:e.detail===0}));
     trigger.addEventListener("keydown",e=>{
+      if(e.key==="Tab"&&e.shiftKey&&popup?.trigger===trigger)dismissMenu();
       if(!["ArrowDown","ArrowUp"].includes(e.key))return;
-      e.preventDefault();toggleMenu(trigger,e.key==="ArrowUp");
+      e.preventDefault();
+      const last=e.key==="ArrowUp";
+      if(popup?.trigger===trigger)menuItems().at(last?-1:0)?.focus();
+      else toggleMenu(trigger,{last});
     });
   }
   menu.addEventListener("keydown",e=>{
@@ -287,7 +292,10 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     if(links?.accounts_unavailable)body.append(el("p","来源账号暂不可读，仍可解除关联。","quiet"));
     if(!links)body.append(el("p","外部关联未加载，请刷新重试。","quiet"));
     const rows=taskDirectory(items||[],connected?rooms():[],links?.links,links?.executions);
-    if(!rows.length&&items&&connected&&links)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
+    const count=rows.filter(row=>!row.parent).length;
+    const complete=items&&connected&&links;
+    $("task-sets-count").textContent=complete ? `共 ${count} 个任务集` : `已加载 ${count} 个任务集`;
+    if(!rows.length&&complete)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
     const history=el("details","","task-history"),visible=[];
     history.append(el("summary","历史与归档"));history.open=!!expanded;
     for(const {item,room,link,parent} of rows){
@@ -317,7 +325,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
       open.dataset.directory=JSON.stringify([item?.task_set,room?.room_id,room?.room_instance]);
       open.title=title;open.append(status);row.append(open);
       if(room){
-        const jump=shortcut(room);
+        const jump=shortcut(room,"text-button button-compact");
         jump.dataset.directory=open.dataset.directory+"-jump";row.append(jump);
         visible.push({row,room,display:text=>{status.textContent=[item?"TeamX 内置":sourceName(room),text].filter(Boolean).join(" · ");}});
       }else status.textContent="TeamX 内置 · "+caption(item);
@@ -514,8 +522,8 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     reset();
     const overview=el("div"),panel=el("div");
     overviewHeader({refresh:()=>get(null,room),refreshLabel:"刷新任务状态"});
-    overview.append(bar(shortcut(room,"primary")));
     const observation=renderOverview(overview,null,room,view);
+    overview.append(bar(shortcut(room,"primary button-compact")));
     body.append(overview,panel);
     taskViews({overview,panel,room,view,observation,resume,data:executionGraph(view),filters:taskFilters.execution});
   }
@@ -714,28 +722,32 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     reset();
     const actions=bar(),copyID=randomUUID();
     const more=[button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID})))];
-    if(room)actions.append(shortcut(room,"primary"));
-    const prepare=v.can_start_code && button("准备代码协作",()=>startup(v),"primary");
+    if(room)actions.append(shortcut(room,"primary button-compact"));
+    const prepare=v.can_start_code && button("准备代码协作",()=>startup(v),"primary button-compact");
     if(prepare)actions.append(prepare);
     if (!v.reserved && !v.archived && !v.completed && !v.cancelled) {
-      actions.append(button("编辑",()=>edit(v)));more.push(importButton(v));
+      actions.append(button("编辑",()=>edit(v),"secondary-button button-compact"));more.push(importButton(v));
     }
     const overview=el("div"), panel=el("div");
     if(card?.id===v.task_set && card.firstVersion!==v.version)
       overview.append(el("p","创建时 v"+card.firstVersion+" · 当前 v"+v.version,"quiet"));
-    overview.append(actions);
     const observation=renderOverview(overview,v,room,view);
+    if(actions.childElementCount)overview.append(actions);
     if(!view&&v.collaboration_room&&!separate)overview.append(el("p","暂时无法读取关联协作，请返回目录刷新或核对权限。","quiet"));
     if(separate)overview.append(el("p","无法核实冻结版本，请分别核对定义和协作记录。","quiet"),
       button("单独查看协作进展",()=>get(null,room)));
-    const version=el("select","","field-control"); version.setAttribute("aria-label","定义版本");
-    for(let i=v.version;i>0;i--){const option=el("option","v"+i);option.value=i;version.append(option);}
-    const selected=()=>({task_set:v.task_set,version:Number(version.value)});
-    const versions=el("label","定义版本");versions.append(version);
-    more.push(versions,button("查看原文",()=>files(selected(),moreTrigger)),button("导出 ZIP",async()=>{
+    more.push(el("hr"));
+    const version=v.version>1?el("select","","field-control"):null;
+    if(version){
+      version.setAttribute("aria-label","定义版本");
+      for(let i=v.version;i>0;i--){const option=el("option","v"+i);option.value=i;version.append(option);}
+      const versions=el("label","定义版本");versions.append(version);more.push(versions);
+    }
+    const selected=()=>({task_set:v.task_set,version:Number(version?.value??v.version)});
+    more.push(button("查看原文",()=>files(selected(),moreTrigger)),button("导出 ZIP",async()=>{
       const item=selected();download(await call("export",read(item)),`tasks-v${item.version}.zip`);
     }));
-    if (!v.reserved && !v.archived)more.push(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");}));
+    if (!v.reserved && !v.archived)more.push(el("hr"),button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");}));
     overviewHeader({more,startup:prepare,refresh:()=>get(v),refreshLabel:room?"刷新任务状态":"刷新"});
     overview.append(documentView(v));
     body.append(overview,panel);

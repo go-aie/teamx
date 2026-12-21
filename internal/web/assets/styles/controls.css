@@ -40,6 +40,9 @@
 }
 :where(details[open]:not(.choice-picker,.notification-channel,.activity-group)) > summary::before { transform:rotate(225deg); }
 :where(details:not(.choice-picker)) > summary:hover { background:var(--surface-hover); }
+.list-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+.list-toolbar > .quiet { margin:0; font-size:var(--font-small); font-weight:400; }
+.list-toolbar > .add-button { flex:none; margin-left:auto; }
 .icon-button,.add-button {
   display:inline-flex;
   align-items:center;

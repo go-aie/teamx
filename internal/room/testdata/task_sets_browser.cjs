@@ -55,6 +55,18 @@ const {execFileSync}=require("node:child_process");
         await task.waitFor();
         assert.deepEqual(actions,["get"]);
         assert.equal(await dialog.getByText("准备代码协作").count(),0);
+        const more=dialog.getByRole("button",{name:"更多",exact:true}),menu=dialog.locator("#task-sets-menu");
+        await more.click();
+        await menu.waitFor();
+        assert.equal(await menu.getByLabel("定义版本").count(),0);
+        assert.equal(await menu.locator(":focus-visible").count(),0);
+        const trigger=await more.boundingBox(),popup=await menu.boundingBox();
+        assert.ok(popup.x>=0&&Math.abs(popup.x+popup.width-trigger.x-trigger.width)<1&&popup.y>=trigger.y+trigger.height);
+        await page.keyboard.press("Escape");
+        await more.press("ArrowDown");
+        assert.ok(await menu.getByRole("button",{name:"复制为草稿"}).evaluate(n=>n.matches(":focus-visible")));
+        await page.keyboard.press("Escape");
+        assert.ok(await more.evaluate(n=>document.activeElement===n));
         if(width===1280){
           await click("编辑");
           const text=dialog.getByLabel("README.md");

@@ -1,3 +1,4 @@
+import { createRefreshIcon } from "./icons.mjs";
 import { addDialogClose } from "./dialogs.mjs";
 
 // Space maintenance uses the global directory, including Spaces whose runtime
@@ -27,8 +28,7 @@ export function createSpaceManager({ document, currentSpaceID, spaceName, isDefa
   const manager = dialog("管理空间", "space-management"); manager.surface.id = "space-management"; manager.surface.classList.add("space-manager");
   const refreshButton = document.createElement("button"); refreshButton.id = "space-management-refresh"; refreshButton.type = "button"; refreshButton.className = "icon-button";
   refreshButton.setAttribute("aria-label", "刷新列表"); refreshButton.title = "刷新列表";
-  const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); refreshIcon.setAttribute("viewBox", "0 0 24 24"); refreshIcon.setAttribute("aria-hidden", "true");
-  const refreshPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); refreshPath.setAttribute("d", "M20 4v6h-6M4 20v-6h6M5 8a7 7 0 0 1 11.8-3L20 8M4 16l3.2 3A7 7 0 0 0 19 16"); refreshIcon.append(refreshPath); refreshButton.append(refreshIcon);
+  refreshButton.append(createRefreshIcon(document));
   manager.header.insertBefore(refreshButton, manager.close);
   const rename = dialog("修改空间名称", "space-name", "保存");
   const label = document.createElement("label"); label.textContent = "空间名称";

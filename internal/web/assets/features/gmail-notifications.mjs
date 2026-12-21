@@ -1,4 +1,4 @@
-import {createGmailLabelFilter,createGmailLabelAction,gmailLabelFilterSummary} from "./gmail-label-filter.mjs";
+import {createGmailLabelFilter,createGmailLabelRefresh,gmailLabelFilterSummary} from "./gmail-label-filter.mjs";
 // Gmail owns its fixed INBOX semantics and recovery copy. The common polling
 // editor retains writes, observation, versions and replacement fences.
 export function createGmailNotificationPresentation({document,settingsUI,config,view,edited,loadAccountQuery,current=()=>true}) {
@@ -17,7 +17,7 @@ export function createGmailNotificationPresentation({document,settingsUI,config,
  const diagnostics=document.createElement("dl"),attention=document.createElement("p");diagnostics.id="gmail-notification-diagnostics";diagnostics.className="notification-sync-list";diagnostics.setAttribute("role","status");
  attention.id="gmail-notification-attention";attention.className="quiet";attention.setAttribute("role","status");
  const errors={credential_unavailable:"账号需要重新授权，请在平台设置中处理。",reauthorization_required:"Google 授权已失效，请在平台设置中重新授权。",permission_denied:"Google 拒绝读取，请核对 Gmail 只读权限。",capacity:"容量已满，采集进度保留；请处理 Inbox 积压。",rate_limited:"Google 限流，稍后自动重试。",quota_exceeded:"Google 配额受限，稍后重试。",invalid_response:"Google 返回的结果无法核验，进度保留。",binding_changed:"账号或成员已变化，请核对原订阅。"};
- const filterElement=document.createElement("details"),filterHeading=document.createElement("summary"),filterTitle=document.createElement("span"),filterSummary=document.createElement("span"),refresh=createGmailLabelAction(document,"刷新标签","M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7");
+ const filterElement=document.createElement("details"),filterHeading=document.createElement("summary"),filterTitle=document.createElement("span"),filterSummary=document.createElement("span"),refresh=createGmailLabelRefresh(document);
  filterElement.className="gmail-notification-filter";filterElement.id="gmail-notification-filter";filterTitle.textContent="邮件筛选";filterSummary.className="quiet";filterSummary.id="gmail-label-filter-summary";filterHeading.append(filterTitle,filterSummary);refresh.id="gmail-label-refresh";refresh.classList.add("gmail-label-refresh");
  const editor=createGmailLabelFilter({document,value:config.label_filter,onChange(){filterSummary.textContent=editor.summary();edited();}});
  editor.toolbar.append(refresh);filterHeading.append(editor.toolbar);

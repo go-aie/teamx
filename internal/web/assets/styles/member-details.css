@@ -89,9 +89,6 @@
 .agent-tabs { flex-shrink:0; min-width:0; gap:0; justify-content:space-between; margin:0; padding:0 var(--panel-space); background:var(--surface); }
 .agent-tabs button { min-height:var(--control-height); padding:8px 0 10px; }
 .agent-tabs button:hover:not([aria-selected="true"]) { color:var(--text); }
-.member-platform-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
-.member-platform-toolbar > .quiet { margin:0; font-size:var(--font-small); font-weight:400; }
-.member-platform-toolbar > .add-button { flex:none; margin-left:auto; }
 #activity-dialog > #inbox-member-view { padding-top:0; }
 #activity-dialog > .activity-body { padding:0 var(--panel-space) var(--space-5); overscroll-behavior:contain; }
 #activity-dialog > .activity-footer { padding:12px var(--panel-space); }

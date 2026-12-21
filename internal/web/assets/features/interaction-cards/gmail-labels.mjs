@@ -1,5 +1,5 @@
 import {createSelectionCard} from "./selection.mjs";
-import {createGmailLabelFilter,createGmailLabelAction,gmailLabelFilterSummary} from "../gmail-label-filter.mjs";
+import {createGmailLabelFilter,createGmailLabelRefresh,gmailLabelFilterSummary} from "../gmail-label-filter.mjs";
 
 export function createGmailLabelCards(context) {
  const {env,scope,notificationsUI}=context,{document,request}=env;
@@ -19,7 +19,7 @@ export function createGmailLabelCards(context) {
     card.editor=createGmailLabelFilter({document,value:op.draft.native.label_filter,onChange(value){card.draft.native={version:1,label_filter:value};card.dirty=true;update();}});
     const identity=document.createElement("p");identity.className="quiet";card.identity=identity;
     card.fields.append(identity,card.editor.element);
-    const refresh=createGmailLabelAction(document,"刷新标签","M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"),save=document.createElement("button");refresh.type=save.type="button";refresh.classList.add("gmail-label-refresh");save.className="text-button";save.textContent="保存草稿";refresh.addEventListener("click",()=>void load(false));save.addEventListener("click",()=>void saveDraft());const heading=document.createElement("div");heading.className="gmail-label-card-heading";card.editor.toolbar.append(refresh);heading.append(card.heading,card.editor.toolbar);card.el.insertBefore(heading,card.status);card.actions.insertBefore(save,card.submit);card.refreshLabels=refresh;card.saveDraft=save;
+    const refresh=createGmailLabelRefresh(document),save=document.createElement("button");refresh.type=save.type="button";refresh.classList.add("gmail-label-refresh");save.className="text-button";save.textContent="保存草稿";refresh.addEventListener("click",()=>void load(false));save.addEventListener("click",()=>void saveDraft());const heading=document.createElement("div");heading.className="gmail-label-card-heading";card.editor.toolbar.append(refresh);heading.append(card.heading,card.editor.toolbar);card.el.insertBefore(heading,card.status);card.actions.insertBefore(save,card.submit);card.refreshLabels=refresh;card.saveDraft=save;
     card.settings.textContent="打开通知设置";
    },
    loadDraft(card,op){card.editor.setValue(op.draft.native.label_filter);},

@@ -247,7 +247,7 @@
           <nav aria-label="协作视图">
             <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button></div>
             <div id="collaboration-task-tools" class="collaboration-task-tools">
-              <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+              <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false" data-refresh-icon></button>
               <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" title="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" title="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
               <select id="collaboration-filter" class="field-control" aria-label="筛选任务"></select>
             </div>
@@ -376,13 +376,18 @@
         <header class="auxiliary-header">
           <button id="task-sets-back" type="button" class="text-button back-button" aria-label="返回列表" title="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="task-sets-title">任务</h2>
-          <button id="task-sets-add" type="button" class="icon-button" aria-label="新增" title="新增" aria-expanded="false" aria-controls="task-sets-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <button id="task-sets-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg></button>
-          <button id="task-sets-more" type="button" class="icon-button" aria-label="更多" title="更多" aria-expanded="false" aria-controls="task-sets-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          <button id="task-sets-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
+          <div class="task-more-anchor">
+            <button id="task-sets-more" type="button" class="icon-button" aria-label="更多" title="更多" aria-expanded="false" aria-controls="task-sets-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          </div>
           <button id="task-sets-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="task-sets-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
           <button id="task-sets-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭任务" title="关闭任务"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
           <div id="task-sets-menu" class="menu-surface" hidden></div>
         </header>
+        <div id="task-sets-toolbar" class="list-toolbar" hidden>
+          <p id="task-sets-count" class="quiet"></p>
+          <button id="task-sets-add" type="button" class="add-button" aria-label="新增" title="新增" aria-expanded="false" aria-controls="task-sets-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
         <p id="task-sets-error" class="task-error" role="alert"></p>
         <div id="task-sets-body" class="files-body"></div>
       </section>
@@ -390,7 +395,7 @@
         <header class="auxiliary-header files-header">
           <button id="files-back" type="button" class="text-button back-button" aria-label="返回列表" title="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <div class="files-heading"><h2 id="files-title">文件</h2><div id="files-meta" class="files-meta" hidden><p id="files-status" class="quiet" role="status"></p></div></div>
-          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg></button>
+          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
           <a id="files-download" class="icon-button" aria-label="下载文件" title="下载文件" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>
           <button id="files-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
           <button id="files-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭文件" title="关闭文件"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
@@ -607,7 +612,7 @@
         </section>
         <div id="platforms-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-platforms" hidden>
           <section id="member-notification-sources" class="member-notification-sources" aria-label="当前成员平台" hidden>
-            <div class="member-platform-toolbar"><p id="member-platform-count" class="quiet">共 <span id="member-notification-source-count">0</span> 个平台</p><button id="member-notification-add-toggle" class="add-button" type="button" aria-label="添加平台" title="添加平台" aria-expanded="false" aria-controls="member-notification-add-picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            <div class="member-platform-toolbar list-toolbar"><p id="member-platform-count" class="quiet">共 <span id="member-notification-source-count">0</span> 个平台</p><button id="member-notification-add-toggle" class="add-button" type="button" aria-label="添加平台" title="添加平台" aria-expanded="false" aria-controls="member-notification-add-picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
             <div id="member-platform-issues" role="status"></div>
             <div id="member-notification-content">
               <div id="member-notification-platforms"></div>
@@ -658,7 +663,7 @@
           <div class="inbox-toolbar">
             <div class="inbox-summary">
               <p id="inbox-status" class="quiet" role="status" aria-live="polite" title="只读预览，不会推进成员读取进度，也不会启动自动处理。"></p>
-              <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" title="刷新，保留当前位置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"/></svg></button>
+              <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" title="刷新，保留当前位置" data-refresh-icon></button>
               <button id="inbox-latest" class="text-button button-compact" type="button" aria-label="跳到最新记录" title="跳到最新记录">最新</button>
               <button id="inbox-toggle-all-inline" class="icon-button" type="button" aria-label="收起全部通知，后续翻页沿用此状态" title="全部收起" aria-controls="inbox-entries" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 5-5 5 5M7 18l5-5 5 5"/></svg></button>
               <button id="inbox-more" class="icon-button" type="button" aria-label="更多通知操作" title="更多通知操作" aria-haspopup="menu" aria-expanded="false" aria-controls="inbox-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="20" cy="12" r="1"/></svg></button>

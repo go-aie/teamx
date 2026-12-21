@@ -69,11 +69,19 @@ export function createSettingsIcon(document) {
   svg.append(path,center); return svg;
 }
 
-export function createPlusIcon(document) {
+export function createPathIcon(document, d) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M12 5v14M5 12h14"); svg.append(path); return svg;
+  path.setAttribute("d", d); svg.append(path); return svg;
+}
+
+export function createPlusIcon(document) {
+  return createPathIcon(document, "M12 5v14M5 12h14");
+}
+
+export function createRefreshIcon(document) {
+  return createPathIcon(document, "M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7");
 }
 
 export function createCanvasToolIcon(document, action) {

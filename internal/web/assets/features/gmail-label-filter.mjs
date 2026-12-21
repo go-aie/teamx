@@ -1,3 +1,5 @@
+import { createPathIcon, createRefreshIcon } from "../icons.mjs";
+
 // Value-only editor shared by Gmail entry points. Its owner loads the directory,
 // fences asynchronous work and saves; this component holds no account identity.
 const categories=new Map([["CATEGORY_PERSONAL","主要"],["CATEGORY_PROMOTIONS","推广"],["CATEGORY_SOCIAL","社交"],["CATEGORY_UPDATES","动态"],["CATEGORY_FORUMS","论坛"]]);
@@ -15,10 +17,14 @@ export function gmailLabelFilterSummary(value,labels=[]) {
  return parts.join(" · ") || "全部收件箱新邮件";
 }
 
-export function createGmailLabelAction(document,label,path) {
- const button=document.createElement("button"),icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),shape=document.createElementNS("http://www.w3.org/2000/svg","path");
+export function createGmailLabelRefresh(document) {
+ return createGmailLabelAction(document,"刷新标签",createRefreshIcon(document));
+}
+
+function createGmailLabelAction(document,label,icon) {
+ const button=document.createElement("button");
  button.type="button";button.className="icon-button gmail-label-action";button.title=label;button.setAttribute("aria-label",label);
- icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.classList.add("navigation-icon");shape.setAttribute("d",path);icon.append(shape);button.append(icon);
+ icon.classList.add("navigation-icon");button.append(icon);
  // Actions in a disclosure heading must not toggle it or submit the form.
  button.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();});
  return button;
@@ -26,7 +32,7 @@ export function createGmailLabelAction(document,label,path) {
 
 export function createGmailLabelFilter({document,value,onChange}) {
  const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
- const element=node("div",null,"gmail-label-filter"),toolbar=node("div",null,"gmail-label-toolbar"),clear=createGmailLabelAction(document,"清空过滤","m16 3 5 5a2 2 0 0 1 0 2.8L10.8 21H7l-5-5a2 2 0 0 1 0-2.8L13.2 3a2 2 0 0 1 2.8 0ZM7.5 8.5l8 8M10.8 21H22"),notice=node("p",null,"quiet"),warning=node("p",null,"gmail-label-warning"),groups=node("div",null,"gmail-label-groups");
+ const element=node("div",null,"gmail-label-filter"),toolbar=node("div",null,"gmail-label-toolbar"),clear=createGmailLabelAction(document,"清空过滤",createPathIcon(document,"m16 3 5 5a2 2 0 0 1 0 2.8L10.8 21H7l-5-5a2 2 0 0 1 0-2.8L13.2 3a2 2 0 0 1 2.8 0ZM7.5 8.5l8 8M10.8 21H22")),notice=node("p",null,"quiet"),warning=node("p",null,"gmail-label-warning"),groups=node("div",null,"gmail-label-groups");
  clear.type="button";toolbar.append(clear);warning.setAttribute("role","status");notice.setAttribute("role","status");
  element.append(toolbar,groups,notice,warning);
  let draft=copy(value),labels=null,loading=false,failure="",disabled=false;
