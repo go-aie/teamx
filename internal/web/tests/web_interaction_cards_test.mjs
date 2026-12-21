@@ -116,3 +116,86 @@ test('selected card factories stay lazy and disabled historical operations remai
  state.platformGuidance=[];cards.renderPlatformInteractions();
  assert.match(hosts.get(op.operation_id).children[0].textContent,/不支持此交互/,'uncompiled provider gets no business controls');
 });
+
+const draft={operation_id:"task-set.export",task_set:"export",agent_id:"a",membership_id:"member-a",
+  source_author:{kind:"human",id:"tester"},source_seq:1,created_at:"2026-11-28T01:01:00Z",
+  first_version:1,version:1,revision:1,title:"导出计划",count:2};
+
+test("private drafts join paged history once, preserve both messages and respect clearing",async()=>{
+  const api=fixture(),original=api.request.bind(api);
+  let cleared=0;
+  const source={seq:1,author:draft.source_author,text:"请拆分",created_at:"2026-11-28T01:00:00Z"};
+  const reply={seq:2,author:{kind:"agent",id:"a"},text:"补充说明",created_at:"2026-11-28T01:02:00Z"};
+  api.request=async(path,body,...args)=>{
+    if(path==="/v1/platforms/interactions/list")return {interactions:[],task_sets:[draft]};
+    if(path==="/v1/read")return {messages:body.snapshot_seq===1?[source]:body.after?[]:[reply],
+      snapshot_seq:body.snapshot_seq||2,cleared_through:cleared,has_more:false};
+    return original(path,body,...args);
+  };
+  const ui=await launch(api);await ui.select("Review");await settle();
+  const rows=()=>ui.el("messages").children.filter(n=>n.id?.startsWith("message-")||n.id?.startsWith("platform-interaction-"));
+  assert.deepEqual(rows().map(n=>n.id),["message-2"]);
+  await ui.el("load-history").emit("click");await settle();
+  await ui.reads.interactions();
+  assert.deepEqual(rows().map(n=>n.id),["message-1","platform-interaction-task-set.export","message-2"]);
+  for(const msg of [source,reply]){
+    const row=ui.el("message-"+msg.seq);
+    assert.equal(row.hidden,false);
+    assert.equal(row.querySelector(".message-text").textContent,msg.text);
+  }
+  cleared=1;await ui.reads.messages();await ui.reads.interactions();
+  assert.deepEqual(rows().map(n=>n.id),["message-2"]);
+});
+
+test("draft revisions survive delayed snapshots and disconnects, but never cross owners or revoked access",async()=>{
+  const ui=await launch(fixture()),host=ui.document.createElement("div");
+  const state={managed:true,operator:"tester",info:{room_id:"R",room_instance:"one"}};
+  let read,entries;
+  const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(rows){
+    entries=rows;return new Map(rows.map(row=>[row.id,host]));
+  }};
+  const cards=createPlatformInteractions({env:{document:ui.document,request:()=>read()},
+    runtime:{state,notice(){}},roomsUI:{canStartSelection:()=>!state.catalog.busy},conversationUI,cardFactories:()=>[]});
+  const refresh=cards.refreshPlatformInteractions;
+  const snapshot=v=>({interactions:[],task_sets:[v]});
+  const summary=()=>host.children[0].querySelectorAll("p")[0].textContent;
+  const buttons=()=>host.children[0].querySelectorAll("button");
+  read=()=>snapshot({...draft,can_start_code:true});await refresh();
+  assert.equal(buttons()[1].textContent,"准备代码协作");
+  read=()=>{throw Error("offline");};await refresh();
+  assert.equal(buttons()[1].disabled,true);
+  let finish;
+  read=()=>new Promise(resolve=>finish=resolve);
+  const late=refresh();
+  read=()=>snapshot({...draft,revision:2,has_results:true});await refresh();
+  finish({interactions:[]});await late;
+  assert.match(summary(),/手动执行/);
+  read=()=>snapshot(draft);await refresh();assert.match(summary(),/手动执行/);
+  read=()=>{throw Error("offline");};await refresh();assert.match(summary(),/暂未同步/);
+  read=()=>snapshot({...draft,revision:3,archived:true});await refresh();
+  assert.match(summary(),/已归档/);assert.doesNotMatch(summary(),/暂未同步/);
+  assert.equal(buttons().length,1);
+  const room={room_id:"C",room_instance:"bound"};
+  read=()=>snapshot({...draft,revision:4,reserved:true,collaboration_room:room});await refresh();
+  assert.match(summary(),/进展待核对/);
+  state.catalogConnected=true;
+  state.catalog={rooms:[{...room,status:"ready",collaboration:{source:state.info,root:{provider:"builtin",scope:draft.task_set}}}]};
+  cards.syncTaskRooms();
+  assert.deepEqual(Array.from(buttons(),b=>b.textContent),["查看进展","进入协作"]);
+  state.catalog.busy=true;cards.syncTaskRooms();
+  assert.equal(buttons()[1].disabled,true);
+  state.catalog.busy=false;cards.syncTaskRooms();
+  assert.equal(buttons()[1].disabled,false);
+  state.catalog.rooms[0].room_instance="replacement";
+  cards.syncTaskRooms();
+  assert.deepEqual(Array.from(buttons(),b=>b.textContent),["查看计划"]);
+  read=()=>new Promise(resolve=>finish=resolve);
+  const previous=refresh();
+  state.operator="another";cards.renderPlatformInteractions();
+  assert.equal(host.children.length,0);
+  finish(snapshot(draft));await previous;assert.deepEqual(entries,[]);
+  read=()=>snapshot({...draft,source_author:{kind:"human",id:"another"}});await refresh();
+  assert.equal(host.children.length,1);
+  read=()=>{throw Object.assign(Error("denied"),{status:403});};await refresh();
+  assert.deepEqual(entries,[]);assert.equal(host.children.length,0);
+});

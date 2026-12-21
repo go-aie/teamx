@@ -320,9 +320,13 @@ func (m *roomManager) createCollaboration(ctx context.Context, req collaboration
 	if err = m.taskSets.Reserve(v, req.CreateID); err != nil {
 		return roomSummary{}, err
 	}
+	m.updates.markRoomIdentity("interactions", v.Owner.RoomIdentity)
 	room, err := m.createCollaborationRoom(ctx, req)
 	if err == nil {
 		err = m.taskSets.Bind(v, req.CreateID, room.RoomIdentity)
+		if err == nil {
+			m.updates.markRoomIdentity("interactions", v.Owner.RoomIdentity)
+		}
 	}
 	return room, err
 }

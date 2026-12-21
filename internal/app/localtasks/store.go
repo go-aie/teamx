@@ -23,6 +23,7 @@ type Store struct {
 	mu     sync.RWMutex
 	root   string
 	writer *persistence.Writer
+	drafts map[Owner]map[string]DraftSummary
 }
 
 func NewStore(dir string, w *persistence.Writer) *Store {
@@ -38,6 +39,9 @@ type Owner struct {
 const stateLimit = 16 << 20
 
 type snapshot struct {
+	Source   *draftSource      `json:"source,omitempty"`
+	Title    string            `json:"title,omitempty"`
+	Count    int               `json:"count,omitempty"`
 	Run      *runState         `json:"run,omitempty"`
 	Schema   int               `json:"schema"`
 	Owner    Owner             `json:"owner"`
@@ -236,6 +240,10 @@ type Change struct {
 }
 
 func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error) {
+	return s.apply(o, action, c, p, nil)
+}
+
+func (s *Store) apply(o Owner, action string, c Change, p *Package, source *draftSource) (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.writer.Check(true); err != nil {
@@ -251,12 +259,15 @@ func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error
 			return View{}, ErrDenied
 		}
 		// A lost create reply can be recovered without a second mutable index.
-		key, _ := json.Marshal([]any{o, c.Operation})
-		id := fmt.Sprintf("%x", sha256.Sum256(key))
+		id := taskSetID(o, c.Operation)
 		old, e := s.load(id)
 		if e == nil {
 			if old.Owner != o || old.Versions[0] != digest(p) {
 				return View{}, fmt.Errorf("%w: 创建标识已用于另一份任务包", ErrConflict)
+			}
+			if source != nil {
+				// Only the submitted package matched against v1 is visible to the Agent.
+				return View{Summary: Summary{ID: id, Version: 1, Count: len(p.Tasks), Digest: old.Versions[0]}}, nil
 			}
 			current, e := s.version(old, uint64(len(old.Versions)))
 			if e != nil {
@@ -267,7 +278,7 @@ func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error
 		if !errors.Is(e, os.ErrNotExist) {
 			return View{}, e
 		}
-		v = snapshot{Schema: 1, Owner: o, ID: id}
+		v = snapshot{Schema: 1, Owner: o, ID: id, Source: source}
 	} else {
 		var current *Package
 		v, current, err = s.current(o, c.ID)
@@ -297,6 +308,9 @@ func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error
 			return View{}, err
 		}
 		v.Versions = append(v.Versions, sum)
+		if v.Source != nil {
+			v.Title, v.Count = p.Title, len(p.Tasks)
+		}
 	case "archive":
 		v.Archived = true
 	case "complete", "cancel":
@@ -328,8 +342,26 @@ func (s *Store) Apply(o Owner, action string, c Change, p *Package) (View, error
 	if err != nil {
 		return View{}, err
 	}
-	if err = s.writer.Save(filepath.Join(s.root, v.ID, "state.json"), v, 1<<20); err != nil {
+	if err = s.save(v, 1<<20); err != nil {
 		return View{}, err
 	}
 	return view, nil
+}
+
+func taskSetID(o Owner, operation string) string {
+	key, _ := json.Marshal([]any{o, operation})
+	return fmt.Sprintf("%x", sha256.Sum256(key))
+}
+
+func (s *Store) save(v snapshot, limit int64) error {
+	if err := s.writer.Save(filepath.Join(s.root, v.ID, "state.json"), v, limit); err != nil {
+		if errors.Is(err, persistence.ErrCommitUnknown) {
+			s.drafts = nil
+		}
+		return err
+	}
+	if s.drafts != nil {
+		s.indexDraft(v)
+	}
+	return nil
 }

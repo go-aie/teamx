@@ -164,6 +164,7 @@ export async function createApp(overrides = {}) {
     if (!state.suspended) viewVersion++;
     state.suspended = true; state.connected = false; state.catalogConnected = false;
     collaborationUI.connectionChanged?.();
+    interactionsUI.renderPlatformInteractions?.();
     conversationToolsUI.render?.();
     $("connection").textContent = window.navigator?.onLine === false ? "网络已断开 · 草稿已保留" : "页面已暂停刷新";
     $("connection").classList.add("offline");
@@ -185,6 +186,7 @@ export async function createApp(overrides = {}) {
   }
   window.addEventListener("teamx:space-reset", () => {
     ++viewVersion; suspend(); scheduler.pause(); roomViews.clear?.();
+    interactionsUI.resetPlatformInteractions();conversationToolsUI.taskSets.close(true);
   });
   const lifecycle = createBrowserLifecycle({ env, suspend, resume, save:() => conversationUI.saveDraft() });
 
@@ -371,6 +373,7 @@ export async function createApp(overrides = {}) {
     else if (roomsUI.failedDirect(room)) selectView(workspaceUI.workspaceObservation(), catalog.operator);
     else if (state.info && !workspaceUI.workspaceObservation()) selectView(null, catalog.operator);
     roomsUI.renderTeams(catalog.teams || []); roomsUI.renderRooms();
+    interactionsUI.syncTaskRooms();
     if (!state.info) state.operator = catalog.operator;
     return catalog;
   }
@@ -670,7 +673,7 @@ export async function createApp(overrides = {}) {
   }));
   let repositoryCards=null;
   install(interactionsUI, createPlatformInteractions({
-    env, runtime, conversationUI, settingsUI, roomsUI,
+    env, runtime, conversationUI, settingsUI, roomsUI, taskSets:conversationToolsUI.taskSets,
     cardFactories(context, providers){
       const selected=createSelectedPlatformCards({...context,notificationsUI},providers,connectionsUI);
       repositoryCards=selected.scion;
@@ -722,6 +725,7 @@ export async function createApp(overrides = {}) {
       if (error.code === "busy" && env.performance.now() - syncFailureSince < 4500) return;
       if (["settings", "catalog"].includes(topic)) {
         state.catalogConnected = false;
+        interactionsUI.syncTaskRooms();
         conversationToolsUI.render?.();
       }
       state.connected = false;
@@ -833,6 +837,7 @@ export async function createApp(overrides = {}) {
   function streamStatus(connected) {
     if (state.authenticationUnavailable) { $("connection").textContent = authenticationMessage; return; }
     state.recovering = !connected;
+    interactionsUI.renderPlatformInteractions();
     if (!connected) {
       state.messagesReady = state.membersReady = false;
       state.connected = false; $("connection").textContent = "实时同步已断开，正在重新核对…"; $("connection").classList.add("offline");
@@ -891,9 +896,14 @@ export async function createApp(overrides = {}) {
     let recoveryStorage; try { recoveryStorage = globalThis.sessionStorage; } catch {}
     sessionController = installSessionController({ read: async () => { const value = await request("/v1/access/session"); sessionController?.restore(value); return value; }, renew: () => request("/v1/access/session/renew", {}),
       document, location: window.location, storage: recoveryStorage,
-      beforeLogin: () => conversationUI.saveDraft?.(),
+      beforeLogin: () => {
+        conversationUI.saveDraft?.();
+        interactionsUI.resetPlatformInteractions();
+        conversationToolsUI.taskSets.close(true);
+      },
       changed: unavailable => {
         state.authenticationUnavailable = unavailable;
+        interactionsUI.renderPlatformInteractions();
         if (unavailable) { $("connection").textContent = authenticationMessage; $("connection").classList.add("offline"); }
         else { void refresh({background:true}); }
         conversationUI.composerState();

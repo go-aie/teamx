@@ -128,17 +128,32 @@ func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (an
 	case errors.Is(err, localtasks.ErrConflict):
 		return nil, conflictReason("task_set", err.Error(), "请重新查看当前任务集。")
 	}
-	if view, ok := result.(localtasks.View); ok && err == nil && !view.Reserved && !view.Archived && view.Done+view.Cancelled == 0 {
-		for _, d := range m.platformCatalog.Definitions() {
-			if d.CodeRepository != nil && d.CodeRepository.ResolveURL != nil && d.CodeRepository.ManagedCommit && d.CodeRepository.Bind != nil && d.CodeReviews != nil && d.CodeReviews.Independent != nil && d.CodeReviews.MergeCommit && d.CodeReviews.TargetProtection && m.collaborationProviderAvailable(d.Type.Provider) {
-				return struct {
-					localtasks.View
-					CanStartCode bool `json:"can_start_code"`
-				}{view, true}, nil
-			}
+	if err == nil {
+		switch q.Action {
+		case "create", "update", "complete", "cancel", "archive":
+			m.updates.markRoomIdentity("interactions", o.RoomIdentity)
 		}
 	}
+	if view, ok := result.(localtasks.View); ok && err == nil && canStartTaskCode(view.Reserved, view.Archived, view.Done+view.Cancelled > 0) && m.taskCodeAvailable() {
+		return struct {
+			localtasks.View
+			CanStartCode bool `json:"can_start_code"`
+		}{view, true}, nil
+	}
 	return result, err
+}
+
+func canStartTaskCode(reserved, archived, hasResults bool) bool {
+	return !reserved && !archived && !hasResults
+}
+
+func (m *roomManager) taskCodeAvailable() bool {
+	for _, d := range m.platformCatalog.Definitions() {
+		if d.CodeRepository != nil && d.CodeRepository.ResolveURL != nil && d.CodeRepository.ManagedCommit && d.CodeRepository.Bind != nil && d.CodeReviews != nil && d.CodeReviews.Independent != nil && d.CodeReviews.MergeCommit && d.CodeReviews.TargetProtection && m.collaborationProviderAvailable(d.Type.Provider) {
+			return true
+		}
+	}
+	return false
 }
 
 func runTaskSet(ctx context.Context, store *localtasks.Store, o localtasks.Owner, q taskSetRequest) (any, error) {
@@ -228,14 +243,10 @@ func runTaskSet(ctx context.Context, store *localtasks.Store, o localtasks.Owner
 	default:
 		return nil, ErrRequest
 	}
-	view, err := store.Apply(o, q.Action, q.Change, p)
-	if err != nil {
-		return nil, err
-	}
 	if q.Caller.Kind == "agent" {
-		return view.Summary, nil
+		return store.CreateDraft(o, localtasks.DraftOrigin{SourceSeq: q.SourceSeq, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}, q.Operation, p)
 	}
-	return view, nil
+	return store.Apply(o, q.Action, q.Change, p)
 }
 
 // Read-only access inside the execution Room. Derive the publication and

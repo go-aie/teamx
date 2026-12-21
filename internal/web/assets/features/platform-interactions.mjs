@@ -1,17 +1,19 @@
+import {relatedRooms,sameRoom} from "./collaboration-related.mjs";
+import {createTaskSetCard} from "./interaction-cards/task-set.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
 import {interactionView} from "./interaction-view.mjs";
 import {pageSpaceID} from "../space-context.mjs";
 import {createCollaborationStartupCard} from "./interaction-cards/collaboration-startup.mjs";
 // Owns snapshots, scope fencing and timeline hosts. Factories own their cards.
-export function createPlatformInteractions({env,runtime,conversationUI,settingsUI,roomsUI,cardFactories}) {
+export function createPlatformInteractions({env,runtime,conversationUI,settingsUI,roomsUI,taskSets,cardFactories}) {
   const {document,window,request}=env,{state,notice}=runtime;
   const platformInteractionState={views:new Map(),operations:[],busy:new Set(),errors:new Map(),observationFailed:false,generation:0,scope:""};
-  let connectionHost=null;
+  let connectionHost=null, readSequence=0;
   const scopeIdentity=()=>JSON.stringify([pageSpaceID,state.installationID,state.catalog?.service_epoch,state.operator,state.info]);
   const currentGeneration=generation=>generation===platformInteractionState.generation && platformInteractionState.scope===scopeIdentity();
   const scope={generation:()=>platformInteractionState.generation,current:currentGeneration,
     busy:id=>platformInteractionState.busy.has(id),error:id=>platformInteractionState.errors.get(id),
-    observationFailed:()=>platformInteractionState.observationFailed,
+    observationFailed:()=>platformInteractionState.observationFailed || state.recovering || state.suspended || state.authenticationUnavailable,
     clearError:id=>platformInteractionState.errors.delete(id),setError:(id,error)=>platformInteractionState.errors.set(id,error),
     begin(id){platformInteractionState.busy.add(id);platformInteractionState.errors.delete(id);renderPlatformInteractions();},
     end(id){platformInteractionState.busy.delete(id);renderPlatformInteractions();}};
@@ -35,12 +37,48 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     platformInteractionState.generation++;platformInteractionState.busy.clear();
     for(const card of platformInteractionState.views.values())card.dispose();
     platformInteractionState.views.clear();factories.clear();
+    factories.set(key("","task-set","draft"),op=>createTaskSetCard({
+      document,scope,openPlan,revealStartup,openRoom:actions.openCollaboration,canEnter:room=>roomsUI.canStartSelection(room),
+      relatedRoom:v=>v.collaboration_room && state.catalogConnected && relatedRooms(state.info,state.catalog.rooms)
+        .find(r=>sameRoom(r,v.collaboration_room)&&r.status==="ready"&&r.collaboration.root?.provider==="builtin"&&r.collaboration.root.scope===v.task_set)
+    },op));
     for(const [provider,type,kind,create] of cardFactories({env,runtime,conversationUI,actions,scope},providers)) {
       if(!providers.some(p=>p.provider===provider && p.allowed))continue;
       const id=key(provider,type,kind);if(factories.has(id))throw Error(`duplicate interaction factory: ${id}`);factories.set(id,create);
     }
   }
   if (Array.isArray(state.platformGuidance)) syncFactories();
+  function syncTaskRooms(){
+    for(const card of platformInteractionState.views.values())card.syncRoom?.();
+  }
+  async function revealStartup(op){
+    const generation=scope.generation();
+    if(!platformInteractionState.views.has(op.operation_id))await conversationUI.locateMessage(op.source_seq);
+    if(!scope.current(generation))return;
+    const card=platformInteractionState.views.get(op.operation_id);
+    card?.element.scrollIntoView?.({block:"center"});
+    card?.focus?.();
+  }
+  function openPlan(op,prepare=false) {
+    const position=conversationUI.capturePosition();
+    taskSets.open({
+      id:op.task_set,firstVersion:op.first_version,prepare,
+      restore(){
+        const target=platformInteractionState.views.get(op.operation_id)?.opener;
+        if(!target?.isConnected)return runtime.$("message-input").focus({preventScroll:true});
+        conversationUI.restorePosition(position);
+        target.focus({preventScroll:true});
+      },
+      unavailable(){
+        // A detail denial also invalidates any older in-flight summary.
+        readSequence++;
+        const s=platformInteractionState;
+        s.operations=s.operations.filter(item=>item.operation_id!==op.operation_id);
+        renderPlatformInteractions();
+      }
+    });
+  }
+
   function readOnlyCard(view) {
     const provider=(state.platformGuidance || []).find(p=>p.provider===view.provider);
     if(!provider || provider.allowed) {
@@ -121,9 +159,11 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
   }
 
   function renderPlatformInteractions() {
-    syncFactories();
     const s=platformInteractionState;
-    if(s.scope!==scopeIdentity())return;
+    if(s.scope && s.scope!==scopeIdentity())return resetPlatformInteractions();
+    syncFactories();
+    if(!s.scope)return;
+    taskSets?.setInteractionSync(!scope.observationFailed(),actions.readOperation);
     if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);connectionHost?.changed(null,s.observationFailed);return;}
     const visible=new Set(),position=conversationUI.capturePosition();
     let invalid=false;
@@ -132,6 +172,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!valid)invalid=true;
       return valid && view.sourceAuthor.id===state.operator;
     });
+    const startups=new Map(views.filter(v=>v.kind==="startup"&&["waiting","accepted"].includes(v.data.status)).map(v=>[v.id,v.data]));
     const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})=>({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})));
     const mounted=connectionHost && views.filter(v=>v.provider===connectionHost.provider && v.data.target_available && (!connectionHost.platformID || v.data.platform_id===connectionHost.platformID)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)).at(-1);
     for(const view of views) {
@@ -147,6 +188,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
         card.factoryKey=factoryKey;s.views.set(view.id,card);
       }
       card.settingsHosted=mounted?.id===view.id;
+      if(view.operationType==="task-set")view.startups=(op.startup_operation_ids||[]).map(id=>startups.get(id)).filter(Boolean);
       if(!card.unsupported)card.update(view);
       if(card.element.parentElement!==host)host.append(card.element);visible.add(view.id);
     }
@@ -162,20 +204,35 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
   }
 
   async function refreshPlatformInteractions({ current = () => true, onFailure = () => {} } = {}) {
-    const s=platformInteractionState;if(!state.managed || !state.info)return;
+    const s=platformInteractionState;
     if(s.scope && s.scope!==scopeIdentity())resetPlatformInteractions();
+    if(!state.managed || !state.info)return;
     s.scope=scopeIdentity();
     syncFactories();
-    const generation=s.generation,info=state.info,operator=state.operator;
+    const generation=s.generation,info=state.info,operator=state.operator,sequence=++readSequence;
+    const valid=()=>sequence===readSequence && currentGeneration(generation) && current();
     try{
       const data=await request("/v1/platforms/interactions/list",{...info,caller:{kind:"human",id:operator}},undefined,5000);
-      if(!currentGeneration(generation) || !current())return;
+      if(!valid())return;
       // Do not let a list read begun before cancellation replace its newer receipt.
-      s.operations=[...data.interactions,...(data.selections || []),...(data.collaborations||[]),...(data.collaboration_operations||[])].map(op=>{const old=s.operations.find(old=>old.operation_id===op.operation_id);return old && old.version>op.version ? old : op;});
+      const previous=new Map(s.operations.map(op=>[op.operation_id,op]));
+      const receipts=[...data.interactions,...(data.selections || []),...(data.collaborations||[]),...(data.collaboration_operations||[])];
+      s.operations=receipts.map(op=>{
+        const old=previous.get(op.operation_id);
+        return old?.version>op.version ? old : op;
+      });
+      // Startup availability can change independently at the same draft revision.
+      for(const draft of data.task_sets||[]){
+        const old=previous.get(draft.operation_id);
+        s.operations.push(old?.revision>draft.revision ? old : draft);
+      }
       s.observationFailed=false;notice("platform-interaction-error","");renderPlatformInteractions();
       await revealAuthorizationReturn(generation);
     }catch(error){
-      if(!currentGeneration(generation) || !current())return;
+      if(!valid())return;
+      if(error.code==="identity" || [401,403].includes(error.status)){
+        resetPlatformInteractions();taskSets?.close(true);onFailure(error);return;
+      }
       s.observationFailed=true;
       // Invalidate live links on a failed observation; retain the last receipt.
       for(const op of s.operations)op.interaction={id:op.interaction?.id || op.operation_id,kind:op.interaction?.kind};
@@ -215,5 +272,5 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     if(op.room_id!==state.info?.room_id || op.room_instance!==state.info?.room_instance)return;
     const s=platformInteractionState;s.operations=[...s.operations.filter(old=>old.operation_id!==op.operation_id),op];renderPlatformInteractions();
   }
-  return {clearSensitive,mountConnection,acceptConnection,revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
+  return {syncTaskRooms,clearSensitive,mountConnection,acceptConnection,revealProvider,mount,refreshEditableCards,restoreAuthorizationSelection,renderPlatformInteractions,resetPlatformInteractions,refreshPlatformInteractions};
 }

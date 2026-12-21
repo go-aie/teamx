@@ -68,6 +68,7 @@ import "embed"
 //go:embed assets/features/interaction-cards/scion.mjs
 //go:embed assets/features/interaction-cards/selection.mjs
 //go:embed assets/features/interaction-cards/shell.mjs
+//go:embed assets/features/interaction-cards/task-set.mjs
 //go:embed assets/features/interaction-view.mjs
 //go:embed assets/features/lark-capabilities.mjs
 //go:embed assets/features/lark-connection.mjs

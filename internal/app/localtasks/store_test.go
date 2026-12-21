@@ -35,6 +35,24 @@ func TestPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	origin := DraftOrigin{SourceSeq: 1, AgentID: "agent", MembershipID: "original"}
+	fail = true
+	if _, err := store.CreateDraft(owner, origin, "lost", p); !errors.Is(err, persistence.ErrCommitUnknown) || len(store.Drafts(owner)) != 0 {
+		t.Fatal("unpublished draft", err)
+	}
+	fail = false
+	store = NewStore(root, persistence.NewWriter(ops))
+	if len(store.Drafts(owner)) != 0 {
+		t.Fatal("orphan package became a card")
+	}
+	first, err := store.CreateDraft(owner, origin, "lost", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := store.Drafts(owner)
+	if len(cards) != 1 || cards[0].DraftOrigin != origin || cards[0].CreatedAt.IsZero() {
+		t.Fatal(cards)
+	}
 	create := Change{Operation: "original"}
 	v, err := store.Apply(owner, "create", create, p)
 	if err != nil {
@@ -59,6 +77,19 @@ func TestPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	store = NewStore(root, persistence.NewWriter(persistence.DefaultOperations()))
+	// Lost response and restart. A legacy create without origin stays uncarded.
+	if replay, err := store.CreateDraft(owner, origin, "lost", p); err != nil || replay != first {
+		t.Fatal(replay, err)
+	}
+	if legacy, err := store.CreateDraft(owner, origin, create.Operation, p); err != nil || legacy.ID != v.ID {
+		t.Fatal(legacy, err)
+	}
+	if !slices.Equal(store.Drafts(owner), cards) {
+		t.Fatal(store.Drafts(owner))
+	}
+	if _, err := store.CreateDraft(owner, origin, "lost", other); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
 	if _, err := store.Read(owner, v.ID, 2); !errors.Is(err, ErrDenied) {
 		t.Fatal(err)
 	}
@@ -89,6 +120,9 @@ func TestPublication(t *testing.T) {
 		case "human":
 			wrong.Human += "x"
 		}
+		if len(store.Drafts(wrong)) != 0 {
+			t.Fatal(field)
+		}
 		if list, err := store.List(wrong); err != nil || len(list) != 0 {
 			t.Fatal(field, list, err)
 		}
@@ -98,6 +132,29 @@ func TestPublication(t *testing.T) {
 		if _, err := store.Apply(wrong, "archive", Change{ID: v.ID, Expected: 2}, nil); !errors.Is(err, ErrDenied) {
 			t.Fatal(field, err)
 		}
+	}
+	second, err := store.CreateDraft(owner, origin, "another", p)
+	if err != nil || second.ID == first.ID || len(store.Drafts(owner)) != 2 {
+		t.Fatal(second, err)
+	}
+	pinned := Version{owner, first.ID, first.Version, first.Digest}
+	if err := store.Reserve(pinned, "start"); err != nil {
+		t.Fatal(err)
+	}
+	target := identity.RoomIdentity{RoomID: "work", RoomInstance: "instance"}
+	if err := store.Bind(pinned, "start", target); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := store.CreateDraft(owner, origin, "lost", p); err != nil || replay != first {
+		t.Fatal(replay, err)
+	}
+	if err := os.WriteFile(filepath.Join(store.root, second.ID, "state.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store = NewStore(root, persistence.NewWriter(persistence.DefaultOperations()))
+	cards = store.Drafts(owner)
+	if len(cards) != 1 || !cards[0].Reserved || cards[0].Room != target || cards[0].Revision != 3 {
+		t.Fatal(cards)
 	}
 	file := filepath.Join(root, "tasksets", v.ID, "versions", got.Digest, "README.md")
 	if err := os.WriteFile(file, append(other.Files["README.md"], 'x'), 0600); err != nil {

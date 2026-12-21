@@ -4,11 +4,13 @@ package room
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/app/platforms"
 )
 
@@ -37,9 +39,21 @@ func TestTaskSetsBrowser(t *testing.T) {
 		}
 		writeFileFixture(t, filepath.Join(m.roomDir(source.RoomID), saved.Members[0].Workspace, path), data)
 	}
-	openRoomOK(t, m, source, "open")
+	svc := openRoomOK(t, m, source, "open")
+	managedPost(t, m, svc, "draft-here")
 	server := browserTestServer(t, m)
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, source.RoomInstance)
+	caller := agentCallerIdentity(MemberIdentity{RoomIdentity: source.RoomIdentity, AgentID: saved.Members[0].AgentID, MembershipID: saved.Members[0].MembershipID})
+	token, release, err := m.config.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	req, err := json.Marshal(taskSetRequest{ServiceInfo: svc.info, Caller: caller, Action: "create", SourceSeq: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "TEAMX_EXECUTION_TOKEN="+token, "DRAFT_REQUEST="+string(req))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
@@ -50,8 +64,23 @@ func TestBuiltinStartupBrowser(t *testing.T) {
 		t.Skip("optional task set Chromium acceptance")
 	}
 	t.Setenv("USER", humanCaller.ID)
-	m, in, _, _ := builtinRoomFixture(t)
+	m, in, _, code := builtinRoomFixture(t)
 	server := browserTestServer(t, m)
+	zip := exec.CommandContext(t.Context(), "zip", "-q", "-r", "-", "README.md", "tasks", "assets")
+	zip.Dir = "../../docs/examples/export"
+	data, err := zip.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := localtasks.ParseZIP(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := localtasks.Owner{RoomIdentity: in.Source, Human: in.Caller.ID, Space: m.collaborationSpaceID()}
+	origin := localtasks.DraftOrigin{SourceSeq: in.SourceSeq, AgentID: code.env("TEAMX_AGENT_ID"), MembershipID: code.env("TEAMX_MEMBERSHIP_ID")}
+	if _, err := m.taskSets.CreateDraft(owner, origin, "export", p); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, in.Source.RoomInstance, in.Root.Instance+"/"+in.Root.Scope)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Chromium: %v\n%s", err, output)

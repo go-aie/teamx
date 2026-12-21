@@ -2,12 +2,14 @@ package room
 
 import (
 	"encoding/json"
-	"github.com/go-aie/teamx/internal/platform/permission"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/localtasks"
+	"github.com/go-aie/teamx/internal/platform/permission"
 )
 
 // The operation owns the durable interaction reference and original message
@@ -115,6 +117,11 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 	if body == &login {
 		req.ServiceInfo, req.Caller, req.OperationID, req.Version = login.ServiceInfo, login.Caller, login.OperationID, login.Version
 	}
+	var draftOwner localtasks.Owner
+	var drafts []localtasks.DraftSummary
+	if r.URL.Path == "/v1/platforms/interactions/list" && req.Caller.Kind == "human" {
+		draftOwner, drafts = m.taskDrafts(r, req)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -133,6 +140,12 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 	if m.busy || rt.busy || rt.status != "ready" {
 		writeAPIError(w, ErrBusy)
 		return
+	}
+	if len(drafts) > 0 {
+		current, err := m.taskSetOwnerLocked(r.Context(), taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+		if err != nil || current != draftOwner {
+			drafts = nil
+		}
 	}
 	snapshot, err := svc.store.LoadRoom()
 	if err != nil {
@@ -239,11 +252,12 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			return
 		}
 		_ = json.NewEncoder(w).Encode(struct {
+			TaskSets       []taskSetInteraction             `json:"task_sets"`
 			Operations     []collaborationOperationView     `json:"collaboration_operations"`
 			Interactions   []platformConnectInteractionView `json:"interactions"`
 			Selections     []platformSelectionView          `json:"selections"`
 			Collaborations []collaborationStartup           `json:"collaborations"`
-		}{operations, views, selectionViews, startups})
+		}{m.taskSetInteractionsLocked(snapshot, req.Caller.ID, drafts, startups), operations, views, selectionViews, startups})
 		return
 	}
 	if (action != "login" && action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {

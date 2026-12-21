@@ -61,7 +61,8 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   const rail=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
   let context, syncCatalog, scope, pending, dirty=false, release=[];
   const shortcuts=new Map(), history=[], images=new Set();
-  let page, directoryReturn, focusAfterRun, revision=0;
+  let interactionSync=true,readOperation;
+  let card, page, directoryReturn, focusAfterRun, revision=0;
   function clearImages(){
     for(const clear of images)clear();
     images.clear();
@@ -83,6 +84,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   function header(next){
     dismissMenu();
     screen=next;
+    if(screen.startup)screen.startup.disabled=!interactionSync;
     previous.hidden=!next.back;
     label(previous,next.backLabel||"返回列表");
     refresh.hidden=!next.refresh;
@@ -133,15 +135,16 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     return !dirty||window.confirm("放弃未保存的任务修改？");
   }
   function hide(){
-    scope=null;pending=null;directoryReturn=null;focusAfterRun=null;
+    scope=null;card=null;pending=null;directoryReturn=null;focusAfterRun=null;
     rail.hidden=true;body.inert=false;body.removeAttribute("aria-busy");
     refresh.setAttribute("aria-busy","false");
     reset();header({});
   }
   function close(force=false){
     if(!scope||!force&&!canLeave())return;
+    const restore=card?.restore || focusTasks;
     hide();layoutUI.closeAuxiliary("task-sets");
-    if(!force)focusTasks();
+    if(!force)restore();
   }
   function back(){
     if(popup)return dismissMenu(true);
@@ -163,7 +166,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   });
   const toList=()=>run(list);
   function overviewHeader(options={}){
-    header({name:"overview",back:toList,...options});
+    header({name:"overview",...(card?{back:()=>close(),backLabel:"返回会话"}:{back:toList}),...options});
   }
   function el(tag,text="",style="") {
     const n=document.createElement(tag); n.className=style; n.textContent=text; return n;
@@ -441,13 +444,23 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     if(item){
       try{v=await call("get",{task_set:item.task_set});}
       catch(e){
-        if(current(s)&&[401,403,404].includes(e.status))unavailable();
+        if(current(s)&&(e.code==="identity"||[401,403,404].includes(e.status))){
+          if(card?.id===item.task_set){
+            card.unavailable();
+            reset();
+            overviewHeader();
+            body.append(el("p","计划暂不可用，请返回会话核对访问权限。","quiet"));
+          }else unavailable();
+        }
         throw e;
       }
     }
     const room=rooms().find(r=>sameRoom(r,v?v.collaboration_room:target));
     if(!room){
-      if(v)return detail(v);
+      if(v){
+        detail(v);
+        return v;
+      }
       return unavailable();
     }
     const targetRoom=()=>rooms().find(r=>sameRoom(r,room)&&r.status==="ready"&&sameTask(r.collaboration.root,room.collaboration.root));
@@ -629,7 +642,8 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     return section;
   }
   function requestMessages(){
-    const source=el("select","","field-control");
+    const source=el("select","","field-control"),empty=el("option","请选择明确要求启动协作的消息");
+    empty.value="";source.append(empty);
     for(const message of [...state.messages.values()].sort((a,b)=>b.seq-a.seq)){
       if(message.author.kind!=="human"||message.author.id!==state.operator||message.event||message.directed)continue;
       const option=el("option",message.text.slice(0,120));option.value=message.seq;source.append(option);
@@ -639,8 +653,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   function linkedStartup(link,account,source){
     reset();
     header({name:"linked-startup",back:()=>run(()=>readLink(link,account)),backLabel:"返回当前范围"});
-    const messages=requestMessages(),empty=el("option","请选择明确要求启动协作的消息");
-    empty.value="";messages.prepend(empty);messages.value="";
+    const messages=requestMessages();
     const row=el("label","启动请求");row.append(messages);
     body.append(el("h3","准备协作"),el("p",accountLabelText(account)+" · "+link.root.scope+" #"+link.root.native_id),
       el("p","如果此前只要求查看或关联，请先在会话中发送启动请求。生成卡片后，还需在会话中确认。","quiet"),row);
@@ -659,28 +672,57 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     editorHeader("准备代码协作",v);
     const source=requestMessages(),repo=el("input","","field-control"),target=el("input","","field-control");
     repo.type="url";repo.placeholder="仓库 URL";target.placeholder="留空使用仓库默认分支";
-    body.append(el("h3",v.title+" · v"+v.version));
-    for(const [label,input] of [["原始请求",source],["代码仓库",repo],["目标分支",target]]){
+    body.append(el("h3",v.title+" · v"+v.version),
+      el("p","如果此前只要求建稿，请先在会话中发送启动请求。生成卡片后，还需在会话中确认。","quiet"));
+    focusAfterRun=source;
+    for(const [label,input] of [["启动请求",source],["代码仓库",repo],["目标分支",target]]){
       const row=el("label",label);row.append(input);body.append(row);
     }
-    const id=randomUUID();
-    body.append(bar(button("生成启动卡",async()=>{
-      if(!source.value||!repo.value.trim())throw Error("请选择原会话中的请求并填写仓库地址。");
+    let attempt;
+    screen.startup=button("生成启动卡",async()=>{
+      if(!interactionSync)return;
+      if(!source.value||!repo.value.trim())throw Error("请选择你发出的启动请求并填写仓库地址。");
       const s=scope;
-      await request("/v1/collaboration/startup",{...s,service_epoch:state.catalog.service_epoch,operation_id:id,input:{source_seq:Number(source.value),task_set:v.task_set,task_version:v.version,repository_url:repo.value.trim(),target_branch:target.value.trim()}},undefined,55000);
+      const input={source_seq:Number(source.value),task_set:v.task_set,task_version:v.version,repository_url:repo.value.trim(),target_branch:target.value.trim()};
+      if(attempt){
+        const receipt=await readOperation(attempt.operation_id);
+        if(!current(s)||!interactionSync)return;
+        if(receipt){close(true);await runtime.refresh();return;}
+      }else attempt={...s,service_epoch:state.catalog.service_epoch,operation_id:randomUUID(),input};
+      try{
+        await request("/v1/collaboration/startup",attempt,undefined,55000);
+      }catch(e){
+        if(!current(s))return;
+        if(e.outcome==="not_applied"||e.status>=400&&e.status<500){
+          attempt=null;
+          source.disabled=repo.disabled=target.disabled=false;
+          screen.startup.textContent="生成启动卡";
+          throw e;
+        }
+        // A missing response does not mean the card was never published.
+        source.disabled=repo.disabled=target.disabled=true;
+        screen.startup.textContent="核对并重试原请求";
+        const receipt=await readOperation(attempt.operation_id);
+        if(!receipt)throw Error("启动卡生成结果待核对。请保留原参数重试。");
+      }
       if(current(s)){close(true);await runtime.refresh();}
-    },"primary")));
+    },"primary");
+    screen.startup.disabled=!interactionSync;
+    body.append(bar(screen.startup));
   }
   function detail(v,room,view,separate=false,resume) {
     reset();
     const actions=bar(),copyID=randomUUID();
     const more=[button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID})))];
     if(room)actions.append(shortcut(room,"primary"));
-    if(v.can_start_code)actions.append(button("准备代码协作",()=>startup(v),"primary"));
+    const prepare=v.can_start_code && button("准备代码协作",()=>startup(v),"primary");
+    if(prepare)actions.append(prepare);
     if (!v.reserved && !v.archived && !v.completed && !v.cancelled) {
       actions.append(button("编辑",()=>edit(v)));more.push(importButton(v));
     }
     const overview=el("div"), panel=el("div");
+    if(card?.id===v.task_set && card.firstVersion!==v.version)
+      overview.append(el("p","创建时 v"+card.firstVersion+" · 当前 v"+v.version,"quiet"));
     overview.append(actions);
     const observation=renderOverview(overview,v,room,view);
     if(!view&&v.collaboration_room&&!separate)overview.append(el("p","暂时无法读取关联协作，请返回目录刷新或核对权限。","quiet"));
@@ -694,7 +736,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
       const item=selected();download(await call("export",read(item)),`tasks-v${item.version}.zip`);
     }));
     if (!v.reserved && !v.archived)more.push(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");}));
-    overviewHeader({more,refresh:()=>get(v),refreshLabel:room?"刷新任务状态":"刷新"});
+    overviewHeader({more,startup:prepare,refresh:()=>get(v),refreshLabel:room?"刷新任务状态":"刷新"});
     overview.append(documentView(v));
     body.append(overview,panel);
     const data=view?executionGraph(view,v):taskSetGraph(v);
@@ -869,6 +911,11 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   }
   return {
     hide,close,canLeave,
+    setInteractionSync(synced,read){
+      readOperation=read;
+      interactionSync=synced;
+      if(screen?.startup)screen.startup.disabled=!synced;
+    },
     navigationLayer(){
       const menuAtEntry=popup,owner=scope;
       return {id:JSON.stringify(["task-sets",screen.name,history.length,!!popup]),close:back,
@@ -887,13 +934,23 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
         for(const [jump,room] of shortcuts)syncShortcut(jump,targets.get(roomKey(room)));
       }
     },
-    open(){
+    open(origin){
+      if(pending || !canLeave())return;
+      if(scope)hide();
+      card=origin;
       context=identity();
       scope={...state.info,caller:{kind:"human",id:state.operator}};
-      rail.hidden=false;header({name:"directory",refresh:list});
+      rail.hidden=false;
+      const load=origin?()=>get({task_set:origin.id}):list;
+      if(origin)overviewHeader({refresh:load});
+      else header({name:"directory",refresh:list});
       layoutUI.openAuxiliary("task-sets");
       refresh.focus({preventScroll:true});
-      return run(list);
+      return run(async()=>{
+        const plan=await load();
+        if(origin?.prepare&&card===origin&&interactionSync&&plan?.can_start_code&&plan.version===origin.firstVersion)
+          startup(plan);
+      });
     }
   };
 }

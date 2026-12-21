@@ -2,11 +2,13 @@ package room
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/localtasks"
@@ -104,19 +106,136 @@ func TestTaskSetsEmptyCatalog(t *testing.T) {
 	env["TEAMX_AGENT_ID"] = caller.ID
 	env["TEAMX_MEMBERSHIP_ID"] = caller.MembershipID
 	env["TEAMX_EXECUTION_TOKEN"] = credential
-	agentDraft := cli(plan, "create", "--input", "-", "--id", "agent", "--source-seq", "1")
+	agentPlan := []byte(`{"title":"First","tasks":[{"key":"a","title":"A","body":"work"},{"key":"b","title":"B","body":"more"}]}`)
+	agentDraft := cli(agentPlan, "create", "--input", "-", "--id", "agent", "--source-seq", "1")
 	var summary localtasks.Summary
 	if err = json.Unmarshal(agentDraft, &summary); err != nil || summary.ID == "" {
 		t.Fatal(err)
 	}
 	owner := localtasks.Owner{RoomIdentity: source.RoomIdentity, Space: access.space.SpaceID, Human: humanCaller.ID}
-	if _, err = m.taskSets.Get(owner, summary.ID); err != nil {
-		t.Fatal(err)
+	saved, err := m.taskSets.Get(owner, summary.ID)
+	if err != nil || saved.Digest != summary.Digest || saved.Count != summary.Count {
+		t.Fatal(saved, err)
 	}
-	for _, args := range [][]string{{"tasks", "list"}, {"tasks", "create", "--input", "-", "--id", "agent", "--source-seq", "999"}} {
+	for _, args := range [][]string{{"tasks", "list"}, {"tasks", "create", "--input", "-", "--id", "agent", "--source-seq", "1"}, {"tasks", "create", "--input", "-", "--id", "agent", "--source-seq", "999"}} {
 		var out bytes.Buffer
 		if err = runCollaborationCLI(t.Context(), args, bytes.NewReader(plan), &out, &out, func(k string) string { return env[k] }); err == nil {
 			t.Fatal(args)
 		}
 	}
+	list := func(info ServiceInfo, human string) []taskSetInteraction {
+		t.Helper()
+		who := humanCaller
+		who.ID = human
+		data, _ := json.Marshal(platformConnectInteractionRequest{ServiceInfo: info, Caller: who})
+		req := httptest.NewRequest(http.MethodPost, "/v1/platforms/interactions/list", bytes.NewReader(data))
+		scope := authorizedSpace{Subject: userSubject{UserID: human, AuthVersion: 1}, SpaceContext: access.space}
+		w := httptest.NewRecorder()
+		req = req.WithContext(context.WithValue(req.Context(), spaceContextKey{}, scope))
+		if human != owner.Human {
+			m.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatal("another user entered the Space", w.Code)
+			}
+			// Exercise message ownership independently of the outer Space gate.
+			w = httptest.NewRecorder()
+			m.servePlatformConnectInteraction(w, req)
+		} else {
+			m.ServeHTTP(w, req)
+		}
+		var resp struct {
+			Cards []taskSetInteraction `json:"task_sets"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Cards == nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		for _, secret := range []string{"agent.", "assets/a.png", `"body"`, `"tasks"`, `"digest"`, `"files"`} {
+			if bytes.Contains(w.Body.Bytes(), []byte(secret)) {
+				t.Fatal(w.Body.String())
+			}
+		}
+		return resp.Cards
+	}
+	// Ordinary Room messages stay shared. Only the interaction projection
+	// adds the author's private plan, never a second public message.
+	snapshot, err = svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{owner.Human, "other"} {
+		reader := humanCaller
+		reader.ID = id
+		page, err := (&Room{state: snapshot}).Read(nil, ReadMessages{RoomIdentity: owner.RoomIdentity, Caller: reader, Mode: ReadAll})
+		if err != nil || len(page.Messages) != 1 || page.Messages[0].Text != "draft-here" {
+			t.Fatal(id, page.Messages, err)
+		}
+	}
+	// Even an indexed record for another user cannot claim this user's message.
+	other := owner
+	other.Human = "other"
+	p, err = localtasks.ParseZIP(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.taskSets.CreateDraft(other, localtasks.DraftOrigin{SourceSeq: 1, AgentID: caller.ID, MembershipID: caller.MembershipID}, "other", p); err != nil {
+		t.Fatal(err)
+	}
+	if cards := list(svc.info, other.Human); len(cards) != 0 {
+		t.Fatal(cards)
+	}
+	cards := list(svc.info, owner.Human)
+	if len(cards) != 1 || cards[0].OperationID != "task-set."+summary.ID || cards[0].SourceSeq != 1 || cards[0].SourceAuthor != humanCaller.Author || cards[0].AgentID != caller.ID || cards[0].MembershipID != caller.MembershipID || cards[0].CreatedAt.IsZero() || cards[0].CanStartCode || cards[0].Count != 2 || cards[0].Version != 1 || cards[0].Title != "First" {
+		t.Fatal(cards)
+	}
+	change := taskSetRequest{ServiceInfo: svc.info, Caller: humanCaller, Action: "update", Change: localtasks.Change{ID: summary.ID, Expected: 1}, ZIP: updated}
+	if w := managerHTTP(m, taskSetsPath, change); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	replay := func() {
+		t.Helper()
+		got := cli(agentPlan, "create", "--input", "-", "--id", "agent", "--source-seq", "1")
+		var fields map[string]any
+		if !bytes.Equal(got, agentDraft) || json.Unmarshal(got, &fields) != nil || len(fields) != 4 || summary.Version != 1 || summary.Count != 2 || summary.Digest == "" {
+			t.Fatal(string(got))
+		}
+	}
+	replay()
+	change.Action, change.Expected, change.ZIP, change.Task = "complete", 2, nil, "a"
+	if w := managerHTTP(m, taskSetsPath, change); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	change.Action, change.Expected, change.Task = "archive", 3, ""
+	if w := managerHTTP(m, taskSetsPath, change); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	replay()
+	// A hot refresh needs neither the updated attachment nor any per-set state file.
+	root := filepath.Join(m.store.dir, "tasksets")
+	if err := os.Rename(root, root+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	current := list(svc.info, owner.Human)
+	if err := os.Rename(root+".offline", root); err != nil {
+		t.Fatal(err)
+	}
+	if len(current) != 1 || current[0].CreatedAt != cards[0].CreatedAt || current[0].Count != 1 || current[0].Title != "Second" || current[0].FirstVersion != 1 || current[0].Version != 2 || current[0].Revision != 4 || !current[0].HasResults || !current[0].Archived || current[0].CanStartCode {
+		t.Fatal(current)
+	}
+	if w := managerHTTP(m, "/v1/messages/clear", apiRequest{ServiceInfo: svc.info, Caller: humanCaller, SnapshotSeq: &snapshot.LatestSeq}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if cards := list(svc.info, owner.Human); len(cards) != 0 {
+		t.Fatal(cards)
+	}
+	beginDeletion(t, m, source)
+	if remaining := awaitDeletion(t, m, source); remaining != nil {
+		t.Fatal(remaining)
+	}
+	replacement := managerCreateWithMembers(t, m, "draft", 1)
+	next := openRoomOK(t, m, replacement, "reopen")
+	managedPost(t, m, next, "draft-here")
+	if cards := list(next.info, owner.Human); len(cards) != 0 || next.info.RoomInstance == svc.info.RoomInstance {
+		t.Fatal(cards, next.info)
+	}
+
 }

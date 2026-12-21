@@ -3,7 +3,6 @@ package localtasks
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -143,7 +142,7 @@ func (s *Store) saveRun(st *snapshot, settling bool) error {
 	if !settling {
 		limit /= 2
 	}
-	return s.writer.Save(filepath.Join(s.root, st.ID, "state.json"), st, limit)
+	return s.save(*st, limit)
 }
 
 type facts struct {

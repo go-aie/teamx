@@ -65,6 +65,7 @@
     "assets/features/interaction-cards/scion.mjs",
     "assets/features/interaction-cards/selection.mjs",
     "assets/features/interaction-cards/shell.mjs",
+    "assets/features/interaction-cards/task-set.mjs",
     "assets/features/interaction-view.mjs",
     "assets/features/lark-capabilities.mjs",
     "assets/features/lark-connection.mjs",

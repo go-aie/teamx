@@ -23,20 +23,121 @@ const {execFileSync}=require("node:child_process");
     return require("node:fs").readFileSync(await (await pending).path());
   }
   page.on("pageerror",e=>errors.push(e.message));
-  page.on("dialog",d=>d.accept(d.type()==="prompt"?"停止调研":undefined));
+  let protect=false;
+  page.on("dialog",d=>protect?d.dismiss():d.accept(d.type()==="prompt"?"停止调研":undefined));
   page.setDefaultTimeout(8000);
   try {
     await page.goto(process.argv[2]);
     await page.locator(`[data-room-key*='${process.argv[3]}'] .room-choice`).click();
     await page.waitForFunction(()=>!document.querySelector("#message-input").disabled);
-    await page.locator("#room-menu-label").click();
-    await page.locator("#conversation-open-tasks").click();
-    const chooser=page.waitForEvent("filechooser");
-    await dialog.getByRole("button",{name:"新增"}).click();
-    assert.equal(await dialog.getByText("关联已有任务").count(),0);
-    await click("导入 ZIP");
-    const zip=execFileSync("zip",["-q","-r","-","README.md","tasks","assets"],{cwd:"../../docs/examples/export"});
-    await (await chooser).setFiles({name:"export.zip",mimeType:"application/zip",buffer:zip});
+    if(!process.argv[4]){
+      const actions=[];
+      page.on("request",req=>{
+        if(req.url().endsWith("/collaboration/tasksets"))actions.push(req.postDataJSON().action);
+      });
+      for(const width of [1280,360]){
+        await page.setViewportSize({width,height:800});
+        const title="导出计划 "+width;
+        const result=await fetch(process.argv[2]+"/v1/collaboration/tasksets",{
+          method:"POST",headers:{Authorization:"Bearer "+process.env.TEAMX_EXECUTION_TOKEN,"Content-Type":"application/json"},
+          body:JSON.stringify({...JSON.parse(process.env.DRAFT_REQUEST),operation_id:"draft-"+width,
+            task_plan:{title,tasks:[{key:"api",title:"生成表格",body:"输出 CSV"}]}})
+        });
+        assert.equal(result.status,200,await result.text());
+        const card=page.locator("#timeline .task-set-card").filter({hasText:title});
+        const open=card.getByRole("button",{name:"查看计划"});
+        await open.waitFor();
+        assert.match(await card.innerText(),/仅你可见/);
+        assert.equal(await card.getByRole("button").count(),1);
+        actions.length=0;
+        await open.click();
+        const task=dialog.locator("#task-set-list").getByRole("button",{name:/生成表格/});
+        await task.waitFor();
+        assert.deepEqual(actions,["get"]);
+        assert.equal(await dialog.getByText("准备代码协作").count(),0);
+        if(width===1280){
+          await click("编辑");
+          const text=dialog.getByLabel("README.md");
+          await text.fill((await text.inputValue())+"\n编辑中");
+          protect=true;await open.click();protect=false;
+          assert.match(await text.inputValue(),/编辑中/);
+          await click("保存草稿");
+          await card.getByText(/创建时 v1 · 当前 v2/).waitFor();
+          await dialog.getByText("创建时 v1 · 当前 v2").waitFor();
+          await click("关闭任务");
+          assert.ok(await open.evaluate(n=>document.activeElement===n));
+          await open.click();
+          await dialog.getByText("创建时 v1 · 当前 v2").waitFor();
+          await click("关闭任务");
+        }else{
+          await task.click();
+          await click("返回任务列表");
+          await click("返回会话");
+        }
+        assert.ok(await open.evaluate(n=>document.activeElement===n));
+      }
+      await page.setViewportSize({width:1280,height:800});
+      const denied=page.locator(".task-set-card").filter({hasText:"导出计划 1280"});
+      await page.route("**/v1/collaboration/tasksets",route=>route.fulfill({status:403,json:{code:"identity"}}),{times:1});
+      await denied.getByRole("button",{name:"查看计划"}).click();
+      await dialog.getByText(/计划暂不可用/).waitFor();
+      await denied.waitFor({state:"detached"});
+      await click("关闭任务");
+      assert.ok(await page.locator("#message-input").evaluate(n=>document.activeElement===n));
+    }
+    const draft=page.locator(".task-set-card");
+    const send=async text=>{
+      await page.locator("#message-input").fill(text);
+      await page.locator("#send").click();
+      await page.locator("#timeline").getByText(text,{exact:true}).first().waitFor();
+    };
+    const fillRequest=async text=>{
+      const source=dialog.getByLabel("启动请求");
+      assert.equal(await source.inputValue(),"");
+      await source.selectOption({label:text});
+      await dialog.getByLabel("代码仓库").fill(process.argv[4]);
+    };
+    if(process.argv[4]){
+      const prepare=draft.getByRole("button",{name:"准备代码协作"});
+      await prepare.click();
+      await dialog.getByLabel("代码仓库").fill(process.argv[4]);
+      await click("生成启动卡");
+      await dialog.getByText(/请选择你发出的启动请求/).waitFor();
+      await click("关闭任务");
+      assert.equal(await page.locator(".collaboration-startup-card").count(),0);
+      await send("请启动导出协作");
+      await prepare.click();
+      await fillRequest("请启动导出协作");
+      const submissions=[];
+      await page.route("**/v1/collaboration/startup",async route=>{
+        submissions.push(route.request().postDataJSON());
+        if(submissions.length===2){
+          const result=await route.fetch();
+          assert.equal(result.status(),200);
+        }
+        await route.abort();
+      },{times:2});
+      await dialog.getByRole("button",{name:"生成启动卡"}).evaluate(b=>{b.click();b.click();});
+      await dialog.getByText(/启动卡生成结果待核对/).waitFor();
+      assert.equal(submissions.length,1);
+      assert.ok(await dialog.getByLabel("代码仓库").isDisabled());
+      await click("核对并重试原请求");
+      await dialog.waitFor({state:"hidden"});
+      assert.equal(submissions.length,2);
+      assert.deepEqual(submissions[1],submissions[0]);
+      await draft.getByRole("button",{name:"查看启动卡"}).click();
+      await page.waitForFunction(()=>document.activeElement.textContent==="开始协作");
+      await draft.getByRole("button",{name:"查看计划"}).click();
+    }else{
+      await page.locator("#room-menu-label").click();
+      await page.locator("#conversation-open-tasks").click();
+      const chooser=page.waitForEvent("filechooser");
+      await dialog.getByRole("button",{name:"新增"}).click();
+      assert.equal(await dialog.getByText("关联已有任务").count(),0);
+      await click("导入 ZIP");
+      const zip=execFileSync("zip",["-q","-r","-","README.md","tasks","assets"],{cwd:"../../docs/examples/export"});
+      await (await chooser).setFiles({name:"export.zip",mimeType:"application/zip",buffer:zip});
+    }
     const rows=dialog.locator("#task-set-list"),graph=dialog.locator("#task-set-topology");
     const listView=dialog.getByRole("radio",{name:"列表"}),graphView=dialog.getByRole("radio",{name:"依赖图"});
     const filter=dialog.getByLabel("筛选任务");
@@ -169,10 +270,19 @@ const {execFileSync}=require("node:child_process");
     const files=["assets/export-flow.png","tasks/003-verify.md"];
     for(const name of files)assert.deepEqual(entry(exported,name),require("node:fs").readFileSync("../../docs/examples/export/"+name));
     if(process.argv[4]){
+      await click("返回会话");
+      await draft.getByText(/创建时 v1 · 当前 v2/).waitFor();
+      assert.equal(await draft.getByRole("button",{name:/启动卡|准备代码协作/}).count(),0);
+      const old=page.locator(".collaboration-startup-card").first();
+      const rejected=page.waitForResponse(r=>r.url().endsWith("/startup-confirm"));
+      await old.getByRole("button",{name:"开始协作"}).click();
+      assert.equal((await rejected).ok(),false);
+      await send("启动第二版协作");
+      await draft.getByRole("button",{name:"查看计划"}).click();
       await click("准备代码协作");
-      await dialog.getByLabel("代码仓库").fill(process.argv[4]);
+      await fillRequest("启动第二版协作");
       await click("生成启动卡");
-      const card=page.locator(".collaboration-startup-card");
+      const card=page.locator(".collaboration-startup-card").filter({hasText:"第二版"});
       await card.waitFor();
       assert.match(await card.innerText(),/内置任务.*第二版.*v2/);
       assert.ok((await card.innerText()).includes(process.argv[4]));
@@ -195,9 +305,7 @@ const {execFileSync}=require("node:child_process");
       for(const name of ["README.md",...files])assert.deepEqual(entry(path,name),entry(exported,name));
       await card.getByRole("button",{name:"取消",exact:true}).click();
       await card.getByText("已取消协作启动").waitFor();
-      await page.locator("#message-input").fill("重新启动第二版协作");
-      await page.locator("#send").click();
-      await page.getByText("重新启动第二版协作",{exact:true}).first().waitFor();
+      await send("重新启动第二版协作");
       const directory=async()=>{
         await page.locator("#room-menu-label").click();
         await page.locator("#conversation-open-tasks").click();
@@ -205,7 +313,7 @@ const {execFileSync}=require("node:child_process");
       };
       const item=dialog.getByRole("button",{name:/第二版/});
       await directory();await item.click();await click("准备代码协作");
-      await dialog.getByLabel("代码仓库").fill(process.argv[4]);
+      await fillRequest("重新启动第二版协作");
       await click("生成启动卡");
       await card.getByRole("button",{name:"开始协作",exact:true}).click();
       await page.getByText("协作已启动",{exact:true}).first().waitFor({timeout:30000});
@@ -277,7 +385,12 @@ const {execFileSync}=require("node:child_process");
       assert.deepEqual(await downloadBytes(dialog.getByRole("button",{name:"下载"})),entry(exported,"tasks/003-verify.md"));
       await page.keyboard.press("Escape");
       await click("返回任务依赖图");
-      await click("返回列表");await click("进入协作");
+      await click("关闭任务");
+      await draft.getByRole("button",{name:"查看进展"}).click();
+      await verify.waitFor();
+      await dialog.getByText(/来源更新时间：/).waitFor();
+      await click("关闭任务");
+      await draft.getByRole("button",{name:"进入协作"}).click();
       await page.waitForFunction(()=>document.querySelector("#conversation-tasks").getAttribute("aria-controls")==="collaboration-page"&&document.querySelector("#task-sets").hidden);
       await page.locator("#conversation-tasks").click();
       const room=page.locator("#collaboration-list"),roomFilter=page.locator("#collaboration-filter");

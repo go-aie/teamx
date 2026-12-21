@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,12 +97,34 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Files["assets/source.png"] = []byte("original image")
-	view, err := m.taskSets.Apply(owner, "create", localtasks.Change{Operation: "draft"}, p)
+	origin := localtasks.DraftOrigin{SourceSeq: in.SourceSeq, AgentID: code.env("TEAMX_AGENT_ID"), MembershipID: code.env("TEAMX_MEMBERSHIP_ID")}
+	draft, err := m.taskSets.CreateDraft(owner, origin, "draft", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := m.taskSets.Get(owner, draft.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	input := collaborationSelection{TaskSet: view.ID, SourceSeq: in.SourceSeq, RepositoryURL: in.Root.Instance + "/" + in.Root.Scope, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
 	req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: in.CreateID, Input: &input}
+	draftCard := func() taskSetInteraction {
+		t.Helper()
+		m.mu.Lock()
+		source, _ := m.runtimeServiceLocked(in.Source)
+		m.mu.Unlock()
+		w := managerHTTP(m, "/v1/platforms/interactions/list", platformConnectInteractionRequest{ServiceInfo: source.info, Caller: req.Caller})
+		var response struct {
+			Cards []taskSetInteraction `json:"task_sets"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || len(response.Cards) != 1 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return response.Cards[0]
+	}
+	if d := draftCard(); !d.CanStartCode {
+		t.Fatal(d)
+	}
 	body, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +160,40 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	if err != nil || card.Status != "waiting" {
 		t.Fatal("card", err, card.Status)
 	}
+	if d := draftCard(); d.CanStartCode || len(d.StartupIDs) != 1 || d.StartupIDs[0] != card.ID {
+		t.Fatal(d)
+	}
+	// Another explicit request may refer to the same published plan.
+	m.mu.Lock()
+	source, _ := m.runtimeServiceLocked(in.Source)
+	m.mu.Unlock()
+	managedPost(t, m, source, "another-launch-request")
+	state, err := source.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, next := req, input
+	next.SourceSeq = state.LatestSeq
+	second.OperationID, second.Input = "another-startup", &next
+	result, err := m.controlCollaborationStartup(t.Context(), second, "startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := result.(collaborationStartup)
+	if d := draftCard(); len(d.StartupIDs) != 2 || !slices.Contains(d.StartupIDs, card.ID) || !slices.Contains(d.StartupIDs, other.ID) {
+		t.Fatal(d)
+	}
+	second.Input, second.Version = nil, other.Version
+	if _, err := m.controlCollaborationStartup(t.Context(), second, "startup-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	second.Input, second.Version, second.OperationID = &next, 0, "reuse-cancelled"
+	if _, err := m.controlCollaborationStartup(t.Context(), second, "startup"); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	if d := draftCard(); len(d.StartupIDs) != 1 || d.StartupIDs[0] != card.ID {
+		t.Fatal(d)
+	}
 	if card.Preflight == nil || card.Preflight.Check() != nil {
 		t.Fatal(card.Preflight)
 	}
@@ -147,6 +204,9 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	view, err = m.taskSets.Apply(owner, "update", localtasks.Change{ID: view.ID, Expected: view.Revision}, p)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d := draftCard(); d.CanStartCode || len(d.StartupIDs) != 0 || d.Version != 2 {
+		t.Fatal(d)
 	}
 	if _, err = m.controlCollaborationStartup(t.Context(), req, "startup-confirm"); err == nil {
 		t.Fatal("superseded card accepted")
@@ -212,6 +272,9 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 		restart()
 		openRoomOK(t, m, roomSummary{RoomIdentity: in.Source}, fmt.Sprintf("restore-source-%d", step))
 		req.ServiceEpoch = m.epoch
+		if d := draftCard(); !d.Reserved || d.Room != nil || d.CanStartCode {
+			t.Fatal(d)
+		}
 		pending, err := m.taskSets.Get(owner, view.ID)
 		if err != nil || !pending.Reserved || pending.Room != nil {
 			t.Fatal("lost reservation", step, err)
@@ -245,6 +308,9 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 		t.Fatal(err, view)
 	}
 	id := *view.Room
+	if d := draftCard(); d.Room == nil || *d.Room != id || d.CanStartCode {
+		t.Fatal(d)
+	}
 	q := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: in.Caller}
 	j := waitDispatch(t, m, q, func(j collaborationJournal) bool {
 		return len(j.Assignments) == 1 && j.Assignments[0].Phase == "prepared"
