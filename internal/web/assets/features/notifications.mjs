@@ -306,6 +306,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
 
   async function openNotificationSource(opener, channel, platformID, target) {
     const ws=workspaceUI.workspaceView;if(!ws || !platformID || !["inbox","shared_inbox"].includes(target?.mode))return;
+    if(!layoutUI.canLeaveAuxiliary())return;
     rememberNotificationOrigin(opener);
     const navigation=++notificationNavigation;
     const epoch=state.catalog?.service_epoch,opening=ws.notificationOpen=(ws.notificationOpen || 0)+1;
@@ -352,6 +353,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const ws=workspaceUI.workspaceView,epoch=state.catalog?.service_epoch,navigation=++notificationNavigation;if(!ws)return;
     const showHistory=message=>{
       if(ws!==workspaceUI.workspaceView || state.catalog?.service_epoch!==epoch || navigation!==notificationNavigation)return;
+      if(!layoutUI.canLeaveAuxiliary())return;
       rememberNotificationOrigin(opener);
       ws.notificationHistory=message;ws.notificationPlatformID=source?.platform_id || "";notificationFocus=opener;
       $("activity-dialog").hidden=true;membersUI.activity.close();layoutUI.showNotificationDetail();

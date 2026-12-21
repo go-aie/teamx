@@ -5,7 +5,7 @@ import { createListIcon, createFolderIcon, createSettingsIcon } from "../icons.m
 // One registry drives desktop shortcuts and the complete conversation menu.
 export function createConversationTools({ env, runtime, roomsUI, layoutUI, filesUI, calendarUI, environmentUI, collaborationUI, membersUI }) {
   const { document, window } = env, { $, state } = runtime;
-  const sets = createTaskSets({env,runtime,roomsUI});
+  const sets = createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks});
   const tools = [
     {key:"tasks", label:"任务", shortcut:"conversation-tasks", action:"conversation-open-tasks",
       open:()=>inCollaboration()?collaborationUI.open():sets.open(), active:()=>inCollaboration()?collaborationUI.isOpen:sets.active},
@@ -86,15 +86,13 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   }
   function activate(tool, opener, toggle = false) {
     if (!available(tool) || $(tool.action).disabled) return;
+    if (tool.key !== "tasks" && !sets.canLeave()) return;
     membersUI.clearActivitySourceReturn();
     close();
     if (tool.key === "tasks") {
       taskOpener = opener === $(tool.action) ? $("room-menu-label") : opener;
-      if (inCollaboration() && tool.active()) collaborationUI.close();
-      else {
-        if (!inCollaboration()) focusTasks();
-        void tool.open();
-      }
+      if (tool.active()) inCollaboration() ? collaborationUI.close() : sets.close();
+      else void tool.open();
     }
     else if (toggle && tool.key === "files" && tool.active()) { filesUI.close({focus:false}); opener.focus({preventScroll:true}); }
     else if (toggle && tool.key === "calendar" && tool.active()) calendarUI.backToChat();
@@ -103,7 +101,6 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     render();
   }
   function mount() {
-    $("task-sets").addEventListener("close", render);
     // Use the registry order for both surfaces and their keyboard navigation.
     for (const tool of tools) {
       $("conversation-actions").insertBefore($(tool.shortcut), $("room-menu-label"));

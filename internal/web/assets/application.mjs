@@ -128,6 +128,8 @@ export async function createApp(overrides = {}) {
     if (compactViewport(window)) {
       if (layoutUI.membersPanelOpen?.()) layers.push({ id:"members", close:layoutUI.closeMobilePanels });
     }
+    const tasks = conversationToolsUI.taskSets;
+    if (tasks?.active) layers.push(tasks.navigationLayer());
     if (collaborationUI.isOpen) layers.push({id:collaborationUI.navigationID,close:collaborationUI.back});
     if (filesUI.isOpen) layers.push({id:filesUI.navigationID, close:filesUI.back});
     if (calendarUI.visible?.()) layers.push({id:calendarUI.navigationID, close:calendarUI.back});
@@ -135,8 +137,6 @@ export async function createApp(overrides = {}) {
     if (!$("conversation-menu").hidden) layers.push({id:"conversation-menu", close:conversationToolsUI.close});
     if ($("compose-menu").open) layers.push({id:"compose-menu", close:conversationUI.closeComposerMenu});
     if (!$("conversation-filter-menu").hidden) layers.push({ id:"conversation-filter", close:roomsUI.closeFilterMenu });
-    const tasks = conversationToolsUI.taskSets;
-    if (tasks?.active) layers.push({id:tasks.navigationID, close:tasks.back});
     for (const [id, button] of [["calendar-mode-sheet","calendar-mode-close"], ["activity-dialog","close-activity"], ["notification-detail","close-notification"],
       ["workspace-dialog","close-workspace"], ["create-dialog","close-create"], ["settings-dialog","close-settings"], ["access-confirm-dialog","access-confirm-cancel"]]) {
       if ($(id)?.open && !$(id).hidden) {

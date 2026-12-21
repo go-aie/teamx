@@ -76,7 +76,7 @@ const fs=require('node:fs');
    assert.equal(JSON.parse(await rows.first().locator('.collaboration-task').getAttribute('data-directory'))[2],target.room_instance);
    const bounds=await links.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);
    assert.equal(await links.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-   if(width<640){const title=await page.locator('#room-heading').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}
+   if(width<640){const title=await links.locator('h2').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}
    await shot('related-'+width);await page.keyboard.press('Escape');
    assert.equal(await links.isVisible(),false);assert.equal(await (width<640?page.locator('#room-menu-label'):related).evaluate(n=>document.activeElement===n),true);
    const before=writes.length;

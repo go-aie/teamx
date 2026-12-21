@@ -5,7 +5,6 @@ import { taskFilters, createTaskPanel, renderTaskOverview, renderTaskDetail, pre
 import { taskKey, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
-import { dismissOnBackdrop } from "../dialogs.mjs";
 import { sameService } from "../client.mjs";
 
 const bytes = data => Uint8Array.from(atob(data), c=>c.charCodeAt(0));
@@ -55,12 +54,12 @@ export function sourceGraph({tasks,root}){
   return {tasks,root,progress,hideRootHeading:true,emptyText:"此范围内没有可执行项。"};
 }
 
-// Task operations always use the source captured when the dialog opened.
+// Task operations always use the source captured when the panel opened.
 // A versioned package never resolves links against a member's working tree.
-export function createTaskSets({env,runtime,roomsUI}) {
+export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   const {document,window,request} = env, {$,state} = runtime;
-  const dialog=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
-  let context, syncCatalog, scope, pending, backToOverview, dirty=false, release=[];
+  const rail=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
+  let context, syncCatalog, scope, pending, dirty=false, release=[];
   const shortcuts=new Map(), history=[], images=new Set();
   let page, directoryReturn, focusAfterRun, revision=0;
   function clearImages(){
@@ -71,31 +70,101 @@ export function createTaskSets({env,runtime,roomsUI}) {
   const current = s => s && scope===s && spaceCacheCurrent() && context===identity() && s.caller.id===state.operator && sameService(s,state.info);
   function reset() {
     revision++; history.length=0;disposeDocument();clearImages();
-    syncCatalog=null;backToOverview=null;shortcuts.clear();
+    syncCatalog=null;shortcuts.clear();
     for (const close of release) close();
     release=[]; body.replaceChildren(); body.scrollTop=0; error.textContent=""; dirty=false;
   }
-  function close(force=false) {
-    if (!force && dirty && !window.confirm("放弃未保存的任务修改？")) return;
-    scope=null; pending=null;directoryReturn=null;focusAfterRun=null; body.inert=false; body.removeAttribute("aria-busy"); reset(); dialog.close();
+  const add=$("task-sets-add"),moreTrigger=$("task-sets-more"),menu=$("task-sets-menu");
+  const refresh=$("task-sets-refresh"),previous=$("task-sets-back");
+  let screen, popup;
+  function label(control,text){
+    control.title=text; control.setAttribute("aria-label",text);
+  }
+  function header(next){
+    dismissMenu();
+    screen=next;
+    previous.hidden=!next.back;
+    label(previous,next.backLabel||"返回列表");
+    refresh.hidden=!next.refresh;
+    label(refresh,next.refreshLabel||"刷新");
+    add.hidden=!next.add;
+    moreTrigger.hidden=!next.more;
+    const items=next.add||next.more||[];
+    for(const item of items)if(item.tagName==="BUTTON")item.className="conversation-menu-action";
+    menu.replaceChildren(...items);
     runtime.navigationChanged();
   }
-  $("task-sets-close").addEventListener("click",()=>close());
-  function back(){
-    if(pending)return close();
-    if(history.length)return run(previousPage);
-    if(backToOverview)return backToOverview();
-    if(directoryReturn&&!dirty)return run(list);
-    close();
+  function dismissMenu(focus=false){
+    if(!popup)return;
+    const {trigger}=popup;
+    popup=null;menu.hidden=true;trigger.setAttribute("aria-expanded","false");
+    if(focus)trigger.focus({preventScroll:true});
+    runtime.navigationChanged();
   }
-  dialog.addEventListener("keydown",event=>{
-    if(event.key!=="Escape"||event.defaultPrevented||event.target.matches("select:open"))return;
+  function menuItems(){return [...menu.querySelectorAll("button,select")];}
+  function toggleMenu(trigger,last=false){
+    if(pending)return;
+    if(popup)return dismissMenu(true);
+    popup={trigger};menu.hidden=false;trigger.setAttribute("aria-expanded","true");
+    menuItems().at(last?-1:0)?.focus();
+    runtime.navigationChanged();
+  }
+  for(const trigger of [add,moreTrigger]){
+    trigger.addEventListener("click",()=>toggleMenu(trigger));
+    trigger.addEventListener("keydown",e=>{
+      if(!["ArrowDown","ArrowUp"].includes(e.key))return;
+      e.preventDefault();toggleMenu(trigger,e.key==="ArrowUp");
+    });
+  }
+  menu.addEventListener("keydown",e=>{
+    const items=menuItems(),i=items.indexOf(e.target);
+    if(e.key==="Tab"){
+      if(e.target===items.at(e.shiftKey?0:-1))dismissMenu(true);
+      return;
+    }
+    if(e.target.tagName==="SELECT")return;
+    const next={Home:0,End:-1,ArrowUp:i-1,ArrowDown:(i+1)%items.length}[e.key];
+    if(next!==undefined){e.preventDefault();items.at(next).focus();}
+  });
+  document.addEventListener("pointerdown",e=>{
+    if(popup&&!menu.contains(e.target)&&!popup.trigger.contains(e.target))dismissMenu();
+  });
+  function canLeave(){
+    return !dirty||window.confirm("放弃未保存的任务修改？");
+  }
+  function hide(){
+    scope=null;pending=null;directoryReturn=null;focusAfterRun=null;
+    rail.hidden=true;body.inert=false;body.removeAttribute("aria-busy");
+    refresh.setAttribute("aria-busy","false");
+    reset();header({});
+  }
+  function close(force=false){
+    if(!scope||!force&&!canLeave())return;
+    hide();layoutUI.closeAuxiliary("task-sets");
+    if(!force)focusTasks();
+  }
+  function back(){
+    if(popup)return dismissMenu(true);
+    if(!screen.back)return close();
+    if((pending&&!pending.readingSource)||!canLeave())return;
+    // A platform read can outlive the mobile page. Invalidate its response
+    // before returning to the directory, without interrupting a pending write.
+    if(pending){revision++;pending=null;refresh.setAttribute("aria-busy","false");}
+    return screen.back();
+  }
+  $("task-sets-close").addEventListener("click",()=>close());
+  $("task-sets-expand").addEventListener("click",()=>layoutUI.toggleAuxiliaryExpanded());
+  previous.addEventListener("click",back);
+  refresh.addEventListener("click",()=>run(screen.refresh));
+  rail.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||event.target.matches("select:open")||document.querySelector("dialog:modal"))return;
     event.preventDefault();
     if(!event.repeat)back();
   });
-  dialog.addEventListener("cancel",e=>{e.preventDefault();back();});
-  dialog.addEventListener("close",()=>{if(!dialog.open&&scope)close(true);});
-  dismissOnBackdrop(dialog,()=>close());
+  const toList=()=>run(list);
+  function overviewHeader(options={}){
+    header({name:"overview",back:toList,...options});
+  }
   function el(tag,text="",style="") {
     const n=document.createElement(tag); n.className=style; n.textContent=text; return n;
   }
@@ -103,23 +172,35 @@ export function createTaskSets({env,runtime,roomsUI}) {
     const row=el("div","","task-bar"); row.append(...buttons); return row;
   }
   async function run(fn) {
-    if (pending || !current(scope)) return;
-    const s=scope;
-    focusAfterRun=document.activeElement;
-    error.textContent=""; pending=s; body.inert=true; body.setAttribute("aria-busy","true");
+    if (!fn || pending || !current(scope)) return;
+    const s=scope,operation={};
+    const initialFocus=document.activeElement;
+    focusAfterRun=initialFocus;
+    if(fn===screen.refresh){
+      operation.overview=screen.snapshot?.();
+      refresh.setAttribute("aria-busy","true");
+    }
+    error.textContent=""; pending=operation; body.inert=true; body.setAttribute("aria-busy","true");
     try { await fn(); }
-    catch(e) { if (current(s)) error.textContent=e.message || "读取失败，请重试。"; }
+    catch(e) { if (pending===operation&&current(s)) error.textContent=e.message || "读取失败，请重试。"; }
     finally {
-      if (pending===s) {
+      if (pending===operation) {
         pending=null; body.inert=false; body.removeAttribute("aria-busy");
-        if(focusAfterRun?.isConnected)focusAfterRun.focus({preventScroll:true});
+        refresh.setAttribute("aria-busy","false");
+        if(document.activeElement===document.body||document.activeElement===initialFocus){
+          const target=focusAfterRun?.isConnected&&!focusAfterRun.hidden?focusAfterRun:previous.hidden?add:previous;
+          target.focus({preventScroll:true});
+        }
         focusAfterRun=null;
         runtime.navigationChanged();
       }
     }
   }
   function button(label,fn,style="secondary-button") {
-    const b=el("button",label,style); b.type="button"; b.addEventListener("click",()=>run(()=>fn(b))); return b;
+    const b=el("button",label,style); b.type="button"; b.addEventListener("click",()=>{
+      if(popup)dismissMenu(true);
+      return run(()=>fn(b));
+    }); return b;
   }
   const call=(action,data)=>query("tasksets",{action,...data});
   async function query(path,data={}) {
@@ -149,17 +230,18 @@ export function createTaskSets({env,runtime,roomsUI}) {
   function importButton(v) {
     const file=el("input"); file.type="file"; file.accept=".zip";
     const s=scope;
+    let origin;
     file.addEventListener("change",()=>run(async()=>{
       const zip=file.files[0];
-      if (!zip || !current(s)) return;
+      if (!zip || !current(s) || origin!==screen) return;
       if (zip.size>37*1024*1024) throw Error("ZIP 文件过大。");
       const data=encode(new Uint8Array(await zip.arrayBuffer()));
-      if (!current(s)) return;
+      if (!current(s)||origin!==screen) return;
       if (v) {
         if (window.confirm(`用 ${zip.name} 整体替换 v${v.version} 的任务和附件？`)) await update(v,"update",{zip:data});
-      } else await create({zip:data});
+      } else {rememberAdd();await create({zip:data});}
     }));
-    return button(v?"上传新版本":"导入 ZIP",()=>file.click());
+    return button(v?"上传新版本":"导入 ZIP",()=>{origin=screen;file.click();});
   }
   const rooms=()=>state.catalogConnected?relatedRooms(scope,state.catalog?.rooms):[];
   const signature=()=>JSON.stringify([state.catalogConnected,rooms().map(r=>[roomIdentity(r),r.status,r.name,r.collaboration])]);
@@ -167,11 +249,11 @@ export function createTaskSets({env,runtime,roomsUI}) {
     const provider=room?.collaboration.root?.provider;
     return provider==="builtin"?"TeamX 内置":state.platformGuidance?.find(p=>p.provider===provider)?.label||"";
   }
-  function shortcut(room){
+  function shortcut(room,style="text-button"){
     const jump=button(room.collaboration.control_status==="ended"?"查看协作记录":"进入协作",()=>{
       if(rooms().some(r=>sameRoom(room,r))&&roomsUI.openRoomLink(room))close(true);
       else throw Error("协作暂不可用，请刷新后重试。");
-    },"text-button");
+    },style);
     shortcuts.set(jump,room);
     syncShortcut(jump,room);
     return jump;
@@ -194,17 +276,9 @@ export function createTaskSets({env,runtime,roomsUI}) {
     reset();
     const key=signature();
     syncCatalog=()=>{if(key!==signature())directory(items,state.catalogConnected,links);};
-    const menu=el("details","","task-add"),add=el("summary","＋ 新增","secondary-button");
-    const actions=bar(button("新建任务集",newPlan),importButton());
-    if(links?.enabled&&!links.accounts_unavailable){
-      const open=button("关联已有任务",()=>{
-        directoryReturn={expanded:history.open,scroll:body.scrollTop,focus:"link"};
-        linkForm(links.accounts);
-      });
-      open.dataset.directory="link";actions.append(open);
-    }
-    menu.append(add,actions);menu.open=focus==="link";
-    body.append(bar(menu,button("刷新",list,"text-button")));
+    const actions=[button("新建任务集",newPlan),importButton()];
+    if(links?.enabled&&!links.accounts_unavailable)actions.push(button("关联已有任务",()=>linkForm(links.accounts)));
+    header({name:"directory",add:actions,refresh:list});
     if(!items)body.append(el("p","内置任务集未加载，请刷新重试。","quiet"));
     if(!connected)body.append(el("p","协作状态暂不可读，请刷新重试。","quiet"));
     if(links?.accounts_unavailable)body.append(el("p","来源账号暂不可读，仍可解除关联。","quiet"));
@@ -223,7 +297,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
         },"collaboration-task");
         open.dataset.directory=link.link_id;
         status.textContent=[link.root.provider,link.root.instance,account?.name,account?.username,"已关联"].filter(Boolean).join(" · ");
-        open.append(status);row.append(open,unlinkButton(link));body.append(row);
+        open.title=open.textContent;open.append(status);row.append(open);body.append(row);
         continue;
       }
       const root=room?.collaboration.root;
@@ -234,7 +308,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
         if(!open.isConnected&&current(s))directoryReturn=saved;
       },"collaboration-task");
       open.dataset.directory=JSON.stringify([item?.task_set,room?.room_id,room?.room_instance]);
-      open.append(status);row.append(open);
+      open.title=title;open.append(status);row.append(open);
       if(room){
         const jump=shortcut(room);
         jump.dataset.directory=open.dataset.directory+"-jump";row.append(jump);
@@ -244,17 +318,22 @@ export function createTaskSets({env,runtime,roomsUI}) {
     }
     if(history.childElementCount>1)body.append(history);
     release.push(observeRelated({window,request,state,root:body,rows:visible}));
+    body.scrollTop=scroll;
     if(focus){
-      body.scrollTop=scroll;
       const opener=[...body.querySelectorAll("[data-directory]")].find(n=>n.dataset.directory===focus);
-      if(pending)focusAfterRun=opener;
+      if(pending)focusAfterRun=opener||add;
       else opener?.focus({preventScroll:true});
     }
   }
+  function rememberAdd(){
+    directoryReturn??={expanded:body.querySelector(".task-history")?.open,scroll:body.scrollTop,focus:"add"};
+  }
   function linkForm(accounts,link="",selected=""){
-    reset();
+    rememberAdd();
+    reset();header({name:"link",back:toList});
     const form=el("div","","task-form");
-    body.append(bar(button("返回列表",list,"text-button")),el("h3","关联已有任务"),form);
+    form.addEventListener("input",()=>{dirty=true;});
+    body.append(el("h3","关联已有任务"),form);
     if(!accounts.length){
       form.append(el("p","请先在设置中连接支持任务链接的平台账号。","quiet"));
       return;
@@ -275,7 +354,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       const result=await query("task-link-preview",{task_url,platform_id:account.id,platform_version:account.version,binding:account.binding});
       showSource(result,account,()=>linkForm(accounts,task_url,account.id));
     },"primary");
-    form.append(urlLabel,accountLabel,el("p","仅预览平台任务，不会保存关联或启动协作。","quiet"),bar(submit,button("取消",list)));
+    form.append(urlLabel,accountLabel,el("p","仅预览平台任务，不会保存关联或启动协作。","quiet"),bar(submit,button("取消",()=>{if(canLeave())return list();})));
     input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)submit.click();});
     focusAfterRun=input;
   }
@@ -289,23 +368,30 @@ export function createTaskSets({env,runtime,roomsUI}) {
     return button("解除关联",async()=>{
       if(!window.confirm("从本会话解除关联？平台任务和已有协作记录将保留。"))return;
       await query("task-link-remove",{link_id:link.link_id,expected_revision:link.revision});
-      directoryReturn=null;
       await list();
     },"text-button");
   }
-  function linkActions(link,account){
-    return bar(button("返回列表",list,"text-button"),button("刷新来源",()=>readLink(link,account)),unlinkButton(link));
+  function linkHeader(link,account){
+    overviewHeader({refreshLabel:"刷新来源",refresh:()=>readLink(link,account),more:[unlinkButton(link)]});
   }
   async function readLink(link,account){
-    reset();
     const sourceAccount=account||link.root;
-    const actions=linkActions(link,sourceAccount);
-    body.append(actions,el("h3",link.root.scope+" #"+link.root.native_id));
-    focusAfterRun=actions.firstChild;
+    function placeholder(){
+      reset();
+      linkHeader(link,sourceAccount);
+      body.append(el("h3",link.root.scope+" #"+link.root.native_id));
+    }
+    // Keep the current page stable during refresh. Drop all protected
+    // material on failure, retaining only the saved reference for removal.
+    const operation=pending;
+    operation.readingSource=true;
+    if(!operation.overview)placeholder();
     let result;
     try{result=await query("task-link-read",{link_id:link.link_id});}
     catch(e){
-      if(!e.status&&actions.isConnected)throw Error("未能读取平台任务，请检查网络后刷新来源。");
+      if(operation!==pending)return;
+      if(operation.overview)placeholder();
+      if(!e.status)throw Error("未能读取平台任务，请检查网络后刷新来源。");
       throw e;
     }
     showSource(result,sourceAccount,null,link);
@@ -321,9 +407,9 @@ export function createTaskSets({env,runtime,roomsUI}) {
       body:root.kind==="epic"?root.body:"",caption:caption.join(" · "),status:link?"已关联 · 平台当前范围":"只读预览 · 未保存关联",complete:true,observedAt:source.observed_at});
     let actions;
     if(link){
-      actions=linkActions(link,account);
-      focusAfterRun=actions.firstChild;
+      linkHeader(link,account);actions=bar();
     }else{
+      header({name:"preview",back:()=>run(edit),backLabel:"返回关联表单"});
       const operation_id=randomUUID();
       const save=button("关联",async()=>{
         try{
@@ -333,10 +419,9 @@ export function createTaskSets({env,runtime,roomsUI}) {
           if(save.isConnected&&([401,403,409].includes(e.status)||e.code==="identity"))edit();
           throw e;
         }
-        directoryReturn=null;
         await list();
       },"primary");
-      actions=bar(save,button("取消",list),button("修改链接或账号",edit,"text-button"));
+      actions=bar(save,button("取消",list));
       focusAfterRun=save;
     }
     const url=source.task_url||root.url;
@@ -387,11 +472,10 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   function unavailable(room){
     reset();
-    const back=button("返回列表",list,"text-button");
-    body.append(bar(back,...(room?[button("刷新",()=>get(null,room)),shortcut(room)]:[])),
-      el("p","协作进展暂不可用，请返回目录核对访问权限。","quiet"));
-    if(pending)focusAfterRun=back;
-    else back.focus({preventScroll:true});
+    overviewHeader(room?{refresh:()=>get(null,room),refreshLabel:"刷新任务状态"}:{});
+    if(room)body.append(bar(shortcut(room)));
+    body.append(el("p","协作进展暂不可用，请返回目录核对访问权限。","quiet"));
+    if(!pending&&rail.contains(document.activeElement))previous.focus({preventScroll:true});
     runtime.navigationChanged();
   }
   function renderOverview(overview,v,room,view){
@@ -411,7 +495,8 @@ export function createTaskSets({env,runtime,roomsUI}) {
   function execution(room,view,resume){
     reset();
     const overview=el("div"),panel=el("div");
-    overview.append(bar(button("返回列表",list,"text-button"),button("刷新",()=>get(null,room)),shortcut(room)));
+    overviewHeader({refresh:()=>get(null,room),refreshLabel:"刷新任务状态"});
+    overview.append(bar(shortcut(room,"primary")));
     const observation=renderOverview(overview,null,room,view);
     body.append(overview,panel);
     taskViews({overview,panel,room,view,observation,resume,data:executionGraph(view),filters:taskFilters.execution});
@@ -462,7 +547,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
   // Keep the live overview/detail and version selector. For nested documents
   // retain only reading positions and re-read the exact package version on Back.
   function pushPage(opener){
-    const saved={scroll:body.scrollTop,left:body.scrollLeft};
+    const saved={scroll:body.scrollTop,left:body.scrollLeft,screen};
     if(page){
       saved.doc={v:page.v,path:page.path,sourceMode:page.sourceMode};
       saved.link=[...body.querySelectorAll("button.workspace-file-link")].indexOf(opener);
@@ -480,6 +565,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   async function previousPage(){
     const saved=history.at(-1);
+    dirty=false;
     if(saved.doc){
       const {v,path,sourceMode}=saved.doc;
       const file=await call("file",{...read(v),path});
@@ -491,7 +577,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       disposeDocument();
       history.pop();
       body.replaceChildren(...saved.nodes);
-      focusAfterRun=saved.opener;
+      header(saved.screen);focusAfterRun=saved.opener;
     }
     body.scrollTop=saved.scroll;body.scrollLeft=saved.left;
   }
@@ -504,8 +590,8 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   function showDocument(v,path,file,sourceMode){
     const text=new TextDecoder().decode(bytes(file.data));
-    const previous=history.at(-1);
-    const back=button(previous.doc?"返回上个文档":history.length>1?"返回文件列表":"返回详情",previousPage,"text-button");
+    header({name:"document",back:()=>run(previousPage),
+      backLabel:history.at(-1).doc?"返回上个文档":history.length>1?"返回文件列表":"返回详情"});
     const modes=el("div","","files-view-mode"),rendered=el("button","预览","text-button"),raw=el("button","源码","text-button");
     modes.setAttribute("role","group");modes.setAttribute("aria-label","文件显示方式");
     modes.append(rendered,raw);
@@ -515,14 +601,14 @@ export function createTaskSets({env,runtime,roomsUI}) {
     });
     const content=el("div");
     page={v,path,cleanup:[]};
-    body.replaceChildren(bar(back,modes,save),el("p",path+" · v"+v.version,"quiet"),content);
+    body.replaceChildren(bar(modes,save),el("p",path+" · v"+v.version,"quiet"),content);
     function display(value){
       for(const close of page.cleanup.splice(0))close();
       page.sourceMode=value;controls(value,{save:()=>run(()=>download(file,path.split("/").pop()))});
       content.replaceChildren(value?documentContent(document,{text,sourceMode:true}):preview(v,path,text,page.cleanup));
       body.scrollTop=0;
     }
-    display(sourceMode);focusAfterRun=back;
+    display(sourceMode);focusAfterRun=previous;
   }
   function documentView(v) {
     const section=el("div","","task-readme");
@@ -538,7 +624,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
     return section;
   }
   function startup(v) {
-    reset();
+    editorHeader("准备代码协作",v);
     const source=el("select","","field-control"),repo=el("input","","field-control"),target=el("input","","field-control");
     for(const message of [...state.messages.values()].sort((a,b)=>b.seq-a.seq)){
       if(message.author.kind!=="human"||message.author.id!==state.operator||message.event||message.directed)continue;
@@ -550,7 +636,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       const row=el("label",label);row.append(input);body.append(row);
     }
     const id=randomUUID();
-    body.append(bar(button("返回",()=>detail(v)),button("生成启动卡",async()=>{
+    body.append(bar(button("生成启动卡",async()=>{
       if(!source.value||!repo.value.trim())throw Error("请选择原会话中的请求并填写仓库地址。");
       const s=scope;
       await request("/v1/collaboration/startup",{...s,service_epoch:state.catalog.service_epoch,operation_id:id,input:{source_seq:Number(source.value),task_set:v.task_set,task_version:v.version,repository_url:repo.value.trim(),target_branch:target.value.trim()}},undefined,55000);
@@ -559,13 +645,13 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   function detail(v,room,view,separate=false,resume) {
     reset();
-    const actions=bar(button("返回列表",list,"text-button"),button("刷新",()=>get(v),"text-button"));
-    const copyID=randomUUID();
-    actions.append(button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID}))));
-    if (!v.reserved && !v.archived && !v.completed && !v.cancelled) actions.append(button("编辑",()=>edit(v)),importButton(v));
-    if (!v.reserved && !v.archived) actions.append(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");},"text-button"));
-    if(room)actions.append(shortcut(room));
+    const actions=bar(),copyID=randomUUID();
+    const more=[button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID})))];
+    if(room)actions.append(shortcut(room,"primary"));
     if(v.can_start_code)actions.append(button("准备代码协作",()=>startup(v),"primary"));
+    if (!v.reserved && !v.archived && !v.completed && !v.cancelled) {
+      actions.append(button("编辑",()=>edit(v)));more.push(importButton(v));
+    }
     const overview=el("div"), panel=el("div");
     overview.append(actions);
     const observation=renderOverview(overview,v,room,view);
@@ -575,9 +661,13 @@ export function createTaskSets({env,runtime,roomsUI}) {
     const version=el("select","","field-control"); version.setAttribute("aria-label","定义版本");
     for(let i=v.version;i>0;i--){const option=el("option","v"+i);option.value=i;version.append(option);}
     const selected=()=>({task_set:v.task_set,version:Number(version.value)});
-    overview.append(bar(version,button("查看原文",opener=>files(selected(),opener)),button("导出 ZIP",async()=>{
+    const versions=el("label","定义版本");versions.append(version);
+    more.push(versions,button("查看原文",()=>files(selected(),moreTrigger)),button("导出 ZIP",async()=>{
       const item=selected();download(await call("export",read(item)),`tasks-v${item.version}.zip`);
-    })),documentView(v));
+    }));
+    if (!v.reserved && !v.archived)more.push(button("归档",()=>{if(window.confirm("归档后只能查看或复制。确定归档？"))return update(v,"archive");}));
+    overviewHeader({more,refresh:()=>get(v),refreshLabel:room?"刷新任务状态":"刷新"});
+    overview.append(documentView(v));
     body.append(overview,panel);
     const data=view?executionGraph(view,v):taskSetGraph(v);
     if(!view&&v.reserved)for(const p of data.progress){
@@ -607,8 +697,12 @@ export function createTaskSets({env,runtime,roomsUI}) {
     const restoring=resume&&sameRoom(room,resume.room)&&v?.version===resume.version&&
       data.tasks.some(t=>sameTask(t.ref,resume.ref)&&t.kind!=="epic")&&
       data.progress.some(p=>sameTask(p.task_ref,resume.ref)&&!p.container);
-    browser.restore(restoring?resume.snapshot:null);
+    const key=JSON.stringify([v?.task_set,v?.version,room?.room_instance,data.root]);
+    screen.snapshot=()=>({key,view:browser.snapshot(),scroll:body.scrollTop});
+    const saved=pending?.overview;
+    browser.restore(restoring?resume.snapshot:saved?.key===key?saved.view:null);
     browser.render(data);
+    if(saved?.key===key)body.scrollTop=saved.scroll;
     if(restoring)openTask(resume.ref);
     else if(resume){resume=null;error.textContent="原任务已不可见或定义版本已变化，请重新选择。";}
 
@@ -616,23 +710,16 @@ export function createTaskSets({env,runtime,roomsUI}) {
       const i=data.tasks.findIndex(t=>sameTask(t.ref,ref)),task=v&&!view?v.tasks[i]:data.tasks[i],p=data.progress[i];
       const scroll=resume?.scroll??body.scrollTop,detailScroll=resume?.detailScroll||0;
       resume=null;
-      const back=el("button",browser.backLabel,"text-button");
-      back.type="button";
-      const firstRelease=release.length;
-      backToOverview=()=>{
-        backToOverview=null;
+      const parent=screen,firstRelease=release.length;
+      header({name:"task",backLabel:browser.backLabel,back:()=>{
         for(const close of release.splice(firstRelease))close();
         panel.replaceChildren();overview.hidden=false;body.scrollTop=scroll;
-        browser.focusTask(ref);
-        runtime.navigationChanged();
-      };
-      runtime.navigationChanged();
-      back.addEventListener("click",backToOverview);
+        header(parent);browser.focusTask(ref);
+      },refreshLabel:"刷新任务状态",refresh:view?()=>get(v,room,{room,version:v?.version,ref,snapshot:browser.snapshot(),scroll,detailScroll:body.scrollTop}):null});
       overview.hidden=true;
       const heading=el("h3"),status=el("div"),member=el("p","","quiet"),reasons=el("p"),next=el("p","","quiet"),material=el("div");
-      const navigation=bar(back);
       panel.className="collaboration-page task-detail";material.id="task-set-material";
-      panel.append(navigation,heading,bar(el("span",ref.native_id,"quiet"),status,member),reasons,next,material);
+      panel.append(heading,bar(el("span",ref.native_id,"quiet"),status,member),reasons,next,material);
       renderTaskDetail(document,{heading,status,member,reasons,next,material},{
         task:{...task,ref},p,worker:taskWorker(p,data.assignments)?.name,delivery:p.delivery,
         prerequisites:prerequisiteLabels(task,data.tasks),prefix:"task-set",
@@ -647,7 +734,6 @@ export function createTaskSets({env,runtime,roomsUI}) {
         panel.append(observation.cloneNode(true));
       }
       if(view){
-        navigation.append(button("刷新",()=>get(v,room,{room,version:v?.version,ref,snapshot:browser.snapshot(),scroll,detailScroll:body.scrollTop}),"text-button"));
         const jump=shortcut(room),actions=bar(jump);
         release.push(()=>shortcuts.delete(jump));
         if(p.assignment_id&&data.assignments.some(a=>a.id===p.assignment_id&&sameTask(a.task,ref))){
@@ -657,9 +743,8 @@ export function createTaskSets({env,runtime,roomsUI}) {
         }
         if(task.url)actions.append(originalTask(task.url));
         panel.append(actions);
-      }else if(task.url)navigation.append(originalTask(task.url));
-      if(pending)window.requestAnimationFrame(()=>{if(back.isConnected)back.focus({preventScroll:true});});
-      else back.focus({preventScroll:true});
+      }else if(task.url)panel.append(originalTask(task.url));
+      if(!pending)previous.focus({preventScroll:true});
       if(!task.file){body.scrollTop=detailScroll;return;}
       const commands=bar(button("原文",opener=>original(v,task.file,opener),"text-button"));
       if(!Object.hasOwn(v.results||{},task.id)&&!v.reserved&&!v.archived) {
@@ -675,17 +760,20 @@ export function createTaskSets({env,runtime,roomsUI}) {
   async function files(v,opener) {
     const entries=await call("files",read(v));
     pushPage(opener);
-    const back=button("返回当前详情",previousPage,"text-button");
-    body.append(bar(back,el("span","任务包 · v"+v.version)));
+    header({name:"files",backLabel:"返回当前详情",back:()=>run(previousPage)});
+    body.append(el("span","任务包 · v"+v.version));
     for(const f of entries)body.append(button(f.name,link=>f.name.startsWith("assets/")?download(f,f.name.split("/").pop()):original(v,f.name,link),"collaboration-task"));
-    focusAfterRun=back;
+    focusAfterRun=previous;
   }
-  function editorHeader(title,back) {
-    reset();
-    body.append(bar(button("返回",()=>{if(!dirty||window.confirm("放弃修改？"))return back();},"text-button"),el("strong",title)));
+  function editorHeader(title,v) {
+    if(v)pushPage(focusAfterRun);
+    else {rememberAdd();reset();}
+    header({name:"editor",backLabel:v?"返回详情":"返回列表",back:v?()=>run(previousPage):toList});
+    body.append(el("strong",title));
   }
+  body.addEventListener("input",()=>{if(screen.name==="editor")dirty=true;});
   function newPlan() {
-    editorHeader("新建任务集",list);
+    editorHeader("新建任务集");
     const operation=randomUUID(), fields=el("div","","task-form"), rows=new Map();
     function field(parent,label,tag="input") {
       const line=el("label",label), input=el(tag,"","field-control");
@@ -693,7 +781,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
       return input;
     }
     const title=field(fields,"任务集名称"), bodyText=field(fields,"目标与约束（可选）","textarea");
-    fields.addEventListener("input",()=>{dirty=true;});
+    focusAfterRun=title;
     let number=0;
     function add() {
       const key="task-"+(++number), row=el("section"), dependencies=el("div","","task-deps");
@@ -725,7 +813,7 @@ export function createTaskSets({env,runtime,roomsUI}) {
   }
   async function edit(v) {
     const entries=await call("files",read(v));
-    editorHeader("编辑 v"+v.version,()=>detail(v));
+    editorHeader("编辑 v"+v.version,v);
     body.append(el("p","用 Markdown 编写。任务 id 在本集合内唯一，depends_on 填前置任务的 id。","quiet"));
     const fields=el("div"), editors=new Map();
     let number=0;
@@ -737,7 +825,6 @@ export function createTaskSets({env,runtime,roomsUI}) {
       editors.set(file.name,()=>({name:file.name,data:file.data&&initial===editor.value?file.data:encode(new TextEncoder().encode(editor.value))}));
       const heading=bar(el("strong",file.name));
       if(file.name!=="README.md")heading.append(button("移除",()=>{block.remove();editors.delete(file.name);dirty=true;},"text-button"));
-      editor.addEventListener("input",()=>{dirty=true;});
       block.append(heading,editor); fields.append(block);
       return editor;
     }
@@ -753,12 +840,16 @@ export function createTaskSets({env,runtime,roomsUI}) {
     },"primary")));
   }
   return {
-    back,
-    get navigationID(){return JSON.stringify(["task-sets",!!directoryReturn,!!backToOverview,history.length]);},
-    get active(){return dialog.open;},
+    hide,close,canLeave,
+    navigationLayer(){
+      const menuAtEntry=popup,owner=scope;
+      return {id:JSON.stringify(["task-sets",screen.name,history.length,!!popup]),close:back,
+        valid:()=>scope===owner&&(!menuAtEntry||popup===menuAtEntry)};
+    },
+    get active(){return !!scope;},
     syncIdentity(){
       if(!scope)return;
-      if(!current(scope))return close(true);
+      if(!current(scope)||roomsUI.selectedEntry()?.collaboration)return close(true);
       // A record link opens a separate tab. Hiding this page suspends the
       // catalog but does not revoke the task selection.
       if(document.hidden&&!state.catalogConnected&&window.navigator?.onLine!==false)return;
@@ -771,7 +862,10 @@ export function createTaskSets({env,runtime,roomsUI}) {
     open(){
       context=identity();
       scope={...state.info,caller:{kind:"human",id:state.operator}};
-      dialog.showModal();runtime.navigationChanged();return run(list);
+      rail.hidden=false;header({name:"directory",refresh:list});
+      layoutUI.openAuxiliary("task-sets");
+      refresh.focus({preventScroll:true});
+      return run(list);
     }
   };
 }

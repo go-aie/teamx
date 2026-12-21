@@ -485,6 +485,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     await readSources();
   }
   async function openMessage(message,path,opener) {
+    if (!layoutUI.canLeaveAuxiliary()) return;
     enter(opener);
     messageSeq = message.seq; legacyMessage = !/^wr1_[a-f0-9]{64}$/.test(message.workspace_root_id || "");
     messageMembership = message.author_membership_id;

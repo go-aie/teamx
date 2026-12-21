@@ -15,6 +15,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
 
   // Content features retain their own view state; layout owns the shared rail.
   function hideAuxiliary() {
+    if (auxiliary === "task-sets") conversationToolsUI.taskSets.hide();
     if (auxiliary === "collaboration") collaborationUI.hide();
     if (auxiliary === "files") filesUI.hide();
     if (auxiliary === "calendar") calendarUI.hide();
@@ -52,7 +53,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
   const panelsKey = "teamx.room-panels";
 
   const panels = { rooms: true, members: true, roomWidth: null, memberWidth: null, fileWidth: null, calendarWidth: null, environmentWidth: null, collaborationWidth: null };
-  const auxiliaryWidthKey = () => ({files:"fileWidth", calendar:"calendarWidth", environment:"environmentWidth",collaboration:"collaborationWidth"})[auxiliary];
+  const auxiliaryWidthKey = () => ({files:"fileWidth", calendar:"calendarWidth", environment:"environmentWidth","task-sets":"collaborationWidth",collaboration:"collaborationWidth"})[auxiliary];
 
   let sidebarResize = null;
 
@@ -132,15 +133,17 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     const mobile = compactViewport(window);
     const membersOpen = membersPanelOpen() || !!auxiliary, roomsOpen = roomsPanelOpen();
     const available = $("workspace").clientWidth - (state.managed ? (roomsOpen ? $("room-rail").getBoundingClientRect().width : 52) : 0);
-    const auxiliaryCover = !!auxiliary && (mobile || auxiliaryExpanded || available < 1080);
+    // The task directory can stay alongside 480px of chat at its 400px minimum.
+    const splitWidth = auxiliary === "task-sets" ? 400 + 480 : 1080;
+    const auxiliaryCover = !!auxiliary && (mobile || auxiliaryExpanded || available < splitWidth);
     workspace.classList.toggle("files-open", auxiliary === "files");
     workspace.classList.toggle("calendar-open", auxiliary === "calendar");
     workspace.classList.toggle("environment-open", auxiliary === "environment");
     workspace.classList.toggle("auxiliary-open", !!auxiliary);
     workspace.classList.toggle("auxiliary-cover", auxiliaryCover);
     workspace.classList.toggle("auxiliary-expanded", !!auxiliary && auxiliaryExpanded);
-    for (const kind of ["files", "calendar", "environment", "collaboration"]) {
-      const close = $(`${kind}-close`), closeLabel = mobile ? "返回" : `关闭${{files:"文件",calendar:"日历",environment:"电脑",collaboration:"协作"}[kind]}`;
+    for (const kind of ["files", "calendar", "environment", "task-sets", "collaboration"]) {
+      const close = $(`${kind}-close`), closeLabel = mobile ? "返回" : `关闭${{files:"文件",calendar:"日历",environment:"电脑","task-sets":"任务",collaboration:"协作"}[kind]}`;
       close.title = closeLabel; close.setAttribute("aria-label", closeLabel);
       const expand = $(`${kind}-expand`), label = auxiliaryExpanded ? "还原" : "展开";
       expand.title = label; expand.setAttribute("aria-label", label);
@@ -372,6 +375,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
 
   return {
     mount,
+    canLeaveAuxiliary: () => auxiliary !== "task-sets" || conversationToolsUI.taskSets.canLeave(),
     showMemberContent,
     toggleDetails,
     openAuxiliary,

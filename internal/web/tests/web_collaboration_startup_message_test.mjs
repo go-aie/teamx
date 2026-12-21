@@ -133,7 +133,7 @@ test('the directory exposes exactly the original Room identities including ended
   api.navigation.target=rooms.find(r=>r.room_id===target.room_id)||{};
   api.navigation.extraRooms=[stale,...rooms.filter(r=>r.room_id!==target.room_id)];
   await ui.refresh();await settle();
-  assert.equal(ui.el('task-sets').open,true);
+  assert.equal(ui.el('task-sets').hidden,false);
   assert.deepEqual(directoryRows(ui).map(row=>JSON.parse(row.children[0].dataset.directory).slice(1)),rooms.map(r=>[r.room_id,r.room_instance]));
   for(const row of directoryRows(ui)){
    assert.equal(row.children[1].disabled,false);
@@ -149,7 +149,7 @@ test('related collaboration uses the same ready-busy navigation and retains the 
  await ui.el('conversation-tasks').emit('click');await settle();
  await jump(ui).emit('click');await settle();
  assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
- assert.equal(ui.el('task-sets').open,false);
+ assert.equal(ui.el('task-sets').hidden,true);
  assert.equal(ui.el('room-link-error').hidden,true);
  api.navigation.target.busy=false;await ui.select('Review');
  assert.equal(ui.el('message-input').value,'来源草稿');
@@ -188,16 +188,16 @@ test('directory reads attention only while open and ignores late responses from 
  await trigger.emit('click');await settle();
  assert.equal(reads.length,1);assert.equal(reads[0].body.room_instance,target.room_instance);
  assert.equal(JSON.parse(directoryRows(ui)[0].children[0].dataset.directory)[2],target.room_instance);
- await ui.el('task-sets').emit('cancel');
+ await ui.el('task-sets-close').emit('click');
  await trigger.emit('click');await settle();
  reads[1].resolve({attention:'final_authorization',completed:3,total:4});await settle();
  reads[0].resolve({attention:'answer'});await settle();
  assert.equal(directoryRows(ui)[0].children[0].children[0].textContent,'Scion · 等待你授权');
- await ui.el('task-sets').emit('cancel');
+ await ui.el('task-sets-close').emit('click');
  await trigger.emit('click');await settle();
  reads[2].resolve({completed:3,total:4});await settle();
  assert.equal(directoryRows(ui)[0].children[0].children[0].textContent,'Scion · 已完成 3/4 项任务');
  api.navigation.extraRooms=[];await ui.refresh();await settle();
- assert.equal(ui.el('task-sets').open,true);
+ assert.equal(ui.el('task-sets').hidden,false);
  assert.equal(directoryRows(ui).length,1);
 });

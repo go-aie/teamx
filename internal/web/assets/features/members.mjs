@@ -456,6 +456,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
 
   function openMemberActivity(member, opener, tab = "profile", { readingView = null, fromConversation = false, automatic = false, returnTo = null } = {}) {
     const conversationFocus=automatic && document.activeElement?.closest?.("#conversation") ? document.activeElement : null;
+    if (layoutUI.canLeaveAuxiliary?.() === false) return;
     layoutUI.showMemberContent?.();
     notice("notification-next-step", "");
     notificationsUI.invalidateNavigation();

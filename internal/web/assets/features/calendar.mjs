@@ -238,7 +238,7 @@ export function createCalendar({ env, runtime, roomsUI, conversationUI, settings
       const old=messageLinks.get(seq);if(old?.key===key&&old.row.parentElement===(message.querySelector(".message-main")||message))continue;
       old?.row.remove();const row=node("div",undefined,"calendar-message-links");messageLinks.set(seq,{key,row});
       for(const link of links){const task=value.tasks.find(t=>t.task_id===link.task_id);if(!task)continue;
-        row.append(button(`${link.run_id?"查看执行安排":"查看日历"} · ${task.definition.title}`,()=>{setVisible(true);void openDetail(link.task_id,link.run_id);}));}
+        row.append(button(`${link.run_id?"查看执行安排":"查看日历"} · ${task.definition.title}`,()=>{if(!layoutUI.canLeaveAuxiliary())return;setVisible(true);void openDetail(link.task_id,link.run_id);}));}
       (message.querySelector(".message-main")||message).append(row);
     }
   }
@@ -902,6 +902,6 @@ export function createCalendar({ env, runtime, roomsUI, conversationUI, settings
   }
   return {mount,refresh,sync,reset,renderLinks,back,hide:()=>setVisible(false,{panel:false}),
     open:()=>{setVisible(true);$(compactViewport(window) && selected ? "calendar-detail-close" : "calendar-close").focus({preventScroll:true});},backToChat:()=>setVisible(false,{focus:true}),
-    openTask:taskID=>{setVisible(true);return openDetail(taskID);},visible:()=>visible,
+    openTask:taskID=>{if(!layoutUI.canLeaveAuxiliary())return;setVisible(true);return openDetail(taskID);},visible:()=>visible,
     get navigationID(){return JSON.stringify(["calendar",selected,$("calendar-create").open,layoutUI.auxiliaryExpanded]);}};
 }

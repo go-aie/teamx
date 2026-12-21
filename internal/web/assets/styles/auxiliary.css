@@ -29,6 +29,7 @@
  .auxiliary-close .auxiliary-close-icon { display:none; }
  /* Nested details already have their own one-level return action. */
  .calendar-header:has(> #calendar-detail-close:not([hidden])) > #calendar-close,
+ #task-sets:has(#task-sets-back:not([hidden])) #task-sets-close,
  .files-header:has(> #files-back:not([hidden])) > #files-close,
  .collaboration-header:has(> #collaboration-back:not([hidden])) > #collaboration-close { display:none; }
  .auxiliary-header > h2,.files-header > .files-heading {
@@ -42,5 +43,7 @@
  .calendar-header-actions { margin-left:auto; }
  .collaboration-header:has(> #collaboration-back:not([hidden])) { --auxiliary-title-inset:56px; }
  #collaboration-expand { margin-inline-start:auto; }
- #calendar-expand, #environment-expand, #collaboration-expand { display:none; }
+ #task-sets .auxiliary-header { --auxiliary-title-inset:108px; justify-content:flex-end; }
+ #task-sets-back,#task-sets-close { margin-right:auto; }
+ #task-sets-expand, #calendar-expand, #environment-expand, #collaboration-expand { display:none; }
 }

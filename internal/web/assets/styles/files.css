@@ -113,8 +113,20 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 .workspace-image-load.attachment-preview { padding:0; background:transparent; }
 .workspace-image-load img { display:block; max-width:100%; max-height:65vh; width:auto; height:auto; object-fit:contain; }
 
-#task-sets { width:min(660px,calc(100vw - 24px)); overflow-wrap:anywhere; }
-#task-sets[open] { display:flex; flex-direction:column; }
+#task-sets { container-type:inline-size; overflow-wrap:anywhere; }
+#task-sets .auxiliary-header { z-index:2; }
+#task-sets-menu { position:absolute; right:12px; top:calc(100% - 4px); width:192px; max-height:calc(var(--app-height,100dvh) - var(--workspace-header-height) - 24px); overflow:auto; }
+#task-sets-menu button { width:100%; padding-inline:12px; }
+#task-sets-menu label { display:flex; align-items:center; gap:8px; padding:4px 12px; font-size:var(--font-small); }
+#task-sets-menu label select { flex:1; }
+#task-sets .task-directory-row > .text-button { flex:none; }
+#task-sets .task-directory-row .quiet { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+@container (max-width:480px) {
+ #task-sets-body.files-body { padding:8px 14px 16px; }
+ #task-sets-menu button { min-height:44px; }
+ .task-directory-row .collaboration-task { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+ .task-directory-row .quiet { display:block; }
+}
 #task-sets .task-error { margin:12px 20px 0; }
 #task-sets-body { padding:12px 20px 20px; }
 #task-sets h3 { margin:8px 0; font-size:var(--font-title); }
@@ -142,5 +154,4 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 #task-sets .task-directory-row { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--divider); }
 #task-sets .task-directory-row .collaboration-task { min-width:0; flex:1; border:none; }
 #task-sets .task-directory-row[data-status=attention] .quiet { color:var(--accent); }
-#task-sets .task-add > summary { cursor:pointer; font-size:var(--font-small); }
 #task-sets .task-history > summary { padding:14px 0; cursor:pointer; }

@@ -542,7 +542,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   function startSelection(room, retry = false) {
-    if (!canStartSelection(room)) return false;
+    if (!canStartSelection(room) || !layoutUI.canLeaveAuxiliary()) return false;
     if (!retry && failedDirect(room)) {
       selectRoom(room); runtime.enterRoom(); void refresh(); return true;
     }
@@ -925,6 +925,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if ((!createDirect && !team) || $("create-room").disabled) return;
       const name = $("new-room-name").value.trim();
       if (new TextEncoder().encode(name).length > 256) { notice("create-error", `${createDirect ? "私信" : "房间"}名称请控制在 256 字节内。`); return; }
+      if (!layoutUI.canLeaveAuxiliary()) return;
       state.management = { kind: "create", selectOnComplete: true, selectionVersion, operator: state.operator, opening: createDirect ? "" : team.opening_message,
         payload: { create_id: randomUUID(), name, ...(createDirect ? {is_direct:true, agent_role_id:"assistant"} : {team_id:team.id}) } };
       saveManagement(); void runManagement();

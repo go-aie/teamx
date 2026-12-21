@@ -143,7 +143,7 @@ test("tasks follow the selected conversation and keep the same pin across Rooms"
   }
   await action.emit("click");
   assert.equal(ui.el("collaboration-create-dialog").open, false);
-  assert.equal(ui.el("task-sets").open, false);
+  assert.equal(action.getAttribute("aria-expanded"), "false");
   api.direct = false; await ui.refresh();
   await pin(ui, "tasks");
   api.collaboration = undefined; await ui.refresh();

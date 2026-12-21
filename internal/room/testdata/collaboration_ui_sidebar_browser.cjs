@@ -15,8 +15,10 @@ const fs=require('node:fs');
    const mobile=page.viewportSize().width<=640;
    if(mobile)await page.locator('#room-menu-label').click();
    await page.locator(mobile?'#conversation-open-tasks':'#conversation-tasks').click();
-   await dialog.getByText('＋ 新增').click();
+   await dialog.getByRole('button',{name:'新增'}).click();
    await dialog.getByRole('button',{name:'新建任务集'}).waitFor();
+   if(mobile)await shot('tasks-menu-390');
+   await page.keyboard.press("Escape");
    await dialog.getByRole('button',{name:'进入协作',exact:true}).click();
   }
   async function privateEntry(){
@@ -34,6 +36,54 @@ const fs=require('node:fs');
   // Keep the real Scion Room, source and view. Only the additional draft,
   // historical row and attention response are synthetic directory facts.
   const dialog=page.locator('#task-sets'),directory=dialog.locator('.task-directory-row');
+  const composer=page.locator('#message-input'),add=page.locator('#task-sets-add');
+  await composer.fill('保留未发送的草稿');
+  await page.locator('#conversation-tasks').click();await add.waitFor();
+  const settled=()=>page.locator('#workspace').evaluate(n=>Promise.all(n.getAnimations().map(a=>a.finished)));
+  await settled();
+  const size=await dialog.locator('header').boundingBox();
+  assert.ok(await composer.isEditable()&&await composer.isVisible());
+  assert.equal(await page.locator('#conversation-tasks').getAttribute('aria-expanded'),'true');
+  await shot('tasks-default');
+  const handle=page.locator('#member-resizer');
+  await handle.press('Home');
+  await page.waitForFunction(()=>Math.round(document.querySelector('#task-sets').getBoundingClientRect().width)===400);
+  const before=await add.boundingBox();await add.hover();assert.deepEqual(await add.boundingBox(),before);
+  await add.press('ArrowDown');
+  const menu=page.locator('#task-sets-menu'),menuBounds=await menu.boundingBox();
+  assert.ok(menuBounds.x>=1040&&menuBounds.x+menuBounds.width<=1440);
+  await shot('tasks-menu-400');
+  await page.keyboard.press('Escape');assert.ok(await add.evaluate(n=>n===document.activeElement));
+  const grip=await handle.boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+20);await page.mouse.down();
+  await page.mouse.move(grip.x+grip.width/2-80,grip.y+20);await page.mouse.up();
+  const width=async()=>Math.round((await dialog.boundingBox()).width);
+  assert.equal(await width(),480);await shot('tasks-drag');
+  await page.locator('#task-sets-expand').click();assert.ok(await width()>size.width);await shot('tasks-expanded');
+  await page.locator('#task-sets-expand').click();assert.equal(await width(),480);
+  await add.click();await composer.click();assert.ok(await menu.isHidden());
+  await add.click();await menu.getByText('新建任务集').click();
+  const name=dialog.getByLabel('任务集名称');
+  await name.fill('保留未保存的修改');
+  for(const target of ['#conversation-files',`[data-room-key*='${fixture.collaboration.room_instance}'] .room-choice`]){
+    page.once('dialog',d=>d.dismiss());await page.locator(target).click();
+    assert.equal(await name.inputValue(),'保留未保存的修改');
+  }
+  page.once('dialog',d=>d.accept());await page.goBack();await add.waitFor();
+  assert.ok(await add.evaluate(n=>n===document.activeElement));
+  for(const tool of ['files','calendar']){
+    await page.locator('#conversation-'+tool).click();
+    await settled();
+    const header=await page.locator('#'+tool+'-page > header').boundingBox();
+    assert.equal(header.height,size.height);assert.equal(header.width,size.width);
+    assert.ok(await dialog.isHidden());await shot(tool+'-default');
+  }
+  await page.locator('#conversation-tasks').click();await add.waitFor();
+  await settled();assert.equal(await width(),480);
+  assert.equal(await composer.inputValue(),'保留未发送的草稿');
+  await page.locator('#task-sets-close').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'conversation-tasks');
+  await composer.fill('');
   const tasks='**/v1/collaboration/tasksets',catalog='**/v1/rooms',summary='**/v1/collaboration/attention';
   const drafts=Array.from({length:12},(_,i)=>({task_set:'draft-'+i,title:fixture.collaboration_name,version:1,count:2}));
   let summaries=0,denied=false;
@@ -64,6 +114,7 @@ const fs=require('node:fs');
   await dialog.getByText('历史与归档').click();
   await dialog.getByRole('button',{name:'查看协作记录'}).waitFor();
   assert.ok(await dialog.locator('#task-sets-body').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  await shot('tasks-360');
   // Supply the same summary on both projections without writing a delivery.
   const commit='b'.repeat(40);
   async function withSummary(route){
