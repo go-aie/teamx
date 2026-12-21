@@ -24,10 +24,10 @@ Use status.revision (Execution.Revision), never control_revision. Successful tim
 Lost response: retain the original ID/body/revision. outcome=attempt_saved means an intent already exists; inspect its finish_receipts and preserve its recovery owner. outcome=unknown requires the operator's original read-only reconcile, never another write or replacement ID. acceptance_missing/acceptance_not_found with not_applied needs a real saved conclusion, not human reconciliation. Paused/stopped/control-pending or unavailable tools retain their operator path. Technical acceptance grants no merge, deployment, controls or new tools.
 `
 
-const collaborationTaskSources = `New tasks default to a built-in draft. Use collaboration tasks --help to create it once. For code collaboration use the returned task_set and version with the original human message and a confirmed repository:
+const collaborationTaskSources = `For an existing platform task preserve its original task_url or root. Never create a built-in draft for that link, derive a repository_url from it or switch sources on failure.
+New tasks default to a built-in draft. Use collaboration tasks --help to create it once. For code collaboration use the returned task_set and version with the original human message and a confirmed repository:
 {"source_seq":1,"task_set":"SET_ID","task_version":1,"repository_url":"https://code.example/team/project"}
 Keep the draft if the repository is missing or unsupported. Never guess a repository. Built-in launches always require the original human's card. Omit start_immediately, task_url, root and task account fields.
-For an explicit platform task preserve its original task_url or root. Never import or switch sources on failure.
 `
 
 func collaborationHelpText(action string) (string, bool) {
@@ -50,8 +50,17 @@ func collaborationOperationHelpText(action string) (string, bool) {
 		return collaborationCLIHelp, true
 	case "tasks":
 		return taskSetHelp, true
+	case "link":
+		return `Usage: teamx collaboration link --source-seq SEQ
+Example: teamx collaboration link --source-seq 42
+Only for an explicit human request to save one existing task in this conversation. Use the original visible human message containing the link. The host binds its author, resolves the unique account and derives a stable operation ID. Retry an uncertain result with the same sequence. For ambiguous links or accounts use 任务 → ＋ → 关联已有任务.
+Use send with the returned message verbatim. Saving never opens the panel. The author uses 刷新来源 to reread or 解除关联 to remove the private reference. Neither changes the platform or execution history. Analysis alone uses authorized read-only tools. Only an explicit start uses collaboration launch.
+`, true
 	case "plan":
 		return `Usage: teamx collaboration plan --input FILE|-
+For read-only task analysis: teamx collaboration plan --source-seq SEQ
+Use the original visible human message containing one task link. This reads only the current scope with a unique account, without saving, repository checks or launch. Keep private previews out of shared replies. For an explicit request to save a reference use link --help.
+For a broader collaboration preview use --input.
 ` + collaborationTaskSources + `Source Agent: read task connections/current Workspace with {"source_seq":1}.
 For an authoritative platform task scope add platform_id, platform_version and either task_url (the original task link) or root (the complete TaskRef below). Planning creates no Room or workers. Read task_readiness and repository_readiness separately: verified task facts remain available when the repository is blocked. Repository readiness reports the verified branch/changeset or a blocker; it is an observation, not startup authorization or a frozen snapshot. Launch rechecks the baseline before creating a Room and during Workspace preparation.
 --input accepts a file path or '-' for stdin, never inline JSON.

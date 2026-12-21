@@ -66,9 +66,13 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 	if q.TaskSource != nil || q.CodePolicy != nil || q.Integration != (taskapi.TaskRef{}) || q.SubtaskMergeMode != "" {
 		return nil, ErrRequest
 	}
-	source := taskSetRequest{ServiceInfo: ServiceInfo{RoomIdentity: q.RoomIdentity, ServiceEpoch: q.ServiceEpoch}, Caller: q.Caller}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.taskLinkLocked(r, r.URL.Path, q, nil)
+}
+
+func (m *roomManager) taskLinkLocked(r *http.Request, path string, q taskLinkRequest, member *sourceTaskLinkRequest) (any, error) {
+	source := taskSetRequest{ServiceInfo: ServiceInfo{RoomIdentity: q.RoomIdentity, ServiceEpoch: q.ServiceEpoch}, Caller: q.Caller}
 	load := func() (taskLinkFile, error) {
 		o, err := m.taskSetOwnerLocked(r.Context(), source)
 		if err != nil {
@@ -83,7 +87,7 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	path := r.URL.Path
+
 	var link taskLinkRecord
 	switch path {
 	case taskLinkOptionsPath:
@@ -134,6 +138,12 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 	policy := accountQueryPolicy{ValidAccount: func(a platform.AccountSnapshot) bool { return q.Binding == taskLinkBinding(a) }}
 	v, err := m.previewTaskScope(r.Context(), q.collaborationUIRequest, policy)
 	m.mu.Lock()
+	if member != nil {
+		// A member may have left while the platform read was in flight.
+		if err := m.checkToolMemberLocked(r.Context(), toolsRequest{ServiceInfo: member.ServiceInfo, Caller: member.Caller}); err != nil {
+			return nil, err
+		}
+	}
 	latest, checkErr := load()
 	if checkErr != nil {
 		return nil, checkErr

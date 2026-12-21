@@ -19,7 +19,7 @@ import (
 const collaborationCLIHelp = `Usage: teamx collaboration COMMAND [flags]
 Read COMMAND --help for its offline syntax, exact input example and recovery rules.
 Built-in tasks: tasks --help (source drafts, manual management and frozen Room materials).
-Source Agent: launch (normal startup), plan (optional preview), launch-status (saved lifecycle), end, delete.
+Source Agent: link (save a private task reference), launch (normal startup), plan (optional preview), launch-status (saved lifecycle), end, delete.
 Worker: status, checkpoint, message, question, submit_delivery (code delivery including PR title and body).
 Lead: overview, status, message, question, question_read, publish_question, acceptance, request_changes, merge, finish.
 Operator: prepare-lead, constraints, reply, start, stop, pause, continue, reconcile, control; admitted technical operations retain their existing operator access.
@@ -71,7 +71,7 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 	room := flags.String("room", env("TEAMX_ROOM_ID"), "Room ID")
 	assignment := flags.String("assignment", "", "exact Assignment ID")
 	id := flags.String("id", "", "stable operation ID")
-	sourceSeq := flags.Uint64("source-seq", 0, "original human source sequence for launch-status")
+	sourceSeq := flags.Uint64("source-seq", 0, "original human source sequence for link, plan or launch-status")
 	rev := flags.Uint64("revision", 0, "operation owner revision (execution revision for acceptance/request_changes/delivery revision; control_revision for pause/continue/reconcile)")
 	input := flags.String("input", "-", "JSON input file or stdin")
 	check := flags.Bool("check", false, "managed status: run a local test between workspace observations")
@@ -134,6 +134,25 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 		}
 		return writeOutput(out, result)
 	}
+	if action == "link" || action == "plan" && provided["source-seq"] {
+		if sandbox != nil || flags.NArg() != 0 || *sourceSeq == 0 || *assignment != "" || *room != env("TEAMX_ROOM_ID") || provided["assignment"] || provided["input"] || provided["revision"] || provided["id"] || provided["check"] {
+			return invalidField("source-seq", "Use collaboration "+action+" --source-seq SEQ in the original conversation with one task URL in the human message.")
+		}
+		client := cliClient{endpoint: endpoint, http: &http.Client{}}
+		identity, err := client.identity(ctx, *room, env)
+		if err != nil {
+			return err
+		}
+		var result json.RawMessage
+		path := sourceTaskLinkPath
+		if action == "plan" {
+			path = sourceTaskPreviewPath
+		}
+		if err = client.request(ctx, path, sourceTaskLinkRequest{ServiceInfo: identity.ServiceInfo, Caller: identity.Caller, SourceSeq: *sourceSeq}, &result); err != nil {
+			return err
+		}
+		return writeOutput(out, result)
+	}
 	if action == "launch-status" {
 		if flags.NArg() != 0 || (*id == "") == (*sourceSeq == 0) || provided["input"] || provided["assignment"] || provided["revision"] {
 			return invalidField("launch-status", "provide exactly one of --id LAUNCH_ID or --source-seq SEQ; no --input, --assignment or --revision")
@@ -151,7 +170,7 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 		return writeCollaborationLaunchOutput(out, result)
 	}
 	if provided["source-seq"] {
-		return invalidField("source-seq", "--source-seq is only used by launch-status; launch and plan obtain source_seq from --input")
+		return invalidField("source-seq", "--source-seq is only used by link, plan and launch-status; launch obtains source_seq from --input")
 	}
 	if action == "status" && *assignment == "" {
 		return missingCollaborationAssignment()

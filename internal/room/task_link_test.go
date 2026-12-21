@@ -1,13 +1,16 @@
 package room
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -318,4 +321,78 @@ func TestTaskLinkStartupAndHistory(t *testing.T) {
 	if len(unlinked.Executions) != 0 || len(m.index.Rooms) != 3 {
 		t.Fatal(unlinked)
 	}
+}
+
+func TestSourceTaskLink(t *testing.T) {
+	t.Setenv("USER", humanCaller.ID)
+	m, in, dir, env := collaborationSourceCLIFixture(t)
+	url := in.Root.Instance + "/fixture/repo/issues/1"
+	run := func(action string, seq uint64, ok bool) {
+		t.Helper()
+		var out bytes.Buffer
+		err := runCLIWithCatalog(t.Context(), []string{"collaboration", action, "--source-seq", strconv.FormatUint(seq, 10)}, strings.NewReader(""), &out, io.Discard, env, m.platformCatalog)
+		if (err == nil) != ok {
+			t.Fatal(err, out.String())
+		}
+		if ok && action == "plan" {
+			var preview taskScopePreview
+			if json.Unmarshal(out.Bytes(), &preview) != nil || preview.Root != in.Root || len(preview.Tasks) != 2 {
+				t.Fatal(out.String())
+			}
+		} else if ok {
+			var receipt map[string]string
+			if json.Unmarshal(out.Bytes(), &receipt) != nil || len(receipt) != 2 || receipt["status"] != "linked" || receipt["message"] != "已关联到本会话，仅你可见。请打开本会话的「任务」查看。" {
+				t.Fatal(out.String())
+			}
+		}
+	}
+	owner := localtasks.Owner{RoomIdentity: in.Source, Human: humanCaller.ID, Space: m.collaborationSpaceID()}
+	run("link", 99999, false)
+	run("link", collaborationNewSourceMessage(t, m, in.Source, "关联 "+url+" 或 "+url+"2"), false)
+	run("plan", collaborationNewSourceMessage(t, m, in.Source, "分析 "+url), true)
+	if _, err := os.Stat(m.taskLinkPath(owner)); !os.IsNotExist(err) {
+		t.Fatal("preview persisted a link", err)
+	}
+	seq := collaborationNewSourceMessage(t, m, in.Source, "请把[这个任务]("+url+")关联到本会话。")
+	run("link", seq, true)
+	run("link", seq, true)
+	if queries, err := os.ReadFile(filepath.Join(dir, "queries")); err != nil || bytes.Count(queries, []byte("\n")) != 4 {
+		t.Fatal("expected only root and descendants for each read", err, string(queries))
+	}
+	f, err := m.loadTaskLinks(owner)
+	if err != nil || len(f.Operations) != 1 || len(f.Links) != 1 || f.Links[0].Root != in.Root || len(m.index.Rooms) != 1 {
+		t.Fatal(err, f)
+	}
+	client := cliClient{endpoint: env("TEAMX_ENDPOINT"), http: http.DefaultClient}
+	id, err := client.identity(t.Context(), in.Source.RoomID, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{taskLinkOptionsPath, taskLinkReadPath, taskLinkRemovePath} {
+		req := taskLinkRequest{LinkID: f.Links[0].ID}
+		req.RoomIdentity, req.ServiceEpoch, req.Caller, req.ExpectedRevision = in.Source, id.ServiceEpoch, id.Caller, f.Links[0].Revision
+		if err := client.request(t.Context(), path, req, new(json.RawMessage)); err == nil {
+			t.Fatal("member accessed private management", path)
+		}
+	}
+	var q taskLinkRequest
+	q.RoomIdentity, q.ServiceEpoch, q.Caller = in.Source, env("TEAMX_SERVICE_EPOCH"), humanCaller
+	q.LinkID, q.ExpectedRevision = f.Links[0].ID, f.Links[0].Revision
+	if w := managerHTTP(m, taskLinkRemovePath, q); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	run("link", seq, false)
+	f, err = m.loadTaskLinks(owner)
+	if err != nil || len(f.Links) != 0 {
+		t.Fatal(err, f)
+	}
+
+	file, err := m.readPlatforms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := file.Platforms[0]
+	second := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("e", 32), Name: "Another Scion account", Provider: account.Provider, URL: account.URL, CLIProfile: account.CLIProfile})
+	verifyScion(t, m, second)
+	run("link", collaborationNewSourceMessage(t, m, in.Source, "重新关联 "+url), false)
 }

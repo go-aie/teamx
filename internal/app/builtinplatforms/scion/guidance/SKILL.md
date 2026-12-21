@@ -105,7 +105,11 @@ still be queued after acceptance; report landed only after reading actual state.
 
 For a built-in task set with a Scion repository, use the confirmed repository_url
 and the TeamX task set. Keep the startup card. Do not create or claim Issues.
-For an explicit Scion task use `collaboration launch --help` with the
+For analysis alone, use `collaboration plan --source-seq SEQ` to read the Scion scope.
+For an explicit request to save an Epic or Issue in this conversation use
+`collaboration link --help`. The author can refresh or unlink in 任务.
+Keep the private scope out of shared replies.
+For an explicit request to start collaboration on a Scion task use `collaboration launch --help` with the
 original task_url and optional integration_id (native number string); no prior
 plan is required. New launches default to a startup card for human selection and
 confirmation, even when the input is complete. Only an explicit human request to

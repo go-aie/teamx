@@ -159,7 +159,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := productionFixtureCLI(t)
-	for _, mode := range []string{"ok", "empty", "card", "draft"} {
+	for _, mode := range []string{"ok", "empty", "card", "draft", "analysis", "link"} {
 		for repeat := 1; repeat <= 3; repeat++ {
 			t.Run(fmt.Sprintf("%s/%d", mode, repeat), func(t *testing.T) {
 				runDir := filepath.Join(out, fmt.Sprintf("%s-%d", mode, repeat))
@@ -178,9 +178,16 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				if mode == "draft" {
 					human = "请在当前会话保存一份导出功能的任务草稿，分成两个任务，先实现 CSV 导出，再做依赖前一项的验收。只保存草稿，不开始执行。"
 				}
+				if mode == "analysis" {
+					human = "请帮我只读分析 https://scion.invalid/fixture/repo/issues/1 的拆分，告诉我有哪些子任务。"
+				}
+				if mode == "link" {
+					human = "请把这个 Epic 关联到本会话：https://scion.invalid/fixture/repo/issues/1"
+				}
+				neutral := mode == "draft" || mode == "link" || mode == "analysis" || mode == "card"
 				m, in, nativeDir, env, calls := collaborationLaunchAcceptanceFixture(t, human)
 				nativeMode := mode
-				if mode == "card" || mode == "draft" {
+				if neutral {
 					nativeMode = "ok"
 				}
 				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(nativeMode), 0600); err != nil {
@@ -191,8 +198,8 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					opts.ToolEnv[k] = env(k)
 				}
 				opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for collaboration launch help, launch, launch-status for uncertainty, and send. Shell may format JSON/text inputs in temporary files. Never inspect unrelated files, environment, credentials or binaries, contact the network directly, delegate or make other platform writes. Input is an original human request with its genuine sequence supplied below. Follow the production guide and returned next_action for the human-visible response, then finish. Stop on a blocked repository; never initialize it. Preserve the original operation ID/input on uncertainty."
-				if mode == "draft" {
-					opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. Use the configured TEAMX_CLI for the request and send. Do not contact the network directly, inspect credentials, or delegate."
+				if neutral {
+					opts.Instructions = unifiedAgentGuide() + "\nYou are the original source DM member. The original human message below has already been read. Use only the configured TEAMX_CLI for the request and send. Your final text is private. Do not inspect files, binaries, environment or credentials, contact the network directly, or delegate."
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 				defer cancel()
@@ -201,7 +208,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					t.Fatal(err)
 				}
 				prompt := fmt.Sprintf("原 human 消息 seq=%d：%s\n请通过 launch 完成原请求；Go 负责解析链接、选定已有账号和核验条件，无需 plan。", in.SourceSeq, human)
-				if mode == "draft" {
+				if neutral {
 					prompt = fmt.Sprintf("原 human 消息 seq=%d：%s", in.SourceSeq, human)
 				}
 				result, runErr := session.Run(ctx, prompt)
@@ -243,11 +250,37 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					report["status"] = "passed"
 					return
 				}
+				if mode == "analysis" || mode == "link" {
+					links, reads, replies := 0, 0, 0
+					for _, c := range observed {
+						if c.Status != 200 {
+							t.Fatal(c.Path, c.Status)
+						}
+						switch c.Path {
+						case "/v1/send":
+							replies++
+						case sourceTaskLinkPath:
+							links++
+						case sourceTaskPreviewPath:
+							reads++
+						default:
+							t.Fatal("unexpected operation", c.Path)
+						}
+					}
+					if replies != 1 || mode == "link" && (links != 1 || reads != 0) || mode == "analysis" && (links != 0 || reads == 0) {
+						t.Fatal("unexpected links, scope reads or replies", links, reads, replies)
+					}
+					report["status"] = "passed"
+					return
+				}
 				statusSeen := false
 				launchID := ""
 				var frozen json.RawMessage
 				launches := 0
 				for _, c := range observed {
+					if c.Path == sourceTaskLinkPath || c.Path == taskSetsPath || c.Path == sourceTaskPreviewPath {
+						t.Fatal("unexpected task operation during startup", c.Path)
+					}
 					if strings.HasSuffix(c.Path, "/plan") {
 						t.Fatal("normal startup used an unnecessary plan")
 					}
