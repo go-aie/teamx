@@ -16,7 +16,7 @@ func TestCodeRepositoryUsesExplicitIdentity(t *testing.T) {
 	if err != nil || resolved != b || review.Repository != b.Repository || review.Access != b.Access {
 		t.Fatal("repository URL", err)
 	}
-	for _, link := range []string{source.URL + "?ref=other", source.URL + "/..", "https://scion.invalid.other/code/independent", "https://scion.invalid/-other"} {
+	for _, link := range []string{source.URL + "/issues/42", source.URL + "/issues/0", source.URL + "?ref=other", source.URL + "/..", "https://scion.invalid.other/code/independent", "https://scion.invalid/-other"} {
 		if _, _, err := resolveCodeURL(b.Repository.Instance, link, b.Access); err == nil {
 			t.Fatal(link)
 		}

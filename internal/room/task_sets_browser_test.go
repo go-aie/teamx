@@ -101,3 +101,47 @@ func TestTaskLinkBrowser(t *testing.T) {
 		t.Fatalf("%v\n%s", err, output)
 	}
 }
+
+func TestTaskPlanFeedbackBrowser(t *testing.T) {
+	if os.Getenv("TEAMX_TASK_SETS_BROWSER") != "1" {
+		t.Skip("optional private plan feedback Chromium acceptance")
+	}
+	t.Setenv("USER", humanCaller.ID)
+	catalog, err := platforms.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), catalog)
+	m.config = serviceConfig{endpoint: "http://127.0.0.1:1", cliPath: os.Args[0], unifiedInputs: true}
+	m.factory = controlledActivationFactory(nil, nil)
+	m.defaultRuntime = testTeamDefinition(t).Runtime
+	ensureAssistant(t, m)
+	source := assistantSummary(t, m)
+	server := browserTestServer(t, m)
+	svc := openRoomOK(t, m, source, "open")
+	state, err := svc.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := state.Members[0]
+	if _, err := svc.control(t.Context(), apiRequest{AgentID: member.AgentID, MembershipID: member.MembershipID}, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	caller := agentCaller(member.AgentID, member.MembershipID)
+	token, release, err := m.config.access.issueExecution(executionBinding{ServiceInfo: svc.info, Caller: caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	managedPost(t, m, svc, "新建导出计划")
+	req, err := json.Marshal(taskSetRequest{ServiceInfo: svc.info, Caller: caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.planCopies.begin(t.Context(), 2, 4)()
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/task_sets_browser.cjs", server.URL, source.RoomInstance, "feedback")
+	cmd.Env = append(os.Environ(), "TEAMX_EXECUTION_TOKEN="+token, "DRAFT_REQUEST="+string(req))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

@@ -259,6 +259,9 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 		}
 		return backend
 	}
+	if s.isDirect && !s.hostTools.restricted {
+		backend.plans = &s.planCopies
+	}
 	backend.environment = s.environment
 	backend.prepare, backend.recoveryContext = s.prepareRoomMaterials, s.prepareDSHRecoveryContext
 	backend.platformIdentities = s.platformIdentities

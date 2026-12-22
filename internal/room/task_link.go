@@ -74,7 +74,7 @@ func (m *roomManager) taskLink(r *http.Request, q taskLinkRequest) (any, error) 
 func (m *roomManager) taskLinkLocked(r *http.Request, path string, q taskLinkRequest, member *sourceTaskLinkRequest) (any, error) {
 	source := taskSetRequest{ServiceInfo: ServiceInfo{RoomIdentity: q.RoomIdentity, ServiceEpoch: q.ServiceEpoch}, Caller: q.Caller}
 	load := func() (taskLinkFile, error) {
-		o, err := m.taskSetOwnerLocked(r.Context(), source)
+		o, err := m.taskSetOwnerLocked(r.Context(), &source)
 		if err != nil {
 			return taskLinkFile{}, err
 		}

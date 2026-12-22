@@ -61,7 +61,8 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   const rail=$("task-sets"), body=$("task-sets-body"), error=$("task-sets-error");
   let context, syncCatalog, scope, pending, dirty=false, release=[];
   const shortcuts=new Map(), history=[], images=new Set();
-  let interactionSync=true,readOperation;
+  const newer=$("task-sets-update");
+  let interactionSync=true,readOperation,findDraft,revealStartup,syncDraft;
   let card, page, directoryReturn, focusAfterRun, revision=0;
   function clearImages(){
     for(const clear of images)clear();
@@ -71,7 +72,8 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   const current = s => s && scope===s && spaceCacheCurrent() && context===identity() && s.caller.id===state.operator && sameService(s,state.info);
   function reset() {
     revision++; history.length=0;disposeDocument();clearImages();
-    syncCatalog=null;shortcuts.clear();
+    syncCatalog=syncDraft=null;shortcuts.clear();
+    newer.hidden=true;newer.replaceChildren();
     for (const close of release) close();
     release=[]; body.replaceChildren(); body.scrollTop=0; error.textContent=""; dirty=false;
   }
@@ -84,7 +86,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   function header(next){
     dismissMenu();
     screen=next;
-    if(screen.startup)screen.startup.disabled=!interactionSync;
+    syncDraft?.();
     previous.hidden=!next.back;
     label(previous,next.backLabel||"返回列表");
     refresh.hidden=!next.refresh;
@@ -703,19 +705,21 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
         if(!current(s))return;
         if(e.outcome==="not_applied"||e.status>=400&&e.status<500){
           attempt=null;
+          screen.pendingStartup=null;
           source.disabled=repo.disabled=target.disabled=false;
           screen.startup.textContent="生成启动卡";
           throw e;
         }
         // A missing response does not mean the card was never published.
         source.disabled=repo.disabled=target.disabled=true;
+        screen.pendingStartup=attempt.operation_id;
         screen.startup.textContent="核对并重试原请求";
         const receipt=await readOperation(attempt.operation_id);
         if(!receipt)throw Error("启动卡生成结果待核对。请保留原参数重试。");
       }
       if(current(s)){close(true);await runtime.refresh();}
     },"primary");
-    screen.startup.disabled=!interactionSync;
+    syncDraft();
     body.append(bar(screen.startup));
   }
   function detail(v,room,view,separate=false,resume) {
@@ -724,13 +728,51 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const more=[button("复制为草稿",async()=>detail(await call("copy",{...read(v),operation_id:copyID})))];
     if(room)actions.append(shortcut(room,"primary button-compact"));
     const prepare=v.can_start_code && button("准备代码协作",()=>startup(v),"primary button-compact");
-    if(prepare)actions.append(prepare);
+    const links=el("span");
+    if(prepare)actions.append(prepare,links);
     if (!v.reserved && !v.archived && !v.completed && !v.cancelled) {
       actions.append(button("编辑",()=>edit(v),"secondary-button button-compact"));more.push(importButton(v));
     }
     const overview=el("div"), panel=el("div");
-    if(card?.id===v.task_set && card.firstVersion!==v.version)
-      overview.append(el("p","创建时 v"+card.firstVersion+" · 当前 v"+v.version,"quiet"));
+    const captionVersion=card?.id===v.task_set && card.firstVersion!==v.version && el("p","","quiet");
+    if(captionVersion)overview.append(captionVersion);
+    // The interaction feed only signals changes. Keep the open version, its
+    // document stack and any editor text until the reader chooses to switch.
+    let seen=null,targets;
+    syncDraft=()=>{
+      const draft=findDraft?.(v.task_set);
+      const latest=draft?.data.version;
+      const stale=latest>v.version;
+      if(seen!==latest){
+        seen=latest;
+        newer.hidden=!stale;
+        if(stale)newer.replaceChildren(el("span","已发布 v"+latest+"，当前仍为 v"+v.version+"。"),
+          button("查看新版",()=>{if(canLeave())return get(v);},"text-button"));
+        if(captionVersion)captionVersion.textContent="创建时 v"+card.firstVersion+" · "+(stale?"正在查看":"当前")+" v"+v.version;
+      }
+      if(!prepare)return;
+      const pendingCards=draft&&latest===v.version?draft.startups:[];
+      const key=JSON.stringify(pendingCards.map(s=>s.operation_id));
+      if(key!==targets){
+        targets=key;
+        links.replaceChildren(...pendingCards.map(s=>button("查看启动卡"+(pendingCards.length>1?" · 请求 #"+s.source_seq:""),()=>{
+          close(true);return revealStartup(s);
+        },"secondary-button button-compact")));
+      }
+      prepare.hidden=!!pendingCards.length;
+      prepare.disabled=!interactionSync || stale || draft?.data.revision>v.revision;
+      // The SSE receipt may arrive after the immediate recovery read.
+      // Only the original operation can resolve a missing response.
+      if(screen.pendingStartup){
+        if(interactionSync && pendingCards.some(s=>s.operation_id===screen.pendingStartup)){
+          close(true);
+          return;
+        }
+        screen.startup.disabled=!interactionSync;
+      }else if(screen.startup && screen.startup!==prepare){
+        screen.startup.disabled=prepare.disabled || prepare.hidden;
+      }
+    };
     const observation=renderOverview(overview,v,room,view);
     if(actions.childElementCount)overview.append(actions);
     if(!view&&v.collaboration_room&&!separate)overview.append(el("p","暂时无法读取关联协作，请返回目录刷新或核对权限。","quiet"));
@@ -916,17 +958,38 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     }
     const assets=entries.filter(f=>f.name.startsWith("assets/"));
     for(const f of entries)if(!f.name.startsWith("assets/"))add(f);
-    body.append(fields,bar(button("添加任务",()=>{dirty=true;appendTask().focus();}),button("保存草稿",async()=>{
+    // A dropped update response can hide a committed version. Keep the
+    // editor until a read proves that the exact requested bytes are current.
+    let uncertain=false;
+    const save=button("保存草稿",async()=>{
       const files=[...assets,...Array.from(editors.values(),read=>read())];
-      await update(v,"update",{files});
-    },"primary")));
+      if(!uncertain){
+        try{return await update(v,"update",{files});}
+        catch(e){
+          if(e.outcome==="not_applied" || e.status>=400&&e.status<500)throw e;
+          uncertain=true;
+          save.textContent="核对保存结果";
+        }
+      }
+      const latest=await call("get",{task_set:v.task_set});
+      if(latest.revision===v.revision){
+        uncertain=false;
+        save.textContent="保存草稿";
+        throw Error("尚未看到新版，已保留编辑内容。可再次保存。");
+      }
+      const published=new Map((await call("files",read(latest))).map(f=>[f.name,f.data]));
+      if(published.size===files.length && files.every(f=>published.get(f.name)===f.data))return detail(latest);
+      throw Error("当前版本与编辑内容不同，已保留修改。请先比较，未再次提交。");
+    },"primary");
+    body.append(fields,bar(button("添加任务",()=>{dirty=true;appendTask().focus();}),save));
   }
   return {
     hide,close,canLeave,
-    setInteractionSync(synced,read){
+    setInteractionSync(synced,read,lookup,reveal){
       readOperation=read;
       interactionSync=synced;
-      if(screen?.startup)screen.startup.disabled=!synced;
+      findDraft=lookup;revealStartup=reveal;
+      if(current(scope))syncDraft?.();
     },
     navigationLayer(){
       const menuAtEntry=popup,owner=scope;
@@ -960,7 +1023,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
       refresh.focus({preventScroll:true});
       return run(async()=>{
         const plan=await load();
-        if(origin?.prepare&&card===origin&&interactionSync&&plan?.can_start_code&&plan.version===origin.firstVersion)
+        if(origin?.prepare&&card===origin&&interactionSync&&plan?.can_start_code&&plan.version===origin.firstVersion&&!screen.startup?.hidden&&!screen.startup?.disabled)
           startup(plan);
       });
     }

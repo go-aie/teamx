@@ -123,11 +123,11 @@ const draft={operation_id:"task-set.export",task_set:"export",agent_id:"a",membe
 
 test("private drafts join paged history once, preserve both messages and respect clearing",async()=>{
   const api=fixture(),original=api.request.bind(api);
-  let cleared=0;
+  let cleared=0,current=draft;
   const source={seq:1,author:draft.source_author,text:"请拆分",created_at:"2026-11-28T01:00:00Z"};
   const reply={seq:2,author:{kind:"agent",id:"a"},text:"补充说明",created_at:"2026-11-28T01:02:00Z"};
   api.request=async(path,body,...args)=>{
-    if(path==="/v1/platforms/interactions/list")return {interactions:[],task_sets:[draft]};
+    if(path==="/v1/platforms/interactions/list")return {interactions:[],task_sets:[current]};
     if(path==="/v1/read")return {messages:body.snapshot_seq===1?[source]:body.after?[]:[reply],
       snapshot_seq:body.snapshot_seq||2,cleared_through:cleared,has_more:false};
     return original(path,body,...args);
@@ -143,6 +143,10 @@ test("private drafts join paged history once, preserve both messages and respect
     assert.equal(row.hidden,false);
     assert.equal(row.querySelector(".message-text").textContent,msg.text);
   }
+  current={...draft,revision:2,version:2,count:3,changed_files:2};
+  await ui.reads.interactions();
+  assert.deepEqual(rows().map(n=>n.id),["message-1","platform-interaction-task-set.export","message-2"]);
+  assert.match(rows()[1].querySelector(".message-interactions").querySelectorAll("p")[0].textContent,/创建时 v1 · 当前 v2 · 3 项任务 · 本版改动 2 个文件/);
   cleared=1;await ui.reads.messages();await ui.reads.interactions();
   assert.deepEqual(rows().map(n=>n.id),["message-2"]);
 });
@@ -189,6 +193,14 @@ test("draft revisions survive delayed snapshots and disconnects, but never cross
   state.catalog.rooms[0].room_instance="replacement";
   cards.syncTaskRooms();
   assert.deepEqual(Array.from(buttons(),b=>b.textContent),["查看计划"]);
+  for(const [status,pattern] of [["unsaved",/未保存.*副本已保留.*恢复或放弃/],["unknown",/待核对.*副本已保留.*勿重复/],["unchanged",/未变化.*v1/]]){
+    read=()=>snapshot({...draft,revision:5,edits:[{source_seq:7,status,version:1}]});
+    await refresh();
+    assert.equal(entries[1].sourceAttached,true);
+    assert.equal(entries[1].sourceSeq,7);
+    assert.equal(host.children.length,2);
+    assert.match(host.children[1].textContent,pattern);
+  }
   read=()=>new Promise(resolve=>finish=resolve);
   const previous=refresh();
   state.operator="another";cards.renderPlatformInteractions();

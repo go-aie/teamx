@@ -23,7 +23,7 @@ type Store struct {
 	mu     sync.RWMutex
 	root   string
 	writer *persistence.Writer
-	drafts map[Owner]map[string]DraftSummary
+	drafts map[Owner]map[string]DraftActivity
 }
 
 func NewStore(dir string, w *persistence.Writer) *Store {
@@ -39,17 +39,19 @@ type Owner struct {
 const stateLimit = 16 << 20
 
 type snapshot struct {
-	Source   *draftSource      `json:"source,omitempty"`
-	Title    string            `json:"title,omitempty"`
-	Count    int               `json:"count,omitempty"`
-	Run      *runState         `json:"run,omitempty"`
-	Schema   int               `json:"schema"`
-	Owner    Owner             `json:"owner"`
-	ID       string            `json:"id"`
-	Revision uint64            `json:"revision"`
-	Versions []string          `json:"versions"`
-	Results  map[string]Result `json:"results,omitempty"`
-	Archived bool              `json:"archived,omitempty"`
+	ChangedFiles int                  `json:"changed_files,omitempty"`
+	Edits        map[uint64]draftEdit `json:"edits,omitempty"`
+	Source       *draftSource         `json:"source,omitempty"`
+	Title        string               `json:"title,omitempty"`
+	Count        int                  `json:"count,omitempty"`
+	Run          *runState            `json:"run,omitempty"`
+	Schema       int                  `json:"schema"`
+	Owner        Owner                `json:"owner"`
+	ID           string               `json:"id"`
+	Revision     uint64               `json:"revision"`
+	Versions     []string             `json:"versions"`
+	Results      map[string]Result    `json:"results,omitempty"`
+	Archived     bool                 `json:"archived,omitempty"`
 }
 
 type Result struct {
@@ -296,6 +298,8 @@ func (s *Store) apply(o Owner, action string, c Change, p *Package, source *draf
 		}
 		if action != "update" {
 			p = current
+		} else if v.Source != nil && p != nil {
+			v.ChangedFiles = current.Changes(p.Files).CountFiles()
 		}
 	}
 	switch action {
@@ -303,13 +307,8 @@ func (s *Store) apply(o Owner, action string, c Change, p *Package, source *draf
 		if p == nil || len(v.Results) > 0 {
 			return View{}, fmt.Errorf("%w: 请复制为新草稿后修改", ErrConflict)
 		}
-		sum := digest(p)
-		if err := publish(filepath.Join(s.root, v.ID), p, sum); err != nil {
+		if err := s.publishVersion(&v, p, digest(p)); err != nil {
 			return View{}, err
-		}
-		v.Versions = append(v.Versions, sum)
-		if v.Source != nil {
-			v.Title, v.Count = p.Title, len(p.Tasks)
 		}
 	case "archive":
 		v.Archived = true
@@ -346,6 +345,17 @@ func (s *Store) apply(o Owner, action string, c Change, p *Package, source *draf
 		return View{}, err
 	}
 	return view, nil
+}
+
+func (s *Store) publishVersion(v *snapshot, p *Package, sum string) error {
+	if err := publish(filepath.Join(s.root, v.ID), p, sum); err != nil {
+		return err
+	}
+	v.Versions = append(v.Versions, sum)
+	if v.Source != nil {
+		v.Title, v.Count = p.Title, len(p.Tasks)
+	}
+	return nil
 }
 
 func taskSetID(o Owner, operation string) string {

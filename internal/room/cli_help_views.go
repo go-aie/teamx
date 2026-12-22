@@ -94,6 +94,13 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 		if len(path) == 1 {
 			return collaborationHelpText("")
 		}
+		if path[1] == "tasks" {
+			action := ""
+			if len(path) > 2 {
+				action = path[2]
+			}
+			return taskHelpFor(env, action), true
+		}
 		return collaborationHelpText(path[1])
 	}
 	if len(path) == 0 {

@@ -53,6 +53,11 @@ func TestPublication(t *testing.T) {
 	if len(cards) != 1 || cards[0].DraftOrigin != origin || cards[0].CreatedAt.IsZero() {
 		t.Fatal(cards)
 	}
+	wrong := cards[0]
+	wrong.MembershipID = "replacement"
+	if _, err := store.ReadDraft(owner, wrong); !errors.Is(err, ErrDenied) {
+		t.Fatal("replacement inherited a draft", err)
+	}
 	create := Change{Operation: "original"}
 	v, err := store.Apply(owner, "create", create, p)
 	if err != nil {
@@ -141,6 +146,9 @@ func TestPublication(t *testing.T) {
 	if err := store.Reserve(pinned, "start"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.ReadDraft(owner, cards[0]); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale draft after reservation", err)
+	}
 	target := identity.RoomIdentity{RoomID: "work", RoomInstance: "instance"}
 	if err := store.Bind(pinned, "start", target); err != nil {
 		t.Fatal(err)
@@ -228,6 +236,109 @@ func TestZIPRejectsUnsafeEntries(t *testing.T) {
 		}
 		if _, err := ParseZIP(buf.Bytes()); err == nil {
 			t.Fatal(bad.Name)
+		}
+	}
+}
+
+func TestDraftEditSettlement(t *testing.T) {
+	root, owner := t.TempDir(), testOwner()
+	ops := persistence.DefaultOperations()
+	loseReply := false
+	rename := ops.Rename
+	ops.Rename = func(from, to string) error {
+		if err := rename(from, to); err != nil {
+			return err
+		}
+		if loseReply {
+			return errors.New("interrupted after replacement")
+		}
+		return nil
+	}
+	store := NewStore(root, persistence.NewWriter(ops))
+	original, err := draft("api", "unused").Package()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := DraftOrigin{SourceSeq: 1, AgentID: "assistant", MembershipID: "original"}
+	if _, err := store.CreateDraft(owner, origin, "create", original); err != nil {
+		t.Fatal(err)
+	}
+	base := store.Drafts(owner)[0]
+	if r, err := store.SaveDraft(owner, base, 2, original, nil); err != nil || r.Status != "unchanged" || r.Version != 1 || store.Drafts(owner)[0] != base {
+		t.Fatal(r, err)
+	}
+	changed, err := draft("api").Package()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := []string{"tasks/002.md"}
+	if _, err := store.SaveDraft(owner, base, 2, changed, deleted); !errors.Is(err, ErrConflict) {
+		t.Fatal("no-op reused", err)
+	}
+	if _, err := store.SaveDraft(owner, base, 3, changed, nil); !errors.Is(err, ErrDeletion) {
+		t.Fatal("implicit deletion", err)
+	}
+	loseReply = true
+	if _, err := store.SaveDraft(owner, base, 3, changed, deleted); !errors.Is(err, persistence.ErrCommitUnknown) {
+		t.Fatal(err)
+	}
+	store = NewStore(root, persistence.NewWriter(persistence.DefaultOperations()))
+	got, err := store.SavedEdit(owner, base, 3)
+	if err != nil || got == nil || got.Status != "published" || got.Version != 2 || got.Count != 1 || store.Drafts(owner)[0].ChangedFiles != got.CountFiles() || !slices.Equal(got.Deleted, deleted) || len(got.Moved) != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := store.SaveDraft(owner, base, 4, original, nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale base", err)
+	}
+	if _, err := store.SaveDraft(owner, base, 3, original, nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed retry", err)
+	}
+	if _, err := store.Apply(owner, "update", Change{ID: base.ID, Expected: 2}, original); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := store.SaveDraft(owner, base, 3, changed, deleted); err != nil || replay.DraftReceipt != got.DraftReceipt || store.Drafts(owner)[0].Version != 3 {
+		t.Fatal(replay, err)
+	}
+	wrong := base
+	wrong.MembershipID = "other"
+	if _, err := store.SavedEdit(owner, wrong, 3); !errors.Is(err, ErrDenied) {
+		t.Fatal(err)
+	}
+	// A declared move can publish on the first attempt. The receipt must
+	// explain the same ID at a different path even if its content changed.
+	next := store.Drafts(owner)[0]
+	move := TaskMove{ID: "api", From: "tasks/001.md", To: "tasks/008.md"}
+	moved, err := Parse([]File{
+		{Name: "README.md", Data: original.Files["README.md"]},
+		{Name: "tasks/002.md", Data: original.Files["tasks/002.md"]},
+		{Name: move.To, Data: []byte("---\nid: api\ntitle: API\n---\nupdated")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := store.SaveDraft(owner, next, 5, moved, []string{move.From})
+	if err != nil || published.CountFiles() != 2 || !slices.Equal(published.Moved, []TaskMove{move}) {
+		t.Fatal(published, err)
+	}
+	if replay, err := store.SavedEdit(owner, next, 5); err != nil || replay == nil || !slices.Equal(replay.Moved, published.Moved) {
+		t.Fatal(replay, err)
+	}
+	for _, action := range []string{"complete", "archive", "reserve"} {
+		s := NewStore(t.TempDir(), persistence.NewWriter(persistence.DefaultOperations()))
+		r, err := s.CreateDraft(owner, origin, "create", original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if action == "reserve" {
+			err = s.Reserve(Version{owner, r.ID, 1, r.Digest}, "run")
+		} else {
+			_, err = s.Apply(owner, action, Change{ID: r.ID, Expected: 1, Task: "api"}, nil)
+		}
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		if _, err = s.SaveDraft(owner, s.Drafts(owner)[0], 3, changed, deleted); !errors.Is(err, ErrConflict) {
+			t.Fatal(action, err)
 		}
 	}
 }

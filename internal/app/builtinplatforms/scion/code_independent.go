@@ -16,7 +16,10 @@ import (
 
 func resolveCodeURL(instance, link string, access codeapi.AccessRef) (codeapi.RepositoryBinding, codeapi.ReviewBinding, error) {
 	scope, ok := strings.CutPrefix(link, instance+"/")
-	if !ok || !validBindingProject(scope) || strings.HasPrefix(scope, "-") {
+	// A task path is also syntactically a nested repository name. Never
+	// reinterpret an Issue (even one with an invalid number) as code input.
+	parts := strings.Split(scope, "/")
+	if !ok || !validBindingProject(scope) || strings.HasPrefix(scope, "-") || len(parts) >= 4 && parts[len(parts)-2] == "issues" {
 		return codeapi.RepositoryBinding{}, codeapi.ReviewBinding{}, codeapi.ErrInvalid
 	}
 	repo := codeapi.RepositoryRef{Provider: "scion", Instance: instance, RepositoryID: scope}

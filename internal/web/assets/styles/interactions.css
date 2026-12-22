@@ -1,6 +1,7 @@
 
 /* Fixed, service-backed connection interaction in chat and full settings. */
 .platform-connect-interaction { margin: 12px 0; padding: 16px; border: 1px solid var(--line, #ddd); border-radius:var(--radius-dialog); max-width: 520px; background: var(--surface, #fff); }
+.task-plan-feedback { margin:0; padding-top:8px; border-top:1px solid var(--divider); color:var(--muted); font-size:var(--font-small); line-height:1.6; }
 .task-set-card h3 { display:flex; justify-content:space-between; gap:12px; margin:0; font-size:var(--font-body); }
 .task-set-card small { flex:none; font-weight:normal; color:var(--muted); font-size:var(--font-small); }
 .platform-connect-interaction p { margin: 8px 0; font-size:var(--font-body); line-height: 1.6; overflow-wrap: anywhere; }

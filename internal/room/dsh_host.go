@@ -231,9 +231,12 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if input.MemberIdentity != s.opts.MemberIdentity {
 		return nil, errors.Join(errBackendPaused, ErrIdentity)
 	}
-	policy, err := s.backend.store.readAgentPolicy(s.opts.MemberIdentity)
+	policy, turn, err := s.backend.store.readTurnPolicy(s.opts.MemberIdentity)
 	if err != nil {
 		return nil, dshFailure(err)
+	}
+	if s.backend.plans != nil && turn != nil && policy.CurrentTurn != 0 {
+		releases = append(releases, s.backend.plans.begin(ctx, turn.StartReadThrough, turn.SnapshotSeq))
 	}
 	if err := s.backend.computerMembers().beginTurn(ctx, s.opts, s.computerGeneration, policy.CurrentTurn, s.computerCapability); err != nil {
 		return nil, err

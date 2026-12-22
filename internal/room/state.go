@@ -96,6 +96,7 @@ type MemberState struct {
 }
 
 type RoomSnapshot struct {
+	TaskPlans        map[uint64]taskPlanRequest  `json:"task_plans,omitempty"`
 	DirectedReceipts map[string]roomEventReceipt `json:"directed_receipts,omitempty"`
 	InputLog         *roomLogRoot                `json:"input_log,omitempty"`
 	EventReceipts    map[string]roomEventReceipt `json:"event_receipts,omitempty"`
@@ -123,6 +124,11 @@ func (s RoomSnapshot) validate() error {
 	}
 	if s.Messages == nil || s.Members == nil {
 		return fmt.Errorf("missing messages or members array")
+	}
+	for seq, plan := range s.TaskPlans {
+		if !s.IsDirect || seq <= s.ClearedThrough || seq > s.LatestSeq || plan.Space == "" || plan.AgentID == "" || plan.MembershipID == "" {
+			return ErrInvalid
+		}
 	}
 	if s.IsDirect && len(s.Members) != 1 {
 		return fmt.Errorf("direct conversation requires exactly one agent")

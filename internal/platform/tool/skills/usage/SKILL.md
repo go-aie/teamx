@@ -37,7 +37,14 @@ an account or action is ready; a general introduction needs no tool inventory.
   failure or lost responses. The source association returns to that existing
   collaboration after refresh. Use
   `"$TEAMX_CLI" collaboration launch --help` for the single normal startup entry.
-  For a built-in draft use its task_set, task_version and confirmed repository_url.
+  For questions about an existing built-in draft use collaboration tasks open
+  in the original private conversation. Only for requested revisions on unrestricted local DSH,
+  open --edit, change the returned copy and use its save command.
+  See collaboration tasks save --help for deletion and recovery. Never create a replacement. Opening the sidebar does not select a draft for the assistant.
+  For an existing built-in plan use the confirmed repository_url. In the original
+  private conversation TeamX binds the published version. Local DSH infers a single
+  current request and supplies default draft and launch IDs. See local help for exceptions.
+  After cancellation, wait for a new explicit request. See launch --help for other cases.
   For a platform task use the original human request and task link. No preliminary plan,
   complete form or internal policy/connection versions are required. If the human
   names the final task, the Agent passes integration_id as its exact native number

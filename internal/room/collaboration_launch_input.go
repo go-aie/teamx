@@ -15,7 +15,7 @@ import (
 // Resolve human-facing input before entering the original launch owner. This
 // creates no execution resources; account choices use the existing selection
 // cards and integration choices use the existing startup card.
-func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req collaborationConversationRequest, human Caller, epoch string) (collaborationConversationRequest, any, error) {
+func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req collaborationConversationRequest, human Caller, epoch string, plan taskPlanRequest) (collaborationConversationRequest, any, error) {
 	in := &req.Input
 	if in.TeamID != "" || in.LeadRole != "" || len(in.WorkerRoles) != 0 {
 		return req, nil, ErrRequest
@@ -34,7 +34,12 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 		platformTask := in.PlatformID != "" || in.PlatformVersion != 0 || in.CodePolicy != nil ||
 			req.IntegrationID != "" || in.Integration != (taskapi.TaskRef{})
 		if !platformTask && (in.DeliveryMode == "" || in.DeliveryMode == "code") {
-			return req, collaborationLaunchNeedsInput(req, "task_set", "用户指定平台任务时请传原链接 task_url。新建任务默认用 collaboration tasks create 保存内置草稿，已有草稿请复用。确认仓库后用 task_set、task_version 和 repository_url 生成启动卡。"), nil
+			// A send-time binding can explain the missing input. It never
+			// supplies a repository or authorizes a launch.
+			if plan.ID != "" && plan.Space == m.collaborationSpaceID() && plan.AgentID == req.Caller.ID && plan.MembershipID == req.Caller.MembershipID {
+				return req, collaborationLaunchNeedsInput(req, "repository_url", missingPlanRepository), nil
+			}
+			return req, collaborationLaunchNeedsInput(req, "task_set", "用户指定平台任务时请传原链接 task_url。新建任务默认用 collaboration tasks create 保存内置草稿，已有草稿请复用。原私信中已有草稿请用已确认的 repository_url。本机 DSH 可自动关联本轮唯一启动请求。其他情况见 collaboration launch --help。"), nil
 		}
 		return req, collaborationLaunchNeedsInput(req, "task_url", "请提供要协作的 Epic 或任务链接。"), nil
 	}

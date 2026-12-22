@@ -72,10 +72,28 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	// Bind the original human author from durable source evidence, never an
 	// Agent-supplied human identity. Planning itself starts no execution.
 	svc, _ := m.runtimeServiceLocked(req.RoomIdentity)
-	snapshot, readErr := svc.store.LoadRoom()
+	var snapshot RoomSnapshot
 	var message RoomMessage
-	if readErr == nil {
-		message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
+	var readErr error
+	builtinLaunch := action == "launch" && svc.isDirect && req.Input.RepositoryURL != "" && req.TaskURL == "" && req.Input.Root == (taskapi.TaskRef{})
+	if builtinLaunch && req.Input.SourceSeq == 0 {
+		snapshot, message, readErr = m.taskSourceLocked(ctx, svc, taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller, Action: action})
+		if readErr != nil {
+			m.mu.Unlock()
+			if errors.Is(readErr, ErrRequest) {
+				return nil, invalidField("source_seq", "无法确定唯一启动请求。请在输入中用 source_seq 指定本次启动消息。")
+			}
+			return nil, readErr
+		}
+		req.Input.SourceSeq = message.Seq
+	} else {
+		snapshot, readErr = svc.store.LoadRoom()
+		if readErr == nil {
+			message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
+		}
+	}
+	if builtinLaunch && req.OperationID == "" {
+		req.OperationID = collaborationDerivedID("builtin", req.RoomInstance, fmt.Sprint(req.Input.SourceSeq))
 	}
 	if readErr != nil || !roomVisible(message, req.Caller, true) || action == "launch" && !safeMembershipID(req.OperationID) {
 		m.mu.Unlock()
@@ -91,8 +109,13 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	}
 	m.mu.Unlock()
 	req.Input.Source = req.RoomIdentity
-	if req.Input.TaskSet != "" && req.TaskURL != "" {
+	if (req.Input.TaskSet != "" || req.Input.RepositoryURL != "") && req.TaskURL != "" {
 		return nil, invalidField("task_set", "内置任务集与平台任务链接不能同时使用。请保留用户指定的一个来源。")
+	}
+	if snapshot.IsDirect && (req.Input.RepositoryURL != "" || req.Input.TaskSet != "") {
+		if err := m.bindTaskLaunch(snapshot, message, req.Caller, &req.Input); err != nil {
+			return nil, err
+		}
 	}
 	if old, e := m.resolveTaskRequest(ctx, &req, human, epoch); e != nil || old != nil {
 		return old, e
@@ -107,7 +130,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 	confirmationRequired := false
 	if action == "launch" {
 		var pending any
-		req, pending, err = m.resolveCollaborationLaunchInput(ctx, req, human, epoch)
+		req, pending, err = m.resolveCollaborationLaunchInput(ctx, req, human, epoch, snapshot.TaskPlans[message.Seq])
 		if err != nil || pending != nil {
 			return pending, err
 		}

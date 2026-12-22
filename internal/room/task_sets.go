@@ -27,6 +27,10 @@ type taskSetRequest struct {
 	Caller Caller `json:"caller"`
 	Action string `json:"action"`
 	localtasks.Change
+	Recover   uint64           `json:"recover,omitempty"`
+	Delete    []string         `json:"delete,omitempty"`
+	Edit      bool             `json:"edit,omitempty"`
+	Offset    int              `json:"offset,omitempty"`
 	SourceSeq uint64           `json:"source_seq,omitempty"`
 	Version   uint64           `json:"version,omitempty"`
 	Plan      *localtasks.Plan `json:"task_plan,omitempty"`
@@ -40,21 +44,17 @@ type taskSetFile struct {
 	Data []byte `json:"data"`
 }
 
-func (m *roomManager) taskSetOwner(ctx context.Context, q taskSetRequest) (localtasks.Owner, error) {
+func (m *roomManager) taskSetOwner(ctx context.Context, q *taskSetRequest) (localtasks.Owner, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.taskSetOwnerLocked(ctx, q)
 }
 
-func (m *roomManager) taskSetOwnerLocked(ctx context.Context, q taskSetRequest) (localtasks.Owner, error) {
+func (m *roomManager) taskSetOwnerLocked(ctx context.Context, q *taskSetRequest) (localtasks.Owner, error) {
 	var o localtasks.Owner
-	e, err := m.workspaceRoom(q.RoomIdentity)
-	svc, _ := m.runtimeServiceLocked(q.RoomIdentity)
-	if err != nil || e.Selection.Collaboration || e.Status != "ready" || m.closing || svc == nil || svc.info != q.ServiceInfo || svc.closing.Load() || svc.restarting.Load() {
-		return o, ErrIdentity
-	}
-	if m.roomBusyLocked(q.RoomIdentity) {
-		return o, ErrBusy
+	svc, err := m.taskSetServiceLocked(q.ServiceInfo)
+	if err != nil {
+		return o, err
 	}
 	o.Space = m.collaborationSpaceID()
 	o.RoomIdentity = q.RoomIdentity
@@ -65,29 +65,86 @@ func (m *roomManager) taskSetOwnerLocked(ctx context.Context, q taskSetRequest) 
 		o.Human = q.Caller.ID
 		return o, nil
 	}
-	// A source member may only draft an inline plan under a visible human
-	// request. It cannot list, read or change the user's other drafts.
-	if q.Action != "create" || q.Plan == nil || q.SourceSeq == 0 {
+	if q.Action != "create" || q.Plan == nil {
 		return o, ErrIdentity
 	}
-	if err = m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: q.ServiceInfo, Caller: q.Caller}); err != nil {
+	room, msg, err := m.taskSourceLocked(ctx, svc, *q)
+	if err != nil {
 		return o, err
+	}
+	o.Human = msg.Author.ID
+	if !(room.IsDirect && q.Operation == "") && !safeMembershipID(q.Operation) {
+		return o, invalidField("operation_id", "需要稳定的草稿操作 ID。")
+	}
+	if room.IsDirect && q.SourceSeq == 0 && q.Operation != "" {
+		// An old create command repeated during a later turn must not create
+		// a new draft just because we supplied a different request sequence.
+		for _, d := range m.visiblePlans(room, msg, o) {
+			if d.MatchesOperation(o, draftOperation(q.Caller, d.SourceSeq, q.Operation)) {
+				return o, invalidField("id", "该 --id 已用于之前的建稿请求，本次未新建。查看已有计划用 collaboration tasks open，明确改稿时加 --edit。核对旧回执请指定原 --source-seq，另建请使用新 ID。")
+			}
+		}
+	}
+	q.SourceSeq = msg.Seq
+	// An empty ID gives a direct request one default draft, distinct from
+	// every named draft and from operations of a previous membership.
+	q.Operation = draftOperation(q.Caller, msg.Seq, q.Operation)
+	return o, nil
+}
+
+func draftOperation(caller Caller, seq uint64, id string) string {
+	key, _ := json.Marshal([]any{caller, seq, id})
+	return fmt.Sprintf("agent.%x", sha256.Sum256(key))
+}
+
+func (m *roomManager) taskSetServiceLocked(info ServiceInfo) (*service, error) {
+	e, err := m.workspaceRoom(info.RoomIdentity)
+	svc, _ := m.runtimeServiceLocked(info.RoomIdentity)
+	if err != nil || e.Selection.Collaboration || e.Status != "ready" || m.closing || svc == nil || svc.info != info || svc.closing.Load() || svc.restarting.Load() {
+		return nil, ErrIdentity
+	}
+	if m.roomBusyLocked(info.RoomIdentity) {
+		return nil, ErrBusy
+	}
+	return svc, nil
+}
+
+func (m *roomManager) taskSourceLocked(ctx context.Context, svc *service, q taskSetRequest) (RoomSnapshot, RoomMessage, error) {
+	if q.Caller.Kind != "agent" {
+		return RoomSnapshot{}, RoomMessage{}, ErrIdentity
+	}
+	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: q.ServiceInfo, Caller: q.Caller}); err != nil {
+		return RoomSnapshot{}, RoomMessage{}, err
 	}
 	m.mu.Unlock()
 	snapshot, err := svc.store.LoadRoom()
+	if err == nil && q.SourceSeq == 0 {
+		q.SourceSeq = svc.planCopies.currentTurn().singleRequest(snapshot)
+	}
 	m.mu.Lock()
 	if err == nil {
 		err = m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: q.ServiceInfo, Caller: q.Caller})
 	}
 	if err != nil {
-		return o, err
+		return RoomSnapshot{}, RoomMessage{}, err
+	}
+	if q.SourceSeq == 0 {
+		return RoomSnapshot{}, RoomMessage{}, invalidField("source_seq", "无法确定唯一请求。请用 --source-seq 指定本次用户消息，核对旧操作时用原消息序号。")
 	}
 	msg, err := roomHumanMessage(snapshot, q.SourceSeq)
 	if err != nil || !roomVisible(msg, q.Caller, true) {
-		return o, ErrIdentity
+		if q.Action == "save" {
+			// Keep missing and inaccessible messages indistinguishable. A
+			// rejected lookup says nothing about an earlier save.
+			return RoomSnapshot{}, RoomMessage{}, &requestDiagnostic{
+				cause: ErrIdentity, Field: "source_seq", Outcome: "not_applied",
+				Message: "本次未保存。无法使用指定的改稿消息。",
+				Hint:    "本轮保存请用 open --edit 返回的命令。核对旧回执时用原改稿消息的 --source-seq 和原 --delete 清单，勿换消息重试。",
+			}
+		}
+		return RoomSnapshot{}, RoomMessage{}, ErrIdentity
 	}
-	o.Human = msg.Author.ID
-	return o, nil
+	return snapshot, msg, nil
 }
 
 func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -97,10 +154,16 @@ func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (an
 	if err := dec.Decode(&q); err != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, ErrRequest
 	}
+	if q.Action == "open" || q.Action == "save" || q.Action == "discard" {
+		return m.handleTaskPlan(r, q)
+	}
+	if q.Edit || q.Offset != 0 || q.Delete != nil || q.Recover != 0 {
+		return nil, ErrRequest
+	}
 	if q.Action == "material" {
 		return m.taskMaterial(r.Context(), q, requestSpaceID(r))
 	}
-	o, err := m.taskSetOwner(r.Context(), q)
+	o, err := m.taskSetOwner(r.Context(), &q)
 	if err != nil {
 		return nil, err
 	}
@@ -111,15 +174,6 @@ func (m *roomManager) handleTaskSets(w http.ResponseWriter, r *http.Request) (an
 	defer m.store.taskSetLife.RUnlock()
 	if err = m.store.check(false); err != nil {
 		return nil, err
-	}
-	if q.Caller.Kind == "agent" {
-		if !safeMembershipID(q.Operation) {
-			return nil, invalidField("operation_id", "需要稳定的草稿操作 ID。")
-		}
-		// Keep a member's draft retries separate from human operations and
-		// subsequent requests, including a new membership of the same Agent.
-		key, _ := json.Marshal([]any{q.Caller, q.SourceSeq, q.Operation})
-		q.Operation = fmt.Sprintf("agent.%x", sha256.Sum256(key))
 	}
 	result, err := runTaskSet(r.Context(), m.taskSets, o, q)
 	switch {
@@ -244,7 +298,14 @@ func runTaskSet(ctx context.Context, store *localtasks.Store, o localtasks.Owner
 		return nil, ErrRequest
 	}
 	if q.Caller.Kind == "agent" {
-		return store.CreateDraft(o, localtasks.DraftOrigin{SourceSeq: q.SourceSeq, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}, q.Operation, p)
+		receipt, err := store.CreateDraft(o, localtasks.DraftOrigin{SourceSeq: q.SourceSeq, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}, q.Operation, p)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			localtasks.DraftReceipt
+			Next string `json:"next_action"`
+		}{receipt, "建稿已确认，原用户可在私有卡片点「查看计划」。无需 send 重述或 open 验证，建稿消息不能打开新稿。"}, nil
 	}
 	return store.Apply(o, q.Action, q.Change, p)
 }

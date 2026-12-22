@@ -33,7 +33,7 @@ export function createTaskSetCard({document,scope,openPlan,relatedRoom,openRoom,
     const offline=scope.observationFailed();
     const status=v.archived?"已归档":room?"已冻结":v.reserved?"已冻结 · 协作进展待核对":v.has_results?"手动执行":"内置草稿";
     const version=v.version===v.first_version?"v"+v.version:"创建时 v"+v.first_version+" · 当前 v"+v.version;
-    summary.textContent=[status,version,v.count+" 项任务",offline?"暂未同步":""].filter(Boolean).join(" · ");
+    summary.textContent=[status,version,v.count+" 项任务",v.changed_files?"本版改动 "+v.changed_files+" 个文件":"",offline?"暂未同步":""].filter(Boolean).join(" · ");
     opener.textContent=room?"查看进展":"查看计划";
     prepare.disabled=offline;
     enter.disabled=offline||!room||!canEnter(room);
@@ -50,4 +50,22 @@ export function createTaskSetCard({document,scope,openPlan,relatedRoom,openRoom,
     }
   }
   return {element,opener,update,syncRoom,dispose(){element.remove();}};
+}
+
+// Attached to the revision request. The single draft card stays at creation.
+export function createTaskPlanFeedback(document) {
+  const element=document.createElement("p");
+  element.className="task-plan-feedback";
+  element.setAttribute("role","status");
+  function update({data:v}){
+    const summary={
+      published:"已发布 v"+v.version+(v.changed_files?"，改动 "+v.changed_files+" 个文件":""),
+      unchanged:"内容未变化，仍为 v"+v.version,
+      conflict:"版本或任务状态冲突，未保存。副本已保留，请确认是否对照当前计划继续修改。",
+      unsaved:"未保存。副本已保留，可要求查看差异，再决定是否恢复或放弃。",
+      unknown:"保存结果待核对，副本已保留。请在服务恢复后核对原请求，勿重复提交。"
+    };
+    element.textContent=summary[v.status]||summary.unknown;
+  }
+  return {element,update,dispose(){element.remove();}};
 }

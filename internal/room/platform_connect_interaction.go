@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/platform/permission"
 )
 
@@ -117,10 +116,9 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 	if body == &login {
 		req.ServiceInfo, req.Caller, req.OperationID, req.Version = login.ServiceInfo, login.Caller, login.OperationID, login.Version
 	}
-	var draftOwner localtasks.Owner
-	var drafts []localtasks.DraftSummary
+	var drafts taskDraftSnapshot
 	if r.URL.Path == "/v1/platforms/interactions/list" && req.Caller.Kind == "human" {
-		draftOwner, drafts = m.taskDrafts(r, req)
+		drafts = m.taskDrafts(r, req)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -141,10 +139,10 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 		writeAPIError(w, ErrBusy)
 		return
 	}
-	if len(drafts) > 0 {
-		current, err := m.taskSetOwnerLocked(r.Context(), taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
-		if err != nil || current != draftOwner {
-			drafts = nil
+	if len(drafts.drafts) > 0 {
+		current, err := m.taskSetOwnerLocked(r.Context(), &taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller})
+		if err != nil || current != drafts.owner {
+			drafts = taskDraftSnapshot{}
 		}
 	}
 	snapshot, err := svc.store.LoadRoom()

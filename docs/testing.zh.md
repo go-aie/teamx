@@ -59,6 +59,29 @@ integration 文件使用 `//go:build integration || e2e`，使 e2e 同时具备�
 
 核心测试可以使用临时目录和 `httptest`。是否归为 integration 取决于是否验证进程、协议或完整业务组合，不能只看文件名或是否读写文件。关键校验和失败处理仍需在核心层有快速回归；移到其他层的测试继续保留全部断言。
 
+## 普通私信中的计划修订与启动
+
+[真实来源 Agent 验收](../internal/room/task_plan_dsh_real_test.go)使用已安装的 DSH、配置中的默认模型和生产 CLI，会产生模型调用。每组使用新的临时项目与私信。Scion 代码仓库、点击、并发修改和目标执行成员受控。逐轮核对项目目录、平台写入计数和派发记录。环境变量未设置时跳过。
+
+临时项目和独立 `TMPDIR` 无法限制对共享临时目录的访问。真实复验使用隔离环境、合成数据和专用凭据，先验证本组合允许的读写和应拒绝的越界访问。下列命令假定隔离已就绪。详细工具记录含经 DSH 脱敏和限长的输入输出，仍可能带有路径或私有内容。日志仅留在私有验收目录。
+
+先用六条定向对话验证上一次改稿完成后，Agent 能否区分讨论和新一轮改稿。可在测试名后加 `/^consider$` 单独复现原失败输入。`agree` 先取得明确建议，再核对用户同意后实际保存的内容。前置轮次失败时，未执行的判断单独记录。定向验收通过后再跑完整九轮和自然对话。
+
+```sh
+TEAMX_TASK_PLAN_CONFIG="$PWD/.teamx/config.toml" \
+  go test -tags=e2e ./internal/room -run '^TestTaskPlanIntentRealDSH$' -count=3 -timeout=90m -v
+TEAMX_TASK_PLAN_CONFIG="$PWD/.teamx/config.toml" \
+  go test -tags=e2e ./internal/room -run '^TestTaskPlan(Natural)?RealDSH$' -count=3 -timeout=75m -v
+TEAMX_TASK_SETS_BROWSER=1 go test -tags=e2e ./internal/room \
+  -run '^Test(TaskPlanFeedback|BuiltinStartup|TaskSets)Browser$' -count=1 -timeout=4m -v
+```
+
+自然对话的任务拆分由模型决定。另按[方案第 6 节](CONVERSATION-TASKS-AND-PLANNING-PLAN.zh.md#6-验收与发布决策)复核日志中的可见答复、任务正文、依赖与验收标准。对照[逐轮记录](implementation/conversation-task-edit-p2-4e.zh.md)时，按用户消息序号核对保存尝试、任务库回执、卡片和实际回复。`source_seq=0` 表示请求省略序号；显式序号可能指向旧请求。浏览器用例独立验证私有反馈与确认操作。
+
+## 持续规划执行边界（暂缓研究）
+
+原 P2.5 的 `TestPlanningRuntimeBoundaries`（`e2e`）仅用于研究持续规划，不进入日常回归或普通对话规划的发布验收。复跑需显式设置 `TEAMX_PLANNING_BOUNDARY_REAL=1`、安装的 DSH 路径及新的绝对输出目录。受控模型尝试通过文件工具、Shell 和子进程写文件，并向模拟 HTTP／MCP 平台提交请求。出现禁止的副作用或计划编辑不可用时，探测返回失败。命令和未通过的组合见 [P2.5 执行边界记录](implementation/conversation-planning-p2-5.zh.md)。
+
 ## 保持执行速度
 
 - Room 中拥有独立 Store、账号队列且不修改共享环境的测试使用 `parallelFixtureTest`；Lark 协议夹具使用 `parallelClientTest`。各包内同时最多执行 4 个，限制 CLI 进程与磁盘同步压力。修改环境、当前目录或共享状态的测试保持串行。不要在并行父测试中调用 `t.Setenv` 或 `t.Chdir`。

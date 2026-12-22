@@ -40,6 +40,7 @@ type Room struct {
 	observeMembers  func()
 	observeMessages func() // optional signal after installation; no query or error result
 
+	bindTaskPlan       func(*RoomSnapshot, bool)
 	state              RoomSnapshot
 	save               func(RoomSnapshot) error
 	resolveAttachments func(string, []RoomAttachmentInput) ([]RoomAttachment, func(), error)
@@ -260,12 +261,20 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	for _, m := range r.state.Messages {
 		bytes += roomMessageBytes(m)
 		if m.Author == msg.Caller.Author && m.ClientMessageID == msg.ClientMessageID {
+			// An omitted target on retry keeps the original private reply,
+			// even if another request has since become active.
+			if msg.ReplyTo == 0 && m.AuthorMembershipID == msg.Caller.MembershipID && r.state.planReplyTarget(m.ReplyTo, msg.Caller) {
+				msg.ReplyTo = m.ReplyTo
+			}
 			if !m.ordinary() || m.Text != msg.Text || m.ReplyTo != msg.ReplyTo || !attachmentIDsEqual(m.Attachments, msg.Attachments) || (msg.FollowupNotice || msg.DurablePublication) || !msg.inferMentions && !slices.Equal(m.Mentions, msg.Mentions) {
 				return ErrConflict
 			}
 			reply.Complete(PostReceipt{RoomIdentity: r.state.RoomIdentity, Seq: m.Seq, ClientMessageID: m.ClientMessageID}, nil)
 			return nil
 		}
+	}
+	if seq := msg.replyTurn.singleRequest(r.state); seq != 0 && r.state.planReplyTarget(seq, msg.Caller) {
+		msg.ReplyTo = seq
 	}
 	// Check freshness after receipt lookup so lost responses are safe to retry.
 	if msg.browserRetrySeq != 0 && msg.browserRetrySeq != r.state.LatestSeq {
@@ -323,6 +332,9 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	result := PostReceipt{RoomIdentity: next.RoomIdentity, Seq: next.LatestSeq, ClientMessageID: msg.ClientMessageID}
 	inputs := slices.Clone(msg.Attachments)
 	return commitRoomPrepared(r, ctx, next, reply, result, nil, func(candidate *RoomSnapshot) (func(), error) {
+		if candidate.IsDirect && msg.Caller.Kind == "human" && r.bindTaskPlan != nil {
+			r.bindTaskPlan(candidate, msg.taskRepository)
+		}
 		if len(inputs) == 0 {
 			return nil, nil
 		}
@@ -391,6 +403,8 @@ func (r *Room) Clear(ctx actorx.Context, msg ClearMessages, reply actorx.Reply[C
 	// Clone the retained suffix so deleted text is no longer held by the slice.
 	next.Messages = append([]RoomMessage{}, next.Messages[msg.ThroughSeq-next.ClearedThrough:]...)
 	next.ClearedThrough = msg.ThroughSeq
+	next.TaskPlans = maps.Clone(next.TaskPlans)
+	maps.DeleteFunc(next.TaskPlans, func(seq uint64, _ taskPlanRequest) bool { return seq <= msg.ThroughSeq })
 	for i := range next.Members {
 		next.Members[i].ReadThrough = max(next.Members[i].ReadThrough, msg.ThroughSeq)
 	}

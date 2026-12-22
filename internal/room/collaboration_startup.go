@@ -415,7 +415,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return nil, err
 	}
 	if req.linkedTask != nil {
-		owner, err := m.taskSetOwnerLocked(ctx, taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: human})
+		owner, err := m.taskSetOwnerLocked(ctx, &taskSetRequest{ServiceInfo: req.ServiceInfo, Caller: human})
 		if err != nil {
 			return nil, err
 		}

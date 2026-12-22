@@ -1,5 +1,5 @@
 import {relatedRooms,sameRoom} from "./collaboration-related.mjs";
-import {createTaskSetCard} from "./interaction-cards/task-set.mjs";
+import {createTaskSetCard,createTaskPlanFeedback} from "./interaction-cards/task-set.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
 import {interactionView} from "./interaction-view.mjs";
 import {pageSpaceID} from "../space-context.mjs";
@@ -37,6 +37,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     platformInteractionState.generation++;platformInteractionState.busy.clear();
     for(const card of platformInteractionState.views.values())card.dispose();
     platformInteractionState.views.clear();factories.clear();
+    factories.set(key("","task-set","feedback"),()=>createTaskPlanFeedback(document));
     factories.set(key("","task-set","draft"),op=>createTaskSetCard({
       document,scope,openPlan,revealStartup,openRoom:actions.openCollaboration,canEnter:room=>roomsUI.canStartSelection(room),
       relatedRoom:v=>v.collaboration_room && state.catalogConnected && relatedRooms(state.info,state.catalog.rooms)
@@ -155,6 +156,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     for(const card of platformInteractionState.views.values())card.dispose();
     factories.clear();factorySelection="";
     const s=platformInteractionState;s.generation++;s.scope="";s.observationFailed=false;s.operations=[];s.views.clear();s.busy.clear();s.errors.clear();
+    taskSets?.setInteractionSync(false,actions.readOperation);
     notice("platform-interaction-error", "");conversationUI.renderInteractionMessages([]);
   }
 
@@ -163,8 +165,6 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     if(s.scope && s.scope!==scopeIdentity())return resetPlatformInteractions();
     syncFactories();
     if(!s.scope)return;
-    taskSets?.setInteractionSync(!scope.observationFailed(),actions.readOperation);
-    if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);connectionHost?.changed(null,s.observationFailed);return;}
     const visible=new Set(),position=conversationUI.capturePosition();
     let invalid=false;
     const views=s.operations.map(interactionView).filter(view=>{
@@ -173,6 +173,16 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       return valid && view.sourceAuthor.id===state.operator;
     });
     const startups=new Map(views.filter(v=>v.kind==="startup"&&["waiting","accepted"].includes(v.data.status)).map(v=>[v.id,v.data]));
+    for(const view of views)if(view.operationType==="task-set")
+      view.startups=(view.data.startup_operation_ids||[]).map(id=>startups.get(id)).filter(Boolean);
+    taskSets?.setInteractionSync(!scope.observationFailed(),actions.readOperation,
+      id=>views.find(v=>v.operationType==="task-set"&&v.data.task_set===id),revealStartup);
+    if(!s.operations.length && !s.views.size){conversationUI.renderInteractionMessages([]);connectionHost?.changed(null,s.observationFailed);return;}
+    for(const draft of views.filter(v=>v.operationType==="task-set")){
+      for(const edit of draft.data.edits||[]){
+        views.push({...draft,id:draft.id+"."+edit.source_seq,kind:"feedback",sourceAttached:true,sourceSeq:edit.source_seq,data:edit});
+      }
+    }
     const hosts=conversationUI.renderInteractionMessages(views.map(({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})=>({id,agentID,membershipID,sourceSeq,noticeSeq,replyToSeq,createdAt,message,sourceAttached,companionSeq})));
     const mounted=connectionHost && views.filter(v=>v.provider===connectionHost.provider && v.data.target_available && (!connectionHost.platformID || v.data.platform_id===connectionHost.platformID)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)).at(-1);
     for(const view of views) {
@@ -188,7 +198,6 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
         card.factoryKey=factoryKey;s.views.set(view.id,card);
       }
       card.settingsHosted=mounted?.id===view.id;
-      if(view.operationType==="task-set")view.startups=(op.startup_operation_ids||[]).map(id=>startups.get(id)).filter(Boolean);
       if(!card.unsupported)card.update(view);
       if(card.element.parentElement!==host)host.append(card.element);visible.add(view.id);
     }

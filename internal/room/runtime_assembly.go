@@ -301,6 +301,8 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		profiles[member.Runner.Profile] = p
 	}
 	config := m.config
+	config.bindTaskPlan = m.bindTaskPlan
+	config.isTaskRepository = m.isTaskRepository
 	config.collaborationLead = MemberIdentity{}
 	if saved.Collaboration != nil {
 		config.collaborationLead = saved.Collaboration.Definition.Lead

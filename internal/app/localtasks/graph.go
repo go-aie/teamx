@@ -6,6 +6,15 @@ import (
 	"strings"
 )
 
+// Neither path is necessarily the original. Only a revision has a baseline.
+type DuplicateTaskIDError struct {
+	First, Second Task
+}
+
+func (e *DuplicateTaskIDError) Error() string {
+	return fmt.Sprintf("%s: duplicate id %q from %s", e.Second.File, e.First.ID, e.First.File)
+}
+
 func (p *Package) validateGraph() error {
 	if len(p.Tasks) == 0 {
 		return fmt.Errorf("tasks/: at least one task required")
@@ -13,7 +22,7 @@ func (p *Package) validateGraph() error {
 	byID := map[string]Task{}
 	for _, t := range p.Tasks {
 		if prev, ok := byID[t.ID]; ok {
-			return fmt.Errorf("%s: duplicate id %q from %s", t.File, t.ID, prev.File)
+			return &DuplicateTaskIDError{First: prev, Second: t}
 		}
 		byID[t.ID] = t
 	}

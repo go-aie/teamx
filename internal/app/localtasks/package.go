@@ -52,6 +52,17 @@ type Package struct {
 	Files map[string][]byte // original bytes, including attachments
 }
 
+// TaskFile returns the path for a task ID, or an empty string if absent.
+func (p *Package) TaskFile(id string) string {
+	i, ok := slices.BinarySearchFunc(p.Tasks, id, func(t Task, key string) int {
+		return strings.Compare(t.ID, key)
+	})
+	if !ok {
+		return ""
+	}
+	return p.Tasks[i].File
+}
+
 func Parse(files []File) (*Package, error) {
 	if len(files) > MaxFiles {
 		return nil, fmt.Errorf("package exceeds %d files", MaxFiles)

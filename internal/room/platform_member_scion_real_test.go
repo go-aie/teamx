@@ -257,7 +257,7 @@ os.execv(%s,[%s]+args)
 func startScionRealAssistant(t *testing.T, m *roomManager, room roomSummary, member MemberState, profile dshProfile, endpoint string) (*service, MemberIdentity, func(string) PostReceipt, func()) {
 	t.Helper()
 	m.config.endpoint = endpoint
-	svc, e := startService(m.roomDir(room.RoomID), room.RoomID, serviceConfig{endpoint: endpoint, cliPath: productionFixtureCLI(t), maxTurns: 16, persistentScheduling: true, unifiedInputs: true, updates: m.updates, access: m.config.access, dshTurnTimeout: 3 * time.Minute, dshProfiles: map[string]dshProfile{member.Runner.Profile: profile}}, func(s *service, state RoomSnapshot) error {
+	svc, e := startService(m.roomDir(room.RoomID), room.RoomID, serviceConfig{bindTaskPlan: m.bindTaskPlan, isTaskRepository: m.isTaskRepository, endpoint: endpoint, cliPath: productionFixtureCLI(t), maxTurns: 16, persistentScheduling: true, unifiedInputs: true, updates: m.updates, access: m.config.access, dshTurnTimeout: 3 * time.Minute, dshProfiles: map[string]dshProfile{member.Runner.Profile: profile}}, func(s *service, state RoomSnapshot) error {
 		if e := s.loadMembers(state); e != nil {
 			return e
 		}
@@ -287,7 +287,7 @@ func startScionRealAssistant(t *testing.T, m *roomManager, room roomSummary, mem
 	post := func(text string) PostReceipt {
 		t.Helper()
 		key, _ := newOpaqueID()
-		p, e := svc.room.Call[PostReceipt](ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: key, Text: text})
+		p, e := svc.postMessage(ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: key, Text: text})
 		if e != nil {
 			t.Fatal(e)
 		}

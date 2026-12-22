@@ -103,8 +103,10 @@ version and returned IDs; read remote author/body/revision/head before deciding.
 Never automatically resend, change backend or fall back to REST. Review land may
 still be queued after acceptance; report landed only after reading actual state.
 
-For a built-in task set with a Scion repository, use the confirmed repository_url
-and the TeamX task set. Keep the startup card. Do not create or claim Issues.
+For a built-in task set with a Scion repository, use the confirmed repository_url.
+TeamX binds the existing plan and published version in the original private
+conversation. Local DSH infers a single current startup request. See launch --help
+for other cases. Keep the startup card. Do not create or claim Issues.
 For analysis alone, use `collaboration plan --source-seq SEQ` to read the Scion scope.
 For an explicit request to save an Epic or Issue in this conversation use
 `collaboration link --help`. The author can refresh or unlink in 任务.

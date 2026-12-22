@@ -131,6 +131,8 @@ type apiError struct {
 }
 
 type service struct {
+	isTaskRepository         func(string) bool
+	planCopies               planCopies
 	browserTurns             sync.Map // MemberIdentity -> *browserTurn, only during local browser execution
 	browserPrompts           sync.Map // MemberIdentity -> active browser_open call ID
 	settleCollaborationTools func(context.Context, MemberIdentity) error
@@ -320,6 +322,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 	if err != nil {
 		return nil, err
 	}
+	room.bindTaskPlan = config.bindTaskPlan
 	updates := config.updates
 	if updates == nil {
 		updates = newUIUpdateHub()
@@ -358,6 +361,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		settings:             config.settings,
 		platformIdentities:   config.platformIdentities,
 		platformGuidance:     config.platformGuidance,
+		isTaskRepository:     config.isTaskRepository,
 		workspaceOperationID: config.workspaceOperationID,
 		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, store: store,
 		rt: rt, room: addr, scheduler: scheduler, ctx: ctx, cancel: cancel,
@@ -374,6 +378,12 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		environment:          config.environment,
 		models:               config.models, modelTargets: config.modelTargets,
 		uiProfiles: config.uiProfiles,
+	}
+	if state.IsDirect {
+		s.planCopies.changed = func() { s.invalidate("interactions", MemberIdentity{}) }
+		if err := s.planCopies.init(store.dir); err != nil {
+			return nil, err
+		}
 	}
 	s.materialAttachments = s.roomMaterialAttachments(nil)
 	if s.uiProfiles == nil {
@@ -606,7 +616,7 @@ func (s *service) close(ctx context.Context) error {
 	}
 	s.cancel()
 	s.closed = true
-	s.closeError = errors.Join(cleanupErr, s.store.Close())
+	s.closeError = errors.Join(cleanupErr, s.planCopies.close(), s.store.Close())
 	return s.closeError
 }
 
@@ -1133,7 +1143,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		result, err = callRoomWrite[PostReceipt](r.Context(), s.room, PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
+		result, err = s.postMessage(r.Context(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
 			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: inferred,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller), browserReplySeq: s.browserReplySeq(req.Caller)})
 		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {

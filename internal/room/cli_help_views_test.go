@@ -145,6 +145,7 @@ func TestScopedHelpDoesNotAccessServiceOrCredentials(t *testing.T) {
 		{"platforms selection cancel", "human explicitly requests", "--chat-id"},
 		{"platforms selection notify", "--mode", "--chat-id"},
 		{"platforms selection acknowledge", "result_version", "--chat-id"},
+		{"collaboration tasks", "create --source-seq", "open --source-seq"},
 		{"calendar", "claim", "human_source"},
 		{"calendar list", "--state", "--request-file"},
 		{"calendar get", "--result", "human_source"},
@@ -162,6 +163,29 @@ func TestScopedHelpDoesNotAccessServiceOrCredentials(t *testing.T) {
 					t.Fatal("wrong scoped/offline help", err, stderr.String(), out.String())
 				}
 			})
+		}
+	}
+	for _, tc := range []struct{ scope, want, absent string }{
+		{"material", "material [--path", "create --source-seq"},
+		{"read", "open --source-seq", "--edit"},
+		{"edit", "open --edit", "update --set"},
+	} {
+		values["TEAMX_TASK_HELP"] = tc.scope
+		help := taskHelpFor(func(k string) string { return values[k] }, "")
+		if !strings.Contains(help, tc.want) || strings.Contains(help, tc.absent) {
+			t.Fatal(tc.scope, help)
+		}
+	}
+	for _, tc := range []struct{ path, want, absent string }{
+		{"tasks", "create --input", "--source-seq"},
+		{"tasks open", "open --edit", "--source-seq"},
+		{"tasks save", "--source-seq SEQ", "save --source-seq"},
+		{"launch", "launch --input -", `"source_seq":8,"repository_url"`},
+	} {
+		args := strings.Fields("collaboration " + tc.path + " --help")
+		help, ok := localCLIHelp(args, func(k string) string { return values[k] }, empty)
+		if !ok || !strings.Contains(help, tc.want) || strings.Contains(help, tc.absent) {
+			t.Fatal(tc.path, help)
 		}
 	}
 	if calls.Load() != 0 {

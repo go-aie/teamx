@@ -136,6 +136,8 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
  .task-directory-row .collaboration-task { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
  .task-directory-row .quiet { display:block; }
 }
+#task-sets-update { margin:8px 16px 0; flex:none; }
+#task-sets-update button { margin-left:8px; }
 #task-sets .task-error { margin:12px 20px 0; }
 #task-sets-body { padding:12px 20px 20px; }
 #task-sets h3 { margin:8px 0; font-size:var(--font-title); }

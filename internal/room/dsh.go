@@ -94,6 +94,7 @@ type dshComponent interface {
 }
 
 type dshBackend struct {
+	plans              *planCopies
 	nativePage         bool
 	execution          agent.ExecutionFactory
 	executionResources *executionResources
@@ -291,6 +292,17 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		conversation = "direct (one-to-one with the human operator)"
 	}
 	lead := b.collaborationLead != (MemberIdentity{}) && b.collaborationLead == opts.MemberIdentity
+	// Local CLI discovery only. The service checks every request independently.
+	switch {
+	case lead || b.managedAssignment != "":
+		toolEnv["TEAMX_TASK_HELP"] = "material"
+	case b.plans != nil:
+		toolEnv["TEAMX_TASK_HELP"] = "edit"
+	case b.isDirect:
+		toolEnv["TEAMX_TASK_HELP"] = "read"
+	default:
+		toolEnv["TEAMX_TASK_HELP"] = "create"
+	}
 	backendGuide := strings.TrimSpace(dshBackendGuide)
 	if b.nativePage {
 		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment

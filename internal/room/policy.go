@@ -191,21 +191,26 @@ func (s *Store) readPolicy(id MemberIdentity) (PolicyView, error) {
 }
 
 func (s *Store) readAgentPolicy(id MemberIdentity) (agentPolicyView, error) {
+	view, _, err := s.readTurnPolicy(id)
+	return view, err
+}
+
+func (s *Store) readTurnPolicy(id MemberIdentity) (agentPolicyView, *TurnRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, _, err := s.loadPolicyLocked(id, false)
 	if err != nil {
-		return agentPolicyView{}, err
+		return agentPolicyView{}, nil, err
 	}
 	agent, err := s.runningTurnLocked(id, 0)
 	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, os.ErrNotExist) {
-		return agentPolicyView{}, err
+		return agentPolicyView{}, nil, err
 	}
 	turn := uint64(0)
 	if err == nil {
 		turn = agent.TurnNumber
 	}
-	return agentPolicy(p, turn, time.Now()), nil
+	return agentPolicy(p, turn, time.Now()), agent.Turn, nil
 }
 
 func (s *Store) policyRevisionLocked(id MemberIdentity, caller Caller, c PolicyChange, history []PolicyRevision) (PolicyRevision, error) {

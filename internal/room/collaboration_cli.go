@@ -87,7 +87,7 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 	}
 	switch action {
 	case "prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
-		if *id == "" {
+		if *id == "" && !(action == "launch" && !provided["assignment"] && env("TEAMX_TASK_HELP") == "edit") {
 			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
 		}
 	}
@@ -438,6 +438,9 @@ func runCollaborationConversationCLI(ctx context.Context, action, endpoint, room
 	}
 	if decoder.Decode(new(any)) != io.EOF || body.Source != (RoomIdentity{}) {
 		return ErrRequest
+	}
+	if action == "launch" && id == "" && (body.RepositoryURL == "" || body.TaskURL != "" || body.Root != (taskapi.TaskRef{})) {
+		return invalidField("id", "Platform launches require --id STABLE_ID. Reuse the original ID and input on retry. For a built-in plan supply repository_url instead. If unknown, ask the user with send before launch.")
 	}
 	client := cliClient{endpoint: endpoint, http: &http.Client{}}
 	identity, err := client.identity(ctx, room, env)

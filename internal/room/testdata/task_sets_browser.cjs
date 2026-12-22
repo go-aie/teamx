@@ -23,7 +23,7 @@ const {execFileSync}=require("node:child_process");
     return require("node:fs").readFileSync(await (await pending).path());
   }
   page.on("pageerror",e=>errors.push(e.message));
-  let protect=false;
+  let protect=false,secondRequest;
   page.on("dialog",d=>protect?d.dismiss():d.accept(d.type()==="prompt"?"停止调研":undefined));
   page.setDefaultTimeout(8000);
   try {
@@ -90,6 +90,10 @@ const {execFileSync}=require("node:child_process");
       }
       await page.setViewportSize({width:1280,height:800});
       const denied=page.locator(".task-set-card").filter({hasText:"导出计划 1280"});
+      await denied.getByRole("button",{name:"查看计划"}).click();
+      await dialog.getByText("创建时 v1 · 当前 v2").waitFor();
+      assert.equal(await dialog.getByText("导出计划 360").count(),0);
+      await click("关闭任务");
       await page.route("**/v1/collaboration/tasksets",route=>route.fulfill({status:403,json:{code:"identity"}}),{times:1});
       await denied.getByRole("button",{name:"查看计划"}).click();
       await dialog.getByText(/计划暂不可用/).waitFor();
@@ -103,6 +107,56 @@ const {execFileSync}=require("node:child_process");
       await page.locator("#send").click();
       await page.locator("#timeline").getByText(text,{exact:true}).first().waitFor();
     };
+    if(process.argv[4]==="feedback"){
+      const request=async (params,status=200)=>{
+        const res=await fetch(process.argv[2]+"/v1/collaboration/tasksets",{
+          method:"POST",headers:{Authorization:"Bearer "+process.env.TEAMX_EXECUTION_TOKEN,"Content-Type":"application/json"},
+          body:JSON.stringify({...JSON.parse(process.env.DRAFT_REQUEST),...params})
+        });
+        const body=await res.text();
+        assert.equal(res.status,status,body);
+        return JSON.parse(body);
+      };
+      const plan=await request({action:"create",source_seq:1,operation_id:"export",
+        task_plan:{title:"导出计划",tasks:[{key:"api",title:"生成表格",body:"输出 CSV"}]}});
+      await draft.waitFor();
+      await send("补充讨论。".repeat(450));
+      await send("请把输出格式改为 TSV 并保存");
+      const visible=el=>el.evaluate(n=>{
+        const r=n.getBoundingClientRect(),t=document.querySelector("#timeline").getBoundingClientRect();
+        return r.bottom>t.top&&r.top<t.bottom;
+      });
+      assert.equal(await visible(draft),false);
+      const edit=await request({action:"open",edit:true,source_seq:3});
+      const file=require("node:path").join(edit.edit_directory,edit.tasks[0].file),fs=require("node:fs");
+      fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("CSV","TSV"));
+      await request({action:"save",source_seq:3});
+      await draft.getByText(/当前 v2/).waitFor();
+      assert.equal(await visible(draft),false);
+      const feedback=page.locator("#timeline .task-plan-feedback");
+      await feedback.waitFor();
+      assert.match(await feedback.innerText(),/已发布 v2.*1 个文件/);
+      assert.ok(await visible(feedback));
+      await page.setViewportSize({width:360,height:700});
+      await send("请改为 JSON 并保存");
+      await request({action:"open",edit:true,source_seq:4});
+      const human={...JSON.parse(process.env.DRAFT_REQUEST),caller:{kind:"human",id:process.env.USER}};
+      const updated=await page.request.post(process.argv[2]+"/v1/collaboration/tasksets",{
+        headers:{Origin:process.argv[2]},
+        data:{...human,action:"update",task_set:plan.task_set,expected_revision:2,
+          task_plan:{title:"导出计划",tasks:[{key:"api",title:"生成表格",body:"人工修改"}]}}
+      });
+      assert.equal(updated.status(),200,await updated.text());
+      await request({action:"save",source_seq:4},409);
+      const conflict=feedback.filter({hasText:/冲突，未保存。副本已保留，请确认/});
+      await conflict.waitFor();
+      assert.ok(await visible(conflict));
+      assert.equal(await visible(draft),false);
+      assert.equal(await feedback.count(),2);
+      assert.equal(await draft.count(),1);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     const fillRequest=async text=>{
       const source=dialog.getByLabel("启动请求");
       assert.equal(await source.inputValue(),"");
@@ -220,6 +274,14 @@ const {execFileSync}=require("node:child_process");
     await click("编辑");
     const readme=dialog.getByLabel("README.md");
     await readme.fill((await readme.inputValue()).replace("导出筛选结果","第二版")+"\n\n[越界链接](../README.md) [缺失文件](assets/absent.png) [本页](#验收标准) [无效锚点](#不存在) [查看验证](tasks/003-verify.md#验收标准)");
+    if(process.argv[4]){
+      await page.route("**/v1/collaboration/tasksets",async route=>{
+        secondRequest=route.request().postDataJSON();
+        assert.equal(secondRequest.action,"update");
+        assert.equal((await route.fetch()).status(),200);
+        await route.abort();
+      },{times:1});
+    }
     await click("保存草稿");
     await dialog.getByText("第二版",{exact:true}).waitFor();
     assert.equal(await rows.locator('[aria-pressed=true]').count(),0);
@@ -317,7 +379,44 @@ const {execFileSync}=require("node:child_process");
       for(const name of ["README.md",...files])assert.deepEqual(entry(path,name),entry(exported,name));
       await card.getByRole("button",{name:"取消",exact:true}).click();
       await card.getByText("已取消协作启动").waitFor();
-      await send("重新启动第二版协作");
+      await draft.getByRole("button",{name:"查看计划"}).click();
+      await click("编辑");
+      const unsaved=(await readme.inputValue())+"\n手工未保存";
+      await readme.fill(unsaved);
+      const reader=await browser.newPage({viewport:{width:1280,height:800}});
+      reader.setDefaultTimeout(8000);
+      await reader.goto(process.argv[2]);
+      await reader.locator(`[data-room-key*='${process.argv[3]}'] .room-choice`).click();
+      await reader.locator(".task-set-card").getByRole("button",{name:"查看计划"}).click();
+      const panel=reader.locator("#task-sets");
+      for(const name of ["更多","查看原文","README.md"])await panel.getByRole("button",{name,exact:true}).click();
+      const original=panel.locator("pre.files-text");
+      const originalText=await original.innerText();
+      const foreign={...secondRequest,action:"get",caller:{kind:"human",id:"other"}};
+      delete foreign.files;delete foreign.expected_revision;
+      const denied=await page.request.post(process.argv[2]+"/v1/collaboration/tasksets",{data:foreign,headers:{Origin:process.argv[2]}});
+      assert.equal(denied.status(),403);
+      assert.doesNotMatch(await denied.text(),/第二版|联调|assets/);
+      const newer=structuredClone(secondRequest);
+      newer.expected_revision=2;
+      newer.files.find(f=>f.name==="README.md").data=Buffer.from(readmeText+"\n并发修订").toString("base64");
+      const updated=await page.request.post(process.argv[2]+"/v1/collaboration/tasksets",{data:newer,headers:{Origin:process.argv[2]}});
+      assert.equal(updated.status(),200,await updated.text());
+      for(const host of [panel,dialog])await host.getByText(/已发布 v3，当前仍为 v2/).waitFor();
+      assert.equal(await original.innerText(),originalText);
+      assert.equal(await readme.inputValue(),unsaved);
+      await reader.close();
+      protect=true;await click("查看新版");protect=false;
+      assert.equal(await readme.inputValue(),unsaved);
+      await click("保存草稿");
+      await dialog.locator("#task-sets-error").getByText(/当前版本 v3/).waitFor();
+      assert.equal(await readme.inputValue(),unsaved);
+      await click("查看新版");
+      await dialog.getByText(/并发修订/).first().waitFor();
+      await click("关闭任务");
+      await draft.getByText(/创建时 v1 · 当前 v3/).waitFor();
+      assert.equal(await draft.count(),1);
+      await send("重新启动第三版协作");
       const directory=async()=>{
         await page.locator("#room-menu-label").click();
         await page.locator("#conversation-open-tasks").click();
@@ -325,9 +424,14 @@ const {execFileSync}=require("node:child_process");
       };
       const item=dialog.getByRole("button",{name:/第二版/});
       await directory();await item.click();await click("准备代码协作");
-      await fillRequest("重新启动第二版协作");
+      await fillRequest("重新启动第三版协作");
       await click("生成启动卡");
-      await card.getByRole("button",{name:"开始协作",exact:true}).click();
+      const third=card.filter({hasText:/内置任务.*第二版.*v3/});
+      await third.waitFor();
+      await draft.getByRole("button",{name:"查看计划"}).click();
+      await click("查看启动卡");
+      await page.waitForFunction(()=>document.activeElement.textContent==="开始协作");
+      await third.getByRole("button",{name:"开始协作",exact:true}).click();
       await page.getByText("协作已启动",{exact:true}).first().waitFor({timeout:30000});
       const requests=[];
       const measure=r=>{
@@ -393,7 +497,7 @@ const {execFileSync}=require("node:child_process");
       assert.ok(await verify.evaluate(n=>document.activeElement===n));
       await verify.click();
       await click("原文");
-      await dialog.getByText("tasks/003-verify.md · v2").waitFor();
+      await dialog.getByText("tasks/003-verify.md · v3").waitFor();
       assert.deepEqual(await downloadBytes(dialog.getByRole("button",{name:"下载"})),entry(exported,"tasks/003-verify.md"));
       await page.keyboard.press("Escape");
       await click("返回任务依赖图");

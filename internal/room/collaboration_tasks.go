@@ -132,6 +132,8 @@ func (m *roomManager) resolveTaskRequest(ctx context.Context, req *collaboration
 	return nil, err
 }
 
+const missingPlanRepository = "本次请求未启动或生成卡片。缺少 repository_url。仓库或目标分支不明时请用 send 询问用户，收到回复后再申请启动。"
+
 // Resolve a short request only for a new card or read-only plan. Confirmation
 // and recovery must use the exact saved policy, never the current defaults.
 func (m *roomManager) resolveTaskSet(ctx context.Context, in collaborationSelection, human Caller, epoch string) (collaborationSelection, error) {
@@ -165,35 +167,11 @@ func (m *roomManager) resolveTaskSet(ctx context.Context, in collaborationSelect
 		return in, conflictReason("task_set", "任务集已归档、执行或占用。", "请复制为新草稿后启动。")
 	}
 	if in.RepositoryURL == "" {
-		return in, invalidField("repository_url", "请选择支持独立代码协作的仓库。")
+		return in, invalidField("repository_url", missingPlanRepository)
 	}
-	m.mu.Lock()
-	connections, err := m.readPlatforms()
-	m.mu.Unlock()
+	bindings, err := m.taskRepository(owner.Space, in.RepositoryURL)
 	if err != nil {
 		return in, err
-	}
-	var bindings codeapi.Bindings
-	for _, c := range connections.Platforms {
-		r, ok := m.platformCatalog.CodeRepository(c.Provider)
-		if !ok || r.ResolveURL == nil {
-			continue
-		}
-		access := codeapi.AccessRef{SpaceID: owner.Space, PlatformID: c.ID, PlatformVersion: c.Version}
-		repo, review, e := r.ResolveURL(c.URL, in.RepositoryURL, access)
-		if e != nil {
-			continue
-		}
-		if repo.Access != access || repo.Repository.Provider != c.Provider || repo.Repository.Instance != c.URL || review.Access != access {
-			return in, ErrIdentity
-		}
-		if bindings.Repository.Kind != "" {
-			return in, invalidField("repository_url", "多个连接匹配该仓库，请明确账号。")
-		}
-		bindings.Repository, bindings.Review = repo, review
-	}
-	if bindings.Repository.Kind == "" {
-		return in, invalidField("repository_url", "当前连接不支持该仓库的独立代码协作。任务集仍可单独管理。")
 	}
 	in.Root = (localtasks.Version{Owner: owner, ID: in.TaskSet}).Root()
 	bindings.Task = codeapi.TaskBinding{Provider: in.Root.Provider, Instance: owner.Space, Scope: view.ID, Access: codeapi.AccessRef{SpaceID: owner.Space}}
@@ -209,4 +187,38 @@ func (m *roomManager) resolveTaskSet(ctx context.Context, in collaborationSelect
 	in.CodePolicy.Publication = &collaboration.TaskPublication{Version: view.Version, Digest: view.Digest}
 	in.TaskSet, in.RepositoryURL, in.TaskVersion = "", "", 0
 	return in, nil
+}
+
+// Local URL resolution only. Check connections before posting to the Room,
+// then recheck when resolving the actual collaboration destination.
+func (m *roomManager) taskRepository(space, link string) (codeapi.Bindings, error) {
+	var bindings codeapi.Bindings
+	m.mu.Lock()
+	connections, err := m.readPlatforms()
+	m.mu.Unlock()
+	if err != nil {
+		return bindings, err
+	}
+	for _, c := range connections.Platforms {
+		r, ok := m.platformCatalog.CodeRepository(c.Provider)
+		if !ok || r.ResolveURL == nil {
+			continue
+		}
+		access := codeapi.AccessRef{SpaceID: space, PlatformID: c.ID, PlatformVersion: c.Version}
+		repo, review, e := r.ResolveURL(c.URL, link, access)
+		if e != nil {
+			continue
+		}
+		if repo.Access != access || repo.Repository.Provider != c.Provider || repo.Repository.Instance != c.URL || review.Access != access {
+			return bindings, ErrIdentity
+		}
+		if bindings.Repository.Kind != "" {
+			return bindings, invalidField("repository_url", "多个连接匹配该仓库，请明确账号。")
+		}
+		bindings.Repository, bindings.Review = repo, review
+	}
+	if bindings.Repository.Kind == "" {
+		return bindings, invalidField("repository_url", "当前连接不支持该仓库的独立代码协作。任务集仍可单独管理。")
+	}
+	return bindings, nil
 }

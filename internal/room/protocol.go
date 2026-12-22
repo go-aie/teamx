@@ -62,6 +62,8 @@ type MemberList struct {
 }
 
 type PostMessage struct {
+	replyTurn          directTurn // trusted window for implicit private plan replies
+	taskRepository     bool       // trusted classification before entering the Room actor
 	browserRetrySeq    uint64
 	browserReplySeq    uint64 // trusted system reply for this Agent turn
 	controlledQuestion bool   // trusted saved-question publication; never decoded from HTTP
