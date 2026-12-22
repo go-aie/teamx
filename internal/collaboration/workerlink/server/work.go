@@ -15,6 +15,9 @@ import (
 )
 
 func capability(h link.Hello) bool {
+	if h.Scope.Member != "" {
+		return h.Scope.Valid() && h.MaxWorkers == 1 && h.Host != "" && h.Capability == link.MemberCapability && h.Adapter == "codex/v1" && h.SupportsCodex()
+	}
 	if h.Scope.Execution {
 		return h.Host != "" && h.Capability == link.Execute && h.Adapter == "codex/v1" && h.SupportsCodex()
 	}
@@ -41,7 +44,7 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 	var zero agent.TurnResult
 	p.mu.Lock()
 	s := p.current
-	if !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	if !s.Scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
@@ -288,6 +291,22 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		// without retrying a changed source as a connection failure.
 		_ = reply.Source.WriteArchive(ctx, w)
 		return
+	}
+	if op.job.Member != "" {
+		// A Room callback may outlive the grant. Check again before releasing
+		// the page or acknowledging proof, without holding the lock over I/O.
+		p.mu.Lock()
+		authorized := valid() && time.Since(p.lastSync) < 20*time.Second
+		p.mu.Unlock()
+		if !authorized {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		// Canceled input must not enable work. Keep completed tool receipts
+		// intact so a committed publication can still be reconciled.
+		if (e.Kind == "page" || e.Kind == "proof") && op.ctx.Err() != nil {
+			reply = link.Reply{Failure: context.Canceled.Error()}
+		}
 	}
 	json.NewEncoder(w).Encode(reply)
 }

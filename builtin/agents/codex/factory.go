@@ -3,7 +3,6 @@ package codex
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
@@ -48,6 +47,10 @@ var legacyRuntime = map[string]runtimeID{
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
+	inject, reuse  bool
+	send           func(context.Context, string, string) (string, error)
+	measure        func(string, time.Duration)
+	observeTurn    func(packet, string, string)
 	binary, auth   string
 	expected       runtimeID
 	checkedAccount string
@@ -74,6 +77,10 @@ type state struct {
 	// A pause may settle the receive process before the first work turn.
 	// Recheck the confirmed page on the original thread before enabling tools.
 	PendingWork bool
+	// An uncertain injection blocks a new call. Preserve the page boundary
+	// so that re-confirming a non-final page can never enable work.
+	AwaitingProof bool `json:",omitempty"`
+	More          bool `json:",omitempty"`
 	// A newly opened session has no native thread until the first formal page.
 	AwaitingPage bool `json:",omitempty"`
 	Binding      agent.ExecutionBinding
@@ -89,11 +96,15 @@ func read(dir string) (state, error) {
 	if v.AwaitingPage && (v.Thread != "" || v.Turn != "" || v.Call != "" || v.BodySHA256 != "" || v.Ready || v.PendingWork) {
 		return v, errors.New("inconsistent Codex session before first page")
 	}
+	if !v.validDelivery() {
+		return v, errProof
+	}
 	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || !validConfigDigest(v.ConfigDigest) || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil
 }
+func (v state) injected() bool    { return v.Call != "" && v.Turn == "" }
 func hashText(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 func settledState(dir string) (state, error) {
 	owner, err := lock(dir)
@@ -108,6 +119,9 @@ func (f factory) CheckResume(dir string) error {
 	if err != nil {
 		return err
 	}
+	if e := f.checkDelivery(v); e != nil {
+		return e
+	}
 	return v.runtimeID().check(f.binary)
 }
 
@@ -115,6 +129,12 @@ func (f factory) CheckResume(dir string) error {
 func (factory) CheckReset(dir string) error {
 	_, err := settledState(dir)
 	return err
+}
+func (f factory) checkDelivery(v state) error {
+	if v.Call != "" && v.injected() != f.inject {
+		return errProof
+	}
+	return nil
 }
 func (f factory) CheckResumeConfig(l agent.Launch) error {
 	v, e := read(l.StateDir)
@@ -124,7 +144,7 @@ func (f factory) CheckResumeConfig(l agent.Launch) error {
 	if l.ExecutionBinding != v.Binding || l.Workspace != v.Workspace || l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != v.Assignment || l.Instructions != v.Instructions {
 		return errors.New("Codex frozen session changed")
 	}
-	return nil
+	return f.checkDelivery(v)
 }
 func (v state) runtimeID() runtimeID {
 	if v.Version == "" && v.HostDigest == "" && v.Runtime == legacyRuntime.Binary {
@@ -217,8 +237,14 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	} else if e := id.check(f.binary); e != nil {
 		return nil, e
 	}
-	if !filepath.IsAbs(l.Workspace) || !filepath.IsAbs(l.StateDir) || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) || l.ToolEnv["TEAMX_ASSIGNMENT_ID"] == "" || f.bind == nil {
-		return nil, errors.New("Codex requires bound local assignment")
+	assignment := l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != ""
+	workerBound := assignment && f.bind != nil && f.send == nil
+	memberBound := !assignment && f.bind == nil && f.send != nil && !l.ExecutionBinding.Probe && l.ExecutionBinding.MembershipID != ""
+	if (f.inject || f.reuse) && (!memberBound || id.Version != injectionVersion) {
+		return nil, errors.New("Codex optimized input requires a bound member and CLI " + injectionVersion)
+	}
+	if !filepath.IsAbs(l.Workspace) || !filepath.IsAbs(l.StateDir) || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) || (!workerBound && !memberBound) {
+		return nil, errors.New("Codex requires an isolated workspace and a bound execution")
 	}
 	real, e := filepath.EvalSymlinks(l.Workspace)
 	if e != nil {
@@ -238,7 +264,10 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	if f.checkedAccount != "" && account != f.checkedAccount {
 		return nil, errors.New("Codex account changed since preflight")
 	}
-	w := &worker{factory: f, observe: l.ObserveActivity, dir: l.StateDir, timeout: l.TurnTimeout, cli: f.bind(l), writer: persistence.NewWriter(persistence.DefaultOperations())}
+	w := &worker{factory: f, observe: l.ObserveActivity, dir: l.StateDir, timeout: l.TurnTimeout, writer: persistence.NewWriter(persistence.DefaultOperations())}
+	if f.bind != nil {
+		w.cli = f.bind(l)
+	}
 	if w.timeout <= 0 {
 		w.timeout = 5 * time.Minute
 	}
@@ -393,6 +422,14 @@ func (w *worker) runServer(ctx context.Context, fn func(*server) error) (err err
 		return e
 	}
 	defer func() { err = errors.Join(err, os.Remove(auth)) }()
+	return w.serve(ctx, env, func(s *server, _ int) error {
+		s.loginDigest = sha256.Sum256(data)
+		return fn(s)
+	})
+}
+
+func (w *worker) serve(ctx context.Context, env []string, fn func(*server, int) error) (err error) {
+	started := time.Now()
 	cmd := exec.CommandContext(ctx, w.binary, "app-server")
 	group(cmd)
 	cmd.Dir = w.v.Workspace
@@ -410,7 +447,7 @@ func (w *worker) runServer(ctx context.Context, fn func(*server) error) (err err
 	if e = cmd.Start(); e != nil {
 		return e
 	}
-	s := &server{in: in, lines: bufio.NewScanner(out)}
+	s := &server{in: in, lines: bufio.NewScanner(out), observeTurn: w.observeTurn}
 	defer func() {
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
@@ -432,9 +469,35 @@ func (w *worker) runServer(ctx context.Context, fn func(*server) error) (err err
 	if e = s.send(object{"method": "initialized", "params": object{}}); e != nil {
 		return e
 	}
-	return fn(s)
+	if w.measure != nil {
+		w.measure("startup", time.Since(started))
+	}
+	return fn(s, cmd.Process.Pid)
 }
+
+func sendTool() object {
+	return object{"type": "function", "name": "send", "description": "Publish one Room message after host confirmation.", "inputSchema": object{"type": "object", "properties": object{"text": object{"type": "string"}}, "required": []string{"text"}, "additionalProperties": false}}
+}
+
 func (w *worker) attach(s *server, profile string) (thread, error) {
+	if w.send != nil {
+		return w.attachTools(s, profile, []object{sendTool()})
+	}
+	return w.attachTools(s, profile, []object{{
+		"type": "function", "name": "collaboration",
+		"description": "Bound TeamX collaboration CLI. Pass args after collaboration, and JSON input as stdin. Available only after host confirmation.",
+		"inputSchema": object{
+			"type": "object",
+			"properties": object{
+				"args":  object{"type": "array", "items": object{"type": "string"}},
+				"stdin": object{"type": "string"},
+			},
+			"required": []string{"args"}, "additionalProperties": false,
+		},
+	}})
+}
+
+func (w *worker) attachTools(s *server, profile string, tools []object) (thread, error) {
 	var r struct {
 		Thread                                    thread
 		Model, ModelProvider, Cwd, ApprovalPolicy string
@@ -449,12 +512,19 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 	// Discovery can finish after the server's first read times out.
 	// Retry only that read on the same process, before starting or resuming a thread.
 	readAccount := func() error { return s.call("account/read", object{"refreshToken": false}, &account) }
+	start := time.Now()
 	err := readAccount()
 	if errors.Is(err, errRoutingTimeout) {
+		if w.measure != nil {
+			w.measure("account_retry", time.Since(start))
+		}
 		err = readAccount()
 	}
 	if err != nil {
 		return thread{}, err
+	}
+	if w.measure != nil {
+		w.measure("account", time.Since(start))
 	}
 	if account.Account.Type != "chatgpt" {
 		return thread{}, ErrLogin
@@ -464,11 +534,15 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 	if w.v.Thread != "" {
 		method = "thread/resume"
 		params["threadId"] = w.v.Thread
-	} else {
-		params["dynamicTools"] = []object{{"type": "function", "name": "collaboration", "description": "Bound TeamX collaboration CLI. Pass args after collaboration, and JSON input as stdin. Available only after host confirmation.", "inputSchema": object{"type": "object", "properties": object{"args": object{"type": "array", "items": object{"type": "string"}}, "stdin": object{"type": "string"}}, "required": []string{"args"}, "additionalProperties": false}}}
+	} else if len(tools) > 0 {
+		params["dynamicTools"] = tools
 	}
+	start = time.Now()
 	if e := s.call(method, params, &r); e != nil {
 		return thread{}, e
+	}
+	if w.measure != nil {
+		w.measure("thread", time.Since(start))
 	}
 	b := r.Sandbox
 	cwd, e := filepath.EvalSymlinks(r.Cwd)
@@ -525,134 +599,3 @@ func (w *worker) Close(ctx context.Context) error {
 }
 
 var ErrPending = errors.New("Codex process group still active")
-
-func (w *worker) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.TurnResult, error) {
-	return w.RunPage(ctx, p, nil)
-}
-func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (r agent.TurnResult, err error) {
-	if w.owner == nil || w.pending != 0 || w.v.Active {
-		return r, errors.New("Codex session unavailable")
-	}
-	a := &turnActivity{observe: w.observe}
-	w.activity.Store(a)
-	defer w.activity.Store(nil)
-	ctx, cancel := context.WithTimeout(ctx, w.timeout)
-	defer cancel()
-	var prompt strings.Builder
-	for _, b := range p {
-		if b.Type != "text" {
-			return r, errors.New("Codex requires text input")
-		}
-		prompt.WriteString(b.Text)
-		prompt.WriteString("\n")
-	}
-	if page == nil && !w.v.Ready && !w.v.PendingWork {
-		return r, errProof
-	}
-	if page != nil {
-		if page.Confirm == nil || page.Call == "" || page.Read == nil {
-			return r, errProof
-		}
-		w.v.Ready, w.v.PendingWork = false, false
-	}
-	w.v.Active = true
-	if err = w.save(); err != nil {
-		return r, err
-	}
-	defer func() {
-		if w.pending == 0 {
-			w.v.Active = false
-			err = errors.Join(err, w.save())
-		}
-	}()
-	id := w.v.Thread
-	if page != nil {
-		var turn string
-		var content agent.PageContent
-		err = w.withServer(ctx, func(s *server) error {
-			native, e := w.attach(s, "receive")
-			if e != nil {
-				return e
-			}
-			if w.v.AwaitingPage {
-				// Persist the native identity before sending input. An interrupted
-				// turn may only be recovered against this exact thread.
-				id = native.ID
-				w.v.Thread, w.v.AwaitingPage = id, false
-				if e = w.save(); e != nil {
-					return e
-				}
-			}
-			content, e = page.Read(ctx)
-			if e != nil {
-				return e
-			}
-			if content.Body == "" {
-				return errProof
-			}
-			turn, _, e = s.run(ctx, id, "receive", page.Call, content.Body, nil)
-			return e
-		})
-		if err != nil {
-			return r, err
-		}
-		err = w.withServer(ctx, func(s *server) error {
-			var read struct{ Thread thread }
-			if e := s.call("thread/read", object{"threadId": id, "includeTurns": true}, &read); e != nil {
-				return e
-			}
-			return w.confirmPage(ctx, read.Thread, turn, page, content)
-		})
-		if err != nil || content.More {
-			return r, err
-		}
-	}
-	err = w.withServer(ctx, func(s *server) error {
-		native, e := w.attach(s, "worker")
-		if e != nil {
-			return e
-		}
-		if e = w.v.beginWork(native); e != nil {
-			return e
-		}
-		if e := w.save(); e != nil {
-			return e
-		}
-		s.activity = a
-		_, result, e := s.run(ctx, id, "worker", rand.Text(), "Host confirmed input. Work is now enabled.\n"+prompt.String(), w.cli)
-		r = result
-		snapshot := a.snapshot()
-		r.Events, r.EventsTruncated = snapshot.Events, snapshot.EventsTruncated
-		return e
-	})
-	return r, err
-}
-
-func (w *worker) confirmPage(ctx context.Context, native thread, turn string, page *agent.RoomPage, content agent.PageContent) error {
-	if err := native.verify(w.v.Thread, turn, page.Call, content.Body); err != nil {
-		return err
-	}
-	w.v.Turn, w.v.Call, w.v.BodySHA256 = turn, page.Call, hashText(content.Body)
-	if err := w.save(); err != nil {
-		return err
-	}
-	if err := page.Confirm(ctx, page.Call, content.Body); err != nil {
-		return err
-	}
-	w.v.PendingWork = !content.More
-	return nil
-}
-
-func (v *state) beginWork(native thread) error {
-	if v.PendingWork {
-		body, err := native.receipt(v.Thread, v.Turn, v.Call)
-		if err != nil || hashText(body) != v.BodySHA256 {
-			return errProof
-		}
-		v.PendingWork, v.Ready = false, true
-	}
-	if !v.Ready {
-		return errProof
-	}
-	return nil
-}

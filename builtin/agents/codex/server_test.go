@@ -149,3 +149,42 @@ func TestWorkerActivity(t *testing.T) {
 		t.Fatal("unbounded events")
 	}
 }
+
+func TestMemberToolAdmission(t *testing.T) {
+	const input = `{"id":1,"result":{"turn":{"id":"t"}}}
+{"id":2,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","arguments":{"text":"消息"}}}
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}`
+	for _, tc := range []struct {
+		profile, from, to string
+		worker, allowed   bool
+	}{
+		{"worker", "", "", false, true},
+		{"receive", "", "", false, false},
+		{"worker", "", "", true, false},
+		{"worker", "send", "collaboration", false, false},
+		{"worker", `"turnId":"t"`, `"turnId":"old"`, false, false},
+		{"worker", `"text":"消息"`, `"text":"消息","room":"other"`, false, false},
+	} {
+		s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(strings.Replace(input, tc.from, tc.to, 1)))}
+		called := false
+		var cli CLI
+		if tc.worker {
+			cli = func(context.Context, []string, string, Check) (string, error) {
+				t.Fatal("send reached worker")
+				return "", nil
+			}
+		} else {
+			s.publish = func(_ context.Context, call, text string) (string, error) {
+				if call != "c" || text != "消息" {
+					t.Fatal("changed send request")
+				}
+				called = true
+				return "ok", nil
+			}
+		}
+		_, _, err := s.run(t.Context(), "thread", tc.profile, "call", "body", cli)
+		if called != tc.allowed || (err == nil) != tc.allowed {
+			t.Fatal(tc, called, err)
+		}
+	}
+}

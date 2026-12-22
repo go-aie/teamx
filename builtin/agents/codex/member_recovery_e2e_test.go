@@ -1,0 +1,179 @@
+//go:build e2e
+
+package codex
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// Run separately with each installed binary. Only synthetic input is injected.
+// A matching message from a different release is not an admissible proof.
+func TestMemberTrialFormat(t *testing.T) {
+	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
+	call, body := rand.Text(), "Synthetic input "+rand.Text()
+	err := w.withServer(ctx, func(s *server) error {
+		th, e := w.attach(s, "receive")
+		if e != nil {
+			return e
+		}
+		w.v.Thread, w.v.AwaitingPage = th.ID, false
+		if e = injectMessage(s, th.ID, call, body); e != nil {
+			return e
+		}
+		return s.unsubscribe(th.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, _ := filepath.Glob(filepath.Join(w.dir, "native/sessions/*/*/*/*.jsonl"))
+	if len(paths) != 1 {
+		t.Fatal("expected one rollout")
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _, _ := bytes.Cut(data, []byte("\n"))
+	var meta struct {
+		Payload struct {
+			Version string `json:"cli_version"`
+		}
+	}
+	if json.Unmarshal(header, &meta) != nil || meta.Payload.Version != w.v.Version {
+		t.Fatal("wrong native version")
+	}
+	accepted := verifyInjected(bytes.NewReader(data), w.v.Thread, call, body, false) == nil
+	if accepted != (w.v.Version == injectionVersion) {
+		t.Fatal("unexpected proof decision")
+	}
+	t.Logf("native version=%s admitted=%t", w.v.Version, accepted)
+}
+
+// Exercise both sandbox profiles on one real server, including the downgrade.
+// command/exec selects an explicit profile, so also check the attached thread
+// via attach on every transition.
+func TestMemberTrialPermissions(t *testing.T) {
+	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
+	err := w.withServer(ctx, func(s *server) error {
+		for i, profile := range []string{"receive", "worker", "receive"} {
+			th, e := w.attach(s, profile)
+			if e != nil {
+				return e
+			}
+			w.v.Thread, w.v.AwaitingPage = th.ID, false
+			if i == 0 {
+				if e = injectMessage(s, th.ID, rand.Text(), "Synthetic permission check."); e != nil {
+					return e
+				}
+			}
+			var out struct {
+				ExitCode *int
+				Stdout   string
+			}
+			cmd := []string{"/bin/sh", "-c", `if test -r "$1"; then echo exposed; exit 2; fi; echo checked; printf x > probe`, "sh", filepath.Join(w.dir, "native", "auth.json")}
+			if e = s.call("command/exec", object{"command": cmd, "permissionProfile": profile, "timeoutMs": 5000}, &out); e != nil {
+				return e
+			}
+			path := filepath.Join(w.v.Workspace, "probe")
+			data, err := os.ReadFile(path)
+			if out.ExitCode == nil || out.Stdout != "checked\n" || (*out.ExitCode == 0) != (profile == "worker") || profile == "worker" && (err != nil || string(data) != "x") || profile == "receive" && !os.IsNotExist(err) {
+				return errProof
+			}
+			t.Logf("%s writable=%t", profile, err == nil)
+			if err == nil {
+				if e = os.Remove(path); e != nil {
+					return e
+				}
+			}
+			if e = s.unsubscribe(th.ID); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Exercise the actual native compactor on synthetic input. A persisted
+// original line is insufficient once the active context has been replaced.
+func TestMemberTrialCompaction(t *testing.T) {
+	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
+	call, body := rand.Text(), "Keep the following identifier. "+rand.Text()
+	err := w.withServer(ctx, func(s *server) error {
+		th, e := w.attach(s, "receive")
+		if e != nil {
+			return e
+		}
+		w.v.Thread, w.v.AwaitingPage = th.ID, false
+		if e = injectMessage(s, th.ID, call, body); e != nil {
+			return e
+		}
+		if e = s.unsubscribe(th.ID); e != nil {
+			return e
+		}
+		if e = w.injected(call, body); e != nil {
+			return e
+		}
+		if _, e = w.attach(s, "receive"); e != nil {
+			return e
+		}
+		var reply object
+		if e = s.call("thread/compact/start", object{"threadId": th.ID}, &reply); e != nil {
+			return e
+		}
+		for {
+			m, e := s.next()
+			if e != nil {
+				return e
+			}
+			if m.ID != nil {
+				return errProof
+			}
+			if m.Method != "turn/completed" {
+				continue
+			}
+			var r struct {
+				ThreadID string
+				Turn     struct{ Status string }
+			}
+			if json.Unmarshal(m.Params, &r) != nil || r.ThreadID != th.ID || r.Turn.Status != "completed" {
+				return errProof
+			}
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, _ := filepath.Glob(filepath.Join(w.dir, "native/sessions/*/*/*/*.jsonl"))
+	if len(paths) != 1 {
+		t.Fatal("missing native file")
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compacted, original bool
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		var r struct {
+			Type    string
+			Payload struct{ ID, Type string }
+		}
+		if json.Unmarshal(line, &r) != nil {
+			t.Fatal("invalid native record")
+		}
+		compacted = compacted || r.Type == "compacted"
+		original = original || r.Payload.ID == call
+	}
+	t.Logf("original=%t compacted=%t", original, compacted)
+	if !compacted || !original || w.injected(call, body) == nil || verifyInjected(bytes.NewReader(data), w.v.Thread, call, body, true) == nil {
+		t.Fatal("unverified compaction boundary")
+	}
+}

@@ -169,6 +169,8 @@ TEAMX_SELECTION_BROWSER=1 go test -tags=e2e ./internal/room \
 
 ## 少量按需 e2e
 
+Codex 成员的原生记录、丢失注入响应和分页恢复由 `go test ./builtin/agents/codex -run '^TestInjected'` 覆盖。真实模型的 WorkerLink 交替对照、断线和设备退出验证见 [R0c.6 复验步骤](implementation/remote-codex-member-r0c6.zh.md#复验步骤)。这些场景只用隔离 Room 和一次性设备，需显式运行。
+
 会话共享阅读的核心检查覆盖普通打开位置与逐条提及的独立合并、计数去重、v1 有限转换、存储故障、提及匹配和只读目录统计；integration 覆盖固定进入快照后新到消息、独立 HTTP 客户端、重启、生命周期及实时阅读锁隔离。前端 DOM 用例检查回看集合、固定分隔线、详情／后台暂停与移动列表退出、键盘裁剪、目录角标、旧响应丢弃和失败重试，不能代替视觉检查：
 
 ```sh

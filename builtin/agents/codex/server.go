@@ -4,6 +4,7 @@ package codex
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,11 +16,14 @@ import (
 
 type object = map[string]any
 type server struct {
-	activity   *turnActivity
-	in         io.Writer
-	lines      *bufio.Scanner
-	seq        int
-	lastMethod string
+	loginDigest [sha256.Size]byte
+	observeTurn func(packet, string, string)
+	publish     func(context.Context, string, string) (string, error)
+	activity    *turnActivity
+	in          io.Writer
+	lines       *bufio.Scanner
+	seq         int
+	lastMethod  string
 }
 type packet struct {
 	ID                    json.RawMessage
@@ -133,10 +137,7 @@ type Check func([]string) (string, int, error)
 type CLI func(context.Context, []string, string, Check) (string, error)
 type toolRequest struct {
 	ThreadID, TurnID, Tool, CallID string
-	Arguments                      struct {
-		Args  []string
-		Stdin string
-	}
+	Arguments                      json.RawMessage
 }
 
 func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (string, agent.TurnResult, error) {
@@ -153,27 +154,56 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		if err != nil {
 			return turn, r, err
 		}
+		if s.observeTurn != nil {
+			s.observeTurn(m, id, turn)
+		}
 		if m.ID != nil {
 			var q toolRequest
-			if cli == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.Tool != "collaboration" || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
+			if profile != "worker" || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
 				return turn, r, errors.New("unauthorized Codex tool request")
 			}
 			seen[q.CallID] = true
-			title := collaborationTitle(q.Arguments.Args)
-			s.activity.tool(q.CallID, title, "in_progress", "")
-			text, e := cli(ctx, q.Arguments.Args, q.Arguments.Stdin, func(args []string) (string, int, error) {
-				var out struct {
-					Stdout, Stderr string
-					ExitCode       *int
+			var title, text string
+			var e error
+			switch {
+			case s.publish != nil && cli == nil && q.Tool == "send":
+				var args map[string]string
+				if json.Unmarshal(q.Arguments, &args) != nil {
+					return turn, r, errors.New("invalid send arguments")
 				}
-				if err := s.call("command/exec", object{"command": args, "permissionProfile": "worker", "outputBytesCap": 32768, "timeoutMs": 120000}, &out); err != nil {
-					return "", -1, err
+				body := args["text"]
+				if len(args) != 1 || len(body) == 0 || len(body) > 16<<10 {
+					return turn, r, errors.New("invalid send request")
 				}
-				if out.ExitCode == nil {
-					return "", -1, errors.New("missing check result")
+				title = "发送消息"
+				s.activity.tool(q.CallID, title, "in_progress", "")
+				text, e = s.publish(ctx, q.CallID, body)
+			case s.publish == nil && cli != nil && q.Tool == "collaboration":
+				var args struct {
+					Args  []string
+					Stdin string
 				}
-				return out.Stdout + out.Stderr, *out.ExitCode, nil
-			})
+				if json.Unmarshal(q.Arguments, &args) != nil {
+					return turn, r, errors.New("invalid collaboration arguments")
+				}
+				title = collaborationTitle(args.Args)
+				s.activity.tool(q.CallID, title, "in_progress", "")
+				text, e = cli(ctx, args.Args, args.Stdin, func(args []string) (string, int, error) {
+					var out struct {
+						Stdout, Stderr string
+						ExitCode       *int
+					}
+					if err := s.call("command/exec", object{"command": args, "permissionProfile": "worker", "outputBytesCap": 32768, "timeoutMs": 120000}, &out); err != nil {
+						return "", -1, err
+					}
+					if out.ExitCode == nil {
+						return "", -1, errors.New("missing check result")
+					}
+					return out.Stdout + out.Stderr, *out.ExitCode, nil
+				})
+			default:
+				return turn, r, errors.New("unauthorized Codex tool request")
+			}
 			if e != nil {
 				text += "\n" + e.Error()
 			}

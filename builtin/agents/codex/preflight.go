@@ -75,6 +75,13 @@ func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
 	return factory{binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
 }
 
+// MemberFactory explicitly selects native page injection and one app-server
+// per page. The host must bind send to the authorized member operation.
+// Assignment workers always use Factory and the separate receive turn.
+func (r CheckedRuntime) MemberFactory(send func(context.Context, string, string) (string, error)) agent.Factory {
+	return factory{binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, send: send, inject: true, reuse: true}
+}
+
 func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool) (err error) {
 	root, e := os.MkdirTemp("", "teamx-codex-")
 	if e != nil {

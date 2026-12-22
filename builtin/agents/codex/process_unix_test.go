@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,6 +165,50 @@ func TestPauseAfterPageConfirmation(t *testing.T) {
 	}
 }
 
+// A successful receive does not authorize a different installation or
+// account to consume the pending work, even within the same open session.
+func TestPendingWorkRechecksIdentity(t *testing.T) {
+	dir := t.TempDir()
+	w := worker{dir: dir, timeout: time.Second, writer: persistence.NewWriter(persistence.DefaultOperations())}
+	w.binary, w.auth = filepath.Join(dir, "codex"), filepath.Join(dir, "auth.json")
+	w.v = state{
+		Thread: "original", Turn: "receive", Call: "call", BodySHA256: hashText("page"), PendingWork: true,
+		Account: hashText("owner"), Runtime: hashText("binary"), HostDigest: hashText("host"), Version: "0.179.0",
+		Model: Model, ConfigDigest: hashText(config), Binding: agent.ExecutionBinding{Generation: filepath.Base(dir)},
+	}
+	var err error
+	if w.owner, err = lock(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer w.owner.Close()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := w.v
+	write(hostPath(w.binary), "host")
+	for _, tc := range []struct{ account, token, binary string }{
+		{"other", "opaque", "binary"},
+		{"owner", "header.eyJleHAiOjF9.signature", "binary"}, // exp = 1
+		{"owner", "opaque", "upgrade"},
+	} {
+		write(w.auth, `{"auth_mode":"chatgpt","tokens":{"account_id":"`+tc.account+`","access_token":"`+tc.token+`"}}`)
+		write(w.binary, tc.binary)
+		if _, err := w.RunPrompt(t.Context(), nil); err == nil || errors.Is(err, errProof) {
+			t.Fatal("expected denial before attaching the work thread", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "native")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("prepared an app-server with the changed identity")
+		}
+		saved, err := read(dir)
+		if err != nil || saved != original {
+			t.Fatal("lost pending work after identity change", err)
+		}
+	}
+}
+
 func TestExitedParentDoesNotSettleTools(t *testing.T) {
 	// A crashed app-server can leave a live tool in its process group.
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "sleep 30 & kill -KILL $$")
@@ -311,7 +356,8 @@ func TestLoginChanged(t *testing.T) {
 	}
 }
 
-func TestAwaitingFirstPage(t *testing.T) {
+func isolatedLaunch(t *testing.T) (CheckedRuntime, agent.Launch) {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "generation")
 	binary, auth := filepath.Join(root, "codex"), filepath.Join(root, "auth.json")
@@ -322,8 +368,15 @@ func TestAwaitingFirstPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f := factory{binary: binary, auth: auth, expected: runtimeID{Binary: hashText("binary"), Host: hashText("host"), Version: "0.179.0"}, bind: func(agent.Launch) CLI { return nil }}
-	l := agent.Launch{Workspace: t.TempDir(), StateDir: dir, ExecutionBinding: agent.ExecutionBinding{Generation: filepath.Base(dir)}, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": "a"}}
+	r := CheckedRuntime{binary: binary, auth: auth, id: runtimeID{Binary: hashText("binary"), Host: hashText("host"), Version: "0.179.0"}}
+	return r, agent.Launch{Workspace: t.TempDir(), StateDir: dir, ExecutionBinding: agent.ExecutionBinding{Generation: filepath.Base(dir)}}
+}
+
+func TestAwaitingFirstPage(t *testing.T) {
+	r, l := isolatedLaunch(t)
+	f := r.Factory(func(agent.Launch) CLI { return nil })
+	l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": "a"}
+	dir := l.StateDir
 	var w *worker
 	for _, resume := range []bool{false, true} {
 		c, err := f.Open(t.Context(), l, resume)
@@ -364,5 +417,101 @@ func TestAwaitingFirstPage(t *testing.T) {
 			t.Fatal("accepted inconsistent or unsettled session")
 		}
 		w.v = original
+	}
+}
+
+func TestInjectedPageRecovery(t *testing.T) {
+	for _, more := range []bool{true, false} {
+		r, l := isolatedLaunch(t)
+		l.ExecutionBinding.MembershipID = "member"
+		ctx := t.Context()
+		send := func(context.Context, string, string) (string, error) { return "", errProof }
+		f := r.MemberFactory(send)
+		l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": "a"}
+		if _, err := f.Open(ctx, l, false); err == nil {
+			t.Fatal("member factory accepted an assignment")
+		}
+		l.ToolEnv = nil
+		other := r
+		other.id.Version = "0.178.0"
+		if _, err := other.MemberFactory(send).Open(ctx, l, false); err == nil {
+			t.Fatal("member factory accepted a different CLI")
+		}
+		open := func(resume bool) *worker {
+			c, err := f.Open(ctx, l, resume)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c.(*worker)
+		}
+		w := open(false)
+		w.v.Thread, w.v.AwaitingPage = "thread", false
+		page := agent.PageContent{Body: "body", More: more}
+		// The request was written but the app-server did not return a response.
+		s := &server{in: io.Discard, lines: bufio.NewScanner(strings.NewReader(""))}
+		if err := w.injectPage(s, "call", page); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal(err)
+		}
+		if err := w.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r.Factory(nil).CheckResume(l.StateDir) == nil {
+			t.Fatal("changed delivery method")
+		}
+		w = open(true)
+		if w.v.More != more || !w.v.AwaitingProof || w.v.admitInjection("other") == nil || w.v.admitInjection("call") != nil {
+			t.Fatal("uncertain delivery lost or superseded")
+		}
+		if _, err := w.RunPrompt(ctx, nil); err != errProof {
+			t.Fatal("unconfirmed work", err)
+		}
+		if _, err := w.rolloutBody("call", false); err == nil {
+			t.Fatal("accepted missing proof")
+		}
+		dir := filepath.Join(w.dir, "native", "sessions", "2026", "12", "22")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		const log = `{"type":"session_meta","payload":{"id":"thread","cli_version":"0.179.0"}}
+{"type":"response_item","payload":{"id":"call","type":"message","role":"user","content":[{"type":"input_text","text":"body"}]}}
+`
+		write := func(data string) {
+			if err := os.WriteFile(filepath.Join(dir, "rollout-test-thread.jsonl"), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(log)
+		p := &agent.RoomPage{Call: "call", Confirm: func(context.Context, string, string) error { return nil }}
+		if err := w.confirmInput(ctx, p, page); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.save(); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		w = open(true)
+		native := thread{ID: "thread"}
+		if w.v.beginWork(native) == nil {
+			t.Fatal("accepted injection as receive turn")
+		}
+		if more {
+			if w.v.admitInjection("next") != nil || w.v.admitInjection("call") == nil || w.beginInjectedWork(native, "call", page.Body) == nil {
+				t.Fatal("wrong continuation for non-final page")
+			}
+		} else {
+			write(strings.Replace(log, `"body"`, `"edited"`, 1))
+			if w.beginInjectedWork(native, "call", page.Body) == nil || w.v.Ready {
+				t.Fatal("accepted altered native proof")
+			}
+			write(log)
+			if w.v.admitInjection("next") == nil || w.beginInjectedWork(native, "call", page.Body) != nil || w.v.admitInjection("call") != ErrWorkReleased {
+				t.Fatal("wrong continuation for final page")
+			}
+		}
+		if err := w.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

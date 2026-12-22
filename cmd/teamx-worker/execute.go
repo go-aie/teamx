@@ -148,6 +148,12 @@ func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
 	return r.outcome()
 }
 func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress) link.Executor {
+	return scopedExecutor(root, current, display, link.Scope{}, nil)
+}
+
+type memberFactory func(*codex.CheckedRuntime, deviceTurn) agent.Factory
+
+func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress, scope link.Scope, member memberFactory) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
 		progress := display.begin(j.ID)
 		defer func() { progress.end(err) }()
@@ -156,10 +162,16 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 			return result, codex.ErrRuntime
 		}
 		gen := j.Binding.Generation
-		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || j.Assignment == "" || len(j.Parent) != 64 {
+		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || !scope.AllowsJob(j) {
 			return result, link.ErrProtocol
 		}
-		dir := filepath.Join(root, link.Fingerprint(j.Assignment))
+		owner := j.Assignment
+		if member != nil && j.Member != "" {
+			owner = j.Member
+		} else if member != nil || j.Member != "" || owner == "" || len(j.Parent) != 64 {
+			return result, link.ErrProtocol
+		}
+		dir := filepath.Join(root, link.Fingerprint(owner))
 		if err = link.PrivateDirectory(dir); err != nil {
 			return result, err
 		}
@@ -214,11 +226,20 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 			defer func() { cancel(); <-done }()
 		}
 		t := deviceTurn{progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
-		if e = t.prepare(ctx, j, writer); e != nil {
-			return result, errors.Join(e, link.ErrWorkspacePreparation)
+		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout}
+		var f agent.Factory
+		if member != nil {
+			if err = link.PrivateDirectory(t.dir); err != nil {
+				return result, err
+			}
+			f = member(checked, t)
+		} else {
+			if e = t.prepare(ctx, j, writer); e != nil {
+				return result, errors.Join(e, link.ErrWorkspacePreparation)
+			}
+			l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}
+			f = checked.Factory(func(agent.Launch) codex.CLI { return t.cli })
 		}
-		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}}
-		f := checked.Factory(func(agent.Launch) codex.CLI { return t.cli })
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {
 			return result, link.ErrSource
@@ -251,13 +272,21 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 				return err
 			}}
 		}
-		if reader, ok := c.(agent.ActivityReader); ok {
+		if reader, ok := c.(agent.ActivityReader); ok && (member == nil || j.BriefActivity) {
 			reporting, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
 			go func() { defer close(done); reportActivity(reporting, reader, j.ToolTiming, send) }()
 			defer func() { cancel(); <-done }()
 		}
 		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
+		if member != nil {
+			out := agent.TurnResult{StopReason: r.StopReason}
+			if j.BriefActivity {
+				out = link.ToolActivity(r, j.ToolTiming)
+				out.StopReason = r.StopReason
+			}
+			return out, err
+		}
 		return link.FinishActivity(r, j.ToolTiming), err
 	}
 }

@@ -23,7 +23,27 @@ const Execute = "codex-turn/v1"
 // TurnTimeout bounds one remote Codex turn, including model and tool calls.
 const TurnTimeout = time.Hour
 
+// MemberKey freezes one private conversation and generation for a single-slot grant.
+func MemberKey(b agent.ExecutionBinding) string {
+	if b.Probe || b.UserID == "" || b.SpaceID == "" || b.RoomID == "" || b.RoomInstance == "" || b.AgentID == "" || b.MembershipID == "" || b.Generation == "" {
+		return ""
+	}
+	return "member:" + Digest(b)
+}
+
+const MemberCapability = "codex-member/r0"
+
+func (s Scope) AllowsJob(j Job) bool {
+	if s.Member == "" {
+		return j.Member == "" && !j.BriefActivity
+	}
+	return s.Valid() && s.Account == j.Binding.UserID && s.Space == j.Binding.SpaceID && s.Member == j.Member && s.Member == MemberKey(j.Binding) &&
+		j.Assignment == "" && j.Parent == "" && j.SourceDigest == "" && len(j.Call) == 26 && j.Instructions != ""
+}
+
 type Job struct {
+	Member        string `json:",omitempty"`
+	BriefActivity bool   `json:",omitempty"`
 	// Older servers strictly decode finish receipts. Send timing only
 	// when the server advertised support on this job.
 	ToolTiming                                               bool `json:",omitempty"`

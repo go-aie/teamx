@@ -391,11 +391,41 @@ func TestExecutionTargets(t *testing.T) {
 		{"darwin", "amd64", 1, true}, {"darwin", "amd64", 2, true}, {"darwin", "arm64", link.MaxWorkers, true},
 		{"linux", "amd64", 1, true}, {"linux", "amd64", 2, true},
 		{"linux", "arm64", 1, true}, {"linux", "arm64", 2, true}, {"linux", "other", 1, false},
-		{"linux", "amd64", link.MaxWorkers+1, false}, {"windows", "arm64", 1, false}, {"darwin", "other", 1, false},
+		{"linux", "amd64", link.MaxWorkers + 1, false}, {"windows", "arm64", 1, false}, {"darwin", "other", 1, false},
 	} {
 		h.OS, h.Arch, h.MaxWorkers = tc.os, tc.arch, tc.limit
 		if ValidHello(h) != tc.want {
 			t.Errorf("unexpected admission for %+v", tc)
+		}
+	}
+}
+
+func TestRemoteCodexMemberGrant(t *testing.T) {
+	b := agent.ExecutionBinding{UserID: "owner", SpaceID: "space", MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "dm", RoomInstance: "one"}, AgentID: "A", MembershipID: "member"}, Generation: "g"}
+	s := link.Scope{Account: b.UserID, Space: b.SpaceID, Execution: true, Member: link.MemberKey(b)}
+	j := link.Job{Member: s.Member, Binding: b, Call: rand.Text(), Instructions: "DM"}
+	old := link.Scope{Account: s.Account, Space: s.Space, Execution: true, PerCollaboration: true}
+	h := link.Hello{Protocol: link.Protocol, Scope: s, Host: "device", OS: "darwin", Arch: "arm64", Adapter: "codex/v1", Capability: link.MemberCapability, MaxWorkers: 1}
+	if old.AllowsJob(j) || s.AllowsRepository("repo") || s.AllowsJob(link.Job{Assignment: "x"}) || ValidHello(h) != s.Valid() || s.AllowsJob(j) != s.Valid() {
+		t.Fatal("mixed grant or capability")
+	}
+	h.Capability = link.Execute
+	if ValidHello(h) {
+		t.Fatal("member grant accepted with old collaboration capability")
+	}
+	for _, mutate := range []func(*link.Job){
+		func(j *link.Job) { j.Binding.SpaceID = "other" },
+		func(j *link.Job) { j.Binding.RoomInstance = "other" },
+		func(j *link.Job) { j.Binding.MembershipID = "other" },
+		func(j *link.Job) { j.Binding.Generation = "other" },
+		func(j *link.Job) { j.Parent = "mixed" },
+		func(j *link.Job) { j.Assignment = "mixed" },
+		func(j *link.Job) { j.SourceDigest = "mixed" },
+	} {
+		bad := j
+		mutate(&bad)
+		if s.AllowsJob(bad) {
+			t.Fatal("wrong member or mixed job admitted")
 		}
 	}
 }

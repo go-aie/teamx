@@ -1,0 +1,224 @@
+package codex
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-aie/teamx/agent"
+)
+
+const injectionVersion = "0.179.0"
+
+var ErrWorkReleased = errors.New("Codex work already enabled; reconcile the original operation")
+
+// Only inspect the isolated generation's native store. The public turns view
+// omits injected messages. Audit mode is confined to a settled checkpoint.
+func (w *worker) rolloutBody(call string, audit bool) (string, error) {
+	root, err := os.OpenRoot(filepath.Join(w.dir, "native", "sessions"))
+	if err != nil {
+		return "", errProof
+	}
+	defer root.Close()
+	paths, err := fs.Glob(root.FS(), "*/*/*/rollout-*.jsonl")
+	if err != nil || len(paths) != 1 || !strings.HasSuffix(paths[0], "-"+w.v.Thread+".jsonl") {
+		return "", errProof
+	}
+	info, err := root.Lstat(paths[0])
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errProof
+	}
+	f, err := root.Open(paths[0])
+	if err != nil {
+		return "", errProof
+	}
+	defer f.Close()
+	if w.v.Version != injectionVersion {
+		return "", errProof
+	}
+	return injectedBody(f, w.v.Thread, call, audit)
+}
+
+// Once work was released, later work records can corroborate past delivery
+// only. This mode must never be used to admit a new work turn.
+func injectedBody(r io.Reader, id, call string, audit bool) (string, error) {
+	if id == "" || call == "" {
+		return "", errProof
+	}
+	lines := bufio.NewScanner(r)
+	lines.Buffer(nil, 16<<20)
+	// ScanLines also returns an unterminated final line, even when a write
+	// stopped just after the closing brace.
+	lines.Split(func(data []byte, eof bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if eof && len(data) > 0 {
+			return 0, nil, errProof
+		}
+		return 0, nil, nil
+	})
+	var body string
+	first, work := true, false
+	for lines.Scan() {
+		var record struct {
+			Type    string
+			Payload struct {
+				ID, Type, Role string
+				Version        string `json:"cli_version"`
+				Content        json.RawMessage
+			}
+		}
+		if !utf8.Valid(lines.Bytes()) || json.Unmarshal(lines.Bytes(), &record) != nil {
+			return "", errProof
+		}
+		q := record.Payload
+		if first {
+			if record.Type != "session_meta" || q.ID != id || q.Version != injectionVersion {
+				return "", errProof
+			}
+			first = false
+			continue
+		}
+		switch record.Type {
+		case "response_item", "event_msg":
+			if q.Type == "" || q.Type == "thread_rolled_back" || q.Type == "context_compacted" || q.Type == "compaction" {
+				return "", errProof
+			}
+		case "world_state", "turn_context", "token_usage_record":
+		default:
+			return "", errProof
+		}
+		if body != "" {
+			if q.ID == call {
+				return "", errProof
+			}
+			if record.Type == "event_msg" && q.Type == "thread_settings_applied" {
+				continue
+			}
+			if !audit {
+				return "", errProof
+			}
+			if record.Type == "event_msg" && q.Type == "task_started" {
+				work = true
+			}
+			if !work {
+				return "", errProof
+			}
+			continue
+		}
+		if q.ID != call {
+			continue
+		}
+		var content []struct{ Type, Text string }
+		if record.Type != "response_item" || q.Type != "message" || q.Role != "user" || json.Unmarshal(q.Content, &content) != nil || len(content) != 1 || content[0].Type != "input_text" || content[0].Text == "" {
+			return "", errProof
+		}
+		body = content[0].Text
+	}
+	if lines.Err() != nil || body == "" {
+		return "", errProof
+	}
+	return body, nil
+}
+
+func injectMessage(s *server, id, call, body string) error {
+	var r object
+	msg := object{"type": "message", "role": "user", "id": call, "content": []object{{"type": "input_text", "text": body}}}
+	return s.call("thread/inject_items", object{"threadId": id, "items": []object{msg}}, &r)
+}
+
+func (s *server) unsubscribe(id string) error {
+	var r struct{ Status string }
+	if err := s.call("thread/unsubscribe", object{"threadId": id}, &r); err != nil {
+		return err
+	}
+	if r.Status != "unsubscribed" {
+		return errors.New("thread still subscribed")
+	}
+	return nil
+}
+
+// AuditMemberPage only checks a settled checkpoint. It cannot start work.
+func AuditMemberPage(dir string, b agent.ExecutionBinding, call, body string, released bool) (string, error) {
+	owner, err := lock(dir)
+	if err != nil {
+		return "", err
+	}
+	defer owner.Close()
+	v, err := read(dir)
+	if err != nil {
+		return "", err
+	}
+	if v.Binding != b || v.Assignment != "" || v.Turn != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
+		return "", errProof
+	}
+	w := worker{dir: dir, v: v}
+	if actual, e := w.rolloutBody(call, released); e != nil || actual != body {
+		return "", errProof
+	}
+	return hashText(v.Thread), nil
+}
+
+func (v state) validDelivery() bool {
+	if !v.injected() {
+		return !v.More && !v.AwaitingProof
+	}
+	if v.Assignment != "" || v.Binding.MembershipID == "" || v.Binding.Probe || v.Version != injectionVersion || !sha256Digest.MatchString(v.BodySHA256) {
+		return false
+	}
+	if v.More || v.AwaitingProof {
+		return !v.Ready && !v.PendingWork
+	}
+	return v.Ready != v.PendingWork
+}
+
+func (v state) admitInjection(call string) error {
+	if v.Call != call {
+		if v.AwaitingProof || v.PendingWork {
+			return errProof
+		}
+		return nil
+	}
+	if v.Ready {
+		return ErrWorkReleased
+	}
+	if !v.injected() || !v.AwaitingProof && !v.PendingWork {
+		return errProof
+	}
+	return nil
+}
+
+func (w *worker) injectPage(s *server, call string, content agent.PageContent) error {
+	// Persist before the uncertain RPC. Until this proof is reconciled no
+	// different call can overwrite the evidence or submit the page again.
+	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.Body)
+	w.v.Ready, w.v.AwaitingProof, w.v.More = false, true, content.More
+	if e := w.save(); e != nil {
+		return e
+	}
+	start := time.Now()
+	err := injectMessage(s, w.v.Thread, call, content.Body)
+	w.elapsed("inject", start)
+	return err
+}
+
+func (w *worker) beginInjectedWork(native thread, call, body string) error {
+	if !w.v.injected() || !w.v.validDelivery() || native.ID != w.v.Thread || !w.v.PendingWork || w.v.Call != call || w.v.BodySHA256 != hashText(body) {
+		return errProof
+	}
+	actual, e := w.rolloutBody(call, false)
+	if e != nil || actual != body {
+		return errProof
+	}
+	w.v.PendingWork, w.v.Ready = false, true
+	return nil
+}

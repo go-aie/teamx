@@ -1,0 +1,75 @@
+package codex
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+)
+
+func verifyInjected(r io.Reader, id, call, body string, audit bool) error {
+	actual, err := injectedBody(r, id, call, audit)
+	if err != nil || actual != body {
+		return errProof
+	}
+	return nil
+}
+
+func TestInjectedRecord(t *testing.T) {
+	const head = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\",\"cli_version\":\"0.179.0\"}}\n"
+	const item = `{"type":"response_item","payload":{"type":"message","id":"call","role":"user","content":[{"type":"input_text","text":"中文🙂\n"}]}}` + "\n"
+	const settings = `{"type":"event_msg","payload":{"type":"thread_settings_applied"}}` + "\n"
+	proof := func(log string) error {
+		return verifyInjected(strings.NewReader(log), "thread", "call", "中文🙂\n", false)
+	}
+	for _, log := range []string{head + item, head + item + settings} {
+		if err := proof(log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const started = `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n"
+	const compacted = `{"type":"compacted","payload":{}}` + "\n"
+	const rollback = `{"type":"event_msg","payload":{"type":"thread_rolled_back"}}` + "\n"
+	audit := func(log string) error {
+		return verifyInjected(strings.NewReader(log), "thread", "call", "中文🙂\n", true)
+	}
+	working := head + item + settings + started
+	if proof(working) == nil || audit(working) != nil {
+		t.Fatal("work history may only be audited")
+	}
+	for _, log := range []string{strings.TrimSuffix(head+item, "\n"), head + compacted + item, working + compacted, working + rollback, working + item, working + settings[:len(settings)-1], working + "{}\n"} {
+		if audit(log) == nil || proof(log) == nil {
+			t.Error("accepted incomplete or superseded audit record")
+		}
+	}
+	for _, field := range []string{"0.179.0", "thread", "call", "中文", "response_item", "message", "user", "input_text"} {
+		if proof(strings.Replace(head+item, field, "other", 1)) == nil {
+			t.Fatal("accepted mismatched", field)
+		}
+	}
+	for _, log := range []string{item, head, head + item + item, head + head + item, head + item + "{", head + item + strings.Replace(item, "call", "other", 1), head + item + compacted} {
+		if proof(log) == nil {
+			t.Error("accepted incomplete, duplicated or superseded evidence")
+		}
+	}
+}
+
+// Measure only the scan of synthetic history. Admission reads the file twice,
+// once before the Room proof and once before work.
+func BenchmarkInjectedHistory(b *testing.B) {
+	const head = `{"type":"session_meta","payload":{"id":"thread","cli_version":"0.179.0"}}` + "\n"
+	const item = `{"type":"response_item","payload":{"type":"message","id":"call","role":"user","content":[{"type":"input_text","text":"body"}]}}` + "\n"
+	record := `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + strings.Repeat("x", 2048) + `"}]}}` + "\n"
+	for _, size := range []int{1, 16, 64} {
+		b.Run(fmt.Sprintf("%dMiB", size), func(b *testing.B) {
+			log := head + strings.Repeat(record, (size<<20)/len(record)) + item
+			b.SetBytes(int64(len(log)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := verifyInjected(strings.NewReader(log), "thread", "call", "body", false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

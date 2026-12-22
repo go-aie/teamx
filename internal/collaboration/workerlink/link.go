@@ -51,6 +51,8 @@ func LANOrigin(origin string) bool {
 }
 
 type Scope struct {
+	// A single-member grant has no repository authority.
+	Member                     string `json:",omitempty"`
 	Account, Space, Repository string
 	Execution                  bool
 	// Existing grants retain their fixed repository, including on renewal.
@@ -60,6 +62,9 @@ type Scope struct {
 func (s Scope) Valid() bool {
 	if s.Account == "" || s.Space == "" || len(s.Account)+len(s.Space)+len(s.Repository) > 512 {
 		return false
+	}
+	if s.Member != "" {
+		return memberExecution && s.Execution && !s.PerCollaboration && s.Repository == "" && len(s.Member) == len("member:")+64 && strings.HasPrefix(s.Member, "member:")
 	}
 	if s.PerCollaboration {
 		return s.Execution && s.Repository == ""

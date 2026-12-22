@@ -18,6 +18,7 @@ const maxActivityEvents = 48
 type turnActivity struct {
 	mu        sync.Mutex
 	observe   func()
+	measure   func(string, time.Duration)
 	seq       uint64
 	ids       []string
 	events    []agent.ActivityEvent
@@ -144,6 +145,7 @@ func (a *turnActivity) item(m packet, thread, turn string, r *agent.TurnResult) 
 		Item                            struct {
 			ID, Type, Text, Status, Command string
 			ExitCode                        *int
+			DurationMS                      int64
 		}
 	}
 	if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != thread || v.TurnID != turn {
@@ -177,6 +179,9 @@ func (a *turnActivity) item(m packet, thread, turn string, r *agent.TurnResult) 
 		title = commandTitle(item.Command)
 		if done && item.ExitCode != nil {
 			output = fmt.Sprintf("退出码 %d", *item.ExitCode)
+			if a != nil && a.measure != nil && *item.ExitCode == 0 {
+				a.measure("command", time.Duration(item.DurationMS)*time.Millisecond)
+			}
 		}
 	case "fileChange":
 		title = "修改文件"
