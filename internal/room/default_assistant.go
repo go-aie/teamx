@@ -185,14 +185,18 @@ func (m *roomManager) defaultAssistantFailureLocked(code string, cause error) (*
 	return m.index.DefaultAssistant, errors.Join(cause, err)
 }
 
-// Only a still-private default creation writes initial intent. No runtime or
+// Only the default assistant and new remote DMs start enabled. No runtime or
 // backend is opened here; the regular lazy scheduler waits for real input.
-func (m *roomManager) initializeDefaultAssistantScheduling(e roomIndexEntry) error {
-	if e.CreateID != defaultAssistantCreateID {
+func (m *roomManager) initializeAssistantScheduling(e roomIndexEntry) error {
+	if e.CreateID == defaultAssistantCreateID {
+		record := m.index.DefaultAssistant
+		if record == nil || record.Status != "pending" || record.RoomIdentity != e.RoomIdentity {
+			return ErrIdentity
+		}
+	} else if e.Selection.MemberDevice == "" {
 		return nil
 	}
-	record := m.index.DefaultAssistant
-	if record == nil || record.Status != "pending" || record.RoomIdentity != e.RoomIdentity || e.Initialization == nil {
+	if e.Initialization == nil {
 		return ErrIdentity
 	}
 	store, err := openStoreWithCatalog(m.roomDir(e.RoomID), e.RoomID, nil, m.platformCatalog)
@@ -219,7 +223,7 @@ func (m *roomManager) initializeDefaultAssistantScheduling(e roomIndexEntry) err
 	if err == nil {
 		// A crash may have committed intent before the ready index. Retain it.
 		if intent != initial {
-			return fmt.Errorf("%w: unexpected default assistant initial intent", ErrInvalid)
+			return fmt.Errorf("%w: unexpected assistant initial intent", ErrInvalid)
 		}
 		return nil
 	}

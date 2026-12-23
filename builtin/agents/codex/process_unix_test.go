@@ -460,7 +460,7 @@ func TestInjectedPageRecovery(t *testing.T) {
 			t.Fatal("changed CLI resumed an existing generation")
 		}
 		w = open(true)
-		if w.v.More != more || !w.v.AwaitingProof || w.v.admitInjection("other") == nil || w.v.admitInjection("call") != nil {
+		if w.v.More != more || !w.v.AwaitingProof || w.v.admitInjection("other", nil) == nil || w.v.admitInjection("call", nil) != nil {
 			t.Fatal("uncertain delivery lost or superseded")
 		}
 		if _, err := w.RunPrompt(ctx, nil); err != errProof {
@@ -523,7 +523,7 @@ func TestInjectedPageRecovery(t *testing.T) {
 			t.Fatal("accepted injection as receive turn")
 		}
 		if more {
-			if w.v.admitInjection("next") != nil || w.v.admitInjection("call") == nil || w.beginInjectedWork(native, "call", page.Body) == nil {
+			if w.v.admitInjection("next", nil) != nil || w.v.admitInjection("call", nil) == nil || w.beginInjectedWork(native, "call", page.Body) == nil {
 				t.Fatal("wrong continuation for non-final page")
 			}
 		} else {
@@ -532,7 +532,15 @@ func TestInjectedPageRecovery(t *testing.T) {
 				t.Fatal("accepted altered native proof")
 			}
 			write(log)
-			if w.v.admitInjection("next") == nil || w.beginInjectedWork(native, "call", page.Body) != nil || w.v.admitInjection("call") != ErrWorkReleased {
+			closed := &agent.ClosedPage{Call: "call", BodySHA256: hashText(page.Body)}
+			if w.v.admitInjection("next", closed) != nil || w.v.admitInjection("call", closed) == nil {
+				t.Fatal("only a new page may follow a closed work item")
+			}
+			closed.BodySHA256 = hashText("other")
+			if w.v.admitInjection("next", closed) == nil {
+				t.Fatal("wrong page receipt")
+			}
+			if w.v.admitInjection("next", nil) == nil || w.beginInjectedWork(native, "call", page.Body) != nil || w.v.admitInjection("call", nil) != ErrWorkReleased {
 				t.Fatal("wrong continuation for final page")
 			}
 		}

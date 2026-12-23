@@ -143,6 +143,11 @@ func (b dshBackend) CheckRun() error {
 			return err
 		}
 	}
+	// Restoring scheduling intent must not make a conversation unreadable
+	// while its device is offline. reserveTurn and Open check the live grant.
+	if b.memberRemote() {
+		return nil
+	}
 	if b.nativePage {
 		_, err := b.selectedFactory().InspectRuntime(context.Background(), agent.Launch{})
 		return err

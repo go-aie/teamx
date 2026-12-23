@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -18,20 +19,72 @@ const remoteMemberGuide = `Respect pauses, withdrawals and the user's scope. Thi
 func memberRunner(device, host string) RunnerConfig {
 	return RunnerConfig{Kind: "codex", Profile: "remote/" + assistantRoleID, Device: device, Host: host}
 }
+func (m *roomManager) remoteDirectEnabled() bool {
+	return m.workers != nil && m.config.unifiedInputs && personalCodex(m.config.access) && m.defaultRuntime != nil
+}
+
 func (m *roomManager) selectMemberDevice(device string) (RunnerConfig, error) {
 	p := m.workers.get(device)
-	if p == nil || !m.config.unifiedInputs || !personalCodex(m.config.access) {
+	if p == nil || !m.remoteDirectEnabled() {
 		return RunnerConfig{}, ErrIdentity
 	}
 	s := p.Status()
-	if !m.workerOwner(s.Scope.Account) || s.Scope.Space != m.config.access.space.SpaceID || s.Device != device || !s.Scope.Members || s.Hello.MemberTools != link.MemberTools || !readyRemote(s) || s.Paused {
-		return RunnerConfig{}, link.ErrAuthorization
+	if !m.workerOwner(s.Scope.Account) || s.Scope.Space != m.config.access.space.SpaceID || s.Device != device {
+		return RunnerConfig{}, ErrIdentity
+	}
+	if reason := memberDeviceIssue(s); reason != "" {
+		return RunnerConfig{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
 	}
 	return memberRunner(device, s.Hello.Host), nil
 }
+func memberDeviceIssue(s server.Status) string {
+	switch {
+	case !s.Authorized:
+		return "设备授权已失效"
+	case !s.Scope.Members || s.Hello.MemberTools != link.MemberTools:
+		return "设备未授权文本私信"
+	case !s.Online:
+		return remoteOffline
+	case s.Paused:
+		return "设备已暂停接单"
+	case s.Report == nil:
+		return "设备正在预检"
+	case !readyRemote(s):
+		return "设备预检未通过"
+	}
+	return ""
+}
+
 func (m *roomManager) remoteMemberFactory(r RunnerConfig, id MemberIdentity) *remoteFactory {
 	return &remoteFactory{access: m.config.access, proxy: m.workers.get(r.Device), device: r.Device, host: r.Host, member: id, manager: m}
 }
+
+// Read the same grant and pending turn as admission. An active, connected
+// turn normally has a pending receipt and does not need operator attention.
+type remoteMemberView struct {
+	Name    string `json:"name,omitempty"`
+	Model   string `json:"model"`
+	Issue   string `json:"issue,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
+}
+
+func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
+	v := &remoteMemberView{Model: codex.Model}
+	if f == nil || f.proxy == nil {
+		v.Issue = "原设备不可用"
+		return v
+	}
+	s := f.proxy.Status()
+	v.Name, v.Issue = s.Name, memberDeviceIssue(s)
+	owner := link.MemberOwner(agent.ExecutionBinding{UserID: s.Scope.Account, SpaceID: s.Scope.Space, MemberIdentity: f.member})
+	if s.PendingMembers()[owner] && (!s.Online || status != nil && !status.Active) {
+		v.Pending, v.Issue = true, "原设备操作未结清"
+	} else if v.Issue == "" && status != nil && status.Status == "waiting" && status.Error == errRemoteFull.Error() {
+		v.Issue = "等待设备名额"
+	}
+	return v
+}
+
 func (b dshBackend) memberRemote() bool {
 	return b.profile.remote != nil && b.profile.remote.member != (MemberIdentity{})
 }
@@ -55,21 +108,18 @@ func (b dshBackend) reserveTurn(id MemberIdentity) (func(), error) {
 		return nil, errRemoteOffline
 	}
 	s := f.proxy.Status()
-	switch {
-	case !s.Authorized:
-		return nil, link.ErrAuthorization
-	case !s.Online:
-		return nil, errors.New(remoteOffline)
-	case s.Paused:
-		return nil, errors.New("设备已暂停接单")
-	case !readyRemote(s):
-		return nil, errors.New("设备预检未通过")
-	case !f.ready():
+	if reason := memberDeviceIssue(s); reason != "" {
+		return nil, errors.New(reason)
+	}
+	if !f.ready() {
 		return nil, link.ErrAuthorization
 	}
 	owner := link.MemberOwner(agent.ExecutionBinding{UserID: s.Scope.Account, SpaceID: s.Scope.Space, MemberIdentity: id})
 	used := m.remoteUsage()
-	if owner == "" || used == nil || s.PendingMembers()[owner] || used[f.device] >= s.Hello.MaxWorkers || s.Capacity == 0 {
+	if s.PendingMembers()[owner] {
+		return nil, errors.New("原设备操作未结清")
+	}
+	if owner == "" || used == nil || used[f.device] >= s.Hello.MaxWorkers || s.Capacity == 0 {
 		return nil, errRemoteFull
 	}
 	if _, busy := m.memberSlots.LoadOrStore(owner, f.device); busy {
@@ -196,6 +246,12 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	if t.page != nil && (saved == nil || saved.More || saved.Work != t.input().inputWorkID()) {
 		s := t.input()
 		s.roomThrough = s.startSeq
+		// A different work item can be admitted only after the original
+		// operation settled. Do not discard the device's pending work on
+		// a retry of the same item or on an unconfirmed page.
+		if saved != nil && !saved.More && saved.Work != "" {
+			job.Previous = &agent.ClosedPage{Call: saved.Call, BodySHA256: saved.Body}
+		}
 		if saved != nil && saved.More {
 			if saved.Through > s.startSeq {
 				return ErrIdentity

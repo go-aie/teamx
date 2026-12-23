@@ -142,13 +142,21 @@ type PreparedTurn struct {
 	Close    func()
 }
 
+// ClosedPage identifies the last confirmed page of a previous work item.
+// Its receipt allows a new page after cancellation before native work began.
+// It never authorizes running the previous work.
+type ClosedPage struct {
+	Call, BodySHA256 string
+}
+
 // Read hands off formal input. Call it once, immediately before sending
 // to the prepared native session. Only independent native evidence permits
 // Confirm. A failed Read or missing proof never authorizes work.
 type RoomPage struct {
-	Call    string
-	Read    func(context.Context) (PageContent, error)
-	Confirm func(context.Context, string, string) error
+	Previous *ClosedPage
+	Call     string
+	Read     func(context.Context) (PageContent, error)
+	Confirm  func(context.Context, string, string) error
 }
 
 type PageContent struct {

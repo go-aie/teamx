@@ -29,6 +29,11 @@ func (m *roomManager) authorizationChanged(owner string) {
 	m.updates.mark(uiUpdate{Topic: "authorization", Operator: owner})
 }
 
+type observedMember struct {
+	MemberStatus
+	Device *remoteMemberView
+}
+
 // Compare the public status only on the actor's serialized state loop. This
 // includes ephemeral waiting/cancel/recovery/rotation states that do not commit
 // Room revisions. No output snapshot, I/O, or work is done without an observer.
@@ -40,7 +45,12 @@ func (m *MemberAgent) observeStatus() {
 		m.observedStatus = nil
 		return
 	}
-	current := m.status()
+	current := observedMember{MemberStatus: m.status()}
+	// A reconnect or a late exit receipt can change the device view
+	// without changing the Room or the member's scheduling intent.
+	if b, ok := m.Backend.(dshBackend); ok && b.memberRemote() {
+		current.Device = b.profile.remote.memberView(&current.MemberStatus)
+	}
 	if current.Inbox != nil {
 		current.Inbox.Committing, current.Inbox.Previewing = false, false
 	}

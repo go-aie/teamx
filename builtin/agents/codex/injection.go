@@ -215,7 +215,15 @@ func (v state) validDelivery() bool {
 	return v.Ready != v.PendingWork
 }
 
-func (v state) admitInjection(call string) error {
+func (v state) admitInjection(call string, previous *agent.ClosedPage) error {
+	if previous != nil {
+		// checkHistory still verifies the untouched native record before
+		// the next read. A stale receipt cannot replace a different page.
+		if !v.injected() || v.More || v.Call == call || previous.Call != v.Call || previous.BodySHA256 != v.BodySHA256 {
+			return errProof
+		}
+		return nil
+	}
 	if v.Call != call {
 		if v.AwaitingProof || v.PendingWork {
 			return errProof

@@ -67,6 +67,7 @@ type collaborationSummary struct {
 	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
+	RemoteCodex   bool                       `json:"remote_codex,omitempty"`
 	Deletion      *collaborationDeletionView `json:"deletion,omitempty"`
 	Collaboration *collaborationSummary      `json:"collaboration,omitempty"`
 	roomSummary
@@ -579,7 +580,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 // A repeated create_id must retain the same selection, even if the selected
 // team was later removed. Ready Rooms never reload their template.
 func (m *roomManager) create(selection roomSelection) (roomSummary, error) {
-	if selection.MemberDevice != "" || selection.Collaboration || selection.CreateID == defaultAssistantCreateID {
+	if selection.Collaboration || selection.CreateID == defaultAssistantCreateID {
 		return roomSummary{}, fmt.Errorf("%w: reserved system create_id", ErrRequest)
 	}
 	return m.createRoom(selection)
@@ -637,7 +638,7 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		next.Rooms[at].Error, next.Rooms[at].UpdatedAt = err.Error(), time.Now().UTC()
 		return e.roomSummary, errors.Join(err, m.saveIndex(next))
 	}
-	if err := m.initializeDefaultAssistantScheduling(e); err != nil {
+	if err := m.initializeAssistantScheduling(e); err != nil {
 		return e.roomSummary, err
 	}
 	next := m.index
@@ -828,6 +829,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, workerManagement := m.workerManagementOrigin(r)
 		// Bootstrap remains available with an empty catalog and during switching.
 		_ = json.NewEncoder(w).Encode(struct {
+			RemoteDirect        bool   `json:"remote_direct,omitempty"`
 			WorkerManagement    bool   `json:"worker_management,omitempty"`
 			Managed             bool   `json:"managed"`
 			ResetRequestID      string `json:"reset_request_id"`
@@ -838,7 +840,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
 			Storage          *storagePaths            `json:"storage,omitempty"`
-		}{workerManagement, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
+		}{workerManagement && m.remoteDirectEnabled(), workerManagement, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {
@@ -1022,6 +1024,12 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if m.busy {
 		writeAPIError(w, ErrBusy)
 		return
+	}
+	if req.MemberDevice != "" {
+		if _, ok := m.workerManagementOrigin(r); !ok || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) {
+			writeAPIError(w, ErrIdentity)
+			return
+		}
 	}
 	result, err := m.create(req.roomSelection)
 	if err != nil {

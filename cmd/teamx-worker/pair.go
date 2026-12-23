@@ -57,6 +57,9 @@ func pairDevice(ctx context.Context, c *link.Connector, id identity, pending, pa
 	p = pendingPair{id, pairID}
 	h := c.Hello
 	h.Scope = p.Identity.Scope
+	if h.Scope.Members {
+		h.MemberTools = link.MemberTools
+	}
 	if err = writer.Save(pending, p, 4096); err != nil {
 		return id, err
 	}
@@ -95,6 +98,9 @@ func waitForPair(ctx context.Context, c *link.Connector, p pendingPair, pairID s
 			fmt.Printf("服务  %s\n账号  %q\n空间  %q\n", c.Origin, id.Scope.Account, id.Scope.Space)
 			fmt.Println("设备授权有效期为 24 小时，每次协作需单独授权仓库。")
 			fmt.Println("执行任务时，Codex 可接收源码和任务内容，并调用模型和协作工具。")
+			if id.Scope.Members {
+				fmt.Println("同时允许新建文本私信。正文、可见历史和角色指令可能发送给本机使用的模型服务。")
+			}
 			fmt.Printf("\n请仅在你发起申请的 TeamX 网页输入配对码：\n\n    %s-%s\n\n", result.Code[:4], result.Code[4:])
 			fmt.Printf("配对申请于 %s 到期。请勿分享配对码。\n", result.Expires.Local().Format("15:04:05"))
 			shownCode = true

@@ -282,6 +282,11 @@ func remoteWorkspaceParent(repo string, q codeapi.PrepareRequest, parent string,
 
 func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
 	var zero agent.TurnResult
+	// A cancelled turn may settle after Run returned. Reuse the live
+	// component only with the same receipt required for a cold resume.
+	if c.state.Member != "" && c.state.Operation != "" && c.state.Publication == nil && c.state.completed(c.proxy.Status()) {
+		c.state.Operation, c.state.Request = "", ""
+	}
 	if c.state.Operation != "" || c.state.Publication != nil {
 		return zero, codex.ErrPending
 	}
@@ -391,6 +396,9 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 			err = &inputNotSent{err}
 		}
 		err = errors.Join(err, c.save())
+	} else if job.Member != "" && errors.Is(err, context.Canceled) {
+		// A local cancellation does not prove that the device has stopped.
+		err = errors.Join(err, c.Close(context.WithoutCancel(ctx)))
 	}
 	if !t.confirmed && err == nil {
 		err = ErrIdentity

@@ -33,7 +33,7 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		return r, errProof
 	}
 	if w.inject {
-		if err = w.v.admitInjection(page.Call); err != nil {
+		if err = w.v.admitInjection(page.Call, page.Previous); err != nil {
 			return r, err
 		}
 		if err = w.checkHistory(); err != nil {

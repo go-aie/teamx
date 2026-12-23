@@ -60,6 +60,16 @@ test("Owned execution cleanup stays distinct from running work and recovery back
   await ui.refresh();await settle();
   assert.equal(ui.el("agent-error").textContent,member.execution.notice.message);
   assert.equal(ui.el("agent-error").classList.contains("form-error"),false);
+  member.status="paused";
+  member.remote={issue:"原设备操作未结清",pending:true};
+  member.execution={active:false,paused:true,error:"exit unconfirmed"};
+  await ui.refresh();await settle();
+  assert.match(ui.el("agent-status").textContent,/未结清/);
+  assert.match(ui.el("agent-error").textContent,/保留会话数据/);
+  assert.equal(ui.el("agent-actions").children[0].disabled,true);
+  member.remote={};
+  await ui.refresh();await settle();
+  assert.equal(ui.el("agent-actions").children[0].disabled,false);
 });
 
 test("Session recovery shows progress with pause and keeps internal failures in diagnostic details", async () => {
@@ -4272,6 +4282,34 @@ test("new direct creation uses a role without a team or seeded human task",async
   assert.equal(ui.el("message-input").value,"");assert.equal(api.calls.some(call=>call.path==="/v1/send"),false);
   assert.equal(ui.el("conversation-filter-label").textContent,"消息");
   assert.equal(directRows(ui).length,1);
+});
+
+test("remote direct creation requires a usable device and renewed consent after refresh",async()=>{
+  const api=server();
+  api.catalog.agent_roles=[{id:"assistant",name:"个人助理"}];
+  const device={ID:"a".repeat(64),Host:"mac",Scope:{Members:true},Authorized:true,Online:true,Ready:true,Used:1,Limit:1};
+  api.hook=path=>{
+    if(path==="/v1/ui")return {managed:true,worker_management:true,remote_direct:true};
+    if(path==="/v1/collaboration/workers")return {devices:[device,{...device,ID:"b".repeat(64),Scope:{}},{...device,ID:"c".repeat(64),Online:false}]};
+  };
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
+  const backend=ui.el("direct-backend"),select=ui.el("direct-device"),consent=ui.el("direct-consent");
+  assert.equal(backend.value,"dsh");
+  backend.value="codex";await backend.emit("change");await settle();
+  assert.deepEqual(select.children.slice(1).map(o=>o.disabled),[false,true,true]);
+  for(const refresh of [true,false]){
+    select.value=device.ID;await select.emit("change");
+    assert.equal(ui.el("create-room").disabled,true);
+    await ui.el("create-form").emit("submit");
+    assert.equal(api.calls.some(call=>call.path==="/v1/rooms/create"),false);
+    consent.checked=true;await consent.emit("change");
+    assert.equal(ui.el("create-room").disabled,false);
+    if(refresh){await ui.el("direct-refresh").emit("click");await settle();assert.equal(consent.checked,false);}
+  }
+  await ui.el("create-form").emit("submit");await settle();
+  const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
+  assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.team_id,undefined);
 });
 
 test("a pending default selects once when ready, while late DM Inbox reads cannot populate a Room",async()=>{

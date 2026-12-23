@@ -233,6 +233,7 @@ func (w *spaceWorkers) matchPair(input string) error {
 }
 
 type workerRequest struct {
+	Members bool `json:"members,omitempty"`
 	ServiceInfo
 	Caller   Caller    `json:"caller"`
 	Name     string    `json:"name"`
@@ -405,7 +406,10 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 			return ErrConflict
 		}
 		p = &workerPair{subject: subject, candidates: make(map[string]pairCandidate)}
-		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true}
+		if q.Members && !m.remoteDirectEnabled() {
+			return ErrIdentity
+		}
+		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true, Members: q.Members}
 		if !p.Scope.Valid() {
 			return ErrRequest
 		}
@@ -420,6 +424,9 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 			return w.matchPair(q.Code)
 		}
 		if q.Action == "cancel" && q.Device != "" && q.Device != p.ExistingDevice {
+			return ErrConflict
+		}
+		if q.Action == "confirm" && (q.Members != p.Scope.Members || q.Members && !m.remoteDirectEnabled()) {
 			return ErrConflict
 		}
 		w.pending = nil

@@ -45,14 +45,14 @@ func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) 
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{device: p}}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice = device
-	if _, err = m.create(sel); err == nil {
-		t.Fatal("ordinary creation opened")
-	}
-	room, err := m.createRoom(sel)
+	room, err := m.create(sel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.createRoom(directSelection(sel.CreateID)); !errors.Is(err, ErrConflict) {
+	if again, err := m.create(sel); err != nil || room.RoomIdentity != again.RoomIdentity {
+		t.Fatal("lost creation receipt", err)
+	}
+	if _, err = m.create(directSelection(sel.CreateID)); !errors.Is(err, ErrConflict) {
 		t.Fatal("changed runner accepted", err)
 	}
 	config, state := readManagedRoom(t, m, room)
@@ -62,8 +62,8 @@ func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) 
 	}
 	svc := openRoomOK(t, m, room, "open-dm")
 	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
-	if _, err = svc.control(t.Context(), apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID, Caller: humanCaller}, "enable"); err != nil {
-		t.Fatal(err)
+	if inspectMember(t, t.Context(), svc.target(id.MembershipID), id).Paused {
+		t.Fatal("new remote conversation should accept text immediately")
 	}
 	return remoteDM{m, svc, p, id}
 }
@@ -106,6 +106,8 @@ func (d remoteDM) check(t *testing.T, start time.Time, user PostReceipt, want st
 func TestRemoteMemberConversation(t *testing.T) {
 	var d remoteDM
 	paged := make(chan struct{}, 1)
+	confirmed := make(chan agent.ClosedPage, 1)
+	closed := make(chan agent.ClosedPage, 1)
 	initialized, stale, updated := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		<-initialized
@@ -138,6 +140,16 @@ func TestRemoteMemberConversation(t *testing.T) {
 			}
 			paged <- struct{}{}
 			return result, nil
+		}
+		if strings.Contains(page.Page.Body, "cancel after proof") {
+			confirmed <- agent.ClosedPage{Call: j.Call, BodySHA256: link.Fingerprint(page.Page.Body)}
+			<-ctx.Done()
+			return result, ctx.Err()
+		}
+		if strings.Contains(page.Page.Body, "after cancellation") {
+			if j.Previous == nil || *j.Previous != <-closed || j.Call == j.Previous.Call {
+				return fail("wrong closed page")
+			}
 		}
 		if strings.Contains(page.Page.Body, "obsolete") {
 			close(stale)
@@ -184,6 +196,20 @@ func TestRemoteMemberConversation(t *testing.T) {
 	if err := d.proxy.SetPaused(true, ""); err != nil {
 		t.Fatal(err)
 	}
+	runner := memberRunner(d.proxy.Status().Device, d.proxy.Status().Hello.Host)
+	backend := d.svc.memberBackend(runner)
+	if err := backend.CheckRun(); err != nil {
+		t.Fatal("device must not block restoring an enabled conversation", err)
+	}
+	changes := 0
+	observer := MemberAgent{Backend: backend, Observe: func() { changes++ }}
+	observer.observeStatus()
+	observer.observeStatus()
+	sel := directSelection("unavailable")
+	sel.MemberDevice = runner.Device
+	if _, err := d.m.create(sel); err == nil {
+		t.Fatal("created conversation on a paused device")
+	}
 	var user PostReceipt
 	for range 21 {
 		user = d.post(t, "question")
@@ -191,11 +217,18 @@ func TestRemoteMemberConversation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	waiting := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return s.Error != "" })
+	if waiting.Notice == nil || waiting.Notice.Code != "device_wait" {
+		t.Fatal("device unavailable should be a wait, not a turn failure", waiting)
+	}
 	if waiting.SessionTurns != nil && waiting.SessionTurns.Total != 0 || waiting.Agent != nil && waiting.Agent.TurnNumber != 0 || waiting.ExecutionID != 0 || waiting.Active || !strings.Contains(waiting.Error, "暂停") {
 		t.Fatal("budget consumed", waiting)
 	}
 	if err := d.proxy.SetPaused(false, d.proxy.Status().Revision); err != nil {
 		t.Fatal(err)
+	}
+	observer.observeStatus()
+	if changes != 2 {
+		t.Fatalf("expected one initial observation and one device change, got %d", changes)
 	}
 	d.check(t, time.Now(), user, "answer", 8*time.Second)
 	select {
@@ -226,6 +259,23 @@ func TestRemoteMemberConversation(t *testing.T) {
 	close(updated)
 	d.check(t, time.Now(), newer, "answer", 5*time.Second)
 	checkSlot(0, device)
+	d.post(t, "cancel after proof")
+	cancelCtx, finish := context.WithTimeout(t.Context(), 6*time.Second)
+	defer finish()
+	select {
+	case receipt := <-confirmed:
+		closed <- receipt
+	case <-cancelCtx.Done():
+		t.Fatal("page was not confirmed")
+	}
+	target := d.svc.target(d.id.MembershipID)
+	active := inspectMember(t, cancelCtx, target, d.id)
+	stop := apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, ExecutionID: active.ExecutionID}
+	if _, err := d.svc.control(cancelCtx, stop, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	waitMember(t, cancelCtx, target, d.id, func(s MemberStatus) bool { return !s.Active })
+	d.check(t, time.Now(), d.post(t, "after cancellation"), "answer", 5*time.Second)
 	// Settlement and rotation must work without dispatching another job.
 	if err := d.proxy.SetPaused(true, ""); err != nil {
 		t.Fatal(err)
@@ -271,7 +321,7 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 			default:
 				return zero, ErrIdentity
 			}
-			if old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call {
+			if old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
 				t.Error("wrong continuation")
 				return zero, ErrIdentity
 			}

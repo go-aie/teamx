@@ -34,7 +34,7 @@ type MemberAgent struct {
 	inputStatus          *unifiedInputStatus
 	Observe              func()
 	ObserveEnabled       func() bool
-	observedStatus       *MemberStatus
+	observedStatus       *observedMember
 	ModelGate            string
 	Options              SessionOptions
 	Backend              Backend
@@ -309,6 +309,9 @@ func (m *MemberAgent) status() MemberStatus {
 		}
 	}
 	result.Notice = executionNotice(result)
+	if m.deviceWait > 0 && result.Status == "waiting" {
+		result.Notice = &ExecutionNotice{Code: "device_wait", Message: "消息已保留，设备可用且有名额后将自动继续。"}
+	}
 	if w := m.capacityWait; w != nil && (result.Status == "idle" || result.Status == "recovering" || result.Status == "inbox_waiting") && result.Error == "" && m.ModelGate == "" {
 		result.Status = "waiting"
 		result.Notice = &ExecutionNotice{Code: "session_capacity", Message: w.Error()}

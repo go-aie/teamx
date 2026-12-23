@@ -329,7 +329,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			return nil, dshFailure(e)
 		}
 		notification = "Input directory (JSON):\n" + string(b)
-		if s.backend.nativePage {
+		if s.backend.memberRemote() {
+			notification = "Reply channel for this private conversation: only send(text) reaches the human. Use it once for your answer, even for a short reply. If asked to stay silent, do not send."
+		} else if s.backend.nativePage {
 			notification = ""
 		}
 	}

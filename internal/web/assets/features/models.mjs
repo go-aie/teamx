@@ -277,6 +277,11 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     $("member-reasoning-feedback").hidden = true;
     $("member-model-details").hidden = true; $("member-model-progress").setAttribute("aria-expanded", "false");
     onMemberStatus({});
+    if (member.remote) {
+      memberView = undefined;
+      memberComputer.open();
+      return;
+    }
     memberComputer.open(memberView);
     await load();
   }

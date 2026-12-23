@@ -1,3 +1,4 @@
+import { deviceName } from "./collaboration-workers.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { agentName } from "../agent-names.mjs";
 import { renderAvatar } from "../avatars.mjs";
@@ -244,14 +245,50 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     renderCreateSelection();
   }
 
-  let createDirect = false;
+  let createDirect = false, deviceRead = 0;
+  const remoteSelected = () => createDirect && state.remoteDirect && $("direct-backend").value === "codex";
+  const remoteConversation = () => !!selectedEntry()?.remote_codex;
+
+  async function loadDirectDevices() {
+    const read = ++deviceRead, epoch = state.catalog?.service_epoch, select = $("direct-device");
+    select.replaceChildren(new Option("正在读取设备…", ""));
+    select.value = "";
+    $("direct-consent").checked = false;
+    notice("direct-device-hint", "");
+    renderCreateSelection();
+    const current = () => read === deviceRead && remoteSelected() && epoch === state.catalog?.service_epoch;
+    try {
+      const {devices} = await request("/v1/collaboration/workers");
+      if (!current()) return;
+      const options = devices.map(d => {
+        const reason = !d.Authorized ? "授权已失效" : !d.Scope.Members ? "未授权私信" :
+          !d.Online ? "离线" : d.Paused ? "暂停接单" : d.Checking ? "正在预检" : !d.Ready ? "预检未通过" : "";
+        const status = reason || (d.Used >= d.Limit ? "在线 · 等待名额" : "在线 · 预检通过");
+        const label = [deviceName(d), d.Name && d.Host, d.ID.slice(0, 8), d.Model, status].filter(Boolean).join(" · ");
+        const option = new Option(label, d.ID);
+        option.disabled = !!reason;
+        return option;
+      });
+      select.replaceChildren(new Option(options.length ? "请选择设备" : "暂无设备", ""), ...options);
+      select.value = "";
+      if (!options.some(o => !o.disabled)) notice("direct-device-hint", "请在管理设备中检查连接和预检。添加设备时勾选文本私信，已有授权不会自动扩大。");
+    } catch (err) {
+      if (!current()) return;
+      select.replaceChildren(new Option("设备列表不可用", ""));
+      notice("direct-device-hint", err.message);
+    }
+    renderCreateSelection();
+  }
 
   function renderCreateSelection() {
     const team = selectedTeam();
     $("create-title").textContent = createDirect ? "新建私信" : "新建房间";
     $("close-create").setAttribute("aria-label", createDirect ? "关闭新建私信" : "关闭新建房间");
     $("create-team-fields").hidden = createDirect;
-    $("create-direct-description").hidden = !createDirect;
+    const remote = remoteSelected();
+    $("create-direct-description").hidden = !createDirect || remote;
+    $("create-execution").hidden = !createDirect || !state.remoteDirect;
+    $("direct-remote").hidden = !remote;
     $("team").required = !createDirect;
     $("create-name-label").textContent = createDirect ? "私信名称" : "房间名称";
     $("new-room-name").placeholder = createDirect ? "个人助理" : "默认使用团队名";
@@ -262,8 +299,11 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending;
     $("team").disabled = createDirect || disabled || !state.teams.length;
     $("new-room-name").disabled = disabled;
-    $("create-room").disabled = disabled || (createDirect ? !state.catalog?.agent_roles?.some(role => role.id === "assistant") : !team);
+    for (const id of ["direct-backend","direct-refresh","direct-device","direct-manage"]) $(id).disabled = disabled;
+    $("direct-consent").disabled = disabled || !$("direct-device").value;
+    $("create-room").disabled = disabled || remote && (!$("direct-device").value || !$("direct-consent").checked) || (createDirect ? !state.catalog?.agent_roles?.some(role => role.id === "assistant") : !team);
     $("create-room").textContent = state.managementSending ? "正在创建…" : "创建并进入";
+    $("team-hint").hidden = !!remote;
     $("team-hint").textContent = createDirect ? "创建后，在助理详情中启用即可。" : "每个房间独立运行。开场消息会填入草稿，由你发送。";
   }
 
@@ -692,6 +732,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function openCreate(direct) {
     if ($("new-room").disabled) return;
+    $("direct-backend").value = "dsh";
     createDirect = direct; $("create-menu").hidden = true; $("new-room").setAttribute("aria-expanded", "false");
     notice("create-error", ""); $("new-room-name").value = "";
     renderCreateSelection(); $("create-dialog").showModal(); $(direct ? "new-room-name" : "team").focus();
@@ -915,7 +956,22 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
     dismissOnBackdrop($("create-dialog"), () => $("create-dialog").close());
 
-    $("create-dialog").addEventListener("close", () => $("new-room").focus());
+    $("create-dialog").addEventListener("close", () => { deviceRead++; $("new-room").focus(); });
+    $("direct-backend").addEventListener("change", () => {
+      if (remoteSelected()) void loadDirectDevices();
+      else renderCreateSelection();
+    });
+    $("direct-refresh").addEventListener("click", loadDirectDevices);
+    $("direct-device").addEventListener("change", () => {
+      $("direct-consent").checked = false;
+      notice("direct-device-hint", $("direct-device").selectedOptions?.[0]?.value ? $("direct-device").selectedOptions[0].textContent : "");
+      renderCreateSelection();
+    });
+    $("direct-consent").addEventListener("change", renderCreateSelection);
+    $("direct-manage").addEventListener("click", () => settingsUI.openSettings("workers", $("direct-manage")));
+    $("settings-dialog").addEventListener("close", () => {
+      if ($("create-dialog").open && remoteSelected()) void loadDirectDevices();
+    });
 
     $("team").addEventListener("change", renderCreateSelection);
 
@@ -927,7 +983,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if (new TextEncoder().encode(name).length > 256) { notice("create-error", `${createDirect ? "私信" : "房间"}名称请控制在 256 字节内。`); return; }
       if (!layoutUI.canLeaveAuxiliary()) return;
       state.management = { kind: "create", selectOnComplete: true, selectionVersion, operator: state.operator, opening: createDirect ? "" : team.opening_message,
-        payload: { create_id: randomUUID(), name, ...(createDirect ? {is_direct:true, agent_role_id:"assistant"} : {team_id:team.id}) } };
+        payload: { create_id: randomUUID(), name, ...(createDirect ? {is_direct:true, agent_role_id:"assistant", ...(remoteSelected() ? {member_device:$("direct-device").value} : {})} : {team_id:team.id}) } };
       saveManagement(); void runManagement();
     });
 
@@ -949,7 +1005,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     restoreManagement,
     renderRooms,
     renderConversationFilter,
-    isDirect,
+    isDirect, remoteConversation,
     isDefaultAssistant,
     closeFilterMenu,
     selectedEntry,

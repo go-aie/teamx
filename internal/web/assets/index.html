@@ -523,6 +523,7 @@
             </div>
             <div class="agent-state-row"><div class="agent-profile-status"><span id="agent-status" class="member-status" role="status"></span><span id="agent-model-alert" role="status" aria-live="polite" hidden></span></div><div id="agent-actions" class="member-actions" hidden></div></div>
           </div>
+          <p id="agent-remote" class="agent-enable-hint quiet" hidden></p>
           <p id="agent-error" class="agent-error form-error" role="status" hidden></p>
           <div id="agent-recovery-actions" class="member-actions agent-recovery-actions" hidden></div>
           <p id="agent-enable-hint" class="agent-enable-hint quiet" role="status" hidden></p>
@@ -637,6 +638,7 @@
           <section id="activity-state" class="activity-section" hidden>
             <h3>当前状态</h3>
             <dl class="activity-stats"><div><dt>运行状态</dt><dd id="activity-status"></dd></div><div><dt>读取进度</dt><dd id="activity-progress"></dd></div><div><dt>本会话回合</dt><dd id="activity-budget"></dd></div><div><dt>累计回合</dt><dd id="activity-turn"></dd></div></dl>
+            <p id="activity-remote" class="activity-caption" hidden>仅同步工具摘要和执行状态。私有回复留在设备上，正式回复见对话。</p>
             <p id="activity-rotation" class="notice" hidden></p>
             <p id="activity-execution-error" class="form-error" hidden></p>
             <details id="activity-diagnostics" class="execution-diagnostics" hidden><summary>诊断详情</summary><pre id="activity-diagnostic-error"></pre></details>
@@ -744,6 +746,20 @@
       <div id="create-team-fields"><label for="team">团队</label><select id="team" required class="field-control"></select>
       <p id="team-description" class="quiet"></p><ul id="team-members" class="team-members"></ul></div>
       <p id="create-direct-description" class="quiet" hidden>梳理需求、处理事务、汇总进展。每条私信独立保存对话与设置。</p>
+      <div id="create-execution" hidden>
+        <label for="direct-backend">执行方式</label>
+        <select id="direct-backend" class="field-control"><option value="dsh">DSH</option><option value="codex">远程 Codex · 试用</option></select>
+        <div id="direct-remote" hidden>
+          <p class="quiet">仅支持文本对话和本私信历史，不同步文件，不使用平台工具。适合起草和修订。跨机网页实测首问约 11–17 秒，追问约 9–12 秒。设备忙时还需排队。</p>
+          <div class="direct-device-heading"><label for="direct-device">设备</label>
+            <button id="direct-refresh" class="text-button" type="button">刷新</button>
+            <button id="direct-manage" class="text-button" type="button">管理设备</button>
+          </div>
+          <select id="direct-device" class="field-control" aria-describedby="direct-device-hint"></select>
+          <p id="direct-device-hint" class="quiet" role="status"></p>
+          <label class="direct-consent"><input id="direct-consent" type="checkbox"><span>同意将私信正文、可见历史和角色指令发送到所选设备及其使用的模型服务。创建后不能换设备。</span></label>
+        </div>
+      </div>
       <label for="new-room-name"><span id="create-name-label">房间名称</span> <span class="quiet">可选</span></label><input id="new-room-name" maxlength="256" placeholder="默认使用团队名" autocomplete="off" class="field-control">
       <p id="team-hint" class="quiet"></p>
       <div id="create-error" class="form-error" role="alert" hidden></div>
@@ -928,6 +944,7 @@
           </details>
           <p>安装后若找不到 teamx-worker，请按终端提示设置 PATH。</p>
         </details>
+        <label id="worker-members-option" class="direct-consent" hidden><input id="worker-members" type="checkbox"><span>同时允许新建远程 Codex 文本私信。每条私信创建时单独确认。</span></label>
         <div class="worker-start">
           <button type="button" id="worker-start" class="primary" aria-describedby="worker-start-hint">开始配对</button>
           <span id="worker-start-hint" class="quiet">开始后，请在 5 分钟内完成配对。</span>
@@ -979,6 +996,7 @@
         </div>
         <div id="worker-review" hidden>
           <p>允许这台设备参与协作吗？</p>
+          <p id="worker-members-review" hidden>同时允许接收新建私信的正文、可见历史和角色指令，并发送给设备使用的模型服务。</p>
           <strong id="worker-host"></strong>
           <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
           <p>授权后，设备上的 Codex 可接收源码和任务内容，并调用模型和协作工具。</p>

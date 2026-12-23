@@ -52,7 +52,7 @@ export function createMemberDirectories({ env, runtime, membersUI, workspaceView
   function renderMember() {
     const selected = membersUI.selectedAgent(), ws = workspaceView();
     const member = ws?.data?.members.find(m => m.agent_id === selected?.agent_id && m.membership_id === selected?.membership_id);
-    $("member-directory").hidden = !state.managed || !member;
+    $("member-directory").hidden = !state.managed || !member || !!selected?.remote;
     if (!member) return;
     const workspace = ws.data.workspace;
     const [fullPath, ...sharing] = describe(workspace, member).split("\n");

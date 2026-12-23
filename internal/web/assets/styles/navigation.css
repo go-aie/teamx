@@ -199,6 +199,14 @@
 .create-form p {
   line-height:1.8;
 }
+#create-execution select { width:100%; min-width:0; }
+.direct-device-heading { display:flex; align-items:baseline; gap:12px; }
+.direct-device-heading label { margin-right:auto; }
+.create-form .direct-consent, .direct-consent {
+  display:flex; align-items:flex-start; gap:8px; font-size:var(--font-small); line-height:1.6;
+}
+.direct-consent input { flex:none; margin:4px 0 0; }
+#direct-device-hint, #agent-remote { overflow-wrap:anywhere; }
 .create-form .form-error {
   padding:0;
 }

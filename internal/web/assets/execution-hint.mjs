@@ -90,7 +90,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     row.status.textContent = stopping ? "正在停止…" : "";
     row.status.hidden = !stopping;
     row.button.title = `查看 ${full} 的活动`;
-    row.button.setAttribute("aria-label", `查看 ${name} 的活动，${stopping ? "正在停止" : titles[group]}`);
+    row.button.setAttribute("aria-label", `查看 ${name} 的活动，${stopping ? "正在停止" : member.remote?.issue || titles[group]}`);
     row.stop.setAttribute("aria-label", `停止 ${name}`); row.stop.title = `停止 ${full} 当前回合`;
     row.stop.hidden = !member.execution?.active || !member.execution.execution_id;
     row.stop.disabled = !!stopping;
@@ -137,7 +137,8 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
 
   function layout() {
     const primary = model.filter(item => item.group === model[0]?.group);
-    const baseline = primary.length ? titles[primary[0].group] : "当前没有活动";
+    const issue = model.length === 1 && model[0].member.remote?.issue;
+    const baseline = issue || (primary.length ? titles[primary[0].group] : "当前没有活动");
     phase.textContent = baseline;
     phase.insertBefore(phaseIcon, phase.firstChild);
     hint.insertBefore(phase, inline);
@@ -153,7 +154,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     toggle.hidden = !(summary || opened);
     stack.hidden = !summary;
     const hasError = model.some(({member}) => stopRequests.get(member.membership_id)?.phase === "error");
-    let main = primary.length ? summary ? `${primary.length} 个${titles[primary[0].group]}` : titles[primary[0].group] : "当前没有活动";
+    let main = primary.length && summary && !issue ? `${primary.length} 个${baseline}` : baseline;
     if (hasError) main = width < 420 ? "停止未确认" : `${main} · 停止未确认`;
     phase.textContent = main;
     if (summary) toggle.insertBefore(phase, stack.nextSibling);

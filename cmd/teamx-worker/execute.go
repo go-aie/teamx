@@ -292,7 +292,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		}
 		var page *agent.RoomPage
 		if j.Call != "" {
-			page = &agent.RoomPage{Call: j.Call, Read: func(ctx context.Context) (agent.PageContent, error) {
+			page = &agent.RoomPage{Call: j.Call, Previous: j.Previous, Read: func(ctx context.Context) (agent.PageContent, error) {
 				v, err := t.call(ctx, link.Event{Kind: "page", Call: j.Call})
 				if err != nil {
 					return agent.PageContent{}, err

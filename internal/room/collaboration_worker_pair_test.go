@@ -278,4 +278,31 @@ func TestWorkerPairing(t *testing.T) {
 	if change("renew") == nil || restored.get(q.Device).Status().Authorized {
 		t.Fatal("revoked grant renewed")
 	}
+	q.Device = ""
+	if err := change("cancel"); err != nil {
+		t.Fatal(err)
+	}
+	q.Members = true
+	if s.Scope.Members || change("create") != ErrIdentity {
+		t.Fatal("member access must be opt-in on a supported deployment")
+	}
+	m.config.access, m.config.unifiedInputs, m.defaultRuntime = a, true, testTeamDefinition(t).Runtime
+	submit = issue()
+	if _, ok := r.exchange(submit, otherKey); ok {
+		t.Fatal("accepted a worker without member tools")
+	}
+	submit.Hello.MemberTools = link.MemberTools
+	candidate, ok := r.exchange(submit, otherKey)
+	q.Device, q.Code = link.Fingerprint(otherKey), candidate.Code
+	if !ok || change("match") != nil {
+		t.Fatal("failed to match member device")
+	}
+	q.Members = false
+	if change("confirm") != ErrConflict || restored.get(q.Device) != nil {
+		t.Fatal("granted broader access than confirmed")
+	}
+	q.Members = true
+	if err := change("confirm"); err != nil || !restored.get(q.Device).Status().Scope.Members {
+		t.Fatal("member scope not granted", err)
+	}
 }

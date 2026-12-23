@@ -341,6 +341,7 @@ export async function createApp(overrides = {}) {
     serverIdentity = identity;
     state.managed = !!config.managed;
     state.workerManagement = !!config.worker_management;
+    state.remoteDirect = state.workerManagement && !!config.remote_direct;
     applyPlatformGuidance(config.platform_guidance);
     state.isDirect = config.is_direct === true;
     settingsUI.applyTimeZone(config);

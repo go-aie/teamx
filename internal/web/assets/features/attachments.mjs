@@ -7,7 +7,7 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
   const models = new WeakMap(), capabilities = new Map();
   let active = null, pickerOwner = null, rendered = "";
   const identityKey = info => JSON.stringify([state.installationID, info, state.operator]);
-  const editable = () => !!state.info && state.connected && !state.draft.pending && !runtime.discussionBusy();
+  const editable = () => !!active && !!state.info && state.connected && !state.draft.pending && !runtime.discussionBusy();
   const capability = () => active && capabilities.get(active.key);
   function model(draft, info, operator) {
     if (!models.has(draft)) models.set(draft, createAttachmentDraft({draft, info, operator,
@@ -28,9 +28,9 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
     } catch { entry.error = "图片功能暂不可用，点击添加图片重试。"; }
     finally { entry.loading = false; if (active === context) { render(); changed(); } }
   }
-  function activate() {
+  function activate(textOnly = false) {
     closeMenu(); rendered = ""; runtime.notice("attachment-error", "");
-    active = state.info ? {draft:state.draft, info:{...state.info}, operator:state.operator, key:identityKey(state.info)} : null;
+    active = state.info && !textOnly ? {draft:state.draft, info:{...state.info}, operator:state.operator, key:identityKey(state.info)} : null;
     if (active) {
       active.model = model(active.draft, active.info, active.operator);
       active.model.activate(active.info);

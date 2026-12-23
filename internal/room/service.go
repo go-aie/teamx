@@ -92,8 +92,9 @@ type apiRequest struct {
 }
 
 type serviceMember struct {
-	BrowserConfirming bool   `json:"browser_confirming,omitempty"`
-	AgentName         string `json:"agent_name"`
+	Remote            *remoteMemberView `json:"remote,omitempty"`
+	BrowserConfirming bool              `json:"browser_confirming,omitempty"`
+	AgentName         string            `json:"agent_name"`
 	MemberInfo
 	Status       string         `json:"status"`
 	Notification *UnreadChanged `json:"notification"`
@@ -664,6 +665,9 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 			} else {
 				item.Status = "unavailable"
 			}
+		}
+		if m.Runner.Device != "" {
+			item.Remote = s.dshProfiles[m.Runner.Profile].remote.memberView(item.Execution)
 		}
 		result.Members = append(result.Members, item)
 	}

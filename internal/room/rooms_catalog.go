@@ -28,7 +28,7 @@ func (m *roomManager) publishRoomsCatalogLocked() {
 		view.assistant = &record
 	}
 	for _, entry := range m.index.Rooms {
-		summary := roomRuntimeSummary{roomSummary: entry.roomSummary, RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
+		summary := roomRuntimeSummary{roomSummary: entry.roomSummary, RemoteCodex: entry.Selection.MemberDevice != "", RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
 		if entry.LastMessageAt != nil {
 			stamp := *entry.LastMessageAt
 			summary.LastMessageAt = &stamp

@@ -1,18 +1,18 @@
 # 远程 Codex 作为 TeamX 正式成员
 
-**2026-12-23 · [R1 已接入正式调度](implementation/remote-codex-member-r1.zh.md)，仅限受控夹具创建。** 两项非阻塞补验见 [R0c.10](#r0c10--长会话跨机与最终验收)。
+**2026-12-23 · [R2 主体开发完成，限个人部署新建文本私信试用](implementation/remote-codex-member-r2.zh.md)。** 跨机网页对话、历史和文本取消已复验。待同一 Mac 自然重启后[复验私信 C 的本地命令取消](implementation/remote-codex-member-r2.zh.md#私信-c-的重启后复验)。日常服务未升级。R0 的两项非阻塞补验见 [R0c.10](#r0c10--长会话跨机与最终验收)。
 
-已完成 [R0a 真实链路验收](implementation/remote-codex-member-r0a.zh.md)、[R0b 本机原型与对照](implementation/remote-codex-member-r0b.zh.md)、[R0c 同后端对照](implementation/remote-codex-member-r0c.zh.md)、[R0c.4 本机候选复测](implementation/remote-codex-member-r0c4.zh.md)、[R0c.5 组合路径验证](implementation/remote-codex-member-r0c5.zh.md)、[R0c.6 正式适配器整合](implementation/remote-codex-member-r0c6.zh.md) 和 [R0c.7 跨轮复用的退出验证](implementation/remote-codex-member-r0c7.zh.md)。普通构建包含优化实现，远程成员入口尚未开放。R0c.7 起以提交 `821df79a` 为代码基线。此前各轮实测所用版本见各自报告。原型仅用于隔离验收，不变更日常运行环境。
+已完成 [R0a 真实链路验收](implementation/remote-codex-member-r0a.zh.md)、[R0b 本机原型与对照](implementation/remote-codex-member-r0b.zh.md)、[R0c 同后端对照](implementation/remote-codex-member-r0c.zh.md)、[R0c.4 本机候选复测](implementation/remote-codex-member-r0c4.zh.md)、[R0c.5 组合路径验证](implementation/remote-codex-member-r0c5.zh.md)、[R0c.6 正式适配器整合](implementation/remote-codex-member-r0c6.zh.md) 和 [R0c.7 跨轮复用的退出验证](implementation/remote-codex-member-r0c7.zh.md)。普通构建包含优化实现，新入口仅在符合条件的个人部署中显示。R0c.7 起以提交 `821df79a` 为代码基线。此前各轮实测所用版本见各自报告。原型仅用于隔离验收，不变更日常运行环境。
 
 ## 1. 建议先交付什么
 
 **两项优化已进入正式 Codex 适配器。** 成员工厂显式选择组合路径，协作 Worker 沿用原路径。R0c.7 发现独立进程组的命令可在回合结束后继续运行，保留单页复用。R0c.8a–b 评估后保留按需冷启动和原有安装核验。[R0c.9 隔离验证](implementation/remote-codex-member-r0c9.zh.md)已验证部分退出回执恢复和原生历史拒绝路径。Linux 单名额隔离设备已验证运行中强杀后的退出证明。[R0c.10 同后端对照](implementation/remote-codex-member-r0c10-performance.zh.md)完成三组共 90 轮，保留单页组合路径和恢复校验。[macOS 单名额补验](implementation/remote-codex-member-r0c10-faults.zh.md#macos-同次开机内的退出证明)通过，[新会话按能力验证](implementation/remote-codex-member-r0c10-faults.zh.md#按能力验证新会话)，已有会话仍绑定原安装。
 
-R1 已接通显式用途授权、单设备混合调度、正式输入、文本发布和历史查询。普通用户入口留给 R2。R2 的目标是用户从现有「新建私信」入口选择自己的设备，用远程 Codex 连续对话，能查看历史、暂停和恢复。没有仓库、Epic、协作卡片或 Assignment 也能工作。原有 DSH 成员和代码 Worker 照常运行。
+R1 已接通显式用途授权、单设备混合调度、正式输入、文本发布和历史查询。R2 允许用户从现有「新建私信」入口选择自己的设备，用远程 Codex 连续对话，能查看历史、暂停和恢复。没有仓库、Epic、协作卡片或 Assignment 也能工作。原有 DSH 成员和代码 Worker 照常运行。
 
 **当前基线。** R0c.6 的成员路径使用只读注入、原生文件核对、Server 正文确认和单页内进程复用。R0a 的独立接收回合与独立历史读取保留为对照。保留原生账号检查，但不能仅凭已登录判断服务可用或允许工作。使用 Dynamic Tools 绑定成员发言，R0b 的受管 CLI 代理暂不产品化。两种入口的授权、幂等和发布语义见第 3.5 节。
 
-**试用范围。** R0c.5 跨机组合路径三组首问从提交到正式发布为 11.47–15.17 秒，追问为 8.62–9.27 秒。R2 先限个人隔离环境中可以等待的文本任务，例如整理已发材料、起草和多轮修订。日常短问答暂缓。正式装配与网页时延仍需复测。
+**试用范围。** R0c.5 跨机组合路径三组首问从提交到正式发布为 11.47–15.17 秒，追问为 8.62–9.27 秒。R2 四组网页实测首问可见 11.26–16.57 秒，追问 8.71–11.37 秒。仍只建议个人部署中可以等待的文本任务，例如整理已发材料、起草和多轮修订。日常短问答暂缓。
 
 选择私信的理由很具体。它只有一个成员，可以直接复用现有 Room 文本页和原生接收证明，同时能尽早验证用户最在意的回复速度、连续性、设备离线体验和网络开销。直接从所有平台通知或协作 Lead 开始，会把多来源消费、授权写入和业务恢复同时引入首轮验证。
 
@@ -345,11 +345,15 @@ R0a、R2 用短问答、多轮历史、较长分页输入和密集本地工具�
 
 ### R2 · 新建文本私信，按实测范围试用
 
+**[使用与跨机验收](implementation/remote-codex-member-r2.zh.md) · [逐轮数据](implementation/remote-codex-member-r2.csv) · [通信明细](implementation/remote-codex-member-r2-wire.csv)**
+
+已在隔离 Linux Server、Mac Worker 和真实 Chrome 上验证。代码协作竞争使用真实 Worker 和受控 Assignment，未连接外部代码平台。保留本地命令退出证据不足时的阻塞，不扩展到群聊、文件、平台或已有会话迁移。
+
 复用现有私信创建、设备管理、成员详情和活动面板。完成设备授权提示、能力限制、等待原因、取消与恢复入口，文档说明远程正文去向、无文件同步、离线与未决的区别。常规预检不调用模型。用户选定后直接聊天，日常使用不需要操作 Worker 协议。
 
 **从真实网页验收**。选择设备前展示第 1 节的等待样本与任务限制。在独立个人 Server 与真实远程设备上，从新建私信开始，配对或选设备，发送、追问、查历史、暂停、恢复、断线重连和重启。检查桌面与移动端，确认私有回复不成为第二条消息，未授权设备不能收到正文，设备离线时其他 DSH 会话仍可用。并行运行一项现有代码协作，验证最后名额竞争和结清后让出容量。记录 Server、Worker、Codex 版本、实际模型、选用的工具入口及依据、运行环境和第 4 节指标。确认只展示可用入口，帮助中的示例可在该入口实际执行。
 
-**到此先停下来评估**。按第 4 节复测实际网页提交至正式回复和结清的耗时，与 R0c 的同后端结果对照。结合任务效果、等待时间和失败恢复决定是否扩大到日常短问答。仍只适合可等待任务时，在选择设备前说明实测等待范围和限制。此时仍需可用的 DSH 部署配置，现有对话不会自动换后端，通知和平台工作尚不可用。
+**阶段结论。** 网页等待时间与 R0c.5 的发布耗时有重叠，计时终点不同。结合本地命令取消的恢复限制，维持可等待文本任务的试用范围，暂缓日常短问答。选择设备前展示实测等待范围和限制。仍需可用的 DSH 部署配置，现有对话不会自动换后端。先收集试用反馈，再决定是否推进 R3 或 R4a。[回归遗留](implementation/remote-codex-member-r2.zh.md#回归遗留)独立跟踪。
 
 ### R2 之后按实际需求选择
 

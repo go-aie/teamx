@@ -213,7 +213,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
   function renderWorkspace() {
     notificationsUI.renderNotifications();
     const ws = workspaceView, data = ws?.data, current = data?.workspace, op = data?.operation;
-    $("workspace-control").hidden = !state.managed || !ws;
+    $("workspace-control").hidden = !state.managed || !ws || !!roomsUI.remoteConversation?.();
     $("workspace-trigger").disabled = !ws?.data || !ws.connected;
     $("workspace-select-settings").hidden = data?.managed_repositories === false;
     const {label,path} = workspaceDirectoryLabel(current, data?.members, !roomsUI.isDirect());

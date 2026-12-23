@@ -802,7 +802,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   function showDraft() {
     mentionPicker.close();
-    attachmentsUI.activate();
+    attachmentsUI.activate(roomsUI.remoteConversation?.());
     $("message-input").value = state.draft.text || "";
     mentionPicker.renderText();
     renderReply();
@@ -827,7 +827,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     const suggestions = $("direct-suggestions");
     const hidden = !!availability || !direct || !state.info || state.messages.size > 0;
     if (suggestions.hidden !== hidden) suggestions.hidden = hidden;
-    const providers = (state.platformGuidance || []).filter(p=>p.allowed && p.onboarding);
+    const providers = roomsUI.remoteConversation?.() ? [] : (state.platformGuidance || []).filter(p=>p.allowed && p.onboarding);
     $("platform-suggestions").hidden = !!availability || !state.managed || !state.info || state.messages.size > 0 || !providers.length;
     const capabilityKey=JSON.stringify(providers);
     if (platformSuggestionKey!==capabilityKey) {
@@ -903,6 +903,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("restart-discussion").textContent = state.draft.restartStarting || state.restart?.status === "running" ? "重新开始中…" : state.draft.restartRequest ? "核对并重试" : "重新开始";
     $("toggle-add").disabled = !state.connected || discussionBusy();
     $("add-member").disabled = !state.connected || !state.profiles.length || discussionBusy();
+    $("compose-more").hidden = !!roomsUI.remoteConversation?.();
     renderRestart(); workspaceUI.renderWorkspace(); composerActions.render(); attachmentsUI.render(); syncComposerLayout();
   }
 

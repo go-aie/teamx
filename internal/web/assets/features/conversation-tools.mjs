@@ -19,7 +19,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   try { storage = env.localStorage; } catch { /* Preferences also work in memory. */ }
 
   const inCollaboration = () => !!roomsUI.selectedEntry()?.collaboration;
-  const available = tool => (tool.key !== "calendar" || roomsUI.isDirect()) &&
+  const available = tool => (!roomsUI.remoteConversation?.() || tool.key === "settings") && (tool.key !== "calendar" || roomsUI.isDirect()) &&
     (tool.key !== "tasks" || state.managed && (!inCollaboration() || !roomsUI.isDirect())) &&
     (tool.key !== "environment" || !state.deploymentManaged);
   const enabledTools = () => tools.filter(tool => available(tool) && !$(tool.action).disabled);

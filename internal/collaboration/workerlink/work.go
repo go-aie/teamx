@@ -70,6 +70,9 @@ func (t Turn) ValidOwner(s Scope) bool {
 	return s.Members && s.Valid() && t.Assignment == "" && validGeneration(t.Generation) && strings.HasPrefix(t.Member, "member:") && err == nil && len(key) == 32 && e == nil && len(req) == 32
 }
 func (s Scope) AllowsJob(j Job) bool {
+	if p := j.Previous; p != nil && (!s.Members || j.Member == "" || !j.Resume || len(p.Call) != 26 || p.Call == j.Call || len(p.BodySHA256) != 64) {
+		return false
+	}
 	if s.Member == "" {
 		if j.Member == "" {
 			return !j.BriefActivity && s.allowsAssignment(j.Assignment)
@@ -89,8 +92,9 @@ func (s Scope) AllowsJob(j Job) bool {
 }
 
 type Job struct {
-	Member        string `json:",omitempty"`
-	BriefActivity bool   `json:",omitempty"`
+	Previous      *agent.ClosedPage `json:",omitempty"`
+	Member        string            `json:",omitempty"`
+	BriefActivity bool              `json:",omitempty"`
 	// Older servers strictly decode finish receipts. Send timing only
 	// when the server advertised support on this job.
 	ToolTiming                                               bool `json:",omitempty"`

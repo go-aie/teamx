@@ -485,10 +485,13 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     memberToolsView = null;
     renderActivityControls();
     notificationsUI.renderNotificationPlatforms();
-    if(state.managed){void settingsUI.openMemberModel?.(current);void onboardingUI.restoreOnboarding()?.then(()=>renderMemberPlatforms());}
+    if (state.managed) {
+      void settingsUI.openMemberModel?.(current);
+      if (!current.remote) void onboardingUI.restoreOnboarding()?.then(()=>renderMemberPlatforms());
+    }
     readingView?.();
     const selected = selectAgentTab(tab);
-    if(state.managed)void openMemberTools(current, { automatic });
+    if (state.managed && !current.remote) void openMemberTools(current, { automatic });
     if (compactViewport(window) && !conversationFocus) {
       $("activity-dialog").scrollIntoView({ block: "start" });
       $("close-activity").focus({preventScroll:true});
@@ -523,7 +526,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-profile-name").textContent = selected ? agentName(selected) : "";
     if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
     $("agent-tabs").hidden = false;
-    $("agent-tab-platforms").hidden = !state.managed;
+    $("agent-tab-platforms").hidden = !state.managed || !!selected?.remote;
+    $("agent-tab-inbox").hidden = $("agent-tab-policy").hidden = !!selected?.remote;
     const member = selectedAgent();
     if (!member || !panel.open) { $("agent-name-row").hidden=true;$("agent-name-form").hidden=true;return; }
     const nameKey=JSON.stringify([state.info,member.agent_id,member.membership_id]);
@@ -542,8 +546,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-save").disabled=nameSaving || !nameEditing;
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
-    $("agent-status").textContent = member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
-      ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status;
+    const remote = member.remote;
+    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model, "仅文本"].filter(Boolean).join(" · ") : "");
+    $("agent-status").textContent = remote?.issue && member.execution?.paused ? "已暂停 · " + remote.issue : remote?.issue || (member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
+      ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status);
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));
     $("agent-status").classList.toggle("failed", runtimeFailed(member) || /failed|blocked|unavailable|interrupted/.test(member.status));
     renderMemberActions(member, $("agent-recovery-actions"), "recovery");
@@ -556,7 +562,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const effects = [];
     if (reset) effects.push("重置会话，清除私有上下文");
     if (exhausted) effects.push(`追加 ${budget.grant || 16} 回合`);
-    notice("agent-enable-hint", effects.length ? `启用将${effects.join("，并")}。` : "");
+    notice("agent-enable-hint", effects.length ? `${member.remote ? "恢复" : "启用"}将${effects.join("，并")}。` : "");
     notice("agent-error", executionMessage(member));
     $("agent-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     renderDiagnostics("agent", memberExecutionDiagnostic(member));
@@ -578,6 +584,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const member = selectedAgent();
     if (!$("activity-dialog").open || !member) return;
     if(agentTab==="inbox" && inboxUI.inboxCurrent(inboxUI.inboxView))inboxUI.inboxView.scrollTop=$("inbox-member-view").scrollTop;
+    if (member.remote && tab !== "activity") tab = "profile";
     agentTab = tab === "profile" ? "profile" : tab === "platforms" && state.managed ? "platforms" : tab === "policy" ? "policy" : tab === "inbox" ? "inbox" : "activity";
     for (const key of ["profile", "platforms", "inbox", "policy", "activity"]) {
       const button = $(`agent-tab-${key}`);
@@ -603,7 +610,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
 
   function renderMemberActions(member, actions, mode) {
     const execution = member.execution;
-    const signature = JSON.stringify([member.agent_id, agentName(member), member.membership_id, member.status, execution?.paused, execution?.active, execution?.environment_control?.phase,
+    const signature = JSON.stringify([member.agent_id, agentName(member), member.membership_id, member.status, member.remote?.pending, execution?.paused, execution?.active, execution?.environment_control?.phase,
       execution?.session_reset_required, execution?.work_continuation, execution?.inbox_recovery, execution?.input_recovery, execution?.inbox?.recovery_blocked, state.connected, discussionBusy(), memberBusy.has(member.membership_id), member.unread_count, execution?.agent?.turn?.status, mode]);
     if (actions.dataset.signature === signature) return;
     if (memberActionMenu && actions.contains(memberActionMenu.menu)) closeMemberActionMenu();
@@ -614,11 +621,11 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const add = (label, action, parent = actions) => {
       const button = document.createElement("button"); button.type = "button"; button.className = "secondary-button button-compact"; button.textContent = label;
       button.setAttribute("aria-label", `${label} ${agentName(member)}`);
-      button.disabled = memberBusy.has(member.membership_id) || !state.connected || discussionBusy() || member.status === "checkpoint_failed" || member.status === "rotating" && action !== "pause" || ["waiting","ready","finishing"].includes(execution.environment_control?.phase) && action!=="pause";
+      button.disabled = action === "run" && !!member.remote?.pending || memberBusy.has(member.membership_id) || !state.connected || discussionBusy() || member.status === "checkpoint_failed" || member.status === "rotating" && action !== "pause" || ["waiting","ready","finishing"].includes(execution.environment_control?.phase) && action!=="pause";
       button.addEventListener("click", () => { closeMemberActionMenu(); return controlMember(member, action); }); parent.append(button);
       return button;
     };
-    if (mode === "primary") add(enable ? "启用" : "暂停", enable ? "run" : "pause");
+    if (mode === "primary") add(enable ? member.remote ? "恢复" : "启用" : "暂停", enable ? "run" : "pause");
     if (mode === "primary" && !execution.active && execution.work_continuation) {
       const toggle = document.createElement("button"), menu = document.createElement("div");
       toggle.type = "button"; toggle.className = "icon-button member-work-more"; toggle.textContent = "⋯"; toggle.title = "更多操作";
@@ -660,7 +667,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       } else if (available && member.execution?.stopping) {
         request.phase = "settling";
       } else if (available && request.phase === "settling" && !member.execution?.active) {
-        if (member.execution?.error || /failed|blocked|unavailable/.test(member.status)) request.phase = "error";
+        if (!member.remote?.pending && (member.execution?.error || /failed|blocked|unavailable/.test(member.status))) request.phase = "error";
         else stopRequests.delete(id);
       }
     }
@@ -677,9 +684,12 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       const member = state.members.find(m => m.membership_id === id);
       if (member && request.phase === "error" && !seen.has(id)) items.push({group:"attention",member});
     }
+    if (available) for (const member of state.members) {
+      if (member.remote?.issue && !seen.has(member.membership_id) && !stopRequests.has(member.membership_id)) items.push({group:"attention",member});
+    }
     const confirming = available && state.membersReady && state.members.some(m => m.browser_confirming);
     const signature = JSON.stringify([runtime.viewVersion, confirming, state.members.map(m => [m.agent_id,agentName(m)]),
-      items.map(({group,member:m}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping]), [...stopRequests]]);
+      items.map(({group,member:m}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping,m.remote?.issue]), [...stopRequests]]);
     if ($("execution-hint").dataset.signature === signature) return;
     $("execution-hint").dataset.signature = signature;
     const follow = conversationUI.nearBottom();
@@ -798,7 +808,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     }
     const member = data.member, execution = member.execution;
     const stopping = !!execution?.stopping;
-    $("activity-status").textContent = stopping ? "正在停止" : member.status === "closing" ? "清理中" : execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" : statusNames[member.status] || member.status;
+    $("activity-remote").hidden = !member.remote;
+    $("activity-status").textContent = member.remote?.issue && execution?.paused ? "已暂停 · " + member.remote.issue : member.remote?.issue || (stopping ? "正在停止" : member.status === "closing" ? "清理中" : execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" : statusNames[member.status] || member.status);
     $("activity-progress").textContent = `已读至 #${member.read_through} · ${member.unread_count} 条未读`;
     const budget = execution?.turn_budget;
     const session = execution?.session_turns;
@@ -835,7 +846,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     notice("activity-notice", "");
     $("activity-output").hidden = false;
     const result = output.result;
-    $("activity-summary").hidden = !result.activitySummary;
+    $("activity-summary").hidden = !!member.remote || !result.activitySummary;
     let events = result.events === null ? [] : result.events;
     if (!live && Array.isArray(events) && result.text &&
         (result.activitySummary || (!events.length && !result.thought && !result.tools?.length))) {
@@ -1070,7 +1081,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       button.addEventListener("keydown", event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const keys = state.managed ? ["profile", "platforms", "inbox", "policy", "activity"] : ["profile", "inbox", "policy", "activity"];
+        const keys = ["profile", "platforms", "inbox", "policy", "activity"].filter(key => !$("agent-tab-"+key).hidden);
         const current = keys.indexOf(key);
         const next = event.key === "Home" ? keys[0] : event.key === "End" ? keys.at(-1) : keys[(current + (event.key === "ArrowLeft" ? keys.length - 1 : 1)) % keys.length];
         $(`agent-tab-${next}`).focus(); void selectAgentTab(next);
