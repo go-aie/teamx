@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -47,6 +48,7 @@ var legacyRuntime = map[string]runtimeID{
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
+	tool           MemberTool
 	inject, reuse  bool
 	request        string // Optional digest for a minimal member exit receipt.
 	send           func(context.Context, string, string) (string, error)
@@ -70,6 +72,7 @@ func (factory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path stri
 }
 
 type state struct {
+	RoomTools                                                     bool `json:",omitempty"`
 	Thread, Workspace, Account, Assignment, Instructions, Runtime string
 	Version, HostDigest                                           string
 	Model, ConfigDigest                                           string
@@ -137,7 +140,7 @@ func (factory) CheckReset(dir string) error {
 	return err
 }
 func (f factory) checkDelivery(v state) error {
-	if v.Call != "" && v.injected() != f.inject {
+	if v.RoomTools != (f.tool != nil) || v.Call != "" && v.injected() != f.inject {
 		return errProof
 	}
 	return nil
@@ -244,8 +247,8 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		return nil, e
 	}
 	assignment := l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != ""
-	workerBound := assignment && f.bind != nil && f.send == nil
-	memberBound := !assignment && f.bind == nil && f.send != nil && !l.ExecutionBinding.Probe && l.ExecutionBinding.MembershipID != ""
+	workerBound := assignment && f.bind != nil && f.send == nil && f.tool == nil
+	memberBound := !assignment && f.bind == nil && (f.send != nil || f.tool != nil) && !l.ExecutionBinding.Probe && l.ExecutionBinding.MembershipID != ""
 	if (f.inject || f.reuse) && !memberBound {
 		return nil, errors.New("Codex optimized input requires a bound member")
 	}
@@ -309,7 +312,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		retained = true
 		return w, nil
 	}
-	w.v = state{Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
+	w.v = state{RoomTools: f.tool != nil, Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}
@@ -490,6 +493,14 @@ func sendTool() object {
 }
 
 func (w *worker) attach(s *server, profile string) (thread, error) {
+	if w.tool != nil {
+		send := sendTool()
+		send["inputSchema"].(object)["properties"].(object)["reply_to"] = object{"type": "integer", "minimum": 1}
+		return w.attachTools(s, profile, []object{send,
+			{"type": "function", "name": "history_list", "description": "List visible Room history without consuming input. Continue with cursor only.", "inputSchema": inputstream.ListSchema()},
+			{"type": "function", "name": "history_read", "description": "Read visible Room history without consuming it. Start with stream_ref and optional limit. Continue toward older entries with cursor only.", "inputSchema": inputstream.HistoryReadSchema()},
+		})
+	}
 	if w.send != nil {
 		return w.attachTools(s, profile, []object{sendTool()})
 	}

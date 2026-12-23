@@ -369,7 +369,11 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 
 func controlledRemote(t *testing.T, card collaborationStartup, limit int) *server.Proxy {
 	t.Helper()
-	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", PerCollaboration: true}
+	return controlledRemoteScope(t, card, limit, false)
+}
+func controlledRemoteScope(t *testing.T, card collaborationStartup, limit int, members bool) *server.Proxy {
+	t.Helper()
+	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", PerCollaboration: true, Members: members}
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)
 	if err != nil {
 		t.Fatal(err)
@@ -395,6 +399,9 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
 		return link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model}
 	}}
+	if scope.Members {
+		c.Hello.MemberTools = link.MemberTools
+	}
 	c.Execute = execute
 	done := make(chan struct{})
 	go func() { defer close(done); _ = c.Run(ctx) }()
@@ -410,7 +417,7 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 
 func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
-	p := controlledRemote(t, card, 2)
+	p := controlledRemoteScope(t, card, 2, true)
 	config := launchRemotePair(t, m, in, card, p)
 	device := p.Status().Device
 	ctl := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: config.RoomIdentity, ServiceEpoch: m.epoch}, Caller: in.Caller}
@@ -483,6 +490,16 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	if err = p.SetPaused(false, p.Status().Revision); err != nil {
 		t.Fatal(err)
 	}
+	member := MemberIdentity{RoomIdentity: in.Source, AgentID: "assistant", MembershipID: rand.Text()}
+	backend := dshBackend{profile: dshProfile{remote: m.remoteMemberFactory(memberRunner(device, p.Status().Hello.Host), member)}}
+	release, err := backend.reserveTurn(member)
+	if err != nil {
+		t.Fatal("last slot", err)
+	}
+	if err = reserve(other, "5"); !errors.Is(err, errRemoteFull) {
+		t.Fatal("assignment displaced reserved member", err)
+	}
+	release()
 	gate := make(chan struct{})
 	a, b := make(chan error, 1), make(chan error, 1)
 	go func() { <-gate; a <- reserve(config, "4") }()
@@ -496,6 +513,9 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	}
 	if ea != nil || !errors.Is(eb, errRemoteFull) {
 		t.Fatal("race", ea, eb)
+	}
+	if _, err = backend.reserveTurn(member); !errors.Is(err, errRemoteFull) {
+		t.Fatal("member displaced assignment", err)
 	}
 	// Forget all in-flight request data and read the winning prepare back.
 	m.mu.Lock()

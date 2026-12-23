@@ -218,6 +218,10 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if _, err := r.caller(msg.Caller); err != nil {
 		return err
 	}
+	remote := r.state.IsDirect && len(r.state.Members) == 1 && r.state.Members[0].Runner.Device != ""
+	if remote && (len(msg.Attachments) > 0 || msg.WorkspaceRootID != "" || msg.Caller.Kind == "agent" && msg.memberInput == nil) {
+		return ErrRequest
+	}
 	if msg.browserRetrySeq != 0 {
 		if err := r.prepareBrowserRetry(&msg); err != nil {
 			return err
@@ -277,6 +281,18 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 		msg.ReplyTo = seq
 	}
 	// Check freshness after receipt lookup so lost responses are safe to retry.
+	if s := msg.memberInput; s != nil {
+		if !remote || msg.Caller != agentCallerIdentity(s.storage.id) || s.checkLifecycle(ctx) != nil {
+			return ErrIdentity
+		}
+		update, err := s.inputUpdates(r.state, s.startSeq)
+		if err != nil {
+			return err
+		}
+		if _, newest := r.unread(r.state.Members[0]); update.Status != "unchanged" || newest != 0 {
+			return errors.New("Message not sent. New user input is waiting. End this turn without retrying.")
+		}
+	}
 	if msg.browserRetrySeq != 0 && msg.browserRetrySeq != r.state.LatestSeq {
 		return ErrConflict
 	}
@@ -332,7 +348,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	result := PostReceipt{RoomIdentity: next.RoomIdentity, Seq: next.LatestSeq, ClientMessageID: msg.ClientMessageID}
 	inputs := slices.Clone(msg.Attachments)
 	return commitRoomPrepared(r, ctx, next, reply, result, nil, func(candidate *RoomSnapshot) (func(), error) {
-		if candidate.IsDirect && msg.Caller.Kind == "human" && r.bindTaskPlan != nil {
+		if !remote && candidate.IsDirect && msg.Caller.Kind == "human" && r.bindTaskPlan != nil {
 			r.bindTaskPlan(candidate, msg.taskRepository)
 		}
 		if len(inputs) == 0 {

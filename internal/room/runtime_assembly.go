@@ -247,7 +247,13 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		}
 		if member.Runner.Kind == "codex" {
 			profile := codexProfile(p.Workspace, member.Instructions)
-			if x := saved.Collaboration; x != nil && x.remote() {
+			if member.Runner.Device != "" {
+				if !personalCodex(m.config.access) || !m.config.unifiedInputs {
+					return serviceConfig{}, ErrIdentity
+				}
+				profile.BinaryPath = ""
+				profile.remote = m.remoteMemberFactory(member.Runner, MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID})
+			} else if x := saved.Collaboration; x != nil && x.remote() {
 				profile.BinaryPath = ""
 				for _, a := range records {
 					if a.Worker.AgentID == member.AgentID && a.Worker.MembershipID == member.MembershipID && a.Phase == "prepared" && x.allowsDevice(a.Device) {

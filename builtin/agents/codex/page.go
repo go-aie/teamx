@@ -12,6 +12,8 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
+var ErrMemberWorkPending = errors.New("member page recorded before work release")
+
 func (w *worker) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.TurnResult, error) {
 	return w.RunPage(ctx, p, nil)
 }
@@ -71,7 +73,13 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 					w.v.ExitedRequest = w.request
 				}
 			}
-			err = errors.Join(err, w.save())
+			saveErr := w.save()
+			if err != nil && saveErr == nil && w.tool != nil && page != nil && page.Call == w.v.Call && w.v.injected() && !w.v.More && !w.v.Ready && (w.v.PendingWork || w.v.AwaitingProof) && w.v.HistorySHA256 != "" {
+				// The Server must independently verify confirmation. The next
+				// attempt must still prove this exact injection on this thread.
+				err = errors.Join(ErrMemberWorkPending, err)
+			}
+			err = errors.Join(err, saveErr)
 		}
 	}()
 
@@ -208,7 +216,14 @@ func (w *worker) runWork(ctx context.Context, s *server, a *turnActivity, prompt
 		return r, e
 	}
 	s.activity, s.publish = a, w.send
-	if w.reuse {
+	if w.tool != nil {
+		s.memberTool = func(ctx context.Context, call, tool, args string) (string, error) {
+			if err := w.checkServer(ctx, s); err != nil {
+				return "", errors.Join(ErrMemberChannel, err)
+			}
+			return w.tool(ctx, call, tool, args)
+		}
+	} else if w.reuse {
 		s.publish = func(ctx context.Context, call, body string) (string, error) {
 			if err := w.checkServer(ctx, s); err != nil {
 				return "", err

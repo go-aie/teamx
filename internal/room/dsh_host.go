@@ -251,6 +251,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if s.policyToken != policy.PolicyToken {
 		supplied = policy
 	}
+	if s.backend.memberRemote() {
+		supplied = policy.Effective
+	}
 	body, err := json.Marshal(supplied)
 	if err != nil {
 		return nil, dshFailure(err)
@@ -276,10 +279,30 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			if e != nil {
 				return nil, dshFailure(e)
 			}
-			s.input, err = newInputSession(ctx, svc, p, ref.Directory, policy.CurrentTurn, capabilities.Images, func(ctx context.Context) error { return ctx.Err() })
+			validate := func(ctx context.Context) error { return ctx.Err() }
+			if s.backend.memberRemote() {
+				validate = func(ctx context.Context) error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					current, exists, err := s.backend.reference(s.opts)
+					if err != nil {
+						return err
+					}
+					if !exists || current.Pending || current.Directory != ref.Directory || !s.backend.profile.remote.ready() {
+						return ErrIdentity
+					}
+					return nil
+				}
+			}
+			s.input, err = newInputSession(ctx, svc, p, ref.Directory, policy.CurrentTurn, capabilities.Images, validate)
 		}
 		if err != nil {
 			return nil, dshFailure(fmt.Errorf("begin input execution: %w", err))
+		}
+		if s.backend.memberRemote() {
+			s.input.executionContext = ctx
+			s.input.roomHistoryOnly = true
 		}
 		c, e := s.input.catalog(ctx)
 		if e != nil {
@@ -314,7 +337,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if err != nil {
 		return nil, dshFailure(err)
 	}
-	if svc := s.backend.inputService; svc != nil && workContext == nil {
+	if svc := s.backend.inputService; svc != nil && workContext == nil && !s.backend.memberRemote() {
 		work, e := svc.supplyCalendar(ctx, s.opts.MemberIdentity, policy.CurrentTurn)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -326,7 +349,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	}
 	capabilityDigest := ""
 	labels := map[string]string{}
-	if s.backend.managedAssignment == "" && s.backend.platformGuidance != nil {
+	if !s.backend.memberRemote() && s.backend.managedAssignment == "" && s.backend.platformGuidance != nil {
 		views := s.backend.platformGuidance()
 		for _, v := range views {
 			labels[v.Provider] = v.Label
@@ -338,7 +361,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 	}
 	identityDigest := ""
-	if s.backend.managedAssignment == "" && s.backend.platformIdentities != nil {
+	if !s.backend.memberRemote() && s.backend.managedAssignment == "" && s.backend.platformIdentities != nil {
 		identities, e := s.backend.platformIdentities(ctx, s.opts.MemberIdentity)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -381,7 +404,11 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if !materialPromptFits(prompt) {
 		return nil, dshFailure(errors.New("DSH material prompt exceeds text/frame budget"))
 	}
-	if workContext != nil {
+	if workContext != nil && s.backend.memberRemote() {
+		if workContext.Request != "" {
+			prompt[0].Text += "\nContinue only the confirmed request. For missing context use history_read with cursor " + workContext.Request + ". Never repeat a published reply."
+		}
+	} else if workContext != nil {
 		prompt, err = workContext.appendTo(prompt)
 		if err != nil {
 			return nil, dshFailure(err)
@@ -414,13 +441,15 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if s.input == nil || input.Inbox != nil {
 			return nil, ErrIdentity
 		}
-		run := s.backend.inputService.collaborationWorker(input.MemberIdentity)
-		if run == nil || run.AssignmentID() != s.backend.managedAssignment || run.CheckWorkerAdmission(ctx) != nil {
-			return nil, ErrIdentity
-		}
-		handoff := run.Snapshot().HandoffSeq
-		if handoff == 0 || input.LatestSeq < handoff {
-			return nil, errors.New("waiting for formal Assignment handoff")
+		if !s.backend.memberRemote() {
+			run := s.backend.inputService.collaborationWorker(input.MemberIdentity)
+			if run == nil || run.AssignmentID() != s.backend.managedAssignment || run.CheckWorkerAdmission(ctx) != nil {
+				return nil, ErrIdentity
+			}
+			handoff := run.Snapshot().HandoffSeq
+			if handoff == 0 || input.LatestSeq < handoff {
+				return nil, errors.New("waiting for formal Assignment handoff")
+			}
 		}
 		if input.UnreadCount > 0 {
 			page = s.input.workerPage()

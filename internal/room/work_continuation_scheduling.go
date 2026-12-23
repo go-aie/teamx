@@ -57,10 +57,14 @@ func (m *MemberAgent) workReady() bool {
 // and verifying that no formal input was handed off.
 type inputNotSent struct{ error }
 
+// This attempt has consumed a confirmed page. Only the original
+// device and thread may continue, without reading a new page.
+type memberWorkPending struct{ error }
+
 func (e *inputNotSent) Unwrap() error { return e.error }
 
 func (t *TurnRecord) canContinueSession() bool {
-	return t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "input_not_sent"
+	return t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "input_not_sent" || t.EndKind == "member_work_pending"
 }
 
 func (t *TurnRecord) inputRetryPending(v *workContinuationView) bool {
@@ -224,6 +228,13 @@ func (b dshBackend) workEndKind(err error) string {
 	var walk func(error) bool
 	walk = func(e error) bool {
 		if e == errBackendPaused {
+			return true
+		}
+		if _, ok := e.(*memberWorkPending); ok && b.memberRemote() {
+			if reason != "" && reason != "member_work_pending" {
+				return false
+			}
+			reason = "member_work_pending"
 			return true
 		}
 		if _, ok := e.(*inputNotSent); ok {

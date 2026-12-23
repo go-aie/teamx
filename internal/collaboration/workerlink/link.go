@@ -51,7 +51,8 @@ func LANOrigin(origin string) bool {
 }
 
 type Scope struct {
-	// A single-member grant has no repository authority.
+	// Members and repository access are independent. Member is the isolated R0 grant.
+	Members                    bool   `json:",omitempty"`
 	Member                     string `json:",omitempty"`
 	Account, Space, Repository string
 	Execution                  bool
@@ -64,12 +65,15 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.Member != "" {
-		return memberExecution && s.Execution && !s.PerCollaboration && s.Repository == "" && len(s.Member) == len("member:")+64 && strings.HasPrefix(s.Member, "member:")
+		return !s.Members && memberExecution && s.Execution && !s.PerCollaboration && s.Repository == "" && len(s.Member) == len("member:")+64 && strings.HasPrefix(s.Member, "member:")
+	}
+	if s.Members && !s.Execution {
+		return false
 	}
 	if s.PerCollaboration {
 		return s.Execution && s.Repository == ""
 	}
-	return s.Repository != ""
+	return s.Members || s.Repository != ""
 }
 
 // AllowsRepository checks the device restriction only. The accepted collaboration
@@ -79,6 +83,7 @@ func (s Scope) AllowsRepository(repo string) bool {
 }
 
 type Hello struct {
+	MemberTools                   string `json:",omitempty"`
 	Protocol, MaxWorkers          int
 	Scope                         Scope
 	OS, Arch, Adapter, Capability string
@@ -97,6 +102,8 @@ type Request struct {
 	Report   *Report `json:",omitempty"`
 }
 type Turn struct {
+	Member         string `json:",omitempty"`
+	Generation     string `json:",omitempty"`
 	Request        string `json:",omitempty"`
 	ID, Assignment string
 	Reconcile      bool
@@ -178,6 +185,11 @@ func (c *Connector) call(ctx context.Context, action string, q Request) (State, 
 			return s, errRetry
 		}
 		return s, nil
+	case 400:
+		if c.Hello.Scope.Members {
+			return s, fmt.Errorf("%w: upgrade the TeamX server for remote members", ErrProtocol)
+		}
+		return s, ErrProtocol
 	case 401:
 		return s, ErrAuthorization
 	case 403:

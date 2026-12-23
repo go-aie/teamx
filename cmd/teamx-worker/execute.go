@@ -117,6 +117,7 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 }
 
 type receipt struct {
+	Member             string `json:",omitempty"`
 	Operation, Request string
 	Generation         string             `json:",omitempty"`
 	Boot               *hostboot.Identity `json:",omitempty"`
@@ -145,7 +146,7 @@ func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
 	}
 	var r receipt
 	err := persistence.ReadJSON(filepath.Join(root, "receipt.json"), &r, 4<<20)
-	if err != nil || r.Operation != id || !r.Done {
+	if err != nil || r.Member != "" || r.Operation != id || !r.Done {
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
 	return r.outcome()
@@ -156,7 +157,7 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 
 type memberFactory func(*codex.CheckedRuntime, deviceTurn, string) agent.Factory
 
-func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress, scope link.Scope, member memberFactory) link.Executor {
+func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress, scope link.Scope, factory memberFactory) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
 		progress := display.begin(j.ID)
 		defer func() { progress.end(err) }()
@@ -167,6 +168,10 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		gen := j.Binding.Generation
 		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || !scope.AllowsJob(j) {
 			return result, link.ErrProtocol
+		}
+		member := factory
+		if j.Member == "" {
+			member = nil
 		}
 		owner := j.Assignment
 		if member != nil && j.Member != "" {
@@ -190,9 +195,15 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			return result, e
 		}
 		current := receipt{Operation: j.ID, Request: link.Digest(j)}
-		if member != nil && !j.BriefActivity {
+		if scope.Members && j.Member != "" {
+			current.Member = j.Member
+		}
+		if member != nil && (!j.BriefActivity || scope.Members) {
 			current.Generation = gen
 			current.Boot = hostboot.Current()
+		}
+		if old.Member != current.Member && old.Operation != "" {
+			return result, link.ErrUnsettled
 		}
 		if old.Operation == j.ID {
 			if !old.Done {
@@ -206,6 +217,13 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		}
 		if old.Operation != "" && !old.Done {
 			return result, link.ErrUnsettled
+		}
+		if current.Member != "" && gen != old.Generation {
+			// A generation with an existing directory cannot be revived after
+			// rotation. Reject it before replacing the current owner's receipt.
+			if _, err := os.Lstat(filepath.Join(state, gen)); !errors.Is(err, os.ErrNotExist) || j.Resume {
+				return result, link.ErrProtocol
+			}
 		}
 		if err = writer.Save(log, current, 4<<20); err != nil {
 			return result, err
@@ -237,11 +255,15 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout}
 		var f agent.Factory
 		if member != nil {
+			if scope.Members {
+				t.dir = filepath.Join(dir, "workspace-"+link.Fingerprint(gen))
+				l.Workspace = t.dir
+			}
 			if err = link.PrivateDirectory(t.dir); err != nil {
 				return result, err
 			}
 			request := ""
-			if !j.BriefActivity {
+			if !j.BriefActivity || scope.Members {
 				request = current.Request
 			}
 			f = member(checked, t, request)
@@ -291,6 +313,9 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			defer func() { cancel(); <-done }()
 		}
 		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
+		if scope.Members && j.Member != "" && errors.Is(err, codex.ErrMemberWorkPending) {
+			err = link.ErrMemberWorkPending
+		}
 		if member != nil {
 			out := agent.TurnResult{StopReason: r.StopReason}
 			if j.BriefActivity {

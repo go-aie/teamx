@@ -452,7 +452,7 @@ func (m *roomManager) authorizeNativeConnectLocked(op platformConnectOperation, 
 				_, queryErr = m.toolRosterLocked(ctx, op.RoomIdentity)
 				if queryErr == nil {
 					snapshot, err := svc.store.LoadRoom()
-					if err != nil || !memberExists(snapshot.Members, op.AgentID, op.MembershipID) {
+					if err != nil || !platformMemberExists(snapshot.Members, op.AgentID, op.MembershipID) {
 						queryErr = ErrIdentity
 					}
 				}

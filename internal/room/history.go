@@ -62,9 +62,7 @@ type historyReadRequest struct {
 }
 
 func historyListSchema() json.RawMessage { return inputListSchema() }
-func historyReadSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"stream_ref":{"type":"string","minLength":1,"maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":10000},"cursor":{"type":"string","minLength":1,"maxLength":128}},"oneOf":[{"required":["stream_ref"],"not":{"required":["cursor"]}},{"required":["cursor"],"not":{"anyOf":[{"required":["stream_ref"]},{"required":["limit"]}]}}]}`)
-}
+func historyReadSchema() json.RawMessage { return inputstream.HistoryReadSchema() }
 func historyToolDescription(name string) string {
 	if name == "history_list" {
 		return "Use a supplied recovery directory cursor directly with only cursor. Recovery rows each recommend one read_cursor; material_count counts evidence, not tasks. List locally retained, visible history streams without consuming. Optional limit (default 10, max 20); continue with only the returned cursor. Includes streams with no pending inputs. No body or image preview."
@@ -335,6 +333,13 @@ func (s *inputSession) prepareHistory(ctx context.Context, call, tool string, da
 			h.keepQuery(q, now)
 		}
 	}
+	if s.roomHistoryOnly {
+		for _, stream := range q.streams {
+			if stream.provider != "room" || stream.summary.Ref != roomStreamRef(s.storage.id) {
+				return nil, release, errHistoryAccess
+			}
+		}
+	}
 	if q.recovery != nil {
 		if err := s.checkRecoveryHistory(ctx, q.recovery); err != nil {
 			return nil, release, err
@@ -451,9 +456,12 @@ func (s *inputSession) captureHistory(ctx context.Context, ref string) ([]histor
 		if len(v.locations) > 0 {
 			out = append(out, v)
 		}
-		if ref != "" {
+		if ref != "" || s.roomHistoryOnly {
 			return out, nil
 		}
+	}
+	if s.roomHistoryOnly {
+		return nil, errHistoryStream
 	}
 	private, err := s.storage.repository.RetainedStreams()
 	if err != nil {

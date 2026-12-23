@@ -103,6 +103,7 @@ func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 }
 
 type roomSelection struct {
+	MemberDevice  string `json:"member_device,omitempty"`
 	Collaboration bool   `json:"collaboration,omitempty"`
 	IsDirect      bool   `json:"is_direct"`
 	AgentRoleID   string `json:"agent_role_id,omitempty"`
@@ -189,6 +190,7 @@ type roomsIndex struct {
 type roomManager struct {
 	taskSets                 *localtasks.Store
 	workers                  *spaceWorkers
+	memberSlots              sync.Map                // member owner -> device, transient until the operation joins
 	remoteResuming           map[MemberIdentity]bool // held under mu until the continuation returns
 	codeMerges               collaboration.MergeCoordinator
 	codeMergesRestored       bool
@@ -531,8 +533,15 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		} else if member.ModelSelectionVersion != 0 {
 			return ErrInvalid
 		}
+		runner := managedRunner(c, member.AgentID)
+		if device := e.Selection.MemberDevice; device != "" {
+			runner = memberRunner(device, member.Runner.Host)
+			if c.Version != managedConfigVersion || len(c.Members) != 1 || member.ModelSelection != nil || member.ComputerEnabled || member.ComputerTarget != "" || member.ComputerDeviceID != "" || len(member.ToolEnv) != 0 || c.WorkspaceVersion != 1 || c.Workspace.Repository != nil || c.Workspace.Binding != nil || len(init.Resources) != 0 || member.Instructions != remoteAssistantRole {
+				return ErrIdentity
+			}
+		}
 		if !validText(member.Name) || !validText(member.Instructions) || member.ReadThrough != 0 ||
-			member.Runner != managedRunner(c, member.AgentID) || c.IsDirect && member.AgentID != c.AgentRoleID {
+			member.Runner != runner || c.IsDirect && member.AgentID != c.AgentRoleID {
 			return ErrInvalid
 		}
 		keyEnv := c.Runtime.Model.APIKeyEnv
@@ -570,7 +579,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 // A repeated create_id must retain the same selection, even if the selected
 // team was later removed. Ready Rooms never reload their template.
 func (m *roomManager) create(selection roomSelection) (roomSummary, error) {
-	if selection.Collaboration || selection.CreateID == defaultAssistantCreateID {
+	if selection.MemberDevice != "" || selection.Collaboration || selection.CreateID == defaultAssistantCreateID {
 		return roomSummary{}, fmt.Errorf("%w: reserved system create_id", ErrRequest)
 	}
 	return m.createRoom(selection)

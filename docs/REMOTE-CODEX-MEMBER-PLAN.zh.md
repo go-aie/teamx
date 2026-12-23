@@ -1,6 +1,6 @@
 # 远程 Codex 作为 TeamX 正式成员
 
-**2026-12-23 · R0c 和 R0 已结束，R1 待启动。** 两项非阻塞补验见 [R0c.10](#r0c10--长会话跨机与最终验收)。
+**2026-12-23 · [R1 已接入正式调度](implementation/remote-codex-member-r1.zh.md)，仅限受控夹具创建。** 两项非阻塞补验见 [R0c.10](#r0c10--长会话跨机与最终验收)。
 
 已完成 [R0a 真实链路验收](implementation/remote-codex-member-r0a.zh.md)、[R0b 本机原型与对照](implementation/remote-codex-member-r0b.zh.md)、[R0c 同后端对照](implementation/remote-codex-member-r0c.zh.md)、[R0c.4 本机候选复测](implementation/remote-codex-member-r0c4.zh.md)、[R0c.5 组合路径验证](implementation/remote-codex-member-r0c5.zh.md)、[R0c.6 正式适配器整合](implementation/remote-codex-member-r0c6.zh.md) 和 [R0c.7 跨轮复用的退出验证](implementation/remote-codex-member-r0c7.zh.md)。普通构建包含优化实现，远程成员入口尚未开放。R0c.7 起以提交 `821df79a` 为代码基线。此前各轮实测所用版本见各自报告。原型仅用于隔离验收，不变更日常运行环境。
 
@@ -8,7 +8,7 @@
 
 **两项优化已进入正式 Codex 适配器。** 成员工厂显式选择组合路径，协作 Worker 沿用原路径。R0c.7 发现独立进程组的命令可在回合结束后继续运行，保留单页复用。R0c.8a–b 评估后保留按需冷启动和原有安装核验。[R0c.9 隔离验证](implementation/remote-codex-member-r0c9.zh.md)已验证部分退出回执恢复和原生历史拒绝路径。Linux 单名额隔离设备已验证运行中强杀后的退出证明。[R0c.10 同后端对照](implementation/remote-codex-member-r0c10-performance.zh.md)完成三组共 90 轮，保留单页组合路径和恢复校验。[macOS 单名额补验](implementation/remote-codex-member-r0c10-faults.zh.md#macos-同次开机内的退出证明)通过，[新会话按能力验证](implementation/remote-codex-member-r0c10-faults.zh.md#按能力验证新会话)，已有会话仍绑定原安装。
 
-R1 启动后先处理协议与设备，随后接入 Server 调度、文本和工具，再到 R2 新建文本私信试用。R2 的目标是用户从现有「新建私信」入口选择自己的设备，用远程 Codex 连续对话，能查看历史、暂停和恢复。没有仓库、Epic、协作卡片或 Assignment 也能工作。原有 DSH 成员和代码 Worker 照常运行。
+R1 已接通显式用途授权、单设备混合调度、正式输入、文本发布和历史查询。普通用户入口留给 R2。R2 的目标是用户从现有「新建私信」入口选择自己的设备，用远程 Codex 连续对话，能查看历史、暂停和恢复。没有仓库、Epic、协作卡片或 Assignment 也能工作。原有 DSH 成员和代码 Worker 照常运行。
 
 **当前基线。** R0c.6 的成员路径使用只读注入、原生文件核对、Server 正文确认和单页内进程复用。R0a 的独立接收回合与独立历史读取保留为对照。保留原生账号检查，但不能仅凭已登录判断服务可用或允许工作。使用 Dynamic Tools 绑定成员发言，R0b 的受管 CLI 代理暂不产品化。两种入口的授权、幂等和发布语义见第 3.5 节。
 
@@ -29,7 +29,7 @@ R1 启动后先处理协议与设备，随后接入 Server 调度、文本和工
 
 ## 2. 代码现状与开发落点
 
-下表描述日常构建和用户入口。R0a 单设备成员授权、工厂装配和测试调度仅用于隔离验收。
+下表保留 R1 实施前的设计起点。当前装配、验收与未验项见 [R1 报告](implementation/remote-codex-member-r1.zh.md)。R0a 单设备成员授权、工厂装配和测试调度仅用于隔离验收。
 
 | 从调用方追到的边界 | 当前事实 | 最小改动方向 |
 | --- | --- | --- |
@@ -335,7 +335,7 @@ R0a、R2 用短问答、多轮历史、较长分页输入和密集本地工具�
 
 ### R1 · 固化共用执行、工具调用与恢复，仍不开放普通用户入口
 
-**待启动。** 以 R0c.10 验收通过的路径为起点，按以下顺序拆成可独立回归的变更。每一步保留原协作路径可用。接收证明、权限和结清按第 3 节验收，Codex 实际使用的模型回合数、进程数和鉴权方式留在适配器内。
+**已完成独立候选复验，普通入口保持关闭。** 已修复撤权后带工具摘要的退出回执无法结清的问题。见[正式装配与恢复记录](implementation/remote-codex-member-r1.zh.md)和[逐轮对照](implementation/remote-codex-member-r1.csv)。沿用 R0c.10 选定的单页组合路径。接收证明、权限和结清按第 3 节验收，Codex 实际使用的模型回合数、进程数和鉴权方式留在适配器内。
 
 1. **协议与设备**。确定新能力协商、用途授权、执行归属和新旧回执读取，先做升级与拒绝矩阵，再接设备目录、受管 Codex 会话和选定的工具入口。旧 Worker 仍能在新 Server 执行原任务。
 2. **Server 装配与调度**。按第 3 节接入冻结成员选择，拆开普通和 Worker 准入；共用设备占用、取消、闭房结清和代际轮换。只用受控夹具创建新成员。不得复制协作业务状态机。

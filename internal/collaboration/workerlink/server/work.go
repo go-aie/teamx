@@ -15,6 +15,12 @@ import (
 )
 
 func capability(h link.Hello) bool {
+	if h.Scope.Members {
+		return h.Scope.Valid() && h.MemberTools == link.MemberTools && h.Host != "" && h.Capability == link.Execute && h.Adapter == "codex/v1" && h.SupportsCodex()
+	}
+	if h.MemberTools != "" {
+		return false
+	}
 	if h.Scope.Member != "" {
 		return h.Scope.Valid() && h.MaxWorkers == 1 && h.Host != "" && h.Capability == link.MemberCapability && h.Adapter == "codex/v1" && h.SupportsCodex()
 	}
@@ -26,14 +32,15 @@ func capability(h link.Hello) bool {
 
 type Handler func(context.Context, link.Event) (link.Reply, error)
 type operation struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	session  string
-	job      link.Job
-	handle   Handler
-	done     chan link.Event
-	mu       sync.Mutex
-	receipts map[string]receipt
+	ctx       context.Context
+	cancel    context.CancelFunc
+	session   string
+	job       link.Job
+	authorize func(context.Context) error
+	handle    Handler
+	done      chan link.Event
+	mu        sync.Mutex
+	receipts  map[string]receipt
 }
 type receipt struct {
 	digest string
@@ -41,34 +48,50 @@ type receipt struct {
 }
 
 func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Handler) (agent.TurnResult, error) {
+	return p.run(ctx, device, job, handle, nil)
+}
+
+// RunMember rechecks the live Room execution on claim and on each retry,
+// including when the response already exists in the transport cache.
+func (p *Proxy) RunMember(ctx context.Context, device string, job link.Job, handle Handler, authorize func(context.Context) error) (agent.TurnResult, error) {
+	if job.Member == "" || authorize == nil || handle == nil {
+		return agent.TurnResult{}, link.ErrAuthorization
+	}
+	return p.run(ctx, device, job, handle, authorize)
+}
+func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Handler, authorize func(context.Context) error) (agent.TurnResult, error) {
 	var zero agent.TurnResult
 	p.mu.Lock()
 	s := p.current
-	if !s.Scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	if job.Member != "" && (s.Scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || !s.Scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
-	if _, known := s.Turns[job.ID]; known || len(job.ID) != 26 || len(job.Assignment) > 128 || (s.Hello.MaxWorkers > 1 && job.Assignment == "") || ctx.Err() != nil {
+	pending := turn{Assignment: job.Assignment}
+	if job.Member != "" {
+		pending.Request = link.Digest(job)
+		if s.Scope.Members {
+			pending.Member, pending.Generation = job.Member, job.Binding.Generation
+		}
+	}
+	owner := pending.wire(job.ID).Owner()
+	if _, known := s.Turns[job.ID]; known || len(job.ID) != 26 || len(job.Assignment) > 128 || (s.Hello.MaxWorkers > 1 && owner == "") || ctx.Err() != nil {
 		p.mu.Unlock()
 		return zero, link.ErrProtocol
 	}
 	for _, t := range s.Turns {
-		if !t.Done && (t.Assignment == job.Assignment || t.Assignment == "") {
+		if !t.Done && (t.wire("").Owner() == owner || t.wire("").Owner() == "") {
 			p.mu.Unlock()
 			return zero, link.ErrUnsettled
 		}
 	}
 	use, cancel := context.WithCancel(ctx)
 	defer cancel()
-	op := &operation{ctx: use, cancel: cancel, session: s.Session, job: job, handle: handle, done: make(chan link.Event, 1), receipts: map[string]receipt{}}
-	pending := turn{Assignment: job.Assignment}
-	if job.Member != "" {
-		pending.Request = link.Digest(job)
-	}
+	op := &operation{authorize: authorize, ctx: use, cancel: cancel, session: s.Session, job: job, handle: handle, done: make(chan link.Event, 1), receipts: map[string]receipt{}}
 	s.setTurn(job.ID, pending)
 	// Keep the last durable receipt per assignment until its next turn.
 	for id, t := range s.Turns {
-		if t.Done && t.Assignment == job.Assignment {
+		if t.Done && t.wire(id).Owner() == owner {
 			delete(s.Turns, id)
 		}
 	}
@@ -87,7 +110,8 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 		if p.current.pending(job.ID) {
 			next := p.current
 			if !next.Turns[job.ID].Claimed {
-				next.setTurn(job.ID, turn{Assignment: job.Assignment, Done: true})
+				pending.Done = true
+				next.setTurn(job.ID, pending)
 			} else {
 				next.Revision = rand.Text()
 			}
@@ -100,6 +124,9 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 		select {
 		case e := <-op.done:
 			if e.Failure != "" {
+				if pending.Member != "" && e.Failure == link.ErrMemberWorkPending.Error() {
+					return e.Result, link.ErrMemberWorkPending
+				}
 				code := link.FailureCode(e.Failure)
 				if code == "" {
 					code = "worker_turn_failed"
@@ -114,7 +141,7 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 			return zero, link.ErrAuthorization
 		case <-tick.C:
 			status := p.Status()
-			if status.Completed(job.ID, job.Assignment) {
+			if status.Completed(job.ID, job.Assignment) || status.CompletedMember(job.ID, pending.Member, pending.Generation, pending.Request) {
 				continue
 			}
 			if !status.Online || status.Report == nil || status.Report.Failure != "" {
@@ -126,9 +153,15 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 }
 func (s *snapshot) complete(e link.Event) {
 	t := s.Turns[e.Operation]
-	s.setTurn(e.Operation, turn{Assignment: t.Assignment, Request: t.Request, Done: true, Digest: finishDigest(e)})
+	t.Claimed, t.Done, t.Digest = false, true, t.finishDigest(e)
+	s.setTurn(e.Operation, t)
 }
-func finishDigest(e link.Event) string {
+func (t turn) finishDigest(e link.Event) string {
+	if t.Member != "" {
+		// Only a specific failure can authorize resuming confirmed work.
+		return link.Digest([]any{e.Operation, e.Request, e.Result, e.Failure})
+	}
+	// Keep the original collaboration and single-slot receipt encoding.
 	return link.Digest([]any{e.Operation, e.Result, e.Failure != ""})
 }
 
@@ -160,12 +193,22 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	}
 	s := p.current
 	op := p.work[e.Operation]
-	if e.Kind == "finish" && s.Scope.Member != "" && (e.Request == "" || s.Turns[e.Operation].Request != e.Request) {
+	if e.Kind == "finish" && s.Turns[e.Operation].Member == "" && s.Scope.Member == "" && e.Request != "" {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
 	}
-	if e.Kind == "finish" && s.Turns[e.Operation].Done && s.Turns[e.Operation].Digest != finishDigest(e) {
+	if e.Kind == "finish" && (s.Scope.Member != "" || s.Turns[e.Operation].Member != "") && (e.Request == "" || s.Turns[e.Operation].Request != e.Request) {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if s.Turns[e.Operation].Member != "" && !e.ValidMemberEvent() {
+		p.mu.Unlock()
+		w.WriteHeader(400)
+		return
+	}
+	if e.Kind == "finish" && s.Turns[e.Operation].Done && s.Turns[e.Operation].Digest != s.Turns[e.Operation].finishDigest(e) {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
@@ -184,6 +227,15 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	if op != nil {
 		op.mu.Lock()
 		defer op.mu.Unlock()
+		// Do not record a claim if the member has already lost access.
+		// A matching exit can still settle a previously claimed job.
+		if e.Kind != "finish" && op.authorize != nil && op.authorize(op.ctx) != nil {
+			if e.Kind != "activity" {
+				op.cancel()
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 	}
 	p.mu.Lock()
 	if !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
@@ -311,13 +363,13 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		p.mu.Lock()
 		authorized := valid() && time.Since(p.lastSync) < 20*time.Second
 		p.mu.Unlock()
-		if !authorized {
+		if !authorized || op.authorize != nil && op.authorize(op.ctx) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		// Canceled input must not enable work. Keep completed tool receipts
 		// intact so a committed publication can still be reconciled.
-		if (e.Kind == "page" || e.Kind == "proof") && op.ctx.Err() != nil {
+		if op.ctx.Err() != nil && (e.Kind != "cli" || len(e.Args) != 1 || e.Args[0] != "send") {
 			reply = link.Reply{Failure: context.Canceled.Error()}
 		}
 	}

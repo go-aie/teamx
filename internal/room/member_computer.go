@@ -212,6 +212,9 @@ func (x *computerMembers) request(input memberComputerInput, owner string) (memb
 	if err != nil {
 		return memberComputerChange{}, err
 	}
+	if m.Runner.Device != "" {
+		return memberComputerChange{}, ErrRequest
+	}
 	if input.Target == "" && m.ComputerTarget == "local" {
 		return memberComputerChange{}, conflictReason("target", "当前成员已选择我的电脑。", "请刷新客户端并读取 target 和 device_id 后再保存。")
 	}

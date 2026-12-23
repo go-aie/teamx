@@ -9,9 +9,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
-func inputListSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":20},"cursor":{"type":"string","minLength":1,"maxLength":128}},"oneOf":[{"not":{"required":["cursor"]}},{"required":["cursor"],"not":{"required":["limit"]}}]}`)
-}
+func inputListSchema() json.RawMessage { return inputstream.ListSchema() }
 func inputReadSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["stream_ref"],"properties":{"stream_ref":{"type":"string","minLength":1,"maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":10000}}}`)
 }

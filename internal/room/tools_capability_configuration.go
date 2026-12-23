@@ -81,7 +81,7 @@ func (m *roomManager) admitCapabilityToolChangeLocked(ctx context.Context, req t
 	if err != nil {
 		return toolBindingsFile{}, a, err
 	}
-	if !memberExists(members, req.Binding.AgentID, req.Binding.MembershipID) {
+	if !platformMemberExists(members, req.Binding.AgentID, req.Binding.MembershipID) {
 		return toolBindingsFile{}, a, &requestDiagnostic{cause: ErrIdentity, Field: "membership_id", Message: "the exact member is no longer current", Hint: "Check the original Room/member identity; do not transfer this preparation."}
 	}
 	f, err := m.readToolBindingsLocked(req.RoomIdentity)

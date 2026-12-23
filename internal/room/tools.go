@@ -212,7 +212,7 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 		return err
 	}
 	members, err := m.toolRosterLocked(ctx, req.RoomIdentity)
-	if err != nil || !memberExists(members, req.Caller.ID, req.Caller.MembershipID) {
+	if err != nil || !platformMemberExists(members, req.Caller.ID, req.Caller.MembershipID) {
 		return ErrIdentity
 	}
 	return nil
@@ -374,7 +374,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	}
 	if req.Enabled {
 		members, err := m.toolRosterLocked(ctx, req.RoomIdentity)
-		if err != nil || !memberExists(members, b.AgentID, b.MembershipID) {
+		if err != nil || !platformMemberExists(members, b.AgentID, b.MembershipID) {
 			return f, nil, ErrIdentity
 		}
 		d, err := m.toolDefinition(b.Tool)

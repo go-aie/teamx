@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -33,9 +35,54 @@ func MemberKey(b agent.ExecutionBinding) string {
 
 const MemberCapability = "codex-member/r0"
 
+const PublicationUnknown = "Publication outcome unknown. Stop and reconcile the original message before continuing."
+
+const MemberTools = "room-text/v1"
+
+// MemberOwner is stable across generation changes. Never use the R0
+// single-generation grant as authority for an ordinary member.
+func MemberOwner(b agent.ExecutionBinding) string {
+	if b.Probe || b.UserID == "" || b.SpaceID == "" || b.RoomID == "" || b.RoomInstance == "" || b.AgentID == "" || b.MembershipID == "" {
+		return ""
+	}
+	b.Generation = ""
+	return "member:" + Digest(b)
+}
+func (t Turn) Owner() string {
+	if t.Member != "" {
+		return t.Member
+	}
+	return t.Assignment
+}
+func validGeneration(g string) bool {
+	return g != "" && g != "." && g != ".." && len(g) <= 128 && !strings.ContainsAny(g, "/\\:\x00")
+}
+func (s Scope) allowsAssignment(id string) bool {
+	// Single-slot legacy grants could omit the assignment.
+	return !strings.HasPrefix(id, "member:") && (!s.Members || id != "" && (s.PerCollaboration || s.Repository != ""))
+}
+func (t Turn) ValidOwner(s Scope) bool {
+	if t.Member == "" {
+		return t.Generation == "" && s.allowsAssignment(t.Assignment) && (s.Member != "" || t.Request == "")
+	}
+	key, err := hex.DecodeString(strings.TrimPrefix(t.Member, "member:"))
+	req, e := hex.DecodeString(t.Request)
+	return s.Members && s.Valid() && t.Assignment == "" && validGeneration(t.Generation) && strings.HasPrefix(t.Member, "member:") && err == nil && len(key) == 32 && e == nil && len(req) == 32
+}
 func (s Scope) AllowsJob(j Job) bool {
 	if s.Member == "" {
-		return j.Member == "" && !j.BriefActivity
+		if j.Member == "" {
+			return !j.BriefActivity && s.allowsAssignment(j.Assignment)
+		}
+		if !s.Members || !s.Valid() || s.Account != j.Binding.UserID || s.Space != j.Binding.SpaceID || j.Member != MemberOwner(j.Binding) || !validGeneration(j.Binding.Generation) || j.Assignment != "" || j.Parent != "" || j.SourceDigest != "" || len(j.Call) != 26 || j.Instructions == "" {
+			return false
+		}
+		for _, b := range j.Prompt {
+			if b.Type != "text" || len(b.Data) > 0 || b.MIMEType != "" {
+				return false
+			}
+		}
+		return true
 	}
 	return s.Valid() && s.Account == j.Binding.UserID && s.Space == j.Binding.SpaceID && s.Member == j.Member && s.Member == MemberKey(j.Binding) &&
 		j.Assignment == "" && j.Parent == "" && j.SourceDigest == "" && len(j.Call) == 26 && j.Instructions != ""
@@ -171,7 +218,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		if claimErr != nil || v.Job == nil || v.Job.ID != id || v.Job.Assignment != t.Assignment {
 			return
 		}
-		if c.Hello.Scope.Member != "" && (!c.Hello.Scope.AllowsJob(*v.Job) || Digest(*v.Job) != t.Request) {
+		if !c.Hello.Scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || c.Hello.Scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
 		result, err = c.Execute(ctx, *v.Job, send)
@@ -220,18 +267,18 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 		return ErrProtocol
 	}
 	for _, t := range turns {
-		if len(t.ID) != 26 || assignments[t.Assignment] || wanted[t.ID].ID != "" {
+		if !t.ValidOwner(c.Hello.Scope) || len(t.ID) != 26 || assignments[t.Owner()] || wanted[t.ID].ID != "" {
 			return ErrProtocol
 		}
 		if t.Reconcile {
 			if c.Recover == nil {
 				continue
 			}
-		} else if c.Execute == nil || len(turns) > c.Hello.MaxWorkers || c.Hello.MaxWorkers > 1 && t.Assignment == "" {
+		} else if c.Execute == nil || len(turns) > c.Hello.MaxWorkers || c.Hello.MaxWorkers > 1 && t.Owner() == "" {
 			return ErrProtocol
 		}
 		wanted[t.ID] = t
-		assignments[t.Assignment] = true
+		assignments[t.Owner()] = true
 	}
 	// Never wait for a canceled process or a receipt upload on the heartbeat
 	// loop. Retain its slot until the original goroutine has actually joined.
@@ -243,7 +290,7 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 			a.cancel()
 			delete(jobs, id)
 		default:
-			busy[a.turn.Assignment] = true
+			busy[a.turn.Owner()] = true
 			if wanted[id] == a.turn {
 				a.timer.Reset(20 * time.Second)
 			} else {
@@ -255,7 +302,7 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 	}
 	for id, t := range wanted {
 		// A lowered limit must still allow reconciliation of every old turn.
-		if busy[t.Assignment] || !t.Reconcile && len(jobs) >= c.Hello.MaxWorkers {
+		if busy[t.Owner()] || !t.Reconcile && len(jobs) >= c.Hello.MaxWorkers {
 			continue
 		}
 		use, cancel := context.WithCancel(ctx)
@@ -264,4 +311,40 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 		go func() { defer close(a.done); c.runJob(use, t) }()
 	}
 	return nil
+}
+
+// Reject cross-purpose payloads before looking up a cached response.
+func (e Event) ValidMemberEvent() bool {
+	if e.Delta != nil || e.Checked != "" || e.Revision != 0 || e.Output != "" || e.Exit != 0 || len(e.Call) > 256 {
+		return false
+	}
+	if e.Kind != "finish" && (e.Request != "" || e.Failure != "") {
+		return false
+	}
+	if e.Kind != "activity" && e.Kind != "finish" && Digest(e.Result) != Digest(agent.TurnResult{}) {
+		return false
+	}
+	if e.Kind != "cli" && (len(e.Args) != 0 || e.Input != "") {
+		return false
+	}
+	if e.Kind != "proof" && e.Body != "" {
+		return false
+	}
+	switch e.Kind {
+	case "claim":
+		return e.Call == ""
+	case "finish", "activity":
+		if e.Call != "" || len(e.Result.Events) > MaxActivityEvents || e.Result.Text != "" || e.Result.TextTruncated || len(e.Result.StopReason) > 64 || e.Failure != "" && FailureCode(e.Failure) != e.Failure {
+			return false
+		}
+		if e.Kind == "activity" {
+			return Digest(e.Result) == Digest(ToolActivity(e.Result, true))
+		}
+		return Digest(e.Result) == Digest(FinishActivity(e.Result, true))
+	case "page", "proof":
+		return len(e.Call) == 26 && len(e.Body) <= 4<<20
+	case "cli":
+		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (e.Args[0] == "send" || e.Args[0] == "history_list" || e.Args[0] == "history_read")
+	}
+	return false
 }

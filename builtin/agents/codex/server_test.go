@@ -206,14 +206,20 @@ func TestMemberCommandExit(t *testing.T) {
 		{"missing exit", strings.Replace(exited, `"exitCode":1`, `"exitCode":null`, 1) + completed, true, true},
 		{"server lost", "", true, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var requests strings.Builder
-			s := server{in: &requests, lines: bufio.NewScanner(strings.NewReader(started + tc.rest)),
-				publish: func(context.Context, string, string) (string, error) { return "", errProof }}
-			_, _, err := s.run(t.Context(), "thread", "worker", "call", "body", nil)
-			if errors.Is(err, ErrPending) != tc.pending || !tc.pending && err != nil || strings.Contains(requests.String(), "thread/backgroundTerminals/clean") != tc.clean {
-				t.Fatal("unexpected settlement", err, requests.String())
-			}
-		})
+		for _, mode := range []string{"send", "room"} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				var requests strings.Builder
+				s := server{in: &requests, lines: bufio.NewScanner(strings.NewReader(started + tc.rest))}
+				if mode == "room" {
+					s.memberTool = func(context.Context, string, string, string) (string, error) { return "", errProof }
+				} else {
+					s.publish = func(context.Context, string, string) (string, error) { return "", errProof }
+				}
+				_, _, err := s.run(t.Context(), "thread", "worker", "call", "body", nil)
+				if errors.Is(err, ErrPending) != tc.pending || !tc.pending && err != nil || strings.Contains(requests.String(), "thread/backgroundTerminals/clean") != tc.clean {
+					t.Fatal("unexpected settlement", err, requests.String())
+				}
+			})
+		}
 	}
 }

@@ -51,7 +51,25 @@ func (m *roomManager) remoteUsage() map[string]int {
 
 func (m *roomManager) remoteOccupancy(tasks map[string][]string) map[string]int {
 	used := map[string]int{}
+	// A claim replaces a transient reservation for the same owner. On
+	// restart only the durable proxy turn remains.
+	reserved := map[string]string{}
+	// Read transient reservations first. They may disappear concurrently
+	// only after Proxy.Run has published its durable obligation or returned.
+	m.memberSlots.Range(func(k, v any) bool { reserved[k.(string)] = v.(string); used[v.(string)]++; return true })
+	for device := range m.workers.hosts() {
+		if p := m.workers.get(device); p != nil {
+			for owner := range p.Status().PendingMembers() {
+				if reserved[owner] != device {
+					used[device]++
+				}
+			}
+		}
+	}
 	for _, entry := range m.index.Rooms {
+		if device := entry.Selection.MemberDevice; device != "" && tasks != nil {
+			tasks[device] = append(tasks[device], entry.RoomID+" · 私信 · "+entry.AgentRoleID)
+		}
 		if !entry.Selection.Collaboration {
 			continue
 		}

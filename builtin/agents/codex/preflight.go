@@ -157,3 +157,15 @@ var (
 	ErrRuntimeTimeout = errors.New("Codex 本地运行环境检查超时")
 	ErrRuntime        = errors.New("请检查 Codex 安装，或用 TEAMX_CODEX_BINARY 指定可信原生程序的绝对路径")
 )
+
+// MemberTool forwards one native dynamic call, including its original identity.
+// The host owns argument validation, permissions and publication receipts.
+type MemberTool func(ctx context.Context, call, name, arguments string) (string, error)
+
+var ErrMemberChannel = errors.New("member tool channel interrupted; check the original operation")
+
+func (r CheckedRuntime) RoomMemberFactory(request string, tool MemberTool) agent.Factory {
+	f := r.MemberFactory(nil).(factory)
+	f.request, f.tool = request, tool
+	return f
+}

@@ -443,3 +443,168 @@ func TestRemoteCodexMemberGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
+	p, c := paired(t)
+	scope := c.Hello.Scope
+	scope.Execution = true
+	h := link.Hello{Protocol: link.Protocol, Scope: scope, Host: "user@host", OS: "linux", Arch: "amd64", Adapter: "codex/v1", Capability: link.Execute, MaxWorkers: 2}
+	b := agent.ExecutionBinding{UserID: scope.Account, SpaceID: scope.Space, MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "dm", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "a"}, Generation: "first"}
+	j := link.Job{ID: rand.Text(), Member: link.MemberOwner(b), Binding: b, Instructions: "role", Call: rand.Text()}
+	legacy, _ := json.Marshal(h)
+	if !ValidHello(h) || scope.AllowsJob(j) || bytes.Contains(legacy, []byte("Member")) {
+		t.Fatal("legacy grant changed")
+	}
+	scope.Members = true
+	h.Scope = scope
+	if ValidHello(h) {
+		t.Fatal("member tool capability missing")
+	}
+	h.MemberTools = link.MemberTools
+	if !ValidHello(h) || !scope.AllowsJob(j) || !scope.AllowsRepository(scope.Repository) || scope.AllowsRepository("unrelated") {
+		t.Fatal("wrong purpose scope")
+	}
+	only := scope
+	only.Repository = ""
+	if !only.AllowsJob(j) || only.AllowsRepository("repo") || only.AllowsJob(link.Job{Assignment: "author"}) {
+		t.Fatal("member-only grant changed repository access")
+	}
+	peer := b
+	peer.MembershipID = "other"
+	if link.MemberOwner(peer) == j.Member {
+		t.Fatal("member key collision")
+	}
+	peer = b
+	peer.RoomInstance = "recreated"
+	if link.MemberOwner(peer) == j.Member {
+		t.Fatal("Room instance key collision")
+	}
+	for _, mutate := range []func(*link.Job){
+		func(j *link.Job) { j.Assignment = "mixed" }, func(j *link.Job) { j.Parent = "mixed" }, func(j *link.Job) { j.SourceDigest = "mixed" },
+		func(j *link.Job) { j.Binding.MembershipID = "peer" }, func(j *link.Job) { j.Binding.SpaceID = "other" }, func(j *link.Job) { j.Binding.Generation = "" }, func(j *link.Job) { j.Binding.Generation = "../other" }, func(j *link.Job) { j.Binding.Probe = true },
+		func(j *link.Job) { j.Prompt = []agent.ContentBlock{{Type: "image"}} },
+	} {
+		bad := j
+		mutate(&bad)
+		if scope.AllowsJob(bad) {
+			t.Fatal("mixed job")
+		}
+	}
+	p.current.Scope = scope
+	device := link.Fingerprint(c.Key)
+	session := c.Session
+	connect := func() link.State {
+		s, code := p.handle(t.Context(), device, "connect", link.Request{Session: session, Hello: &h})
+		if code != 200 {
+			t.Fatal(code)
+		}
+		return s
+	}
+	s := connect()
+	if _, code := p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Version: "test"}}); code != 200 {
+		t.Fatal(code)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	var valid atomic.Bool
+	valid.Store(true)
+	var calls atomic.Int32
+	go func() {
+		_, err := p.RunMember(ctx, device, j, func(context.Context, link.Event) (link.Reply, error) {
+			calls.Add(1)
+			return link.Reply{Output: "private"}, nil
+		}, func(context.Context) error {
+			if !valid.Load() {
+				return link.ErrAuthorization
+			}
+			return nil
+		})
+		done <- err
+	}()
+	s, code := p.handle(t.Context(), device, "wait", link.Request{Session: session, Revision: s.Revision})
+	turn := link.Turn{ID: j.ID, Request: link.Digest(j), Member: j.Member, Generation: b.Generation}
+	if code != 200 || len(s.Turns) != 1 || s.Turns[0] != turn || p.Status().Capacity != 1 {
+		t.Fatal("missing member obligation", s)
+	}
+	event := func(e link.Event) int {
+		e.Operation = j.ID
+		if e.ID == "" {
+			e.ID = rand.Text()
+		}
+		data, _ := json.Marshal(e)
+		req := httptest.NewRequest("POST", "https://worker"+link.Prefix+"operation", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+		req.Header.Set("X-Worker-Session", session)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w.Code
+	}
+	if event(link.Event{Kind: "claim"}) != 200 {
+		t.Fatal("claim")
+	}
+	for _, bad := range []link.Event{{Kind: "source"}, {Kind: "upload"}, {Kind: "observe"}, {Kind: "cli", Args: []string{"submit_delivery"}, Call: "x"}, {Kind: "activity", Result: agent.TurnResult{Thought: "private"}}, {Kind: "finish", Request: turn.Request, Result: agent.TurnResult{Thought: "private"}}, {Kind: "finish", Request: turn.Request, Result: agent.TurnResult{Text: "private"}}} {
+		if event(bad) == 200 {
+			t.Fatal("accepted", bad.Kind)
+		}
+	}
+	rotated := j
+	rotated.ID, rotated.Binding.Generation = rand.Text(), "second"
+	if link.MemberOwner(rotated.Binding) != turn.Member {
+		t.Fatal("generation changed member owner")
+	}
+	if _, err := p.RunMember(ctx, device, rotated, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("overlapping generation", err)
+	}
+	cached := link.Event{ID: rand.Text(), Kind: "cli", Call: "read", Args: []string{"history_list"}, Input: "{}"}
+	if event(cached) != 200 || event(cached) != 200 || calls.Load() != 1 {
+		t.Fatal("receipt")
+	}
+	valid.Store(false)
+	if event(cached) == 200 || calls.Load() != 1 {
+		t.Fatal("cached body released after withdrawal")
+	}
+	if err := <-done; !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal(err)
+	}
+	reopened, err := Open(p.path, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = reopened
+	session = rand.Text()
+	turn.Reconcile = true
+	s = connect()
+	if len(s.Turns) != 1 || s.Turns[0] != turn || event(cached) == 200 {
+		t.Fatal("replayed application request")
+	}
+	exit := link.Event{Kind: "finish", Operation: j.ID, Request: link.Fingerprint("wrong"), Result: agent.TurnResult{StopReason: "end_turn"}}
+	if event(exit) == 200 || p.Revoke() != nil || p.ImportMemberExit(device, j.Member, exit) == nil {
+		t.Fatal("wrong request")
+	}
+	exit.Request = turn.Request
+	// The device persists the same bounded tool summary it sends on finish.
+	exit.Result = link.FinishActivity(agent.TurnResult{
+		StopReason: "end_turn",
+		Events:     []agent.ActivityEvent{{Seq: 1, Kind: "tool", Tool: &agent.ToolUpdate{Title: "发送消息", Status: "completed", ElapsedMS: 5}}},
+	}, true)
+	if !exit.ValidMemberEvent() || len(exit.Result.Events) != 1 {
+		t.Fatal("invalid device receipt")
+	}
+	private := exit
+	private.Result.Text = "private"
+	if p.ImportMemberExit(device, j.Member, private) == nil || !p.Status().Pending(j.ID) {
+		t.Fatal("private output accepted as exit evidence")
+	}
+	if event(exit) == 200 || p.ImportMemberExit(device, "peer", exit) == nil || p.ImportMemberExit(device, j.Member, exit) != nil || p.ImportMemberExit(device, j.Member, exit) != nil {
+		t.Fatal("untrusted or lost revocation settlement")
+	}
+	exit.Result.Events = nil
+	if p.ImportMemberExit(device, j.Member, exit) == nil {
+		t.Fatal("changed exit receipt accepted")
+	}
+	status := p.Status()
+	if !status.CompletedMember(j.ID, j.Member, b.Generation, turn.Request) || status.Completed(j.ID, "") || status.CompletedMember(j.ID, j.Member, "other", turn.Request) || status.Pending(j.ID) {
+		t.Fatal("cross-purpose receipt")
+	}
+}

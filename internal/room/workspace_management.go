@@ -272,6 +272,9 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	if err != nil {
 		return workspaceOperation{}, err
 	}
+	if entry.Selection.MemberDevice != "" {
+		return workspaceOperation{}, ErrRequest
+	}
 	if saved.Collaboration != nil {
 		if canonical.Repository != nil {
 			if !m.matchesCollaborationWorkspace(saved.Collaboration.Definition, canonical) {

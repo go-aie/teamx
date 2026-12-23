@@ -257,3 +257,22 @@ func (w *worker) beginInjectedWork(native thread, call, body string) error {
 	w.v.PendingWork, w.v.Ready = false, true
 	return nil
 }
+
+// MemberExit checks a joined minimal turn without opening an app-server.
+// The transport request digest covers the operation, generation and input call.
+func MemberExit(dir, request string) (agent.ExecutionBinding, error) {
+	owner, err := lock(dir)
+	if err != nil {
+		return agent.ExecutionBinding{}, err
+	}
+	defer owner.Close()
+	v, err := read(dir)
+	if err != nil || !sha256Digest.MatchString(request) || v.ExitedRequest != request || !v.injected() || !v.Ready || v.HistorySHA256 == "" {
+		return agent.ExecutionBinding{}, errProof
+	}
+	w := worker{v: v, dir: dir}
+	if err = w.checkHistory(); err != nil {
+		return agent.ExecutionBinding{}, err
+	}
+	return v.Binding, nil
+}

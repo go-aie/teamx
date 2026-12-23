@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrMemberWorkPending    = errors.New("member_work_pending")
 	ErrSnapshotFormat       = errors.New("snapshot format rejected")
 	ErrSnapshotDownload     = errors.New("download source snapshot")
 	ErrWorkspacePreparation = errors.New("prepare device workspace")
@@ -19,7 +20,7 @@ func FailureCode(diagnostic string) string {
 		switch code {
 		case "remote Codex turn failed; inspect original device and operation":
 			return "worker_turn_failed"
-		case "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
+		case "member_work_pending", "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
 			return code
 		}
 	}

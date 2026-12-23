@@ -24,7 +24,13 @@ const GrantDuration = 24 * time.Hour
 
 const grantBytes = 1 << 20
 
+func (t turn) wire(id string) workerlink.Turn {
+	return workerlink.Turn{ID: id, Assignment: t.Assignment, Member: t.Member, Generation: t.Generation, Request: t.Request}
+}
+
 type turn struct {
+	Member        string `json:",omitempty"`
+	Generation    string `json:",omitempty"`
 	Request       string `json:",omitempty"`
 	Assignment    string
 	Claimed, Done bool
@@ -99,10 +105,24 @@ func Open(path string, scope workerlink.Scope) (*Proxy, error) {
 		}
 		s.Pending, s.Completed, s.CompletedDigest, s.Claimed = "", "", "", false
 	}
+	if scope.Members && (len(s.Turns) > 0 || s.Hello != (workerlink.Hello{})) && (!ValidHello(s.Hello) || s.Hello.Scope != scope) {
+		return nil, workerlink.ErrProtocol
+	}
+	owners := map[string]bool{}
 	// A claim is persisted before any job body leaves the server.
 	for id, t := range s.Turns {
+		if t.Member != "" {
+			if len(id) != 26 || owners[t.Member] || t.Claimed && t.Done {
+				return nil, workerlink.ErrProtocol
+			}
+			owners[t.Member] = true
+		}
+		if !t.wire(id).ValidOwner(scope) {
+			return nil, workerlink.ErrProtocol
+		}
 		if !t.Done && !t.Claimed {
-			s.setTurn(id, turn{Assignment: t.Assignment, Done: true})
+			t.Done = true
+			s.setTurn(id, t)
 		}
 	}
 	if s.Revision != p.current.Revision {
@@ -281,11 +301,24 @@ type Status struct {
 	Report             *workerlink.Report
 }
 
+func (v Status) CompletedMember(id, member, generation, request string) bool {
+	t := v.turns[id]
+	return t.Done && member != "" && t.Member == member && t.Generation == generation && t.Request == request
+}
+func (v Status) PendingMembers() map[string]bool {
+	owners := map[string]bool{}
+	for _, t := range v.turns {
+		if !t.Done && t.Member != "" {
+			owners[t.Member] = true
+		}
+	}
+	return owners
+}
 func (v Status) Pending(id string) bool { t, ok := v.turns[id]; return ok && !t.Done }
 func (v Status) Completed(id, assignment string) bool {
 	t := v.turns[id]
 	// Legacy single-turn grants did not record the assignment.
-	return t.Done && (t.Assignment == assignment || t.Assignment == "")
+	return t.Done && t.Member == "" && !strings.HasPrefix(assignment, "member:") && (t.Assignment == assignment || t.Assignment == "")
 }
 
 // Retire removes the transport receipt only after the Room has joined
@@ -395,7 +428,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		switch action {
 		case "connect", "sync":
 			h := q.Hello
-			if h == nil || h.Scope != s.Scope || s.PairID != "" && (h.Host != s.Hello.Host || h.OS != s.Hello.OS || h.Arch != s.Hello.Arch) {
+			if h == nil || h.Scope != s.Scope || (s.PairID != "" || s.Scope.Members && s.Hello.Host != "") && (h.Host != s.Hello.Host || h.OS != s.Hello.OS || h.Arch != s.Hello.Arch) {
 				return result, 401
 			}
 			if !ValidHello(*h) {
@@ -464,7 +497,9 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				continue
 			}
 			op := p.work[id]
-			result.Turns = append(result.Turns, workerlink.Turn{ID: id, Request: t.Request, Assignment: t.Assignment, Reconcile: op == nil || op.session != s.Session || op.ctx.Err() != nil})
+			w := t.wire(id)
+			w.Reconcile = op == nil || op.session != s.Session || op.ctx.Err() != nil
+			result.Turns = append(result.Turns, w)
 		}
 		return result, 200
 	}

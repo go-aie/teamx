@@ -11,6 +11,8 @@ import (
 // Rooms keep their prior entry until the separately authorized upgrade.
 // CLI and MCP share this member service and the same durable coordinator.
 type inputSession struct {
+	roomThrough      uint64 // Frozen upper bound for successive native pages.
+	roomHistoryOnly  bool
 	executionContext context.Context // Original turn cancellation, independent of HTTP request lifetime.
 	startSeq         uint64          // Immutable Room admission bound of this execution, not a read cursor.
 

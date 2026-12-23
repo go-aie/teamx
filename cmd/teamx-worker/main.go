@@ -243,9 +243,15 @@ func run(ctx context.Context, args []string) error {
 		if err := workerlink.PrivateDirectory(root); err != nil {
 			return err
 		}
-		c.Execute = executor(root, &checked, display)
+		if id.Scope.Members {
+			c.Hello.MemberTools = workerlink.MemberTools
+		}
+		c.Execute = scopedExecutor(root, &checked, display, id.Scope, roomMemberFactory)
 		c.OnReceipt = display.receipt
 		c.Recover = func(turn workerlink.Turn) (agent.TurnResult, error) {
+			if turn.Member != "" {
+				return recoverMember(root, turn.Member, turn, "")
+			}
 			r, err := recoverTurn(root, turn.ID, turn.Assignment)
 			if errors.Is(err, workerlink.ErrUnsettled) {
 				display.print(turn.ID, "未找到可补传的完整回执，本轮结果待核对", true)

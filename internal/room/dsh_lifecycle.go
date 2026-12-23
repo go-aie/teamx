@@ -58,7 +58,7 @@ func (b dshBackend) checkRotationClosed(opts SessionOptions, from string, ownedS
 	if current != from {
 		return ErrConflict
 	}
-	if exists && !ownedSettled {
+	if exists && (!ownedSettled || b.memberRemote()) {
 		dir := filepath.Join(filepath.Dir(opts.StatePath), from)
 		if err := savedFactory(dir).CheckReset(dir); err != nil {
 			return fmt.Errorf("old execution has no verified settlement: %w", err)
@@ -251,6 +251,8 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 			f := *remote
 			f.worker = s.collaborationWorker
 			backend.factory = f
+		} else if runner.Device != "" {
+			backend.factory = remoteFactory{}
 		} else {
 			backend.factory = localCodexFactory()
 		}

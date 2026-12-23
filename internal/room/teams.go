@@ -340,7 +340,14 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 		init.Config.Members = append(init.Config.Members, managedMember{MemberState: MemberState{AgentID: member.ID, MembershipID: membership,
 			Runner: managedRunner(init.Config, member.ID)}, Name: member.Name, Instructions: member.Instructions,
 			ToolEnv: member.ToolEnv, Workspace: workspaceMemberPath(w, membership)})
-		if member.ModelSelection != nil || runtime.ManagedModels {
+		if selection.MemberDevice != "" {
+			runner, err := m.selectMemberDevice(selection.MemberDevice)
+			if err != nil {
+				return e, err
+			}
+			configured := &init.Config.Members[len(init.Config.Members)-1]
+			configured.Runner, configured.Instructions = runner, remoteAssistantRole
+		} else if member.ModelSelection != nil || runtime.ManagedModels {
 			selection := modelSelection{Mode: "default"}
 			if member.ModelSelection != nil {
 				selection = *member.ModelSelection
@@ -360,6 +367,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if s.MemberDevice != "" {
+		return !s.Collaboration && s.IsDirect && s.AgentRoleID == assistantRoleID && s.TeamID == "" && s.CreateID != defaultAssistantCreateID && validWorkerID(s.MemberDevice)
+	}
 	if s.Collaboration {
 		return !s.IsDirect && s.AgentRoleID == "" && (s.TeamID == "" || teamIdentifier(s.TeamID))
 	}

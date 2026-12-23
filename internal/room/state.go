@@ -64,13 +64,18 @@ type RoomMessage struct {
 	CreatedAt          time.Time          `json:"created_at"`
 }
 
-// RunnerConfig selects the service-side profile for the supported DSH backend.
+// Device and Host are frozen only for managed remote conversations.
 type RunnerConfig struct {
+	Device  string `json:"device,omitempty"`
+	Host    string `json:"host,omitempty"`
 	Kind    string `json:"kind"`
 	Profile string `json:"profile"`
 }
 
 func (r RunnerConfig) valid() bool {
+	if r.Device != "" || r.Host != "" {
+		return r == memberRunner(r.Device, r.Host) && validWorkerID(r.Device) && validText(r.Host) && len(r.Host) <= 128
+	}
 	return (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
@@ -237,7 +242,7 @@ func (s RoomSnapshot) validate() error {
 		if agents[m.AgentID] || memberships[m.MembershipID] {
 			return fmt.Errorf("duplicate agent or membership")
 		}
-		if !m.Runner.valid() || m.Runner.Kind == "codex" && m.Participation != ParticipationWorker {
+		if !m.Runner.valid() || m.Runner.Device != "" && (!s.IsDirect || len(s.Members) != 1 || m.AgentID != assistantRoleID) || m.Runner.Kind == "codex" && m.Participation != ParticipationWorker && m.Runner.Device == "" {
 			return fmt.Errorf("unsupported runner %q or missing profile", m.Runner.Kind)
 		}
 		agents[m.AgentID], memberships[m.MembershipID] = true, true

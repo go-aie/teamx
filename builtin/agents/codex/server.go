@@ -16,6 +16,7 @@ import (
 
 type object = map[string]any
 type server struct {
+	memberTool  MemberTool
 	loginDigest [sha256.Size]byte
 	observeTurn func(packet, string, string)
 	publish     func(context.Context, string, string) (string, error)
@@ -158,6 +159,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 	}
 	// A member shell can run in its own process group beyond turn/completed.
 	// Track native commands independently of the bounded activity snapshot.
+	member := s.publish != nil || s.memberTool != nil
 	commands := make(map[string]bool)
 	defer func() {
 		if len(commands) == 0 {
@@ -188,6 +190,23 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 			var title, text string
 			var e error
 			switch {
+			case s.memberTool != nil && cli == nil:
+				switch q.Tool {
+				case "send":
+					title = "发送消息"
+				case "history_list", "history_read":
+					title = "查询历史"
+				default:
+					return turn, r, errors.New("unauthorized member tool")
+				}
+				if len(q.Arguments) > 128<<10 || len(q.CallID) > 256 {
+					return turn, r, errProof
+				}
+				s.activity.tool(q.CallID, title, "in_progress", "")
+				text, e = s.memberTool(ctx, q.CallID, q.Tool, string(q.Arguments))
+				if errors.Is(e, ErrMemberChannel) {
+					return turn, r, e
+				}
 			case s.publish != nil && cli == nil && q.Tool == "send":
 				var args map[string]string
 				if json.Unmarshal(q.Arguments, &args) != nil {
@@ -200,7 +219,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				title = "发送消息"
 				s.activity.tool(q.CallID, title, "in_progress", "")
 				text, e = s.publish(ctx, q.CallID, body)
-			case s.publish == nil && cli != nil && q.Tool == "collaboration":
+			case !member && cli != nil && q.Tool == "collaboration":
 				var args struct {
 					Args  []string
 					Stdin string
@@ -247,7 +266,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		case "item/started", "item/completed", "item/agentMessage/delta":
 			var v itemEvent
 			if json.Unmarshal(m.Params, &v) != nil {
-				if s.publish != nil && m.Method != "item/agentMessage/delta" {
+				if member && m.Method != "item/agentMessage/delta" {
 					return turn, r, ErrPending
 				}
 				continue
@@ -255,7 +274,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 			if v.ThreadID != id || v.TurnID != turn {
 				continue
 			}
-			if s.publish != nil && v.Item.Type == "commandExecution" {
+			if member && v.Item.Type == "commandExecution" {
 				if v.Item.ID == "" {
 					return turn, r, ErrPending
 				}

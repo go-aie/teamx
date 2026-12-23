@@ -20,12 +20,21 @@ import (
 )
 
 type remoteFactory struct {
+	member             MemberIdentity
+	manager            *roomManager
+	input              func() *inputSession
 	access             *serverAccess
 	proxy              *remoteWorker
 	device, host, repo string
 	worker             func(MemberIdentity) *collaboration.Runner
 }
 type remoteSession struct {
+	Publication                                 *memberPublication `json:",omitempty"`
+	Member                                      string             `json:",omitempty"`
+	Host                                        string             `json:",omitempty"`
+	Tools                                       string             `json:",omitempty"`
+	Request                                     string             `json:",omitempty"`
+	Page                                        *memberCheckpoint  `json:",omitempty"`
 	Started                                     bool
 	Device, Assignment, Instructions, Operation string
 	Binding                                     agent.ExecutionBinding
@@ -50,7 +59,14 @@ func (f remoteFactory) readyVersion() string {
 	}
 	s := f.proxy.Status()
 	_, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space)
-	if err != nil || s.Scope.Account != f.access.space.OwnerUserID || !readyRemote(s) || s.Device != f.device || s.Hello.Host != f.host || !s.Hello.Scope.AllowsRepository(f.repo) {
+	if err != nil || s.Scope.Account != f.access.space.OwnerUserID || !readyRemote(s) || s.Device != f.device || s.Hello.Host != f.host || s.Scope.Space != f.access.space.SpaceID {
+		return ""
+	}
+	if f.member != (MemberIdentity{}) {
+		if !personalCodex(f.access) || !s.Scope.Members || s.Hello.MemberTools != link.MemberTools {
+			return ""
+		}
+	} else if !s.Hello.Scope.AllowsRepository(f.repo) {
 		return ""
 	}
 	return s.Report.Version
@@ -65,15 +81,32 @@ func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agen
 func readRemote(dir string) (remoteSession, error) {
 	var v remoteSession
 	err := persistence.ReadJSON(filepath.Join(dir, "remote.json"), &v, 128<<10)
-	if err == nil && (v.Binding.Generation != filepath.Base(dir) || v.Device == "" || v.Assignment == "") {
+	if err != nil {
+		return v, err
+	}
+	if v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
+		return v, ErrIdentity
+	}
+	if v.Member != "" {
+		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || v.Tools != link.MemberTools || (v.Operation == "") != (v.Request == "") || v.Operation != "" && (len(v.Operation) != 26 || !validWorkerID(v.Request)) || v.Page != nil && !v.Page.valid() {
+			return v, ErrIdentity
+		}
+		if p := v.Publication; p != nil {
+			var room RoomSnapshot
+			path := filepath.Join(dir, "..", "..", "..", "room.json")
+			if v.Operation != "" && v.Operation != p.Operation || readSnapshot(path, &room, maxRoomFileBytes) != nil || !p.committed(room, v.Binding.MemberIdentity) {
+				return v, fmt.Errorf("%w: %s (%s)", codex.ErrPending, link.PublicationUnknown, p.ID)
+			}
+			v.Publication = nil
+		}
+	} else if v.Assignment == "" || v.Publication != nil || v.Host != "" || v.Tools != "" || v.Request != "" || v.Page != nil {
 		err = ErrIdentity
 	}
 	return v, err
 }
 
-// The catalog owns this closed Room. Consume only the original assignment's
-// durable completion before another turn can replace it.
-// This settles the device only. It does not certify any business outcome.
+// The catalog owns this closed Room. Only a matching completion may
+// release the original execution. Business receipts are checked separately.
 func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation string) error {
 	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
 	v, err := readRemote(dir)
@@ -82,6 +115,12 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	}
 	if v.Binding.MemberIdentity != opts.MemberIdentity {
 		return ErrIdentity
+	}
+	if v.Member != "" {
+		var saved managedRoomConfig
+		if readSnapshot(filepath.Join(m.roomDir(opts.RoomID), "room-config.json"), &saved, maxPrivateFileBytes) != nil || saved.RoomIdentity != opts.RoomIdentity || !saved.IsDirect || len(saved.Members) != 1 || saved.Members[0].Runner != memberRunner(v.Device, v.Host) || saved.Members[0].MembershipID != opts.MembershipID {
+			return ErrIdentity
+		}
 	}
 	if v.Operation == "" {
 		return nil
@@ -94,8 +133,12 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Binding.UserID != status.Scope.Account || v.Binding.SpaceID != status.Scope.Space {
 		return ErrIdentity
 	}
-	if status.Device != v.Device || !status.Completed(v.Operation, v.Assignment) {
+	if status.Device != v.Device || !v.completed(status) {
 		return codex.ErrPending
+	}
+	if v.Member != "" {
+		v.Operation, v.Request = "", ""
+		return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
 	}
 	j, err := m.loadCollaborationJournal(opts.RoomIdentity)
 	if err != nil {
@@ -112,21 +155,36 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 
 func (f remoteFactory) CheckResume(dir string) error {
 	v, err := readRemote(dir)
-	if err == nil && v.Operation != "" && (f.proxy == nil || f.device != v.Device || !f.proxy.Status().Completed(v.Operation, v.Assignment)) {
+	if err != nil {
+		return err
+	}
+	return f.checkSettled(v)
+}
+func (f remoteFactory) checkSettled(v remoteSession) error {
+	if v.Operation != "" && (f.proxy == nil || f.device != v.Device || !v.completed(f.proxy.Status())) {
 		return codex.ErrPending
 	}
-	return err
+	return nil
 }
-func (f remoteFactory) CheckReset(dir string) error { return f.CheckResume(dir) }
+func (f remoteFactory) CheckReset(dir string) error {
+	v, err := readRemote(dir)
+	if err != nil {
+		return err
+	}
+	if v.Page != nil && !v.Page.Confirmed {
+		return codex.ErrPending
+	}
+	return f.checkSettled(v)
+}
 func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 	v, err := readRemote(l.StateDir)
 	if err != nil {
 		return err
 	}
-	if v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
+	if (v.Member != "") != (f.member != (MemberIdentity{})) || v.Member != "" && (v.Host != f.host || v.Binding.MemberIdentity != f.member) || v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
 		return ErrIdentity
 	}
-	if v.Operation != "" && (f.proxy == nil || !f.proxy.Status().Completed(v.Operation, v.Assignment)) {
+	if v.Operation != "" && (f.proxy == nil || !v.completed(f.proxy.Status())) {
 		return codex.ErrPending
 	}
 	return nil
@@ -151,11 +209,29 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 	if l.ExecutionBinding.UserID != f.access.space.OwnerUserID || l.ExecutionBinding.SpaceID != f.access.space.SpaceID {
 		return nil, ErrIdentity
 	}
-	run := f.worker(l.ExecutionBinding.MemberIdentity)
-	if run == nil || !run.ManagedCommit() || l.ExecutionToken == "" || run.AssignmentID() != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) {
+	if l.ExecutionToken == "" || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) {
 		return nil, ErrIdentity
 	}
-	state := remoteSession{Device: f.device, Assignment: run.AssignmentID(), Instructions: link.Fingerprint(l.Instructions), Binding: l.ExecutionBinding}
+	var run *collaboration.Runner
+	state := remoteSession{Device: f.device, Instructions: link.Fingerprint(l.Instructions), Binding: l.ExecutionBinding}
+	if f.member != (MemberIdentity{}) {
+		if f.input == nil || l.ExecutionBinding.MemberIdentity != f.member || l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != "" {
+			return nil, ErrIdentity
+		}
+		state.Member, state.Host, state.Tools = link.MemberOwner(l.ExecutionBinding), f.host, link.MemberTools
+		if state.Member == "" {
+			return nil, ErrIdentity
+		}
+	} else {
+		if f.worker == nil {
+			return nil, ErrIdentity
+		}
+		run = f.worker(l.ExecutionBinding.MemberIdentity)
+		if run == nil || !run.ManagedCommit() || run.AssignmentID() != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] {
+			return nil, ErrIdentity
+		}
+		state.Assignment = run.AssignmentID()
+	}
 	if resume {
 		if err := f.CheckResumeConfig(l); err != nil {
 			return nil, err
@@ -164,7 +240,7 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 		if err != nil {
 			return nil, err
 		}
-		state.Started = saved.Started
+		state.Started, state.Page = saved.Started, saved.Page
 	} else if err := os.Mkdir(l.StateDir, 0700); err != nil {
 		return nil, err
 	}
@@ -176,10 +252,10 @@ func (c *remoteComponent) Close(ctx context.Context) error {
 	if c.state.Operation != "" {
 		use, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if c.proxy.WaitSettled(use, c.state.Operation) != nil {
+		if c.proxy.WaitSettled(use, c.state.Operation) != nil || !c.state.completed(c.proxy.Status()) {
 			return codex.ErrPending
 		}
-		c.state.Operation = ""
+		c.state.Operation, c.state.Request = "", ""
 		return c.save()
 	}
 	return nil
@@ -206,7 +282,7 @@ func remoteWorkspaceParent(repo string, q codeapi.PrepareRequest, parent string,
 
 func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
 	var zero agent.TurnResult
-	if c.state.Operation != "" {
+	if c.state.Operation != "" || c.state.Publication != nil {
 		return zero, codex.ErrPending
 	}
 	var base link.Snapshot
@@ -215,6 +291,14 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	job := link.Job{ToolTiming: true, Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
 	if page != nil {
 		job.Call = page.Call
+	}
+	if c.state.Member != "" {
+		job.Member, job.BriefActivity = c.state.Member, true
+		t := remoteTurn{remoteComponent: c, page: page}
+		if err := t.prepareMember(ctx, &job); err != nil {
+			return zero, err
+		}
+		return t.dispatch(ctx, job)
 	}
 	changes, err := c.run.WithWorkspace(ctx, func(_ context.Context, q codeapi.PrepareRequest, v codeapi.Changes) error {
 		before = v
@@ -250,10 +334,20 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	if changes.Digest != before.Digest || changes.Parent != before.Parent || changes.Excluded != 0 {
 		return zero, link.ErrSource
 	}
+	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: link.Digest([]string{job.Parent, job.Binding.Generation}), page: page, confirmed: page == nil}
+	return t.dispatch(ctx, job)
+}
+func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResult, error) {
+	c, page := t.remoteComponent, t.page
+	var zero agent.TurnResult
+	var err error
 	if !c.ready() {
 		return zero, link.ErrAuthorization
 	}
 	c.state.Operation = job.ID
+	if job.Member != "" {
+		c.state.Request = link.Digest(job)
+	}
 	if err = c.save(); err != nil {
 		return zero, err
 	}
@@ -261,13 +355,20 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	// transport and settlement, independent of the Room's DSH timeout.
 	ctx, cancel := context.WithTimeout(ctx, link.TurnTimeout+time.Minute)
 	defer cancel()
-	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: link.Digest([]string{job.Parent, job.Binding.Generation}), page: page, confirmed: page == nil}
 	defer c.activity.Store(nil)
-	result, err := c.proxy.Run(ctx, c.device, job, t.handle)
+	var result agent.TurnResult
+	if job.Member != "" {
+		result, err = c.proxy.RunMember(ctx, c.device, job, t.handle, t.memberAuthorized)
+	} else {
+		result, err = c.proxy.Run(ctx, c.device, job, t.handle)
+	}
 	// Run has joined the event handlers. A failed turn can otherwise hide
 	// the first server-side refusal behind the device's generic failure code.
 	if err != nil && t.firstDenial != "" {
 		err = fmt.Errorf("%w\n%s", err, t.firstDenial)
+	}
+	if c.state.Publication != nil {
+		err = errors.Join(err, errors.New(link.PublicationUnknown))
 	}
 	result = link.FinishActivity(result, job.ToolTiming)
 	result.ActivitySummary = true
@@ -275,11 +376,18 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 		c.state.Started = true
 	}
 	if s := c.proxy.Status(); !s.Pending(job.ID) {
-		c.state.Operation = ""
+		completed := c.state.completed(s)
+		if err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
+			err = &memberWorkPending{err}
+		}
+		if job.Member != "" && err == nil && t.confirmed && !t.more {
+			c.state.Page = nil
+		}
+		c.state.Operation, c.state.Request = "", ""
 		// Run has joined every operation handler. Only a settled job that
 		// never asked for this page can safely reuse the input continuation.
 		// A missing proof, Started=false or a diagnostic alone proves nothing.
-		if err != nil && page != nil && !t.requested && s.Completed(job.ID, job.Assignment) && ctx.Err() == nil {
+		if err != nil && page != nil && !t.requested && completed && ctx.Err() == nil {
 			err = &inputNotSent{err}
 		}
 		err = errors.Join(err, c.save())
@@ -306,23 +414,28 @@ func (c *remoteComponent) uploadPath() string {
 
 type remoteTurn struct {
 	*remoteComponent
-	base                       link.Snapshot
-	parent, manifest           string
-	page                       *agent.RoomPage
-	requested, more, confirmed bool
-	upload                     *link.Delta
-	applied                    string
-	checked                    string
-	observed                   string
-	firstDenial                string
-	revision                   uint64
+	base                                 link.Snapshot
+	parent, manifest                     string
+	page                                 *agent.RoomPage
+	requested, more, confirmed, usedTool bool
+	upload                               *link.Delta
+	applied                              string
+	checked                              string
+	observed                             string
+	firstDenial                          string
+	revision                             uint64
 }
 
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
+	if t.state.Member != "" {
+		if e.Operation != t.state.Operation || !e.ValidMemberEvent() {
+			return v, link.ErrAuthorization
+		}
+	}
 	if e.Kind == "activity" {
 		// Diagnostics may be dropped during maintenance. Never wait for a
 		// heartbeat while holding the operation lock for a status update.
-		if !t.confirmed || t.more || ctx.Err() != nil || !t.run.Admitted() {
+		if !t.confirmed || t.more || ctx.Err() != nil || t.run != nil && !t.run.Admitted() {
 			return v, ErrIdentity
 		}
 		previous, _ := t.Activity()
@@ -337,18 +450,23 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		}
 		return v, nil
 	}
-	if err := t.run.CheckWorkerAdmission(ctx); err != nil {
-		denial := fmt.Errorf("worker operation not applied: %w", err)
-		if t.firstDenial == "" {
-			t.firstDenial = denial.Error()
+	if t.run != nil {
+		if err := t.run.CheckWorkerAdmission(ctx); err != nil {
+			denial := fmt.Errorf("worker operation not applied: %w", err)
+			if t.firstDenial == "" {
+				t.firstDenial = denial.Error()
+			}
+			return v, denial
 		}
-		return v, denial
 	}
 	if t.l.ObserveActivity != nil {
 		t.l.ObserveActivity()
 	}
 	switch e.Kind {
 	case "source":
+		if t.run == nil {
+			return v, ErrIdentity
+		}
 		v.Source = &t.base
 		return v, nil
 	case "page":
@@ -362,6 +480,14 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			t.page = nil // A rejected read cannot accept a later proof.
 			return v, err
 		}
+		if t.state.Member != "" {
+			t.state.Page = &memberCheckpoint{Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			t.state.Started = true
+			if err = t.save(); err != nil {
+				t.page = nil
+				return v, err
+			}
+		}
 		t.more = content.More
 		v.Page = &content
 		return v, nil
@@ -370,11 +496,19 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			return v, ErrIdentity
 		}
 		err = t.page.Confirm(ctx, e.Call, e.Body)
+		if err == nil && t.state.Member != "" {
+			t.state.Page.Confirmed = true
+			err = t.save()
+		}
 		t.confirmed = err == nil
 		return v, err
 	}
 	if !t.confirmed || t.more {
 		return v, ErrIdentity
+	}
+	if t.state.Member != "" {
+		t.usedTool = true
+		return t.memberCall(ctx, e)
 	}
 	switch e.Kind {
 	case "upload":

@@ -227,14 +227,19 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 			// Runtime inspection rechecks the live grant before opening the component.
 			allowed = b.access != nil && remote.access == b.access
 		}
-		if b.managedAssignment == "" || !allowed {
+		if !allowed || b.memberRemote() && (!b.isDirect || b.inputService == nil || b.managedAssignment != "" || b.profile.remote.member != opts.MemberIdentity) || !b.memberRemote() && b.managedAssignment == "" {
 			release()
 			return nil, ErrIdentity
 		}
 	}
 	s := &dshSession{backend: b, opts: opts, releaseResources: release}
+	if b.memberRemote() {
+		f := *b.profile.remote
+		f.input = func() *inputSession { return s.input }
+		s.backend.factory = f
+	}
 	host := &sessionHost{dshSession: s}
-	runtime, err := b.selectedFactory().OpenSession(ctx, host, b.recover)
+	runtime, err := s.backend.selectedFactory().OpenSession(ctx, host, b.recover)
 	if runtime == nil {
 		release()
 		if !host.prepared {
@@ -304,7 +309,9 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		toolEnv["TEAMX_TASK_HELP"] = "create"
 	}
 	backendGuide := strings.TrimSpace(dshBackendGuide)
-	if b.nativePage {
+	if b.memberRemote() {
+		guide, backendGuide, toolEnv = remoteMemberGuide, "", nil
+	} else if b.nativePage {
 		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
 		guide = codexGuide
 		backendGuide = ""
@@ -345,7 +352,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	component := dsh.Options{Execution: b.execution, ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory}, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact, Workspace: p.Workspace,
 		StateDir: filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), Instructions: instructions, Model: p.Model.Clone(), Environment: b.environment, ToolEnv: toolEnv, Limits: dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout}}
 	component.DisableSubagents = lead || b.managedAssignment != ""
-	component.InputBridge = b.inputService != nil
+	component.InputBridge = b.inputService != nil && !b.nativePage
 	component.ResumeFrozenInstructions = b.recover
 	if b.store.observe != nil {
 		component.ObserveActivity = func() { b.store.changed("activity", opts.MemberIdentity) }

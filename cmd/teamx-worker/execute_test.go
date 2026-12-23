@@ -70,6 +70,28 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	turn := link.Turn{Member: "author", ID: "original", Request: "request", Generation: "first", Reconcile: true}
+	saved := receipt{Member: turn.Member, Operation: turn.ID, Request: turn.Request, Generation: turn.Generation, Done: true}
+	if err := writer.Save(filepath.Join(dir, "receipt.json"), saved, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoverTurn(root, turn.ID, "author"); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("member settled as assignment")
+	}
+	if _, err := recoverMember(root, "author", turn, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*link.Turn){
+		func(v *link.Turn) { v.Generation = "second" },
+		func(v *link.Turn) { v.Request = "changed" },
+		func(v *link.Turn) { v.Member = "another" },
+	} {
+		other := turn
+		change(&other)
+		if _, err := recoverMember(root, "author", other, ""); !errors.Is(err, link.ErrUnsettled) {
+			t.Fatal("wrong member receipt")
+		}
+	}
 	for _, tc := range []struct {
 		err  error
 		code string

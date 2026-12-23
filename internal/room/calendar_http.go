@@ -78,6 +78,9 @@ func (s *service) calendarCallView(ctx context.Context, op string, data json.Raw
 		return nil, ErrIdentity
 	}
 	executor := roster.Members[0]
+	if executor.Runner.Device != "" && op != "list" && op != "get" {
+		return nil, ErrRequest
+	}
 	id := MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: executor.AgentID, MembershipID: executor.MembershipID}
 	if caller.Kind == "agent" && (caller.ID != id.AgentID || caller.MembershipID != id.MembershipID) {
 		return nil, ErrIdentity

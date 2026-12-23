@@ -41,9 +41,11 @@ func (m *roomManager) toolRosterLocked(ctx context.Context, owner RoomIdentity) 
 	}
 	return snapshot.Members, nil
 }
-func memberExists(members []MemberState, agent, membership string) bool {
+
+// Only members with platform access can be targets of a tool or subscription.
+func platformMemberExists(members []MemberState, agent, membership string) bool {
 	for _, v := range members {
-		if v.AgentID == agent && v.MembershipID == membership {
+		if v.AgentID == agent && v.MembershipID == membership && v.Runner.Device == "" {
 			return true
 		}
 	}

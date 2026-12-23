@@ -217,7 +217,7 @@ func (m *roomManager) submitLoginLocked(op platformConnectOperation, origin, pat
 			return
 		}
 		snapshot, err := svc.store.LoadRoom()
-		if err != nil || !memberExists(snapshot.Members, op.AgentID, op.MembershipID) {
+		if err != nil || !platformMemberExists(snapshot.Members, op.AgentID, op.MembershipID) {
 			_, _ = m.reconcileLoginLocked(current, "target_unavailable")
 			return
 		}

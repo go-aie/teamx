@@ -65,6 +65,9 @@ func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadReques
 	id := s.storage.id
 	limit := q.Limit
 	var snapshot *uint64
+	if s.roomThrough != 0 {
+		snapshot = &s.roomThrough
+	}
 	if parent == nil {
 		state, err := s.inputState(ctx)
 		if err != nil {

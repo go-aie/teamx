@@ -328,68 +328,6 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 	}
 }
 
-// Bind the out-of-band observation to the exact local receipt and directory.
-func reapedRequest(member, generation, request string) string {
-	return link.Digest([]string{member, generation, request})
-}
-
-func recoverMember(root, member string, turn link.Turn, reaped string) (agent.TurnResult, error) {
-	dir := filepath.Join(root, link.Fingerprint(member))
-	path := filepath.Join(dir, "receipt.json")
-	var rec receipt
-	if turn.Assignment != "" || turn.Request == "" || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Operation != turn.ID || rec.Request != turn.Request {
-		return agent.TurnResult{}, link.ErrUnsettled
-	}
-	if rec.Done {
-		return rec.outcome()
-	}
-	if !turn.Reconcile || rec.Failed || rec.Failure != "" || link.Digest(rec.Result) != link.Digest(agent.TurnResult{}) {
-		return agent.TurnResult{}, link.ErrUnsettled
-	}
-	if !filepath.IsLocal(rec.Generation) || rec.Generation == "." || filepath.Base(rec.Generation) != rec.Generation {
-		return agent.TurnResult{}, link.ErrUnsettled
-	}
-	session := filepath.Join("sessions", rec.Generation)
-	if reaped != "" {
-		// Only the isolated test controller supplies this after all descendants exit.
-		// Quarantine the interrupted native state. Keep Room's publication.
-		if reaped != reapedRequest(member, rec.Generation, rec.Request) {
-			return agent.TurnResult{}, link.ErrUnsettled
-		}
-		if _, sameBoot := rec.Boot.CompareCurrent(); runtime.GOOS == "darwin" && !sameBoot {
-			return agent.TurnResult{}, link.ErrUnsettled
-		}
-	} else {
-		// A joined native result takes precedence even if the host rebooted.
-		binding, err := codex.MemberExit(filepath.Join(dir, session), turn.Request)
-		if err == nil {
-			if link.MemberKey(binding) != member {
-				return agent.TurnResult{}, link.ErrUnsettled
-			}
-			rec.Result = agent.TurnResult{StopReason: "end_turn"}
-			fmt.Println("reconstructed minimal member receipt from settled native checkpoint")
-		} else if sameHost, sameBoot := rec.Boot.CompareCurrent(); !sameHost || sameBoot {
-			return agent.TurnResult{}, link.ErrUnsettled
-		}
-	}
-	if rec.Result.StopReason != "end_turn" {
-		owner, err := os.OpenRoot(dir)
-		if err != nil {
-			return agent.TurnResult{}, link.ErrUnsettled
-		}
-		defer owner.Close()
-		if err := owner.Remove(filepath.Join(session, "native", "auth.json")); err != nil && !os.IsNotExist(err) {
-			return agent.TurnResult{}, link.ErrUnsettled
-		}
-		rec.Failed, rec.Failure = true, "worker_turn_failed"
-	}
-	rec.Done, rec.Boot = true, nil
-	if err := persistence.NewWriter(persistence.DefaultOperations()).Save(path, rec, 4<<20); err != nil {
-		return agent.TurnResult{}, link.ErrUnsettled
-	}
-	return rec.outcome()
-}
-
 // Withhold the disposable rollout during recovery, then restore exactly
 // those bytes. Neither an unrelated request nor a missing file may finish.
 func checkMissingMemberEvidence(root, member string, turn link.Turn) error {

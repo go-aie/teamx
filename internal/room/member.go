@@ -89,6 +89,7 @@ type MemberAgent struct {
 	fault             bool
 	lastError         string
 	due               time.Time
+	deviceWait        int
 	cancel            context.CancelFunc
 	now               func() time.Time
 	waitMaintenance   func(context.Context) error
@@ -201,7 +202,7 @@ func (m *MemberAgent) status() MemberStatus {
 		status = "checkpoint_failed"
 	case m.active:
 		status = "running"
-	case m.request != nil:
+	case m.request != nil || m.deviceWait > 0 && !m.paused:
 		status = "waiting"
 	case !m.automaticRotation() && m.turnsUsed >= m.turnLimit:
 		status = "budget_exhausted"
@@ -593,7 +594,16 @@ func (m *MemberAgent) ready() bool {
 }
 
 func (m *MemberAgent) roomReady() bool {
-	return m.latest != nil && m.latest.UnreadCount > 0 && (m.retry || m.latest.NewestUnreadSeq > m.state.LastOfferedUnreadSeq)
+	if m.latest == nil || m.latest.UnreadCount == 0 {
+		return false
+	}
+	if m.retry || m.latest.NewestUnreadSeq > m.state.LastOfferedUnreadSeq {
+		return true
+	}
+	// This backend confirms at most one page per attempt. The remaining
+	// messages were in the original offer, so no newer wake-up is required.
+	b, ok := m.Backend.(interface{ memberRemote() bool })
+	return ok && b.memberRemote() && m.state.Turn != nil && m.state.Turn.Status == "completed"
 }
 
 func (m *MemberAgent) inboxReady() bool {
@@ -969,6 +979,33 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		m.releaseTurn()
 		return
 	}
+	// A device slot belongs to this attempt, including on a reused Session.
+	var releaseDevice func()
+	if gate, ok := m.Backend.(interface {
+		reserveTurn(MemberIdentity) (func(), error)
+	}); ok {
+		var err error
+		releaseDevice, err = gate.reserveTurn(m.Options.MemberIdentity)
+		if err != nil {
+			m.lastError = err.Error()
+			m.due = m.now().Add(time.Second << min(m.deviceWait, 4))
+			if m.deviceWait < 4 {
+				m.deviceWait++
+			}
+			m.releaseTurn()
+			return
+		}
+		if m.deviceWait > 0 {
+			m.lastError = ""
+			m.deviceWait = 0
+		}
+	}
+	admitted := false
+	defer func() {
+		if !admitted && releaseDevice != nil {
+			releaseDevice()
+		}
+	}()
 	admission, limited := m.Backend.(sessionAdmission)
 	var release func()
 	if m.session == nil && limited {
@@ -1020,6 +1057,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 	work := &memberTurn{session: m.session, state: m.state}
 	// Capture immutable inputs before transferring the Session to the task.
 	cancel, err := actorx.StartTask(m.owner, func(ctx context.Context) (_ struct{}, runErr error) {
+		if releaseDevice != nil {
+			defer releaseDevice()
+		}
 		// Preparation, cancellation and checkpoint failures can all precede Open.
 		defer func() {
 			if release != nil {
@@ -1235,6 +1275,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 		m.releaseTurn()
 		return
 	}
+	admitted = true
 	if continuation != nil && pendingInputDelivery(m.lastError) {
 		m.lastError = ""
 	}

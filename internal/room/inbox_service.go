@@ -177,7 +177,7 @@ func (m *roomManager) checkNotificationTargetLocked(ctx context.Context, owner R
 			return err
 		}
 	}
-	if !memberExists(roster, target.AgentID, target.MembershipID) {
+	if !platformMemberExists(roster, target.AgentID, target.MembershipID) {
 		return ErrIdentity
 	}
 	return nil
