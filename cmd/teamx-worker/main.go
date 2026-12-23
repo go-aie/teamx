@@ -245,10 +245,10 @@ func run(ctx context.Context, args []string) error {
 		}
 		c.Execute = executor(root, &checked, display)
 		c.OnReceipt = display.receipt
-		c.Recover = func(id, assignment string) (agent.TurnResult, error) {
-			r, err := recoverTurn(root, id, assignment)
+		c.Recover = func(turn workerlink.Turn) (agent.TurnResult, error) {
+			r, err := recoverTurn(root, turn.ID, turn.Assignment)
 			if errors.Is(err, workerlink.ErrUnsettled) {
-				display.print(id, "未找到可补传的完整回执，本轮结果待核对", true)
+				display.print(turn.ID, "未找到可补传的完整回执，本轮结果待核对", true)
 			}
 			return r, err
 		}

@@ -97,6 +97,7 @@ type Request struct {
 	Report   *Report `json:",omitempty"`
 }
 type Turn struct {
+	Request        string `json:",omitempty"`
 	ID, Assignment string
 	Reconcile      bool
 }
@@ -113,7 +114,7 @@ type Connector struct {
 	OnConnection         func(online bool)
 	OnReceipt            func(Turn, bool)
 	Execute              Executor
-	Recover              func(string, string) (agent.TurnResult, error)
+	Recover              func(Turn) (agent.TurnResult, error)
 	Client               *http.Client
 	Origin, Key, Session string
 	Hello                Hello

@@ -48,8 +48,10 @@ var legacyRuntime = map[string]runtimeID{
 
 type factory struct {
 	inject, reuse  bool
+	request        string // Optional digest for a minimal member exit receipt.
 	send           func(context.Context, string, string) (string, error)
 	measure        func(string, time.Duration)
+	measureScan    func() func(int64)
 	observeTurn    func(packet, string, string)
 	binary, auth   string
 	expected       runtimeID
@@ -85,6 +87,10 @@ type state struct {
 	AwaitingPage bool `json:",omitempty"`
 	Binding      agent.ExecutionBinding
 	Active       bool
+	// Bind each settled history snapshot to the last original page. Only
+	// a successful, fully joined minimal turn can reconstruct a lost receipt.
+	HistorySHA256 string `json:",omitempty"`
+	ExitedRequest string `json:",omitempty"`
 }
 
 func read(dir string) (state, error) {
@@ -240,8 +246,8 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	assignment := l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != ""
 	workerBound := assignment && f.bind != nil && f.send == nil
 	memberBound := !assignment && f.bind == nil && f.send != nil && !l.ExecutionBinding.Probe && l.ExecutionBinding.MembershipID != ""
-	if (f.inject || f.reuse) && (!memberBound || id.Version != injectionVersion) {
-		return nil, errors.New("Codex optimized input requires a bound member and CLI " + injectionVersion)
+	if (f.inject || f.reuse) && !memberBound {
+		return nil, errors.New("Codex optimized input requires a bound member")
 	}
 	if !filepath.IsAbs(l.Workspace) || !filepath.IsAbs(l.StateDir) || l.ExecutionBinding.Generation != filepath.Base(l.StateDir) || (!workerBound && !memberBound) {
 		return nil, errors.New("Codex requires an isolated workspace and a bound execution")
@@ -457,7 +463,11 @@ func (w *worker) serve(ctx context.Context, env []string, fn func(*server, int) 
 			err = errors.Join(err, ctx.Err())
 		}
 		if !settled(cmd.Process.Pid) {
-			w.pending = cmd.Process.Pid
+			// Close may retry a group check, but that cannot settle a
+			// missing command exit from another process group.
+			if !errors.Is(err, ErrPending) {
+				w.pending = cmd.Process.Pid
+			}
 			err = errors.Join(err, ErrPending)
 		}
 	}()
@@ -598,4 +608,4 @@ func (w *worker) Close(ctx context.Context) error {
 	return err
 }
 
-var ErrPending = errors.New("Codex process group still active")
+var ErrPending = errors.New("Codex process or command exit unconfirmed")

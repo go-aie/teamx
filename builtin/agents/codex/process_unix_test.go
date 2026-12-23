@@ -423,6 +423,7 @@ func TestAwaitingFirstPage(t *testing.T) {
 func TestInjectedPageRecovery(t *testing.T) {
 	for _, more := range []bool{true, false} {
 		r, l := isolatedLaunch(t)
+		r.id.Version = "1.2.3-alpha.1"
 		l.ExecutionBinding.MembershipID = "member"
 		ctx := t.Context()
 		send := func(context.Context, string, string) (string, error) { return "", errProof }
@@ -432,11 +433,6 @@ func TestInjectedPageRecovery(t *testing.T) {
 			t.Fatal("member factory accepted an assignment")
 		}
 		l.ToolEnv = nil
-		other := r
-		other.id.Version = "0.178.0"
-		if _, err := other.MemberFactory(send).Open(ctx, l, false); err == nil {
-			t.Fatal("member factory accepted a different CLI")
-		}
 		open := func(resume bool) *worker {
 			c, err := f.Open(ctx, l, resume)
 			if err != nil {
@@ -458,6 +454,11 @@ func TestInjectedPageRecovery(t *testing.T) {
 		if r.Factory(nil).CheckResume(l.StateDir) == nil {
 			t.Fatal("changed delivery method")
 		}
+		other := r
+		other.id.Version = "0.178.0"
+		if _, err := other.MemberFactory(send).Open(ctx, l, true); err == nil {
+			t.Fatal("changed CLI resumed an existing generation")
+		}
 		w = open(true)
 		if w.v.More != more || !w.v.AwaitingProof || w.v.admitInjection("other") == nil || w.v.admitInjection("call") != nil {
 			t.Fatal("uncertain delivery lost or superseded")
@@ -472,7 +473,7 @@ func TestInjectedPageRecovery(t *testing.T) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		const log = `{"type":"session_meta","payload":{"id":"thread","cli_version":"0.179.0"}}
+		log := `{"type":"session_meta","payload":{"id":"thread","cli_version":"` + r.Version() + `"}}
 {"type":"response_item","payload":{"id":"call","type":"message","role":"user","content":[{"type":"input_text","text":"body"}]}}
 `
 		write := func(data string) {
@@ -480,10 +481,35 @@ func TestInjectedPageRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		confirmed := 0
+		p := &agent.RoomPage{Call: "call", Confirm: func(_ context.Context, call, body string) error {
+			if call != "call" || body != page.Body {
+				t.Fatal("wrong original input")
+			}
+			confirmed++
+			return nil
+		}}
+		input := receivedPage{call: p.Call}
+		write(strings.Replace(log, r.Version(), other.Version(), 1))
+		if err := w.confirmDelivery(ctx, p, &input); !errors.Is(err, errProof) || confirmed != 0 || !w.v.AwaitingProof {
+			t.Fatal("confirmed history from another CLI", err)
+		}
+		write(log + `{"type":"event_msg","payload":{"type":"thread_settings_applied"}}` + "\n")
+		savedDigest, err := w.historyDigest()
+		w.v.HistorySHA256 = savedDigest
+		if err != nil || w.checkHistory() != nil {
+			t.Fatal("original history", err)
+		}
 		write(log)
-		p := &agent.RoomPage{Call: "call", Confirm: func(context.Context, string, string) error { return nil }}
-		if err := w.confirmInput(ctx, p, page); err != nil {
+		if w.checkHistory() == nil {
+			t.Fatal("accepted deletion of a complete native record")
+		}
+		w.v.HistorySHA256, err = w.historyDigest()
+		if err != nil {
 			t.Fatal(err)
+		}
+		if err := w.confirmDelivery(ctx, p, &input); err != nil || confirmed != 1 {
+			t.Fatal("expected one confirmation", err)
 		}
 		if err := w.save(); err != nil {
 			t.Fatal(err)

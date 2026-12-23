@@ -34,6 +34,9 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		if err = w.v.admitInjection(page.Call); err != nil {
 			return r, err
 		}
+		if err = w.checkHistory(); err != nil {
+			return r, err
+		}
 	}
 	var prompt strings.Builder
 	for _, b := range p {
@@ -51,13 +54,23 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	if page != nil && !w.inject {
 		w.v.Ready, w.v.PendingWork = false, false
 	}
+	w.v.ExitedRequest = ""
 	w.v.Active = true
 	if err = w.save(); err != nil {
 		return r, err
 	}
 	defer func() {
-		if w.pending == 0 {
+		if !errors.Is(err, ErrPending) {
 			w.v.Active = false
+			if w.inject && w.v.injected() && page.Call == w.v.Call {
+				var e error
+				w.v.HistorySHA256, e = w.historyDigest()
+				if e != nil {
+					err = errors.Join(err, e)
+				} else if err == nil && r.StopReason == "end_turn" && w.v.Ready {
+					w.v.ExitedRequest = w.request
+				}
+			}
 			err = errors.Join(err, w.save())
 		}
 	}()

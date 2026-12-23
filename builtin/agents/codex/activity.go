@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -139,26 +138,15 @@ func (a *turnActivity) tool(id, title, status, output string) {
 	a.update("tool:"+id, agent.ActivityEvent{Kind: "tool", Tool: &agent.ToolUpdate{Title: title, Status: status, Output: output}}, false)
 }
 
-func (a *turnActivity) item(m packet, thread, turn string, r *agent.TurnResult) {
-	var v struct {
-		ThreadID, TurnID, ItemID, Delta string
-		Item                            struct {
-			ID, Type, Text, Status, Command string
-			ExitCode                        *int
-			DurationMS                      int64
-		}
-	}
-	if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != thread || v.TurnID != turn {
-		return
-	}
-	if m.Method == "item/agentMessage/delta" {
+func (a *turnActivity) item(method string, v itemEvent, r *agent.TurnResult) {
+	if method == "item/agentMessage/delta" {
 		if v.ItemID != "" && v.Delta != "" {
 			a.update("text:"+v.ItemID, agent.ActivityEvent{Kind: "text", Text: v.Delta}, true)
 		}
 		return
 	}
 	item := v.Item
-	done := m.Method == "item/completed"
+	done := method == "item/completed"
 	if item.Type == "agentMessage" && done {
 		r.Text = item.Text
 		r.TextTruncated = len(r.Text) > 65536

@@ -21,7 +21,9 @@
 
 [正式适配器](../builtin/agents/codex/preflight.go)的 `CheckedRuntime.Factory` 继续绑定 Assignment 和协作 CLI。`CheckedRuntime.MemberFactory` 由持有成员当轮授权的宿主显式选择，宿主负责绑定发布操作。两者共用 [RunPage](../builtin/agents/codex/page.go)。普通服务尚未开放远程成员调度。
 
-成员路径仅在同一页内复用进程。用只读权限注入正文，取消订阅后从隔离目录独立读取[原生会话记录](../builtin/agents/codex/injection.go)，再由 Room 确认消费。末页确认后再次检查账号、权限和原生证据，才允许工作。当前只接纳 Codex 0.179.0。输入证明缺失时保留原调用，禁止换接收方式重投。工作一经放行，恢复只能核对原操作。已发布、进程已退出和设备已有退出回执需分别验证，见 [R0c.6](implementation/remote-codex-member-r0c6.zh.md)。
+成员路径仅在同一页内复用进程。用只读权限注入正文，取消订阅后从隔离目录独立读取[原生会话记录](../builtin/agents/codex/injection.go)，再由 Room 确认消费。末页确认后再次检查账号、权限和原生证据，才允许工作。输入证明缺失时保留原调用，禁止换接收方式重投。工作一经放行，恢复只能核对原操作。已发布、进程已退出和设备已有退出回执需分别验证，见 [R0c.6](implementation/remote-codex-member-r0c6.zh.md)。
+
+**版本与恢复。** 新建成员会话沿用安装和账号预检，不固定 CLI 版本。首次处理真实页面时验证注入、取消订阅和历史读取能力，不额外启动探测回合。每页都核对文件头中的线程和 CLI 版本是否匹配本代际，再验证原调用和完整正文。格式无法识别或证明不完整时不确认该页。恢复已有会话仍核对原 CLI、配套程序的摘要和版本。安装变化后需恢复原安装，或在旧操作结清后显式新建会话。详见[多版本实测](implementation/remote-codex-member-r0c10-faults.zh.md#按能力验证新会话)。
 
 ## 准备 DSH 与配置
 

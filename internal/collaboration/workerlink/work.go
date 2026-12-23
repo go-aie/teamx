@@ -53,6 +53,7 @@ type Job struct {
 	Resume                                                   bool
 }
 type Event struct {
+	Request string `json:",omitempty"`
 	// Receive may be called again for a fresh response after a transport error.
 	Receive             func(io.Reader) error `json:"-"`
 	Revision            uint64
@@ -142,23 +143,6 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	return v, nil
 }
 func (c *Connector) runJob(ctx context.Context, t Turn) {
-	receipt := func(v Reply, err error) {
-		if c.OnReceipt != nil {
-			c.OnReceipt(t, err == nil && v.Failure == "")
-		}
-	}
-	if t.Reconcile {
-		result, err := c.Recover(t.ID, t.Assignment)
-		if errors.Is(err, ErrUnsettled) {
-			return
-		}
-		finish := Event{Operation: t.ID, ID: rand.Text(), Kind: "finish", Result: result}
-		if err != nil {
-			finish.Failure = TurnFailure(err)
-		}
-		receipt(c.send(ctx, finish))
-		return
-	}
 	id := t.ID
 	send := func(ctx context.Context, e Event) (Reply, error) {
 		e.Operation = id
@@ -178,22 +162,36 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			}
 		}
 	}
-	v, err := send(ctx, Event{Kind: "claim"})
-	if err != nil || v.Job == nil || v.Job.ID != id || v.Job.Assignment != t.Assignment {
-		return
+	var result agent.TurnResult
+	var err error
+	if t.Reconcile {
+		result, err = c.Recover(t)
+	} else {
+		v, claimErr := send(ctx, Event{Kind: "claim"})
+		if claimErr != nil || v.Job == nil || v.Job.ID != id || v.Job.Assignment != t.Assignment {
+			return
+		}
+		if c.Hello.Scope.Member != "" && (!c.Hello.Scope.AllowsJob(*v.Job) || Digest(*v.Job) != t.Request) {
+			return
+		}
+		result, err = c.Execute(ctx, *v.Job, send)
 	}
-	result, err := c.Execute(ctx, *v.Job, send)
 	if errors.Is(err, ErrUnsettled) {
 		return
 	}
-	e := Event{Kind: "finish", Result: result}
+	e := Event{Kind: "finish", Request: t.Request, Result: result}
 	if err != nil {
 		e.Failure = TurnFailure(err)
 	}
-	// Cancellation stops execution, but the device still owes a join receipt.
+	// The heartbeat can stop advertising a turn as soon as finish commits,
+	// even when its response was lost. Retry only the same receipt, including
+	// on reconnect, independently of execution cancellation.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	receipt(send(finish, e))
+	reply, err := send(finish, e)
+	if c.OnReceipt != nil {
+		c.OnReceipt(t, err == nil && reply.Failure == "")
+	}
 }
 
 type activeJob struct {

@@ -14,17 +14,20 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/hostboot"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -99,11 +102,29 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 	}
 	in := json.NewDecoder(os.Stdin)
 	var config struct {
-		Root, Key                      string
-		Boundary, Crash, BeforeReceipt bool
+		Root, Key, Interrupt, Inspect, Reaped string
+		Observe, AfterBoot                    bool
+		Boundary, Crash, BeforeReceipt        bool
 	}
 	if in.Decode(&config) != nil || !filepath.IsAbs(config.Root) || len(config.Key) < 26 {
 		t.Fatal("device configuration")
+	}
+	if config.Inspect != "" {
+		// Independent controller channel, never a new connection with a revoked key.
+		lock, err := lockDevice(config.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		var rec receipt
+		if persistence.ReadJSON(filepath.Join(config.Root, link.Fingerprint(config.Inspect), "receipt.json"), &rec, 4<<20) != nil || !rec.Done || rec.Failed || link.Digest(rec.Result) != link.Digest(agent.TurnResult{StopReason: "end_turn"}) {
+			t.Fatal("missing minimal receipt")
+		}
+		fmt.Print("EXIT_RECEIPT ")
+		json.NewEncoder(os.Stdout).Encode(link.Event{Kind: "finish", Operation: rec.Operation, Request: rec.Request, Result: rec.Result})
+		var end string
+		_ = in.Decode(&end)
+		return
 	}
 	host, err := os.Hostname()
 	if err != nil {
@@ -142,6 +163,16 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
+	if config.AfterBoot {
+		var rec receipt
+		path := filepath.Join(root, link.Fingerprint(conn.Scope.Member), "receipt.json")
+		if persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Done {
+			t.Fatal("missing pending device receipt")
+		}
+		if sameHost, sameBoot := rec.Boot.CompareCurrent(); !sameHost || sameBoot {
+			t.Fatal("requires a different boot of the original Mac")
+		}
+	}
 	var checked atomic.Pointer[codex.CheckedRuntime]
 	client := link.Connector{Hello: hello, Origin: conn.Origin, Key: config.Key, Session: rand.Text(), Client: &http.Client{Transport: memberMeter{transport}, Timeout: 15 * time.Second}}
 	client.Probe = func(ctx context.Context) link.Report {
@@ -159,8 +190,8 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 	go func() { var end string; _ = in.Decode(&end); stop() }()
 
 	mode := os.Getenv("TEAMX_R0C4_MODE")
-	execute := scopedExecutor(root, &checked, progress{quiet: true, emit: func(string) {}}, conn.Scope, func(v *codex.CheckedRuntime, d deviceTurn) agent.Factory {
-		f := v.MeasuredMemberFactory(mode, func(ctx context.Context, call, body string) (string, error) {
+	execute := scopedExecutor(root, &checked, progress{quiet: true, emit: func(string) {}}, conn.Scope, func(v *codex.CheckedRuntime, d deviceTurn, request string) agent.Factory {
+		f := v.MeasuredMemberFactory(mode, request, func(ctx context.Context, call, body string) (string, error) {
 			r, e := d.call(ctx, link.Event{Kind: "cli", Call: call, Args: []string{"send"}, Input: body})
 			return r.Output, e
 		})
@@ -172,23 +203,35 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 		}
 		return f
 	})
-	client.Recover = func(id, assignment string) (agent.TurnResult, error) {
-		if assignment != "" {
-			return agent.TurnResult{}, link.ErrProtocol
-		}
-		r, err := recoverTurn(root, id, conn.Scope.Member)
+	client.Recover = func(turn link.Turn) (agent.TurnResult, error) {
 		if config.BeforeReceipt && !config.Crash {
+			if err := checkMissingMemberEvidence(root, conn.Scope.Member, turn); err != nil {
+				t.Error(err)
+				return agent.TurnResult{}, link.ErrUnsettled
+			}
+		}
+		r, err := recoverMember(root, conn.Scope.Member, turn, config.Reaped)
+		if config.Reaped != "" || config.AfterBoot {
+			if err == nil || err.Error() != "worker_turn_failed" {
+				t.Error("missing interrupted execution receipt")
+			}
+			return r, err
+		}
+		if config.Interrupt != "" && !config.Crash {
 			var rec receipt
 			path := filepath.Join(root, link.Fingerprint(conn.Scope.Member), "receipt.json")
-			if !errors.Is(err, link.ErrUnsettled) || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Operation != id || rec.Request == "" || rec.Done {
-				t.Error("missing incomplete original device receipt")
+			if !errors.Is(err, link.ErrUnsettled) || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Operation != turn.ID || rec.Request != turn.Request || rec.Done {
+				t.Error("unexpected device settlement")
 			}
-			fmt.Println("UNSETTLED", link.Fingerprint(id))
+			if _, sameBoot := rec.Boot.CompareCurrent(); runtime.GOOS == "darwin" && !sameBoot {
+				t.Error("device restart lost original boot identity")
+			}
+			fmt.Println("UNSETTLED", link.Fingerprint(turn.ID))
 		}
 		return r, err
 	}
 	client.Execute = func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
-		if config.BeforeReceipt && !config.Crash {
+		if (config.BeforeReceipt || config.Interrupt != "" || config.AfterBoot) && !config.Crash {
 			t.Error("replayed work without exit receipt")
 			return agent.TurnResult{}, link.ErrUnsettled
 		}
@@ -199,6 +242,32 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 				bodyHash = link.Fingerprint(e.Body)
 			}
 			reply, err := send(ctx, e)
+			if config.Crash && e.Kind == config.Interrupt && err == nil && reply.Failure == "" {
+				if config.Observe {
+					if e.Kind == "cli" {
+						ws := filepath.Join(root, link.Fingerprint(j.Member), "workspace")
+						if _, err := os.Stat(filepath.Join(ws, "started")); err != nil {
+							return link.Reply{}, errors.New("missing command start")
+						}
+						if _, err := os.Stat(filepath.Join(ws, "finished")); !os.IsNotExist(err) {
+							return link.Reply{}, errors.New("expected unfinished command")
+						}
+						fmt.Println("native command started before publication")
+					}
+					// Force a bounded descendant outside the device and app-server
+					// process groups even when the model only sends text.
+					child := exec.Command("/bin/sleep", "3")
+					child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+					if err := child.Start(); err != nil {
+						return link.Reply{}, err
+					}
+					fmt.Println("REAP_CHECKPOINT", link.Fingerprint(j.ID), reapedRequest(j.Member, j.Binding.Generation, link.Digest(j)), child.Process.Pid)
+				} else {
+					fmt.Println("CHECKPOINT", link.Fingerprint(j.ID))
+				}
+				<-ctx.Done()
+				return link.Reply{}, ctx.Err()
+			}
 			if config.Boundary && e.Kind == "page" && reply.Page == nil && (reply.Failure == context.Canceled.Error() || errors.Is(err, context.Canceled)) {
 				cancelled = true
 			}
@@ -223,7 +292,7 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 			return result, err
 		}
 		var rec receipt
-		saved, e := client.Recover(j.ID, "")
+		saved, e := client.Recover(link.Turn{ID: j.ID, Request: link.Digest(j)})
 		if e != nil || link.Digest(saved) != link.Digest(result) || persistence.ReadJSON(filepath.Join(dir, "receipt.json"), &rec, 4<<20) != nil || rec.Request != link.Digest(j) || !rec.Done || rec.Failed {
 			t.Error("device checkpoint or receipt mismatch")
 			return result, link.ErrProtocol
@@ -239,7 +308,7 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 		} else if err := os.WriteFile(file, []byte(digest), 0600); err != nil {
 			return result, err
 		}
-		if config.Crash {
+		if config.Crash && config.Interrupt == "" {
 			fmt.Println("CHECKPOINT", link.Fingerprint(j.ID))
 			<-ctx.Done()
 			return result, ctx.Err()
@@ -256,5 +325,155 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 	}
 	if err := client.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// Bind the out-of-band observation to the exact local receipt and directory.
+func reapedRequest(member, generation, request string) string {
+	return link.Digest([]string{member, generation, request})
+}
+
+func recoverMember(root, member string, turn link.Turn, reaped string) (agent.TurnResult, error) {
+	dir := filepath.Join(root, link.Fingerprint(member))
+	path := filepath.Join(dir, "receipt.json")
+	var rec receipt
+	if turn.Assignment != "" || turn.Request == "" || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Operation != turn.ID || rec.Request != turn.Request {
+		return agent.TurnResult{}, link.ErrUnsettled
+	}
+	if rec.Done {
+		return rec.outcome()
+	}
+	if !turn.Reconcile || rec.Failed || rec.Failure != "" || link.Digest(rec.Result) != link.Digest(agent.TurnResult{}) {
+		return agent.TurnResult{}, link.ErrUnsettled
+	}
+	if !filepath.IsLocal(rec.Generation) || rec.Generation == "." || filepath.Base(rec.Generation) != rec.Generation {
+		return agent.TurnResult{}, link.ErrUnsettled
+	}
+	session := filepath.Join("sessions", rec.Generation)
+	if reaped != "" {
+		// Only the isolated test controller supplies this after all descendants exit.
+		// Quarantine the interrupted native state. Keep Room's publication.
+		if reaped != reapedRequest(member, rec.Generation, rec.Request) {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+		if _, sameBoot := rec.Boot.CompareCurrent(); runtime.GOOS == "darwin" && !sameBoot {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+	} else {
+		// A joined native result takes precedence even if the host rebooted.
+		binding, err := codex.MemberExit(filepath.Join(dir, session), turn.Request)
+		if err == nil {
+			if link.MemberKey(binding) != member {
+				return agent.TurnResult{}, link.ErrUnsettled
+			}
+			rec.Result = agent.TurnResult{StopReason: "end_turn"}
+			fmt.Println("reconstructed minimal member receipt from settled native checkpoint")
+		} else if sameHost, sameBoot := rec.Boot.CompareCurrent(); !sameHost || sameBoot {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+	}
+	if rec.Result.StopReason != "end_turn" {
+		owner, err := os.OpenRoot(dir)
+		if err != nil {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+		defer owner.Close()
+		if err := owner.Remove(filepath.Join(session, "native", "auth.json")); err != nil && !os.IsNotExist(err) {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+		rec.Failed, rec.Failure = true, "worker_turn_failed"
+	}
+	rec.Done, rec.Boot = true, nil
+	if err := persistence.NewWriter(persistence.DefaultOperations()).Save(path, rec, 4<<20); err != nil {
+		return agent.TurnResult{}, link.ErrUnsettled
+	}
+	return rec.outcome()
+}
+
+// Withhold the disposable rollout during recovery, then restore exactly
+// those bytes. Neither an unrelated request nor a missing file may finish.
+func checkMissingMemberEvidence(root, member string, turn link.Turn) error {
+	dir := filepath.Join(root, link.Fingerprint(member))
+	path := filepath.Join(dir, "receipt.json")
+	var before, after receipt
+	if persistence.ReadJSON(path, &before, 4<<20) != nil || before.Done || before.Operation != turn.ID || before.Request != turn.Request {
+		return errors.New("expected the incomplete original receipt")
+	}
+	wrong := turn
+	wrong.Request = link.Fingerprint("another request")
+	if _, err := recoverMember(root, member, wrong, ""); !errors.Is(err, link.ErrUnsettled) {
+		return errors.New("accepted wrong request")
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "sessions", "*", "native", "sessions", "*", "*", "*", "rollout-*.jsonl"))
+	if err != nil || len(files) != 1 {
+		return errors.New("expected a single history")
+	}
+	original := files[0]
+	if err := os.Rename(original, original+".held"); err != nil {
+		return err
+	}
+	_, blocked := recoverMember(root, member, turn, "")
+	if err := os.Rename(original+".held", original); err != nil {
+		return err
+	}
+	if !errors.Is(blocked, link.ErrUnsettled) || persistence.ReadJSON(path, &after, 4<<20) != nil || link.Digest(before) != link.Digest(after) {
+		return errors.New("wrongly completed without evidence")
+	}
+	fmt.Println("unrelated request and missing evidence rejected, original restored")
+	return nil
+}
+
+func TestReapedMemberReceipt(t *testing.T) {
+	t.Run("observer", func(t *testing.T) { checkInterruptedReceipt(t, false) })
+	if runtime.GOOS == "darwin" {
+		t.Run("previous boot", func(t *testing.T) { checkInterruptedReceipt(t, true) })
+	}
+}
+
+func checkInterruptedReceipt(t *testing.T, reboot bool) {
+	root, member, gen := t.TempDir(), rand.Text(), rand.Text()
+	turn := link.Turn{ID: rand.Text(), Request: link.Fingerprint(rand.Text()), Reconcile: true}
+	dir := filepath.Join(root, link.Fingerprint(member))
+	native := filepath.Join(dir, "sessions", gen, "native")
+	if err := os.MkdirAll(native, 0700); err != nil {
+		t.Fatal(err)
+	}
+	login := filepath.Join(native, "auth.json")
+	if err := os.WriteFile(login, []byte("temporary"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rec := receipt{Operation: turn.ID, Request: turn.Request, Generation: gen, Boot: hostboot.Current()}
+	if err := persistence.NewWriter(persistence.DefaultOperations()).Save(filepath.Join(dir, "receipt.json"), rec, 4<<20); err != nil {
+		t.Fatal(err)
+	}
+	for _, evidence := range []string{"", reapedRequest(member, "other", turn.Request), reapedRequest(member, gen, "other")} {
+		if _, err := recoverMember(root, member, turn, evidence); !errors.Is(err, link.ErrUnsettled) {
+			t.Fatal("released without matching exit evidence")
+		}
+		if _, err := os.Stat(login); err != nil {
+			t.Fatal("removed login before settlement")
+		}
+	}
+	evidence := reapedRequest(member, gen, turn.Request)
+	if reboot {
+		if rec.Boot == nil {
+			t.Fatal("missing host boot identity")
+		}
+		// Simulate a prior boot of this same Mac. Never reboot a test host.
+		rec.Boot.ID = "0265A7C8-73AA-4AF3-8D43-C49034F24768"
+		if err := persistence.NewWriter(persistence.DefaultOperations()).Save(filepath.Join(dir, "receipt.json"), rec, 4<<20); err != nil {
+			t.Fatal(err)
+		}
+		evidence = ""
+	}
+	// After the first save, a lost finish response needs no new observer.
+	for _, evidence := range []string{evidence, ""} {
+		r, err := recoverMember(root, member, turn, evidence)
+		if err == nil || err.Error() != "worker_turn_failed" || r.StopReason != "" {
+			t.Fatal("lost interrupted result")
+		}
+		if _, err := os.Stat(login); !os.IsNotExist(err) {
+			t.Fatal("retained temporary login")
+		}
 	}
 }

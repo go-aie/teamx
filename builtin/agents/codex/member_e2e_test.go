@@ -25,7 +25,7 @@ func TestMemberTurnUsage(t *testing.T) {
 	if _, _, err := s.run(t.Context(), "th", "worker", "call", "test", nil); err != nil {
 		t.Fatal(err)
 	}
-	if stats.Updates != 2 || stats.Input != 36 || stats.Cached != 25 || stats.Output != 8 {
+	if stats.Updates != 2 || stats.Input != 36 || stats.MaxInput != 20 || stats.Cached != 25 || stats.Output != 8 {
 		t.Fatalf("usage updates=%d input=%d cached=%d output=%d", stats.Updates, stats.Input, stats.Cached, stats.Output)
 	}
 }

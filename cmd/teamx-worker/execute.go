@@ -14,6 +14,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/hostboot"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -117,6 +118,8 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 
 type receipt struct {
 	Operation, Request string
+	Generation         string             `json:",omitempty"`
+	Boot               *hostboot.Identity `json:",omitempty"`
 	Done               bool
 	Result             agent.TurnResult
 	Failed             bool
@@ -151,7 +154,7 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 	return scopedExecutor(root, current, display, link.Scope{}, nil)
 }
 
-type memberFactory func(*codex.CheckedRuntime, deviceTurn) agent.Factory
+type memberFactory func(*codex.CheckedRuntime, deviceTurn, string) agent.Factory
 
 func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress, scope link.Scope, member memberFactory) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
@@ -187,6 +190,10 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			return result, e
 		}
 		current := receipt{Operation: j.ID, Request: link.Digest(j)}
+		if member != nil && !j.BriefActivity {
+			current.Generation = gen
+			current.Boot = hostboot.Current()
+		}
 		if old.Operation == j.ID {
 			if !old.Done {
 				return result, link.ErrUnsettled
@@ -208,6 +215,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 				err = errors.Join(err, link.ErrUnsettled)
 			} else {
 				current.Done = true
+				current.Boot = nil
 				current.Result = result
 				current.Failed = err != nil
 				if err != nil {
@@ -232,7 +240,11 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			if err = link.PrivateDirectory(t.dir); err != nil {
 				return result, err
 			}
-			f = member(checked, t)
+			request := ""
+			if !j.BriefActivity {
+				request = current.Request
+			}
+			f = member(checked, t, request)
 		} else {
 			if e = t.prepare(ctx, j, writer); e != nil {
 				return result, errors.Join(e, link.ErrWorkspacePreparation)

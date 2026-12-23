@@ -3,6 +3,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -41,7 +42,7 @@ func (l *localMember) run(ctx context.Context, j link.Job, handle link.Send) (re
 		return handle(ctx, e)
 	}
 	trial := os.Getenv("TEAMX_R0C4_MODE")
-	f := l.runtime.MeasuredMemberFactory(trial, func(ctx context.Context, id, body string) (string, error) {
+	f := l.runtime.MeasuredMemberFactory(trial, "", func(ctx context.Context, id, body string) (string, error) {
 		v, e := call(ctx, link.Event{Kind: "cli", Call: id, Args: []string{"send"}, Input: body})
 		return v.Output, e
 	})
@@ -123,6 +124,20 @@ func TestRemoteCodexTrialRecovery(t *testing.T) {
 		var err error
 		original, err = read(ctx)
 		return original, err
+	}
+	// A second working installation may start its own sessions but must
+	// never take over the original generation.
+	var upgrade agent.Factory
+	if binary := os.Getenv("TEAMX_R0C_NEXT_BINARY"); binary != "" {
+		_, auth := codex.Paths()
+		next, err := codex.Preflight(h.ctx, binary, auth)
+		if err != nil || next.Version() == l.runtime.Version() {
+			t.Fatal("expected a different working installation", err)
+		}
+		t.Logf("original=%s upgrade=%s", l.runtime.Version(), next.Version())
+		upgrade = next.MemberFactory(func(context.Context, string, string) (string, error) {
+			return "", ErrIdentity
+		})
 	}
 	lost := errors.New("proof response lost")
 	for _, want := range []struct {
@@ -226,6 +241,20 @@ func TestRemoteCodexTrialRecovery(t *testing.T) {
 			t.Fatal(stage, "missing original input", e)
 		}
 		l.thread = thread
+		if stage == "before proof" || stage == "after proof" || stage == "after publish" {
+			if upgrade != nil {
+				c, err := upgrade.Open(h.ctx, launch, true)
+				if c != nil {
+					c.Close(context.Background())
+					t.Fatal(stage, "different installation opened the session")
+				}
+				if err == nil || err.Error() != "Codex installation changed, restore the original package to resume" {
+					t.Fatal(stage, "expected installation mismatch", err)
+				}
+				t.Log(stage, "upgrade rejected")
+			}
+			checkMemberHistoryDamage(t, launch, l.runtime.Version(), page.Call, original.Body, want.sends == 1)
+		}
 		snapshot, e := h.store.LoadRoom()
 		if e != nil || reads != 1 || proofs != want.proofs || sends != want.sends || snapshot.Members[0].ReadThrough != want.cursor || snapshot.LatestSeq != uint64(1+sends) || (s.confirmationError() == nil) != (want.cursor == 1) {
 			t.Fatal(stage, "wrong receipts", reads, proofs, sends, e)
@@ -234,5 +263,42 @@ func TestRemoteCodexTrialRecovery(t *testing.T) {
 			t.Fatal(stage, "publication mismatch")
 		}
 		t.Logf("%s reads=%d proofs=%d sends=%d cursor=%d", stage, reads, proofs, sends, snapshot.Members[0].ReadThrough)
+	}
+}
+
+// Every mutation is limited to the disposable generation. Reopen the same
+// checkpoint after each fault without issuing another model request.
+func checkMemberHistoryDamage(t *testing.T, l agent.Launch, version, call, body string, released bool) {
+	t.Helper()
+	paths, _ := filepath.Glob(filepath.Join(l.StateDir, "native/sessions/*/*/*/rollout-*.jsonl"))
+	if len(paths) != 1 {
+		t.Fatal("expected one native history")
+	}
+	path := paths[0]
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := func() error {
+		_, e := codex.AuditMemberPage(l.StateDir, l.ExecutionBinding, call, body, released)
+		return e
+	}
+	if err = os.Remove(path); err != nil || audit() == nil {
+		t.Fatal("missing history", err)
+	}
+	// A trailing settings record is otherwise allowed by the native reader.
+	for name, damaged := range map[string][]byte{
+		"version":         bytes.Replace(data, []byte(version), []byte(version+"-changed"), 1),
+		"truncated":       data[:len(data)-1],
+		"compacted":       append(bytes.Clone(data), []byte(`{"type":"compacted","payload":{}}`+"\n")...),
+		"rolled back":     append(bytes.Clone(data), []byte(`{"type":"event_msg","payload":{"type":"thread_rolled_back"}}`+"\n")...),
+		"changed history": append(bytes.Clone(data), []byte(`{"type":"event_msg","payload":{"type":"thread_settings_applied"}}`+"\n")...),
+	} {
+		if err = os.WriteFile(path, damaged, 0600); err != nil || audit() == nil {
+			t.Fatal(name, err)
+		}
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil || audit() != nil {
+		t.Fatal("original history did not recover", err)
 	}
 }

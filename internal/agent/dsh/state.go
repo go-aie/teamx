@@ -10,33 +10,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/hostboot"
 )
 
-type localBoot struct {
-	Host string `json:"host"`
-	ID   string `json:"id"`
-}
-
-var uuidPattern = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
-
-func validBootID(id string) bool {
-	return uuidPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000" && !strings.EqualFold(id, "ffffffff-ffff-ffff-ffff-ffffffffffff")
-}
-
 func (ref reference) localExecutionStopped() bool {
-	if ref.Execution != nil || ref.Boot == nil || !validBootID(ref.Boot.ID) {
+	if ref.Execution != nil {
 		return false
 	}
-	now := currentBoot()
-	if now == nil || ref.Boot.Host != now.Host {
+	sameHost, sameBoot := ref.Boot.CompareCurrent()
+	if !sameHost {
 		return false
 	}
-	if !strings.EqualFold(ref.Boot.ID, now.ID) {
+	if !sameBoot {
 		return true
 	}
 	// Only a quiescent native session can be checked on the original boot.
@@ -56,16 +45,16 @@ func (ref reference) localExecutionStopped() bool {
 	return true
 }
 
-func launchBoot(opts Options) *localBoot {
+func launchBoot(opts Options) *hostboot.Identity {
 	if opts.Execution != nil {
 		return nil
 	}
-	return currentBoot()
+	return hostboot.Current()
 }
 
 type reference struct {
 	IdleGroup    int                      `json:"idleGroup,omitempty"`
-	Boot         *localBoot               `json:"localBoot,omitempty"`
+	Boot         *hostboot.Identity       `json:"localBoot,omitempty"`
 	Execution    *agent.ExecutionIdentity `json:"execution,omitempty"`
 	ScriptSHA256 []string                 `json:"scriptSHA256,omitempty"`
 	Version      int                      `json:"version"`

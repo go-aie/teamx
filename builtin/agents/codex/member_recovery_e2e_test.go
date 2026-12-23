@@ -12,7 +12,7 @@ import (
 )
 
 // Run separately with each installed binary. Only synthetic input is injected.
-// A matching message from a different release is not an admissible proof.
+// Check the real file through the same version and format checks used by members.
 func TestMemberTrialFormat(t *testing.T) {
 	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
 	call, body := rand.Text(), "Synthetic input "+rand.Text()
@@ -30,28 +30,9 @@ func TestMemberTrialFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, _ := filepath.Glob(filepath.Join(w.dir, "native/sessions/*/*/*/*.jsonl"))
-	if len(paths) != 1 {
-		t.Fatal("expected one rollout")
+	if err := w.injected(call, body); err != nil {
+		t.Fatal("native history did not prove the injected input", err)
 	}
-	data, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	header, _, _ := bytes.Cut(data, []byte("\n"))
-	var meta struct {
-		Payload struct {
-			Version string `json:"cli_version"`
-		}
-	}
-	if json.Unmarshal(header, &meta) != nil || meta.Payload.Version != w.v.Version {
-		t.Fatal("wrong native version")
-	}
-	accepted := verifyInjected(bytes.NewReader(data), w.v.Thread, call, body, false) == nil
-	if accepted != (w.v.Version == injectionVersion) {
-		t.Fatal("unexpected proof decision")
-	}
-	t.Logf("native version=%s admitted=%t", w.v.Version, accepted)
 }
 
 // Exercise both sandbox profiles on one real server, including the downgrade.
@@ -173,7 +154,8 @@ func TestMemberTrialCompaction(t *testing.T) {
 		original = original || r.Payload.ID == call
 	}
 	t.Logf("original=%t compacted=%t", original, compacted)
-	if !compacted || !original || w.injected(call, body) == nil || verifyInjected(bytes.NewReader(data), w.v.Thread, call, body, true) == nil {
+	_, auditErr := w.rolloutBody(call, true)
+	if !compacted || !original || w.injected(call, body) == nil || auditErr == nil {
 		t.Fatal("unverified compaction boundary")
 	}
 }

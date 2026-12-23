@@ -3,6 +3,8 @@ package codex
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,13 +18,45 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
-const injectionVersion = "0.179.0"
-
 var ErrWorkReleased = errors.New("Codex work already enabled; reconcile the original operation")
 
 // Only inspect the isolated generation's native store. The public turns view
 // omits injected messages. Audit mode is confined to a settled checkpoint.
 func (w *worker) rolloutBody(call string, audit bool) (string, error) {
+	return w.readRollout(call, audit, io.Discard)
+}
+
+// An otherwise valid JSONL file can lose complete lines. Compare the
+// settled snapshot before reopening a thread, never while Codex appends.
+func (w *worker) checkHistory() error {
+	if w.v.HistorySHA256 == "" {
+		if w.v.injected() {
+			return errProof
+		}
+		return nil
+	}
+	digest, err := w.historyDigest()
+	if err != nil || digest != w.v.HistorySHA256 {
+		return errProof
+	}
+	return nil
+}
+
+func (w *worker) historyDigest() (string, error) {
+	h := sha256.New()
+	body, e := w.readRollout(w.v.Call, w.v.Ready, h)
+	if e != nil || hashText(body) != w.v.BodySHA256 {
+		return "", errProof
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (w *worker) readRollout(call string, audit bool, digest io.Writer) (string, error) {
+	var size int64
+	if w.measureScan != nil {
+		done := w.measureScan()
+		defer func() { done(size) }()
+	}
 	root, err := os.OpenRoot(filepath.Join(w.dir, "native", "sessions"))
 	if err != nil {
 		return "", errProof
@@ -36,21 +70,19 @@ func (w *worker) rolloutBody(call string, audit bool) (string, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errProof
 	}
+	size = info.Size()
 	f, err := root.Open(paths[0])
 	if err != nil {
 		return "", errProof
 	}
 	defer f.Close()
-	if w.v.Version != injectionVersion {
-		return "", errProof
-	}
-	return injectedBody(f, w.v.Thread, call, audit)
+	return injectedBody(io.TeeReader(f, digest), w.v.Thread, w.v.Version, call, audit)
 }
 
 // Once work was released, later work records can corroborate past delivery
 // only. This mode must never be used to admit a new work turn.
-func injectedBody(r io.Reader, id, call string, audit bool) (string, error) {
-	if id == "" || call == "" {
+func injectedBody(r io.Reader, id, version, call string, audit bool) (string, error) {
+	if id == "" || version == "" || call == "" {
 		return "", errProof
 	}
 	lines := bufio.NewScanner(r)
@@ -82,7 +114,9 @@ func injectedBody(r io.Reader, id, call string, audit bool) (string, error) {
 		}
 		q := record.Payload
 		if first {
-			if record.Type != "session_meta" || q.ID != id || q.Version != injectionVersion {
+			// Bind the history to the installation that opened this generation.
+			// Its version alone cannot establish that the records are usable.
+			if record.Type != "session_meta" || q.ID != id || q.Version != version {
 				return "", errProof
 			}
 			first = false
@@ -158,11 +192,11 @@ func AuditMemberPage(dir string, b agent.ExecutionBinding, call, body string, re
 	if err != nil {
 		return "", err
 	}
-	if v.Binding != b || v.Assignment != "" || v.Turn != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
+	if !v.injected() || v.Binding != b || v.Assignment != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
 		return "", errProof
 	}
 	w := worker{dir: dir, v: v}
-	if actual, e := w.rolloutBody(call, released); e != nil || actual != body {
+	if e := w.checkHistory(); e != nil {
 		return "", errProof
 	}
 	return hashText(v.Thread), nil
@@ -172,7 +206,7 @@ func (v state) validDelivery() bool {
 	if !v.injected() {
 		return !v.More && !v.AwaitingProof
 	}
-	if v.Assignment != "" || v.Binding.MembershipID == "" || v.Binding.Probe || v.Version != injectionVersion || !sha256Digest.MatchString(v.BodySHA256) {
+	if v.Assignment != "" || v.Binding.MembershipID == "" || v.Binding.Probe || v.Version == "" || !sha256Digest.MatchString(v.BodySHA256) {
 		return false
 	}
 	if v.More || v.AwaitingProof {
@@ -200,6 +234,7 @@ func (v state) admitInjection(call string) error {
 func (w *worker) injectPage(s *server, call string, content agent.PageContent) error {
 	// Persist before the uncertain RPC. Until this proof is reconciled no
 	// different call can overwrite the evidence or submit the page again.
+	w.v.HistorySHA256 = ""
 	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.Body)
 	w.v.Ready, w.v.AwaitingProof, w.v.More = false, true, content.More
 	if e := w.save(); e != nil {

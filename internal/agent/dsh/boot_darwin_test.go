@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/hostboot"
 )
 
 func TestBootSettlementOnlyAllowsLocalReset(t *testing.T) {
 	opts := fixtureOptions(t)
 	s := openFixture(t, opts)
 	ref, err := readReference(opts.StateDir)
-	if err != nil || ref.Boot == nil || *ref.Boot != *currentBoot() {
+	if err != nil || ref.Boot == nil || *ref.Boot != *hostboot.Current() {
 		t.Fatalf("missing local launch evidence: %v", err)
 	}
 	if _, err := s.Run(t.Context(), "first"); err != nil {
@@ -41,7 +42,7 @@ func TestBootSettlementOnlyAllowsLocalReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref, err = readReference(opts.StateDir)
-	if err != nil || ref.Stopped || ref.Boot == nil || *ref.Boot != *currentBoot() {
+	if err != nil || ref.Stopped || ref.Boot == nil || *ref.Boot != *hostboot.Current() {
 		t.Fatal(err)
 	}
 	if err := atomicJSON(opts.StateDir, "backend.json", idle); err != nil {
@@ -56,16 +57,16 @@ func TestBootSettlementOnlyAllowsLocalReset(t *testing.T) {
 	old := "0265A7C8-73AA-4AF3-8D43-C49034F24768"
 	for _, tc := range []struct {
 		name            string
-		boot            *localBoot
+		boot            *hostboot.Identity
 		external, allow bool
 	}{
 		{"legacy", nil, false, false},
 		{"same", ref.Boot, false, false},
-		{"different host", &localBoot{"other", old}, false, false},
-		{"placeholder", &localBoot{ref.Boot.Host, "00000000-0000-0000-0000-000000000000"}, false, false},
-		{"invalid", &localBoot{ref.Boot.Host, "bad"}, false, false},
-		{"external", &localBoot{ref.Boot.Host, old}, true, false},
-		{"reboot", &localBoot{ref.Boot.Host, old}, false, true},
+		{"different host", &hostboot.Identity{Host: "other", ID: old}, false, false},
+		{"placeholder", &hostboot.Identity{Host: ref.Boot.Host, ID: "00000000-0000-0000-0000-000000000000"}, false, false},
+		{"invalid", &hostboot.Identity{Host: ref.Boot.Host, ID: "bad"}, false, false},
+		{"external", &hostboot.Identity{Host: ref.Boot.Host, ID: old}, true, false},
+		{"reboot", &hostboot.Identity{Host: ref.Boot.Host, ID: old}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := ref

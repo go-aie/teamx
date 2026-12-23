@@ -135,19 +135,41 @@ var errProof = errors.New("Codex durable input record missing or mismatched")
 
 type Check func([]string) (string, int, error)
 type CLI func(context.Context, []string, string, Check) (string, error)
+type itemEvent struct {
+	ThreadID, TurnID, ItemID, Delta string
+	Item                            struct {
+		ID, Type, Text, Status, Command string
+		ExitCode                        *int
+		DurationMS                      int64
+	}
+}
+
 type toolRequest struct {
 	ThreadID, TurnID, Tool, CallID string
 	Arguments                      json.RawMessage
 }
 
-func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (string, agent.TurnResult, error) {
+func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (turn string, r agent.TurnResult, err error) {
 	var start struct{ Turn struct{ ID string } }
-	var r agent.TurnResult
-	err := s.call("turn/start", object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}, &start)
-	turn := start.Turn.ID
+	err = s.call("turn/start", object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}, &start)
+	turn = start.Turn.ID
 	if err != nil || turn == "" {
 		return "", r, errors.Join(err, errProof)
 	}
+	// A member shell can run in its own process group beyond turn/completed.
+	// Track native commands independently of the bounded activity snapshot.
+	commands := make(map[string]bool)
+	defer func() {
+		if len(commands) == 0 {
+			return
+		}
+		// Cleaning terminals is best effort. Even an empty list does not
+		// establish the exit of every process started by the command.
+		if r.StopReason == "end_turn" && ctx.Err() == nil {
+			err = errors.Join(err, s.call("thread/backgroundTerminals/clean", object{"threadId": id}, &object{}))
+		}
+		err = errors.Join(err, ErrPending)
+	}()
 	seen := map[string]bool{}
 	for {
 		m, err := s.next()
@@ -223,7 +245,27 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		}
 		switch m.Method {
 		case "item/started", "item/completed", "item/agentMessage/delta":
-			s.activity.item(m, id, turn, &r)
+			var v itemEvent
+			if json.Unmarshal(m.Params, &v) != nil {
+				if s.publish != nil && m.Method != "item/agentMessage/delta" {
+					return turn, r, ErrPending
+				}
+				continue
+			}
+			if v.ThreadID != id || v.TurnID != turn {
+				continue
+			}
+			if s.publish != nil && v.Item.Type == "commandExecution" {
+				if v.Item.ID == "" {
+					return turn, r, ErrPending
+				}
+				if m.Method == "item/completed" && (v.Item.ExitCode != nil || v.Item.Status == "declined") {
+					delete(commands, v.Item.ID)
+				} else {
+					commands[v.Item.ID] = true
+				}
+			}
+			s.activity.item(m.Method, v, &r)
 		case "turn/completed":
 			var v struct {
 				ThreadID string

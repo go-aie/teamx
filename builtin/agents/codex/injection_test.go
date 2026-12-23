@@ -8,7 +8,7 @@ import (
 )
 
 func verifyInjected(r io.Reader, id, call, body string, audit bool) error {
-	actual, err := injectedBody(r, id, call, audit)
+	actual, err := injectedBody(r, id, "0.179.0", call, audit)
 	if err != nil || actual != body {
 		return errProof
 	}

@@ -25,6 +25,7 @@ const GrantDuration = 24 * time.Hour
 const grantBytes = 1 << 20
 
 type turn struct {
+	Request       string `json:",omitempty"`
 	Assignment    string
 	Claimed, Done bool
 	Digest        string
@@ -463,7 +464,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				continue
 			}
 			op := p.work[id]
-			result.Turns = append(result.Turns, workerlink.Turn{ID: id, Assignment: t.Assignment, Reconcile: op == nil || op.session != s.Session || op.ctx.Err() != nil})
+			result.Turns = append(result.Turns, workerlink.Turn{ID: id, Request: t.Request, Assignment: t.Assignment, Reconcile: op == nil || op.session != s.Session || op.ctx.Err() != nil})
 		}
 		return result, 200
 	}

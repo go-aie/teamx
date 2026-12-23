@@ -100,11 +100,14 @@ func TestExecuteLostResponse(t *testing.T) {
 	}
 }
 func TestExecuteCancellation(t *testing.T) {
-	started, joined := make(chan struct{}), make(chan struct{})
+	started, stopping := make(chan struct{}), make(chan struct{})
+	joining, finishJoin := context.WithCancel(t.Context())
+	defer finishJoin()
 	p, _ := executing(t, 1, func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		close(started)
 		<-ctx.Done()
-		close(joined)
+		close(stopping)
+		<-joining.Done()
 		return agent.TurnResult{}, ctx.Err()
 	})
 	id := rand.Text()
@@ -129,17 +132,28 @@ func TestExecuteCancellation(t *testing.T) {
 		t.Fatal("cancel lost")
 	}
 	select {
-	case <-joined:
-		t.Logf("cancel to executor exit %s", time.Since(start))
+	case <-stopping:
+		t.Logf("cancel to executor notification %s", time.Since(start))
 	case <-time.After(4 * time.Second):
 		t.Fatal("control blocked")
 	}
+	// The executor has observed cancellation but is still joining its tools.
+	if status := p.Status(); !status.Pending(id) || status.Capacity != 0 {
+		t.Fatal("released the last slot before executor exit")
+	}
+	if _, err := p.Run(t.Context(), p.Status().Device, link.Job{ID: rand.Text()}, nil); err == nil {
+		t.Fatal("replacement admitted while stopping")
+	}
+	finishJoin()
 	deadline := time.Now().Add(3 * time.Second)
 	for !p.Status().Completed(id, "") {
 		if time.Now().After(deadline) {
 			t.Fatal("join not recorded")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	if p.Status().Capacity != 1 {
+		t.Fatal("slot not restored after executor exit")
 	}
 }
 

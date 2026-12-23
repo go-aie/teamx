@@ -188,3 +188,32 @@ func TestMemberToolAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberCommandExit(t *testing.T) {
+	const started = `{"id":1,"result":{"turn":{"id":"t"}}}
+{"method":"item/started","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"a"}}}
+`
+	const exited = `{"method":"item/completed","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"a","status":"failed","exitCode":1}}}
+`
+	const completed = `{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}
+{"id":2,"result":{}}`
+	for _, tc := range []struct {
+		name, rest     string
+		pending, clean bool
+	}{
+		{"nonzero exit", exited + completed, false, false},
+		{"different command", strings.Replace(exited, `"a"`, `"b"`, 1) + completed, true, true},
+		{"missing exit", strings.Replace(exited, `"exitCode":1`, `"exitCode":null`, 1) + completed, true, true},
+		{"server lost", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests strings.Builder
+			s := server{in: &requests, lines: bufio.NewScanner(strings.NewReader(started + tc.rest)),
+				publish: func(context.Context, string, string) (string, error) { return "", errProof }}
+			_, _, err := s.run(t.Context(), "thread", "worker", "call", "body", nil)
+			if errors.Is(err, ErrPending) != tc.pending || !tc.pending && err != nil || strings.Contains(requests.String(), "thread/backgroundTerminals/clean") != tc.clean {
+				t.Fatal("unexpected settlement", err, requests.String())
+			}
+		})
+	}
+}

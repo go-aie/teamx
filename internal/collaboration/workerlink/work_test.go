@@ -209,3 +209,51 @@ func TestConnectionTransitions(t *testing.T) {
 		}
 	})
 }
+
+// A successful commit removes the operation from sync. Its lost HTTP response
+// must be recoverable even after the heartbeat cancels the old job context.
+func TestReconcileLostReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		turn := Turn{ID: rand.Text(), Assignment: "original", Reconcile: true}
+		recovered, sent, acknowledged := 0, 0, 0
+		var first string
+		c := Connector{Origin: "https://example.org", Client: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			var e Event
+			if json.NewDecoder(req.Body).Decode(&e) != nil || e.Kind != "finish" || e.Operation != turn.ID || e.Result.Text != "saved" || e.Failure != "" {
+				t.Fatal("unexpected reconciliation event")
+			}
+			sent++
+			if sent == 1 {
+				first = Digest(e)
+				cancel()
+				return nil, io.ErrUnexpectedEOF
+			}
+			if sent != 2 || Digest(e) != first || req.Context().Err() != nil {
+				t.Fatal("lost receipt identity or retry context")
+			}
+			w := httptest.NewRecorder()
+			json.NewEncoder(w).Encode(Reply{})
+			return w.Result(), nil
+		})}}
+		c.Recover = func(got Turn) (agent.TurnResult, error) {
+			recovered++
+			if got != turn {
+				t.Fatal("wrong operation")
+			}
+			return agent.TurnResult{Text: "saved"}, nil
+		}
+		c.OnReceipt = func(got Turn, ok bool) {
+			if got != turn || !ok {
+				t.Fatal("missing confirmation")
+			}
+			acknowledged++
+		}
+		c.runJob(ctx, turn)
+		if recovered != 1 || sent != 2 || acknowledged != 1 {
+			t.Fatal(recovered, sent, acknowledged)
+		}
+	})
+}

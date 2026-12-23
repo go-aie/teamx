@@ -1,4 +1,4 @@
-package dsh
+package hostboot
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 )
 
 // A service process cannot span host boots. Never persist the hardware UUID.
-var currentBoot = sync.OnceValue(func() *localBoot {
+var current = sync.OnceValue(func() *Identity {
 	id, err := syscall.Sysctl("kern.bootsessionuuid")
 	if err != nil || !validBootID(id) {
 		return nil
@@ -27,5 +27,5 @@ var currentBoot = sync.OnceValue(func() *localBoot {
 	if len(match) != 2 || !validBootID(string(match[1])) {
 		return nil
 	}
-	return &localBoot{Host: fmt.Sprintf("%x", sha256.Sum256(match[1])), ID: id}
+	return &Identity{Host: fmt.Sprintf("%x", sha256.Sum256(match[1])), ID: id}
 })

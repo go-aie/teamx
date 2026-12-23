@@ -61,7 +61,11 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 	use, cancel := context.WithCancel(ctx)
 	defer cancel()
 	op := &operation{ctx: use, cancel: cancel, session: s.Session, job: job, handle: handle, done: make(chan link.Event, 1), receipts: map[string]receipt{}}
-	s.setTurn(job.ID, turn{Assignment: job.Assignment})
+	pending := turn{Assignment: job.Assignment}
+	if job.Member != "" {
+		pending.Request = link.Digest(job)
+	}
+	s.setTurn(job.ID, pending)
 	// Keep the last durable receipt per assignment until its next turn.
 	for id, t := range s.Turns {
 		if t.Done && t.Assignment == job.Assignment {
@@ -120,6 +124,10 @@ func (p *Proxy) Run(ctx context.Context, device string, job link.Job, handle Han
 		}
 	}
 }
+func (s *snapshot) complete(e link.Event) {
+	t := s.Turns[e.Operation]
+	s.setTurn(e.Operation, turn{Assignment: t.Assignment, Request: t.Request, Done: true, Digest: finishDigest(e)})
+}
 func finishDigest(e link.Event) string {
 	return link.Digest([]any{e.Operation, e.Result, e.Failure != ""})
 }
@@ -152,6 +160,11 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	}
 	s := p.current
 	op := p.work[e.Operation]
+	if e.Kind == "finish" && s.Scope.Member != "" && (e.Request == "" || s.Turns[e.Operation].Request != e.Request) {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
 	if e.Kind == "finish" && s.Turns[e.Operation].Done && s.Turns[e.Operation].Digest != finishDigest(e) {
 		p.mu.Unlock()
 		w.WriteHeader(409)
@@ -185,7 +198,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	}
 	if e.Kind == "finish" {
 		next := p.current
-		next.setTurn(e.Operation, turn{Assignment: next.Turns[e.Operation].Assignment, Done: true, Digest: finishDigest(e)})
+		next.complete(e)
 		if err := p.save(next); err != nil {
 			p.mu.Unlock()
 			w.WriteHeader(503)
