@@ -222,7 +222,8 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		if claimErr != nil || v.Job == nil || v.Job.ID != id || v.Job.Assignment != t.Assignment {
 			return
 		}
-		if !c.Hello.Scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || c.Hello.Scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
+		scope := c.Hello.ExecutionScope()
+		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
 		result, err = c.Execute(ctx, *v.Job, send)
@@ -271,7 +272,7 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 		return ErrProtocol
 	}
 	for _, t := range turns {
-		if !t.ValidOwner(c.Hello.Scope) || len(t.ID) != 26 || assignments[t.Owner()] || wanted[t.ID].ID != "" {
+		if !t.ValidOwner(c.Hello.ExecutionScope()) || len(t.ID) != 26 || assignments[t.Owner()] || wanted[t.ID].ID != "" {
 			return ErrProtocol
 		}
 		if t.Reconcile {

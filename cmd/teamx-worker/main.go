@@ -243,10 +243,10 @@ func run(ctx context.Context, args []string) error {
 		if err := workerlink.PrivateDirectory(root); err != nil {
 			return err
 		}
-		if id.Scope.Members {
+		if id.Scope.Members || id.Scope.PerCollaboration {
 			c.Hello.MemberTools = workerlink.MemberTools
 		}
-		c.Execute = scopedExecutor(root, &checked, display, id.Scope, roomMemberFactory)
+		c.Execute = scopedExecutor(root, &checked, display, c.Hello.ExecutionScope(), roomMemberFactory)
 		c.OnReceipt = display.receipt
 		c.Recover = func(turn workerlink.Turn) (agent.TurnResult, error) {
 			if turn.Member != "" {

@@ -63,7 +63,7 @@ func (f remoteFactory) readyVersion() string {
 		return ""
 	}
 	if f.member != (MemberIdentity{}) {
-		if !personalCodex(f.access) || !s.Scope.Members || s.Hello.MemberTools != link.MemberTools {
+		if !s.Hello.ExecutionScope().Members {
 			return ""
 		}
 	} else if !s.Hello.Scope.AllowsRepository(f.repo) {

@@ -11,10 +11,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
@@ -35,6 +37,8 @@ func TestPrivateWorkerRouting(t *testing.T) {
 	var expires time.Time
 	for round := range 2 {
 		s := hostedFixture(t, home)
+		s.assembly.config.unifiedInputs = true
+		s.assembly.factories.service = newConfiguredService
 		s.access.proxies[netip.MustParseAddr("127.0.0.1")] = true
 		if err := s.initWorkers(s.directory.Spaces); err != nil {
 			t.Fatal(err)
@@ -66,7 +70,7 @@ func TestPrivateWorkerRouting(t *testing.T) {
 			if runtime.manager.workers != runtime.privateWorkers || personalCodex(runtime.config.access) || runtime.privateWorkers == nil {
 				t.Fatal("incorrect private Worker assembly")
 			}
-			return runtime.privateWorkers, subject, link.Scope{Account: subject.UserID, Space: space, Repository: "same", Execution: true}
+			return runtime.privateWorkers, subject, link.Scope{Account: subject.UserID, Space: space, PerCollaboration: true, Execution: true}
 		}
 		a, alice, sa := login("alice")
 		b, bob, sb := login("bob")
@@ -120,13 +124,64 @@ func TestPrivateWorkerRouting(t *testing.T) {
 		wrong := sb
 		wrong.Repository = "other"
 		reject(keyB, wrong, 401)
-		stopB := connectControlled(t, ts, b.get(idB), keyB, sb, 1)
+		stopB := connectControlledExecutor(t, ts, b.get(idB), keyB, rand.Text(), sb, 1, func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
+			if j.Binding.UserID != bob.UserID || j.Binding.SpaceID != sb.Space || j.Member == "" {
+				return agent.TurnResult{}, ErrIdentity
+			}
+			page, err := send(ctx, link.Event{Kind: "page", Call: j.Call})
+			if err != nil || page.Page == nil {
+				return agent.TurnResult{}, ErrIdentity
+			}
+			for _, event := range []link.Event{
+				{Kind: "proof", Call: j.Call, Body: page.Page.Body},
+				{Kind: "cli", Call: "reply", Args: []string{"send"}, Input: `{"text":"bob only"}`},
+			} {
+				if reply, err := send(ctx, event); err != nil || reply.Failure != "" {
+					return agent.TurnResult{}, ErrIdentity
+				}
+			}
+			return agent.TurnResult{StopReason: "end_turn"}, nil
+		})
 		if round == 0 {
 			stopA := connectControlled(t, ts, a.get(idA), keyA, sa, 1)
+			// Same host name, different accounts and Spaces. Attempt the
+			// cross-user selection while both devices are still live.
+			var bobRoom roomSummary
+			for _, u := range []struct {
+				login, own, peer string
+				scope            link.Scope
+			}{
+				{"alice", idA, idB, sa}, {"bob", idB, idA, sb},
+			} {
+				base := spaceRoute(u.scope.Space)
+				m := waitSpaceState(t, s, u.scope.Space, "ready").manager
+				req := roomCreateRequest{ServiceEpoch: m.epoch, Caller: Caller{Kind: "human", ID: u.scope.Account}, roomSelection: directSelection("private-dm")}
+				req.MemberDevice = u.peer
+				if res := hostedRequest(s, base+"/v1/rooms/create", req, cookies[u.login], ""); res.Code != 403 {
+					t.Fatal("peer device selection", res.Code, res.Body.String())
+				}
+				req.MemberDevice = u.own
+				if res := hostedRequest(s, base+"/v1/rooms/create", req, cookies[u.login], ""); res.Code != 200 {
+					t.Fatal("own device selection", res.Code, res.Body.String())
+				} else if u.login == "bob" && json.Unmarshal(res.Body.Bytes(), &bobRoom) != nil {
+					t.Fatal("invalid private Room")
+				}
+			}
 			if err := a.revoke(alice, idA); err != nil {
 				t.Fatal(err)
 			}
 			stopA()
+			m := waitSpaceState(t, s, sb.Space, "ready").manager
+			svc := openRoomOK(t, m, bobRoom, "bob-open")
+			_, state := readManagedRoom(t, m, bobRoom)
+			member := state.Members[0]
+			dm := remoteDM{m, svc, b.get(idB), MemberIdentity{RoomIdentity: bobRoom.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}}
+			start := time.Now()
+			sent, err := svc.postMessage(t.Context(), PostMessage{RoomIdentity: bobRoom.RoomIdentity, Caller: q.Caller, ClientMessageID: rand.Text(), Text: "private"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dm.check(t, start, sent, "bob only", 5*time.Second)
 		}
 		reject(keyA, sa, 401)
 		if a.get(idA).Status().Authorized || !b.get(idB).Status().Online {
@@ -286,6 +341,9 @@ func TestWorkerReconnectAfterSpaceRestart(t *testing.T) {
 		if err := w.grant(access.subject(), id, scope); err != nil {
 			t.Fatal(err)
 		}
+		// The connector keeps polling while the simulated server is replaced.
+		var current atomic.Pointer[workerRouter]
+		current.Store(r)
 		probes := 0
 		c := link.Connector{Key: key, Session: rand.Text(), Origin: "https://teamx.example",
 			Hello: link.Hello{Protocol: link.Protocol, Scope: scope, MaxWorkers: 4, OS: "linux", Arch: "amd64", Host: "user@host", Adapter: "codex/v1", Capability: link.Execute},
@@ -293,7 +351,7 @@ func TestWorkerReconnectAfterSpaceRestart(t *testing.T) {
 			Client: &http.Client{Transport: workspaceHTTPFunc(func(req *http.Request) (*http.Response, error) {
 				defer req.Body.Close()
 				out := httptest.NewRecorder()
-				r.serveDevice(out, req)
+				current.Load().serveDevice(out, req)
 				return out.Result(), nil
 			})},
 		}
@@ -315,6 +373,7 @@ func TestWorkerReconnectAfterSpaceRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		current.Store(r)
 		binding := make(chan link.BindingState, 1)
 		go func() {
 			result, _ := c.Pair(ctx, link.PairRequest{Action: "binding", ID: id}, key)

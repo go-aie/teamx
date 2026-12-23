@@ -457,9 +457,10 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
     Scope:{Account:"tester",Space:"private",Repository:"provider|instance|repo"},Hello:{}};
   let pending=pair, devices=[];
   api.hook=(path,body)=>{
-    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true,remote_direct:true};
     if(path!=="/v1/collaboration/workers") return;
     if(body) {
+      assert.equal(body.members,undefined);
       pending=null;
       devices=[{ID:"fingerprint",Host:"owner@laptop",OS:"darwin",Arch:"arm64",Used:0,Limit:1,Scope:pair.Scope,Expires:pair.Expires,RenewUntil:"2026-11-09T16:00:00Z",LastSync:"2026-11-08T16:00:00Z",Online:true,Authorized:true,Checking:true,Ready:false}];
       throw Error("response lost");
@@ -490,6 +491,7 @@ test("Worker settings reconcile a lost confirmation without resubmitting or reta
   assert.equal(ui.el("worker-warning").hidden,true);
   assert.equal(ui.el("worker-prepare").hidden,true);
   assert.equal(ui.el("worker-cancel").hidden,false);
+  assert.equal(ui.el("worker-members-review").hidden,true);
   await ui.el("worker-confirm").emit("click"); await settle();
   await ui.clock.advance(2000);
   assert.match(textOf(ui.el("worker-list")),/macOS \(arm64\) · Codex · 已用名额 0\/1/);
@@ -676,9 +678,9 @@ test("Expired pairing stays available for regeneration after the server drops th
 test("Worker installation stays untimed across polls until pairing starts", async () => {
   const api=fixture(),actions=[];
   api.hook=(path,body)=>{
-    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true};
+    if(path==="/v1/ui") return {...api.settings,managed:true,worker_management:true,remote_direct:true};
     if(path!=="/v1/collaboration/workers") return;
-    if(body) actions.push(body.action);
+    if(body) actions.push(body);
     return {devices:[],server_version:"v1.2.3",origin:"https://worker.example"};
   };
   const ui=await launch(api),copied=[];
@@ -701,7 +703,8 @@ test("Worker installation stays untimed across polls until pairing starts", asyn
   assert.deepEqual(copied,[`curl -fsSL ${release}/install-worker.sh | bash`]);
   assert.deepEqual(actions,[]);
   await ui.el("worker-start").emit("click"); await settle();
-  assert.deepEqual(actions,["create"]);
+  assert.deepEqual(actions.map(a=>a.action),["create"]);
+  assert.equal(actions[0].members,undefined);
 });
 
 test("An existing device ends code entry and opens renewal only for the identified device", async () => {

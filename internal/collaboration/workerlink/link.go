@@ -51,7 +51,8 @@ func LANOrigin(origin string) bool {
 }
 
 type Scope struct {
-	// Members and repository access are independent. Member is the isolated R0 grant.
+	// Members preserves the original R1/R2 binding on disk and on the wire.
+	// Member is the isolated R0 grant.
 	Members                    bool   `json:",omitempty"`
 	Member                     string `json:",omitempty"`
 	Account, Space, Repository string
@@ -88,6 +89,17 @@ type Hello struct {
 	Scope                         Scope
 	OS, Arch, Adapter, Capability string
 	Host                          string
+}
+
+// ExecutionScope keeps the paired identity unchanged. Only a Worker that
+// advertises the text protocol can run private conversations on a standard
+// pairing. A fixed-repository grant never gains that ability on upgrade.
+func (h Hello) ExecutionScope() Scope {
+	s := h.Scope
+	if s.PerCollaboration && h.MemberTools == MemberTools {
+		s.Members = true
+	}
+	return s
 }
 
 func (h Hello) ValidLimit() bool {

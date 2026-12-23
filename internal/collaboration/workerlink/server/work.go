@@ -15,7 +15,7 @@ import (
 )
 
 func capability(h link.Hello) bool {
-	if h.Scope.Members {
+	if h.ExecutionScope().Members {
 		return h.Scope.Valid() && h.MemberTools == link.MemberTools && h.Host != "" && h.Capability == link.Execute && h.Adapter == "codex/v1" && h.SupportsCodex()
 	}
 	if h.MemberTools != "" {
@@ -63,14 +63,15 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	var zero agent.TurnResult
 	p.mu.Lock()
 	s := p.current
-	if job.Member != "" && (s.Scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || !s.Scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	scope := s.Hello.ExecutionScope()
+	if job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
 	pending := turn{Assignment: job.Assignment}
 	if job.Member != "" {
 		pending.Request = link.Digest(job)
-		if s.Scope.Members {
+		if scope.Members {
 			pending.Member, pending.Generation = job.Member, job.Binding.Generation
 		}
 	}

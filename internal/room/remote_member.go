@@ -20,7 +20,7 @@ func memberRunner(device, host string) RunnerConfig {
 	return RunnerConfig{Kind: "codex", Profile: "remote/" + assistantRoleID, Device: device, Host: host}
 }
 func (m *roomManager) remoteDirectEnabled() bool {
-	return m.workers != nil && m.config.unifiedInputs && personalCodex(m.config.access) && m.defaultRuntime != nil
+	return m.workers != nil && m.config.access != nil && m.workers.access == m.config.access && m.config.unifiedInputs && m.defaultRuntime != nil
 }
 
 func (m *roomManager) selectMemberDevice(device string) (RunnerConfig, error) {
@@ -41,10 +41,13 @@ func memberDeviceIssue(s server.Status) string {
 	switch {
 	case !s.Authorized:
 		return "设备授权已失效"
-	case !s.Scope.Members || s.Hello.MemberTools != link.MemberTools:
-		return "设备未授权文本私信"
 	case !s.Online:
 		return remoteOffline
+	case !s.Hello.ExecutionScope().Members:
+		if !s.Scope.PerCollaboration {
+			return "此设备仅限指定仓库"
+		}
+		return "请升级 TeamX Worker 并用原目录重连"
 	case s.Paused:
 		return "设备已暂停接单"
 	case s.Report == nil:

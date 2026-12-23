@@ -27,7 +27,7 @@ type remoteDM struct {
 
 func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
-	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, Members: true, PerCollaboration: true}
+	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
 	key := rand.Text()
 	device := link.Fingerprint(key)
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)

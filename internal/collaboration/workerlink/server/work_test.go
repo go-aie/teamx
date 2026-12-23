@@ -490,6 +490,14 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 			t.Fatal("mixed job")
 		}
 	}
+	// A standard web pairing keeps its original scope across Worker upgrades.
+	scope = link.Scope{Account: scope.Account, Space: scope.Space, Execution: true, PerCollaboration: true}
+	h.Scope = scope
+	legacyHello := h
+	legacyHello.MemberTools = ""
+	if !ValidHello(legacyHello) || legacyHello.ExecutionScope().AllowsJob(j) || !h.ExecutionScope().AllowsJob(j) {
+		t.Fatal("text execution requires compatible Worker tools")
+	}
 	p.current.Scope = scope
 	device := link.Fingerprint(c.Key)
 	session := c.Session
@@ -573,6 +581,9 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	}
 	p = reopened
 	session = rand.Text()
+	if _, code := p.handle(t.Context(), device, "connect", link.Request{Session: rand.Text(), Hello: &legacyHello}); code != 426 || !p.Status().Pending(j.ID) {
+		t.Fatal("old Worker must not inherit pending text work", code)
+	}
 	turn.Reconcile = true
 	s = connect()
 	if len(s.Turns) != 1 || s.Turns[0] != turn || event(cached) == 200 {

@@ -261,6 +261,9 @@ func TestWorkerPairing(t *testing.T) {
 	defer ts.Close()
 	stop := connectControlled(t, ts, restored.get(q.Device), key, s.Scope, 1)
 	defer stop()
+	if upgraded := restored.get(q.Device).Status(); upgraded.Scope != s.Scope || !upgraded.Hello.ExecutionScope().Members || upgraded.Expires != s.Expires {
+		t.Fatal("upgraded Worker must reuse the original grant and expiry")
+	}
 	if got := restored.get(q.Device).Status().Origin; got != ts.URL {
 		t.Fatalf("reconnect origin = %q, want %q", got, ts.URL)
 	}
@@ -282,27 +285,22 @@ func TestWorkerPairing(t *testing.T) {
 	if err := change("cancel"); err != nil {
 		t.Fatal(err)
 	}
-	q.Members = true
-	if s.Scope.Members || change("create") != ErrIdentity {
-		t.Fatal("member access must be opt-in on a supported deployment")
+	// Both Worker versions pair without a separate purpose selection.
+	if s.Scope.Members || s.Hello.MemberTools != "" || s.Hello.ExecutionScope().Members {
+		t.Fatal("legacy worker advertised text support")
 	}
-	m.config.access, m.config.unifiedInputs, m.defaultRuntime = a, true, testTeamDefinition(t).Runtime
 	submit = issue()
+	submit.Hello.MemberTools = "unknown"
 	if _, ok := r.exchange(submit, otherKey); ok {
-		t.Fatal("accepted a worker without member tools")
+		t.Fatal("accepted unsupported member tools")
 	}
 	submit.Hello.MemberTools = link.MemberTools
 	candidate, ok := r.exchange(submit, otherKey)
 	q.Device, q.Code = link.Fingerprint(otherKey), candidate.Code
 	if !ok || change("match") != nil {
-		t.Fatal("failed to match member device")
+		t.Fatal("failed to match device")
 	}
-	q.Members = false
-	if change("confirm") != ErrConflict || restored.get(q.Device) != nil {
-		t.Fatal("granted broader access than confirmed")
-	}
-	q.Members = true
-	if err := change("confirm"); err != nil || !restored.get(q.Device).Status().Scope.Members {
-		t.Fatal("member scope not granted", err)
+	if err := change("confirm"); err != nil || !restored.get(q.Device).Status().Hello.ExecutionScope().Members {
+		t.Fatal("missing text capability", err)
 	}
 }

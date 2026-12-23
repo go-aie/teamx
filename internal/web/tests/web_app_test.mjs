@@ -4284,29 +4284,60 @@ test("new direct creation uses a role without a team or seeded human task",async
   assert.equal(directRows(ui).length,1);
 });
 
-test("remote direct creation requires a usable device and renewed consent after refresh",async()=>{
+test("remote direct creation keeps only usable selections and refreshes model and capacity separately",async()=>{
   const api=server();
   api.catalog.agent_roles=[{id:"assistant",name:"个人助理"}];
-  const device={ID:"a".repeat(64),Host:"mac",Scope:{Members:true},Authorized:true,Online:true,Ready:true,Used:1,Limit:1};
+  const device={ID:"a".repeat(64),Host:"mac",Scope:{PerCollaboration:true},TextDM:true,Authorized:true,Online:true,Ready:true,Used:1,Limit:1};
+  const legacy={...device,ID:"b".repeat(64),TextDM:false};
+  let list={devices:[legacy,{...legacy,ID:"c".repeat(64),Authorized:false,Online:false}]};
   api.hook=path=>{
     if(path==="/v1/ui")return {managed:true,worker_management:true,remote_direct:true};
-    if(path==="/v1/collaboration/workers")return {devices:[device,{...device,ID:"b".repeat(64),Scope:{}},{...device,ID:"c".repeat(64),Online:false}]};
+    if(path==="/v1/collaboration/workers")return list;
   };
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
-  const backend=ui.el("direct-backend"),select=ui.el("direct-device"),consent=ui.el("direct-consent");
+  const backend=ui.el("direct-backend"),select=ui.el("direct-device"),create=ui.el("create-room");
   assert.equal(backend.value,"dsh");
   backend.value="codex";await backend.emit("change");await settle();
+  const refresh=ui.el("direct-refresh"),hint=ui.el("direct-device-hint");
+  const before=hint.textContent;
+  assert.match(before,/升级 TeamX Worker.*无需重新配对/);
+  assert.deepEqual(select.children.slice(1).map(o=>o.disabled),[true,true]);
+  let finish;
+  list=new Promise(resolve=>{finish=resolve;});
+  const pending=refresh.emit("click");
+  assert.equal(refresh.getAttribute("aria-busy"),"true");
+  assert.ok(refresh.disabled && select.disabled && create.disabled);
+  assert.equal(hint.textContent,before);
+  assert.equal(select.children.length,3);
+  device.Model="gpt-6.1-sol";
+  list={devices:[legacy,{...device,ID:"c".repeat(64),Name:"办公电脑",Online:false},device,
+    {...device,ID:"d".repeat(64),Name:"办公电脑",Revoked:true,Authorized:false}]};
+  finish(list);await pending;
+  assert.equal(refresh.getAttribute("aria-busy"),"false");
+  assert.equal(hint.hidden,true);
   assert.deepEqual(select.children.slice(1).map(o=>o.disabled),[false,true,true]);
-  for(const refresh of [true,false]){
-    select.value=device.ID;await select.emit("change");
-    assert.equal(ui.el("create-room").disabled,true);
-    await ui.el("create-form").emit("submit");
-    assert.equal(api.calls.some(call=>call.path==="/v1/rooms/create"),false);
-    consent.checked=true;await consent.emit("change");
-    assert.equal(ui.el("create-room").disabled,false);
-    if(refresh){await ui.el("direct-refresh").emit("click");await settle();assert.equal(consent.checked,false);}
-  }
+  assert.deepEqual(select.children.slice(1).map(o=>o.textContent),["mac · aaaaaaaa","mac · bbbbbbbb · 需升级 Worker","办公电脑 · 离线"]);
+  assert.ok(create.disabled);
+  select.value=device.ID;await select.emit("change");
+  assert.equal(hint.textContent,"gpt-6.1-sol · 在线 · 等待名额");
+  assert.equal(create.disabled,false);
+  device.Used=0;
+  const reload=refresh.emit("click");
+  assert.ok(create.disabled);
+  await ui.el("create-form").emit("submit");
+  assert.equal(api.calls.some(call=>call.path==="/v1/rooms/create"),false);
+  await reload;
+  assert.equal(select.value,device.ID);
+  assert.equal(hint.textContent,"gpt-6.1-sol · 在线 · 预检通过");
+  assert.equal(create.disabled,false);
+  device.Online=false;await refresh.emit("click");
+  assert.equal(select.value,"");
+  assert.ok(create.disabled);
+  list={devices:[{...device,Online:true},{...device,ID:"e".repeat(64),Revoked:true}]};
+  await refresh.emit("click");
+  assert.equal(select.children[1].textContent,"mac");
+  select.value=device.ID;await select.emit("change");
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
   assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.team_id,undefined);

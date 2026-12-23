@@ -248,7 +248,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if member.Runner.Kind == "codex" {
 			profile := codexProfile(p.Workspace, member.Instructions)
 			if member.Runner.Device != "" {
-				if !personalCodex(m.config.access) || !m.config.unifiedInputs {
+				if m.config.access == nil || !m.config.unifiedInputs {
 					return serviceConfig{}, ErrIdentity
 				}
 				profile.BinaryPath = ""

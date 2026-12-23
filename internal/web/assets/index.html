@@ -750,14 +750,14 @@
         <label for="direct-backend">执行方式</label>
         <select id="direct-backend" class="field-control"><option value="dsh">DSH</option><option value="codex">远程 Codex · 试用</option></select>
         <div id="direct-remote" hidden>
-          <p class="quiet">仅支持文本对话和本私信历史，不同步文件，不使用平台工具。适合起草和修订。跨机网页实测首问约 11–17 秒，追问约 9–12 秒。设备忙时还需排队。</p>
+          <p class="quiet">仅支持文本对话和本私信历史，不同步文件，不使用平台工具。</p>
           <div class="direct-device-heading"><label for="direct-device">设备</label>
-            <button id="direct-refresh" class="text-button" type="button">刷新</button>
+            <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" title="刷新设备列表" data-refresh-icon></button>
             <button id="direct-manage" class="text-button" type="button">管理设备</button>
           </div>
-          <select id="direct-device" class="field-control" aria-describedby="direct-device-hint"></select>
+          <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
           <p id="direct-device-hint" class="quiet" role="status"></p>
-          <label class="direct-consent"><input id="direct-consent" type="checkbox"><span>同意将私信正文、可见历史和角色指令发送到所选设备及其使用的模型服务。创建后不能换设备。</span></label>
+          <p id="direct-device-notice" class="quiet">创建后，私信正文、可见历史和角色指令将发送至所选设备及其使用的模型服务。设备不可更换。</p>
         </div>
       </div>
       <label for="new-room-name"><span id="create-name-label">房间名称</span> <span class="quiet">可选</span></label><input id="new-room-name" maxlength="256" placeholder="默认使用团队名" autocomplete="off" class="field-control">
@@ -911,7 +911,7 @@
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
       <div id="worker-prepare" hidden>
         <h4>准备设备</h4>
-        <p class="quiet">TeamX Worker 让电脑能够接收并执行协作任务。请在要添加的电脑上完成以下准备。</p>
+        <p class="quiet">TeamX Worker 让这台电脑上的 Codex 参与代码协作和文本私信。请在要添加的电脑上完成以下准备。</p>
         <p class="worker-step"><span>1</span><strong>安装 Codex 并用 ChatGPT 登录</strong></p>
         <p class="worker-step"><span>2</span><strong>安装 TeamX Worker</strong></p>
         <details id="worker-install">
@@ -944,7 +944,6 @@
           </details>
           <p>安装后若找不到 teamx-worker，请按终端提示设置 PATH。</p>
         </details>
-        <label id="worker-members-option" class="direct-consent" hidden><input id="worker-members" type="checkbox"><span>同时允许新建远程 Codex 文本私信。每条私信创建时单独确认。</span></label>
         <div class="worker-start">
           <button type="button" id="worker-start" class="primary" aria-describedby="worker-start-hint">开始配对</button>
           <span id="worker-start-hint" class="quiet">开始后，请在 5 分钟内完成配对。</span>
@@ -995,8 +994,8 @@
           <p id="worker-expired-help" class="quiet" hidden>终端提示设备授权已过期？<button id="worker-to-list" type="button">取消配对并返回列表续期</button></p>
         </div>
         <div id="worker-review" hidden>
-          <p>允许这台设备参与协作吗？</p>
-          <p id="worker-members-review" hidden>同时允许接收新建私信的正文、可见历史和角色指令，并发送给设备使用的模型服务。</p>
+          <p>允许绑定这台设备吗？</p>
+          <p id="worker-members-review" hidden>这台设备支持文本私信。创建私信时选择并确认设备后，正文、可见历史和角色指令才会发送给设备及其模型服务。</p>
           <strong id="worker-host"></strong>
           <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
           <p>授权后，设备上的 Codex 可接收源码和任务内容，并调用模型和协作工具。</p>

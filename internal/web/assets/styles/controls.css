@@ -57,6 +57,9 @@
   color:var(--muted);
 }
 .icon-button:hover:not(:disabled) { color:var(--text); background:var(--surface-hover); }
+@media (prefers-reduced-motion:no-preference) {
+  [data-refresh-icon][aria-busy=true] svg { animation:activity-spin 1.2s linear infinite; }
+}
 .add-button { border-color:var(--line); border-radius:50%; }
 .add-button:hover:not(:disabled) { color:var(--text); background:var(--surface-hover); border-color:var(--line-strong); }
 .add-button[aria-expanded="true"]:not(:disabled) { color:var(--accent); background:var(--soft); border-color:var(--line-strong); }

@@ -399,7 +399,7 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
 		return link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model}
 	}}
-	if scope.Members {
+	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
 	}
 	c.Execute = execute

@@ -233,7 +233,6 @@ func (w *spaceWorkers) matchPair(input string) error {
 }
 
 type workerRequest struct {
-	Members bool `json:"members,omitempty"`
 	ServiceInfo
 	Caller   Caller    `json:"caller"`
 	Name     string    `json:"name"`
@@ -296,10 +295,13 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	router := w.router
 	router.mu.Lock()
-	var pending *workerPair
+	type pairView struct {
+		workerPair
+		TextDM bool
+	}
+	var pending *pairView
 	if p := w.currentPair(); p != nil && p.subject == subject {
-		snapshot := *p
-		pending = &snapshot
+		pending = &pairView{*p, p.Hello.ExecutionScope().Members}
 	}
 	live := router.live[w.access.space.SpaceID] == w
 	router.mu.Unlock()
@@ -311,7 +313,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		ID, Name, Host, OS, Arch, Model, Impact string
 		Scope                                   link.Scope
 		Tasks                                   []string
-		Paused, Revoked                         bool
+		Paused, Revoked, TextDM                 bool
 		Expires, RenewUntil                     time.Time
 		Online, Authorized, Ready, Checking     bool
 		Origin                                  string `json:",omitempty"`
@@ -347,7 +349,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			reconnect = s.Origin
 		}
 		devices = append(devices, device{Origin: reconnect, Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
-			Model: codex.Model, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			Model: codex.Model, TextDM: s.Hello.ExecutionScope().Members, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
@@ -406,10 +408,7 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 			return ErrConflict
 		}
 		p = &workerPair{subject: subject, candidates: make(map[string]pairCandidate)}
-		if q.Members && !m.remoteDirectEnabled() {
-			return ErrIdentity
-		}
-		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true, Members: q.Members}
+		p.Scope = link.Scope{Account: subject.UserID, Space: space, Execution: true, PerCollaboration: true}
 		if !p.Scope.Valid() {
 			return ErrRequest
 		}
@@ -424,9 +423,6 @@ func (m *roomManager) changeWorker(subject userSubject, q workerRequest) error {
 			return w.matchPair(q.Code)
 		}
 		if q.Action == "cancel" && q.Device != "" && q.Device != p.ExistingDevice {
-			return ErrConflict
-		}
-		if q.Action == "confirm" && (q.Members != p.Scope.Members || q.Members && !m.remoteDirectEnabled()) {
 			return ErrConflict
 		}
 		w.pending = nil

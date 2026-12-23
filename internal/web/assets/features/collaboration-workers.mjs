@@ -192,7 +192,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     back.hidden = !adding || next === "expired";
     back.title = next === "pair" ? "取消配对并返回准备设备" : "返回设备列表";
     back.setAttribute("aria-label",back.title);
-    $("worker-title").textContent = adding ? "添加协作设备" : "已绑定的设备";
+    $("worker-title").textContent = adding ? "添加设备" : "已绑定的设备";
     $("worker-add").hidden = adding || !state.workerManagement;
     $("worker-list").hidden = adding || !!selected;
     for (const id of ["prepare","pair","expired"]) $("worker-"+id).hidden = next !== id;
@@ -232,8 +232,6 @@ export function createWorkerSettings({env, runtime, formatDate}) {
 
   function clear() {
     listReturn = undefined;
-    $("worker-members-option").hidden = !state.remoteDirect;
-    $("worker-members").checked = false;
     closeDetail();
     busy(false); clearTimeout(feedbackTimer);
     clearTimeout(countdown); resetCommand();
@@ -303,8 +301,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     $("worker-local").hidden = !!restart_required || !!lan_origins || !(origin || window.location.origin).startsWith("http://") || !!state.deploymentManaged;
     if (pair) {
       const {Scope:s, Hello:h} = pair;
-      $("worker-members-review").hidden = !s.Members;
-      $("worker-members").checked = !!s.Members;
+      $("worker-members-review").hidden = !state.remoteDirect || !pair.TextDM;
       $("worker-scope").textContent = `账号 ${s.Account}\n空间 ${s.Space}`;
       $("worker-expiry").title = formatDate(pair.Expires);
       showExistingDevice(pair,devices);
@@ -330,7 +327,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     if (!devices.length) {
       const empty = node("div");
       empty.className = "platforms-empty";
-      empty.append(node("h3","还没有设备"),node("p","点击右上角 ＋ 添加协作设备。"));
+      empty.append(node("h3","还没有设备"),node("p","点击右上角 ＋ 添加设备。"));
       list.append(empty);
     }
     for (const d of devices) list.append(deviceRow(d,Date.parse(now)));
@@ -414,7 +411,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       }
       fields.append(node("dt","授权到期"),expires);
     }
-    if (state.remoteDirect) field("文本私信",scope.Members ? "已授权" : "未授权");
+    if (state.remoteDirect) field("文本私信",d.TextDM ? "支持" : scope.PerCollaboration ? "需升级 Worker 后重连" : "仅限指定仓库");
     field("仓库权限",scope.PerCollaboration ? "每次协作单独授权" : "仅限 "+scope.Repository);
     if (mode!=="renew") {
       if (d.Used<0) field("任务占用","暂时无法核对，请检查协作记录。");
@@ -596,7 +593,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       const confirm = button("确认解除绑定",()=>void submit(action,{impact:d.Impact}));
       confirm.className = "primary danger-button";
       panel.append(node("p",impact+"解除后旧凭据立即失效，设备上的进程可能仍在运行。"));
-      if (d.Scope.Members) panel.append(node("p","已发送的私信无法收回。设备上的会话会保留，请在确认全部操作结清后再清理本地数据。"));
+      if (d.TextDM || d.Scope.PerCollaboration) panel.append(node("p","已发送的私信无法收回。设备上的会话会保留，请在确认全部操作结清后再清理本地数据。"));
       panel.append(confirm);
     }
     panel.append(cancel);
@@ -646,7 +643,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     if (event.key==="Enter" && !event.isComposing) { event.preventDefault(); match(); }
   });
   $("worker-match").addEventListener("click",match);
-  $("worker-add").addEventListener("click",()=>{ $("worker-members").checked = false; feedback(""); showStep("prepare"); $("worker-back").focus(); });
+  $("worker-add").addEventListener("click",()=>{ feedback(""); showStep("prepare"); $("worker-back").focus(); });
   $("worker-back").addEventListener("click",back);
   $("worker-dismiss").addEventListener("click",back);
   $("worker-to-list").addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
@@ -659,8 +656,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     openDetail(current,Date.parse(data.now));
     if (!current.Authorized) review("renew");
   });
-  for (const id of ["worker-start","worker-regenerate"]) $(id).addEventListener("click",()=>void load({action:"create",...(state.remoteDirect && $("worker-members").checked ? {members:true} : {})}));
-  $("worker-confirm").addEventListener("click",()=>void load({action:"confirm",id:pending.ID,device:pending.Device,...(pending.Scope.Members ? {members:true} : {})}));
+  for (const id of ["worker-start","worker-regenerate"]) $(id).addEventListener("click",()=>void load({action:"create"}));
+  $("worker-confirm").addEventListener("click",()=>void load({action:"confirm",id:pending.ID,device:pending.Device}));
   $("worker-cancel").addEventListener("click",()=>void load({action:"cancel",id:pending.ID}));
   return {load,clear,back,inDetail:()=>!!selected || step !== "list"};
 }

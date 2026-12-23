@@ -105,7 +105,7 @@ func Open(path string, scope workerlink.Scope) (*Proxy, error) {
 		}
 		s.Pending, s.Completed, s.CompletedDigest, s.Claimed = "", "", "", false
 	}
-	if scope.Members && (len(s.Turns) > 0 || s.Hello != (workerlink.Hello{})) && (!ValidHello(s.Hello) || s.Hello.Scope != scope) {
+	if (scope.Members || s.Hello.MemberTools != "") && (len(s.Turns) > 0 || s.Hello != (workerlink.Hello{})) && (!ValidHello(s.Hello) || s.Hello.Scope != scope) {
 		return nil, workerlink.ErrProtocol
 	}
 	owners := map[string]bool{}
@@ -117,7 +117,12 @@ func Open(path string, scope workerlink.Scope) (*Proxy, error) {
 			}
 			owners[t.Member] = true
 		}
-		if !t.wire(id).ValidOwner(scope) {
+		// A completed member receipt survives a later Worker downgrade.
+		ownerScope := scope
+		if t.Member != "" && scope.PerCollaboration && (t.Done || s.Hello.MemberTools == workerlink.MemberTools) {
+			ownerScope.Members = true
+		}
+		if !t.wire(id).ValidOwner(ownerScope) {
 			return nil, workerlink.ErrProtocol
 		}
 		if !t.Done && !t.Claimed {
@@ -435,6 +440,13 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				return result, 426
 			}
 			if s.Session != q.Session || s.Hello != *h {
+				if !h.ExecutionScope().Members {
+					for _, t := range s.Turns {
+						if t.Member != "" && !t.Done {
+							return result, 426
+						}
+					}
+				}
 				if action != "connect" {
 					return result, 409
 				}
