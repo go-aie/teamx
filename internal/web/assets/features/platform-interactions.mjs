@@ -177,16 +177,17 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       view.startups=(view.data.startup_operation_ids||[]).map(id=>startups.get(id)).filter(Boolean);
     taskSets?.setInteractionSync(!scope.observationFailed(),actions.readOperation,
       id=>views.find(v=>v.operationType==="task-set"&&v.data.task_set===id),revealStartup);
-    const draftSources=new Set();
+    const planResults=new Set();
     for(const draft of views.filter(v=>v.operationType==="task-set")){
-      draftSources.add(draft.sourceSeq);
+      planResults.add(draft.sourceSeq);
       for(const edit of draft.data.edits||[]){
+        planResults.add(edit.source_seq);
         views.push({...draft,id:draft.id+"."+edit.source_seq,kind:"feedback",sourceAttached:true,sourceSeq:edit.source_seq,data:edit});
       }
     }
-    // Only a private card tied to this exact request confirms creation.
+    // Only a draft or revision result for this exact request replaces the placeholder.
     if(!scope.observationFailed())for(const msg of state.messages?.values() || []){
-      if(!msg.plan_tasks || msg.author.kind!=="human" || msg.author.id!==state.operator || draftSources.has(msg.seq))continue;
+      if(!msg.plan_tasks || msg.author.kind!=="human" || msg.author.id!==state.operator || planResults.has(msg.seq))continue;
       views.push({id:"draft-request."+msg.seq,provider:"",operationType:"task-set",kind:"feedback",
         sourceAttached:true,sourceSeq:msg.seq,createdAt:msg.created_at,data:{status:"awaiting_draft"}});
     }

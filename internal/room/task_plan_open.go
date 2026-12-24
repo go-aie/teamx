@@ -77,7 +77,7 @@ func (m *roomManager) handleTaskPlan(r *http.Request, q taskSetRequest) (any, er
 		return nil, invalidField("source_seq", "消息含链接。平台任务请用 collaboration plan --source-seq 查看，失败时不要回退到内置计划。")
 	}
 	if !ok || ref.ID == "" && len(ref.Choices) == 0 {
-		return nil, invalidField("source_seq", "该消息发送时没有绑定计划。建稿以 create 回执为准，建稿消息无法打开刚建的计划。本轮仅一个请求时，追问或改稿用 tasks open，省略 --source-seq。仍有歧义请用户指定《完整标题》。")
+		return nil, invalidField("source_seq", "该消息发送时没有绑定计划。建稿以 create 回执为准。改稿请用本轮请求，勿改用旧消息。若本轮请求未绑定，请用户回复原建稿消息或指定《完整标题》。")
 	}
 	if ref.Space != space || ref.AgentID != member.AgentID || ref.MembershipID != member.MembershipID {
 		return nil, ErrIdentity

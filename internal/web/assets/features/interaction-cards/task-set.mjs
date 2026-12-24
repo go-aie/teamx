@@ -59,7 +59,7 @@ export function createTaskPlanFeedback(document) {
   element.setAttribute("role","status");
   function update({data:v}){
     const summary={
-      awaiting_draft:"尚未收到任务草稿",
+      awaiting_draft:"尚未收到规划结果",
       published:"已发布 v"+v.version+(v.changed_files?"，改动 "+v.changed_files+" 个文件":""),
       unchanged:"内容未变化，仍为 v"+v.version,
       conflict:"版本或任务状态冲突，未保存。副本已保留，请确认是否对照当前计划继续修改。",

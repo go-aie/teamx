@@ -139,7 +139,11 @@ func (c *planCopies) close() error {
 // Caller holds mu through selection, collection and settlement.
 func (c *planCopies) open(seq uint64, workspace string, files map[string][]byte) (string, error) {
 	if !c.admitted(seq) {
-		return "", ErrIdentity
+		return "", &requestDiagnostic{
+			cause: ErrIdentity, Field: "source_seq", Outcome: "not_applied",
+			Message: "未打开编辑副本。只能用本轮的改稿消息编辑计划。",
+			Hint:    "本轮仅一个请求时用 tasks open --edit，省略 --source-seq。多条请求请指定本轮改稿消息序号。目标不明时先向用户确认。",
+		}
 	}
 	if dir, ok := c.dirs[seq]; ok {
 		if !dir.matches() {

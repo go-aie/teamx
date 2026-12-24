@@ -59,15 +59,22 @@ func (s RoomSnapshot) planInputHint(msg RoomMessage, id MemberIdentity, writable
 	if id.RoomIdentity != s.RoomIdentity || !validHumanEvidence(msg) {
 		return ""
 	}
+	ref := s.TaskPlans[msg.Seq]
+	bound := len(s.Members) == 1 && s.Members[0].Runner.Kind == "dsh" &&
+		s.planReplyTarget(msg.Seq, agentCallerIdentity(id))
+	canEdit := bound && writable && ref.Digest != ""
 	if msg.PlanTasks {
-		return "本条「规划任务」只新建内置草稿，见 collaboration tasks create --help。已有任务拆分且未要求调整时，先读原文，逐项照录任务、依赖和验收标准。不改项目文件、不启动协作。冲突或失败用 send 说明。"
+		revision := "本条消息无法直接改稿，若要求修改请说明情况，勿另建。"
+		if canEdit {
+			revision = "明确要求修改已有计划时用 collaboration tasks open --edit，按返回指引保存。"
+		}
+		return "本条「规划任务」请将结果保存为内置草稿。" + revision +
+			"拆分任务或另建计划用 collaboration tasks create，见其 --help。已有拆分且未要求调整时，先读原文，将任务、依赖和验收标准逐项录入草稿。目标不明用 send 询问，失败用 send 说明。不改项目文件，不启动协作。"
 	}
-	if len(s.Members) != 1 || s.Members[0].Runner.Kind != "dsh" ||
-		!s.planReplyTarget(msg.Seq, agentCallerIdentity(id)) {
+	if !bound {
 		return ""
 	}
-	ref := s.TaskPlans[msg.Seq]
-	if ref.Explicit && writable && ref.Digest != "" {
+	if ref.Explicit && canEdit {
 		return "已绑定内置计划。查看用 collaboration tasks open，明确要求改稿或原样保存时加 --edit。追问用 send 回复。"
 	}
 	return "如涉及已有计划，可用 collaboration tasks open 查看。追问请用 send 回复，旧卡片不会答复新消息。"
@@ -109,8 +116,7 @@ func (m *roomManager) bindTaskPlan(s *RoomSnapshot, repository bool) {
 	msg := s.Messages[len(s.Messages)-1]
 	member := s.Members[0]
 	owner := localtasks.Owner{RoomIdentity: s.RoomIdentity, Space: m.collaborationSpaceID(), Human: msg.Author.ID}
-	// The composer explicitly requests a fresh draft, even when quoting a prior plan.
-	if msg.PlanTasks || owner.Space == "" || !validHumanEvidence(msg) {
+	if owner.Space == "" || !validHumanEvidence(msg) {
 		return
 	}
 	drafts := m.visiblePlans(*s, msg, owner)
@@ -153,7 +159,7 @@ func (s *service) postMessage(ctx context.Context, msg PostMessage) (PostReceipt
 		}
 		msg.Mentions = mentions
 	}
-	if s.isDirect && msg.Caller.Kind == "human" && !msg.PlanTasks && s.isTaskRepository != nil {
+	if s.isDirect && msg.Caller.Kind == "human" && s.isTaskRepository != nil {
 		msg.taskRepository = s.isTaskRepository(msg.Text)
 	}
 	if s.isDirect && msg.Caller.Kind == "agent" && msg.ReplyTo == 0 && !msg.DurablePublication && !msg.FollowupNotice {

@@ -35,7 +35,7 @@ const taskReadOptions = ` [--version N] [--task KEY | --path FILE]
 Open reads the plan bound at send time. For questions read with --task KEY or --path (existing package path), then answer with send. Check explicit versions with --version. Use --offset NEXT_OFFSET to continue Markdown. Assets return raw bytes. To switch, the human replies to the creation request or names 《exact title》.
 `
 const taskEditHelp = `  open --edit
-Only for requested revisions. Edit the returned copy with native tools. Keep unrelated files intact.
+Only for requested revisions in the current turn. Edit only the returned copy with native tools. Keep unrelated files intact. If blocked, report the problem with send. Do not create a replacement or edit project files.
   save [--delete PATH ...]
 Once all edits succeed, run the save command returned by open this turn. An unchanged save also closes the copy. Remove and list each explicitly requested deletion. Questions and trial edits never authorize save. TeamX shows the result under the revision request. Answer subsequent questions with send. Retry the same input in this turn only.
 `

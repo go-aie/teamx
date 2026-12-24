@@ -870,7 +870,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("member-rail").setAttribute("aria-label", direct ? "助理详情" : "房间详情");
     $("member-sidebar").setAttribute("aria-label", direct ? "助理详情" : "房间成员");
     $("policy-empty").textContent = `可以在${direct ? "私信" : "房间"}中告诉 Agent 今后应如何处理。`;
-    const recipient = state.draft.planTasks ? "描述要拆分的任务，或指明参考方案"
+    const recipient = state.draft.planTasks ? (direct ? "描述要拆分的任务，或说明如何修改已有计划" : "描述要拆分的任务，或指明参考方案")
       : roomsUI.selectedEntry()?.collaboration ? "发给负责人：输入消息" : `发送给 ${name || (direct ? "个人助理" : "会话")}`;
     $("message-input").placeholder = recipient;
     $("message-input-label").textContent = recipient;

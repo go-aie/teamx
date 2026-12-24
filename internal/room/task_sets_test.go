@@ -446,7 +446,10 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 		t.Fatal("missing current turn task")
 	}
 	call(false, "save", "")
-	open(false, seq, "--edit")
+	if got := string(open(false, seq, "--edit")); !strings.Contains(got, "本轮的改稿消息") ||
+		!strings.Contains(got, "outcome=not_applied") || !strings.Contains(got, "省略 --source-seq") || strings.Contains(got, "snapshot identity mismatch") {
+		t.Fatal("wrong edit request diagnostic", got)
+	}
 	if len(svc.planCopies.dirs) != 0 {
 		t.Fatal("read created a copy")
 	}
@@ -932,11 +935,9 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 		t.Fatal("changed startup", w.Code, w.Body.String())
 	}
 
-	// A named create retried as a receipt lookup during a later revision
-	// must not silently acquire a new source and create a duplicate.
-	// A one-message request can cite the prior plan without authorizing a
-	// revision or launch. It remains part of the immutable send identity.
-	planning := apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "another-plan", Text: "按刚才的方案来", ReplyTo: 1, PlanTasks: true}
+	// A planning request can refer to a prior plan and still request a new
+	// draft. Its flag is part of the send identity and never permits launch.
+	planning := apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "another-plan", Text: "参考刚才的方案另建一份", ReplyTo: 1, PlanTasks: true}
 	for range 2 {
 		if w := managerHTTP(m, "/v1/send", planning); w.Code != 200 {
 			t.Fatal(w.Code, w.Body.String())
@@ -951,8 +952,12 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 		t.Fatal("missing draft request", err)
 	}
 	id := MemberIdentity{RoomIdentity: svc.info.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
-	if _, bound := snapshot.TaskPlans[6]; bound || !strings.Contains(snapshot.planInputHint(snapshot.Messages[5], id, true), "tasks create") {
-		t.Fatal("new draft request inherited the previous plan")
+	hint := snapshot.planInputHint(snapshot.Messages[5], id, true)
+	if ref := snapshot.TaskPlans[6]; ref.ID != d.ID || ref.Version != 1 || !strings.Contains(hint, "tasks create") || !strings.Contains(hint, "open --edit") {
+		t.Fatal("planning request lost its target or actions", ref, hint)
+	}
+	if strings.Contains(snapshot.planInputHint(snapshot.Messages[5], id, false), "--edit") {
+		t.Fatal("restricted member offered a writable copy")
 	}
 	launch.Input.SourceSeq = 6
 	if w := managerHTTP(m, path, launch); w.Code != 400 || !strings.Contains(w.Body.String(), "仅请求规划任务") {
@@ -969,10 +974,22 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 	plan.Title, create.Operation = "导出", "another"
 	another := managerHTTP(m, taskSetsPath, create)
 	end()
-	if another.Code != 200 || another.Body.String() == first.Body.String() {
+	var latest localtasks.DraftReceipt
+	if another.Code != 200 || json.Unmarshal(another.Body.Bytes(), &latest) != nil || latest.ID == "" || latest.ID == d.ID {
 		t.Fatal("separate draft", another.Code, another.Body.String())
 	}
-	managedPost(t, m, svc, "修改刚建的计划")
+	// An unquoted planning follow-up must select the new draft, even when
+	// its creation request explicitly referred to the older one.
+	revision := apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "revise", Text: "把 api 改得详细一点", PlanTasks: true}
+	if w := managerHTTP(m, "/v1/send", revision); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	snapshot, err = svc.store.LoadRoom()
+	if err != nil || snapshot.TaskPlans[7].ID != latest.ID || !strings.Contains(snapshot.planInputHint(snapshot.Messages[6], id, true), "open --edit") {
+		t.Fatal("wrong revision target", err, snapshot.TaskPlans[7])
+	}
+	// A named create retried during a later revision must not silently
+	// acquire a new source and create a duplicate.
 	end = svc.planCopies.begin(t.Context(), 6, 7)
 	defer end()
 	if w := managerHTTP(m, taskSetsPath, create); w.Code != 400 || !strings.Contains(w.Body.String(), "tasks open") {
