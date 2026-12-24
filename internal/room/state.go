@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -73,13 +74,26 @@ type RunnerConfig struct {
 	Profile     string `json:"profile"`
 }
 
+// Standalone membership changes cannot introduce a device binding. Remote
+// profiles require the frozen room type and the exact member ID.
 func (r RunnerConfig) valid() bool {
-	if r.Device != "" || r.Host != "" {
-		expected := memberRunner(r.Device, r.Host)
-		expected.MemberReads = r.MemberReads
-		return r == expected && validWorkerID(r.Device) && validText(r.Host) && len(r.Host) <= 128
+	return r.Device == "" && r.Host == "" && !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+}
+
+func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
+	if !validWorkerID(r.Device) || !validText(r.Host) || len(r.Host) > 128 {
+		return false
 	}
-	return !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	if !direct {
+		return teamIdentifier(agentID) && r == groupRunner(agentID, r.Device, r.Host)
+	}
+	expected := memberRunner(r.Device, r.Host)
+	expected.MemberReads = r.MemberReads
+	return agentID == assistantRoleID && r == expected
+}
+
+func (s RoomSnapshot) hasRemoteMember() bool {
+	return slices.ContainsFunc(s.Members, func(m MemberState) bool { return m.Runner.Device != "" })
 }
 
 // Decode only the current runner configuration.
@@ -150,7 +164,11 @@ func (s RoomSnapshot) validate() error {
 	}
 	keys := make(map[messageKey]bool, len(s.Messages))
 	bytes := 0
+	textOnly := s.hasRemoteMember()
 	for i, m := range s.Messages {
+		if textOnly && len(m.Attachments) != 0 {
+			return fmt.Errorf("message %d: remote members require text-only input", i+1)
+		}
 		if m.Seq != s.ClearedThrough+uint64(i+1) || m.ReplyTo >= m.Seq || m.CreatedAt.IsZero() {
 			return fmt.Errorf("message %d: invalid sequence, reference or timestamp", i+1)
 		}
@@ -245,7 +263,11 @@ func (s RoomSnapshot) validate() error {
 		if agents[m.AgentID] || memberships[m.MembershipID] {
 			return fmt.Errorf("duplicate agent or membership")
 		}
-		if !m.Runner.valid() || m.Runner.Device != "" && (!s.IsDirect || len(s.Members) != 1 || m.AgentID != assistantRoleID) || m.Runner.Kind == "codex" && m.Participation != ParticipationWorker && m.Runner.Device == "" {
+		if m.Runner.Device != "" {
+			if s.Version != formatVersion || !m.Runner.validRemoteMember(s.IsDirect, m.AgentID) {
+				return fmt.Errorf("invalid remote runner for member %q", m.AgentID)
+			}
+		} else if !m.Runner.valid() || m.Runner.Kind == "codex" && m.Participation != ParticipationWorker {
 			return fmt.Errorf("unsupported runner %q or missing profile", m.Runner.Kind)
 		}
 		agents[m.AgentID], memberships[m.MembershipID] = true, true

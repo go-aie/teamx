@@ -257,7 +257,7 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 
 	peer := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "peer", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "other"}
 	runner := memberRunner(status.Device, status.Hello.Host)
-	backend := dshBackend{runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, peer)}}
+	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, peer)}}
 	freeDevice, err := backend.reserveTurn(peer)
 	if err != nil {
 		t.Fatal(err)
@@ -643,14 +643,19 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 	// Reconstruct the disk image at the crash boundary after Room commit and finish.
 	root := t.TempDir()
 	dir := filepath.Join(root, "agents", d.id.MembershipID, j.Binding.Generation)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	state, err := d.svc.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = d.m.store.save(filepath.Join(root, "room.json"), state, maxRoomFileBytes); err != nil {
+	store, err := OpenStore(root, d.id.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err = store.SaveRoom(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	opts := SessionOptions{MemberIdentity: d.id, StatePath: filepath.Join(filepath.Dir(dir), "session.json")}
@@ -662,7 +667,7 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 		if err = d.m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10); err != nil {
 			t.Fatal(err)
 		}
-		if err = d.m.reconcileClosedWorker(opts, j.Binding.Generation); (err == nil) != (msg == "resumed") {
+		if err = d.m.reconcileClosedWorker(opts, j.Binding.Generation, state.Members[0].Runner); (err == nil) != (msg == "resumed") {
 			t.Fatal("incorrect settlement", err)
 		}
 	}

@@ -137,7 +137,7 @@ func (b *dshBackend) bindAssignment(id MemberIdentity) {
 	}
 }
 
-// Codex has two supported roles. Only a private member uses room-text/v1.
+// Codex has two supported roles. Only ordinary remote members use Room tools.
 // Check the actual device factory as well as the frozen selection before Open.
 func (b dshBackend) checkCodexSession(id MemberIdentity) error {
 	f := b.profile.remote
@@ -151,7 +151,7 @@ func (b dshBackend) checkCodexSession(id MemberIdentity) error {
 		}
 		return nil
 	}
-	if !b.isDirect || b.inputService == nil || !b.matchesRemoteMember(id) {
+	if b.inputService == nil || !b.matchesRemoteMember(id) {
 		return ErrIdentity
 	}
 	return nil

@@ -1,6 +1,9 @@
 package room
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Frozen creation sources must agree even after their templates disappear.
 func validRoomSource(e roomIndexEntry) bool {
@@ -34,19 +37,21 @@ func checkManagedSnapshotIdentity(c managedRoomConfig, snapshot RoomSnapshot) er
 	if snapshot.Version != c.roomVersion() {
 		return ErrVersion
 	}
-	if isCollaborationConfig(c.Version) {
+	// A group has no template or direct role. Freeze the complete ordered
+	// roster, including local peers. Templates cannot acquire a remote runner.
+	group := !c.IsDirect && c.TeamID == "" && c.Version == managedConfigVersion
+	if !group && !c.IsDirect && snapshot.hasRemoteMember() {
+		return ErrIdentity
+	}
+	if group || isCollaborationConfig(c.Version) {
 		if len(c.Members) != len(snapshot.Members) {
 			return ErrIdentity
 		}
-		for _, configured := range c.Members {
-			found := false
-			for _, saved := range snapshot.Members {
-				if configured.AgentID == saved.AgentID && configured.MembershipID == saved.MembershipID && configured.Participation == saved.Participation && configured.Runner == saved.Runner {
-					found = true
-					break
-				}
+		for i, configured := range c.Members {
+			matches := func(saved MemberState) bool {
+				return configured.AgentID == saved.AgentID && configured.MembershipID == saved.MembershipID && configured.Participation == saved.Participation && configured.Runner == saved.Runner
 			}
-			if !found {
+			if group && !matches(snapshot.Members[i]) || !group && !slices.ContainsFunc(snapshot.Members, matches) {
 				return ErrIdentity
 			}
 		}

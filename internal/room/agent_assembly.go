@@ -47,7 +47,7 @@ func (b dshBackend) runtimeBinding() memberRuntimeBinding {
 		device: b.runner.Device, host: b.runner.Host, input: inputCLI,
 	}
 	// Remote workers get their target from the prepared Assignment. The
-	// Runner only carries a device for direct conversations.
+	// Runner carries a device only for ordinary remote members.
 	if f := b.profile.remote; f != nil {
 		r.device, r.host = f.device, f.host
 	}

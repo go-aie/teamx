@@ -101,9 +101,9 @@ func readRemote(dir string) (remoteSession, error) {
 			return v, ErrIdentity
 		}
 		if p := v.Publication; p != nil {
-			var room RoomSnapshot
-			path := filepath.Join(dir, "..", "..", "..", "room.json")
-			if v.Operation != "" && v.Operation != p.Operation || readSnapshot(path, &room, maxRoomFileBytes) != nil || !p.committed(room, v.Binding.MemberIdentity) {
+			// Unified input keeps committed messages in the published segments.
+			room, err := readPublishedRoom(filepath.Join(dir, "..", "..", ".."), v.Binding.RoomIdentity)
+			if v.Operation != "" && v.Operation != p.Operation || err != nil || !p.committed(room, v.Binding.MemberIdentity) {
 				return v, fmt.Errorf("%w: %s (%s)", codex.ErrPending, link.PublicationUnknown, p.ID)
 			}
 			v.Publication = nil
@@ -116,7 +116,7 @@ func readRemote(dir string) (remoteSession, error) {
 
 // The catalog owns this closed Room. Only a matching completion may
 // release the original execution. Business receipts are checked separately.
-func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation string) error {
+func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation string, runner RunnerConfig) error {
 	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
 	v, err := readRemote(dir)
 	if err != nil {
@@ -125,13 +125,13 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Binding.MemberIdentity != opts.MemberIdentity {
 		return ErrIdentity
 	}
-	if v.Member != "" {
-		var saved managedRoomConfig
-		expected := memberRunner(v.Device, v.Host)
-		expected.MemberReads = v.Tools == link.MemberReadTools
-		if readSnapshot(filepath.Join(m.roomDir(opts.RoomID), "room-config.json"), &saved, maxPrivateFileBytes) != nil || saved.RoomIdentity != opts.RoomIdentity || !saved.IsDirect || len(saved.Members) != 1 || saved.Members[0].Runner != expected || saved.Members[0].MembershipID != opts.MembershipID {
-			return ErrIdentity
-		}
+	// The caller matched the entire roster against the frozen configuration.
+	// Assignment workers take their device from the journal below.
+	if (v.Member != "") != (runner.Device != "") {
+		return ErrIdentity
+	}
+	if v.Member != "" && (runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
+		return ErrIdentity
 	}
 	if v.Operation == "" {
 		return nil

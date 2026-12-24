@@ -186,6 +186,7 @@ type service struct {
 	beginPlatformMemberChange func(context.Context, MemberIdentity) (func(), error)
 	workspaceOperationID      string
 	info                      ServiceInfo
+	textOnly                  bool // The frozen roster includes a text-only remote member.
 	isDirect                  bool // Immutable Room property; excluded from caller identity.
 	store                     *Store
 	humanRead                 *humanReadStore
@@ -364,7 +365,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		platformGuidance:     config.platformGuidance,
 		isTaskRepository:     config.isTaskRepository,
 		workspaceOperationID: config.workspaceOperationID,
-		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, store: store,
+		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, textOnly: state.hasRemoteMember(), store: store,
 		rt: rt, room: addr, scheduler: scheduler, ctx: ctx, cancel: cancel,
 		inboxes: make(map[string]actorx.Addr), targets: make(map[string]actorx.Addr), requests: make(chan struct{}, 32),
 		endpoint: config.endpoint, cliPath: config.cliPath, mergeWindow: config.mergeWindow,
@@ -1140,15 +1141,8 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = ErrIdentity
 			break
 		}
-		inferred := len(req.Mentions) == 0
-		if inferred {
-			req.Mentions, err = s.inferMessageMentions(r.Context(), req.Text)
-			if err != nil {
-				break
-			}
-		}
 		result, err = s.postMessage(r.Context(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
-			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: inferred,
+			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: len(req.Mentions) == 0,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller), browserReplySeq: s.browserReplySeq(req.Caller)})
 		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {
 			// Public receipt is already committed. Delivery retries from maintenance.

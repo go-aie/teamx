@@ -113,6 +113,10 @@ func (s workspaceFileSnapshot) source(member managedMember) (workspaceFileSource
 		source.UnavailableReason = "workspace_source_unavailable"
 		return source, nil, fileError(source.UnavailableReason)
 	}
+	// The server-side placeholder does not contain the device's workspace.
+	if member.Runner.Device != "" {
+		return unavailable()
+	}
 	directory := resolved.Directory
 	if resolved.Source == "managed" {
 		if err := checkWorkspaceDirectory(s.roomDir, member.Workspace); err != nil {

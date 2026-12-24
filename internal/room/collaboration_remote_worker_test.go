@@ -166,7 +166,7 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 		if err = m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10); err != nil {
 			t.Fatal(err)
 		}
-		if err = m.reconcileClosedWorker(opts, gen); (err == nil) != (change == nil) {
+		if err = m.reconcileClosedWorker(opts, gen, RunnerConfig{}); (err == nil) != (change == nil) {
 			t.Fatal("settlement", err)
 		}
 		if change == nil {
@@ -493,7 +493,7 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	}
 	member := MemberIdentity{RoomIdentity: in.Source, AgentID: "assistant", MembershipID: rand.Text()}
 	runner := memberRunner(device, p.Status().Hello.Host)
-	backend := dshBackend{runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, member)}}
+	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, member)}}
 	release, err := backend.reserveTurn(member)
 	if err != nil {
 		t.Fatal("last slot", err)

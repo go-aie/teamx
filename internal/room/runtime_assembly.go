@@ -81,6 +81,15 @@ func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) er
 	if state.RoomIdentity != expected {
 		return ErrIdentity
 	}
+	if entry.Selection.Group != nil || entry.Selection.MemberDevice != "" || state.hasRemoteMember() {
+		c, err := m.readWorkspaceRoomConfig(entry)
+		if err != nil {
+			return err
+		}
+		if err := checkManagedSnapshotIdentity(c, state); err != nil {
+			return err
+		}
+	}
 	for _, member := range state.Members {
 		identity := MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 		opts := SessionOptions{MemberIdentity: identity, StatePath: filepath.Join(store.dir, "agents", member.MembershipID, "session.json")}
@@ -106,11 +115,13 @@ func (m *roomManager) checkClosedWorkspaceSettledLocked(entry roomIndexEntry) er
 		} // A rotation commits only after old cleanup.
 		if exists {
 			dir := ref.Directory
-			if m.workers != nil {
-				if _, remote := savedFactory(filepath.Join(filepath.Dir(opts.StatePath), dir)).(remoteFactory); remote {
-					if err := m.reconcileClosedWorker(opts, dir); err != nil {
-						return fmt.Errorf("previous Room %s member %s remote settlement: %w", id, member.AgentID, err)
-					}
+			_, remote := savedFactory(filepath.Join(filepath.Dir(opts.StatePath), dir)).(remoteFactory)
+			if member.Runner.Device != "" && !remote {
+				return ErrIdentity
+			}
+			if remote && (m.workers != nil || member.Runner.Device != "") {
+				if err := m.reconcileClosedWorker(opts, dir, member.Runner); err != nil {
+					return fmt.Errorf("previous Room %s member %s remote settlement: %w", id, member.AgentID, err)
 				}
 			}
 			if err := storedSessionBackend(store).checkReset(opts, dir); err != nil {

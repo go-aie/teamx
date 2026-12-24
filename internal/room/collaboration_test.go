@@ -200,20 +200,41 @@ func TestCollaborationMembersCreatePrepareRetireAndNewIdentity(t *testing.T) {
 
 func TestCollaborationMembersMissingSourceAndAdmission(t *testing.T) {
 	m := testManagerWithCatalog(t, t.TempDir(), managerTestProfiles(t), emptyPlatformCatalog())
-	req := collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "unsupported", collaborationSelection: collaborationSelection{}}
-	w := managerHTTP(m, "/v1/collaboration/create", req)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "task_source_unsupported") || len(m.index.Rooms) != 0 || len(m.runtimes) != 0 {
-		t.Fatal(w.Code, w.Body.String())
+	// Task lookup requires a published human message, but no running Room.
+	source := managerCreateWithMembers(t, m, "source", 1)
+	_, state := readManagedRoom(t, m, source)
+	state.LatestSeq, state.Revision = 1, 1
+	state.Messages = []RoomMessage{{Seq: 1, ClientMessageID: "start", Author: humanCaller.Author, Text: "start", CreatedAt: source.CreatedAt}}
+	store, err := OpenStore(m.roomDir(source.RoomID), source.RoomID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := errors.Join(store.SaveRoom(state), store.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	req := collaborationCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, CreateID: "unsupported"}
+	req.Source = source.RoomIdentity
+	req.Root = taskapi.TaskRef{Provider: "scion", Instance: "https://scion.invalid", Scope: "fixture/repo", NativeID: "1"}
+	check := func(status int, code string) {
+		t.Helper()
+		w := managerHTTP(m, "/v1/collaboration/create", req)
+		var failure apiError
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Code != code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if len(m.index.Rooms) != 1 || m.index.Rooms[0].RoomIdentity != source.RoomIdentity || len(m.runtimes) != 0 {
+			t.Fatal("rejected request changed the room catalog or started a runtime")
+		}
+	}
+	check(403, "identity")
+	req.SourceSeq = state.LatestSeq
+	check(409, "task_source_unsupported")
 	req.Caller = agentCaller("worker", "generation")
-	if w = managerHTTP(m, "/v1/collaboration/create", req); w.Code != 403 {
-		t.Fatal(w.Code, w.Body.String())
-	}
+	check(403, "identity")
 	req.Caller = humanCaller
 	req.MaxParallelWorkers = 32
-	if w = managerHTTP(m, "/v1/collaboration/create", req); w.Code != 400 {
-		t.Fatal(w.Code, w.Body.String())
-	}
+	check(400, "request")
 }
 
 func TestCollaborationMembersSingleSlotAndFailedPreparation(t *testing.T) {

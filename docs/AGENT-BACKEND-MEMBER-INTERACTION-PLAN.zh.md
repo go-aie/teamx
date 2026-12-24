@@ -1,6 +1,6 @@
 # TeamX Agent 架构解耦与多运行时接入方案
 
-A0 基线已建立 · A1–A3 已实施 · A4 实施与隔离验证完成，开放验收待办 · 代码基线 `e1e2dd9e` · 2026-12-24
+A0 基线已建立 · A1–A3 已实施 · A4 实施与隔离验证完成，开放验收待办 · A9a 已实施并同机验证，选助理入口待 A9b · 代码基线 `e1e2dd9e` · 2026-12-24
 
 ## 1. 决策与实施主线
 
@@ -670,6 +670,23 @@ go test -count=1 -v ./internal/agent/srt -run '^TestCommandSRT(Contract|MissingS
 | [Runner](../internal/room/remote_member.go#L21)与[装配](../internal/room/runtime_assembly.go#L273) | 现有远程私信固定用 `remote/assistant`，而装配按 `Runner.Profile` 建表。新普通房间应按房间内成员生成唯一且可恢复的键，同设备两名助理也不能覆盖工厂、身份或模型选择。同步核对 [Runner 校验](../internal/room/state.go#L75) |
 | 输入、发言与设备 | 沿用 Room 的提及、顺序、静默和可见性规则。验证设备确实支持房间指令及材料，冻结指令或工具变更沿用第 6.2 节兼容原则。混合房间中不能由一个远程标记决定所有成员权限。核对[会话目录](../internal/room/rooms_catalog.go#L31)、[工作区入口](../internal/room/workspace_management.go#L275)和[设备关联列表](../internal/room/collaboration_remote_worker.go#L70) |
 | [关闭后结清](../internal/room/collaboration_remote_backend.go#L112) | 现有路径要求单成员私信并检查首位成员。新路径按完整成员身份从冻结配置匹配原 Runner、设备和代际，逐项核对未决发布及退出回执。错成员、错设备或证据不足时保留原操作，不能按同名或列表位置释放名额 |
+
+**A9a 实施记录（2026-12-24，基于 `f49f8abd`）。** 服务端按顺序保存成员和设备选择，创建与恢复共用 Runner 推导。普通房间按成员区分 `room/<agent>` 和 `remote/room/<agent>`，私信继续使用原绑定。远程成员仅使用 `room-text/v1`。混合房间禁用附件和共享工作区，按作者检查发言证明、可见历史及未读输入。关房后先核对冻结成员表，再逐项检查原操作与退出回执。核对未决发言时读取已发布的分段历史。
+
+- [受控验证](../internal/room/remote_group_test.go)覆盖跨 Space 拒绝、创建中断与幂等重试、同设备两名成员、私信隔离、撤权与离线重开、错回执保留原操作。浏览器不能直接提交成员表。
+- [同机隔离实测](../internal/room/remote_member_real_test.go)使用真实 DSH 和配对的 Codex Worker。串行时让 Bob 先运行，他静默结束，Alice 发言后再回复一次。并行时私信预占唯一设备名额，Alice 仍能发言，Bob 保留两条未读且未消耗回合，名额释放后完成。两个场景都只发一条用户消息，核对作者、内容、提及、未读和结清。
+- 早期串行样本中 Bob 等待并读取历史 7 次，约 120 秒完成。仅在新房间角色中说明等待同伴时静默结束本轮，随后两次同任务逆序样本约 48 秒和 60 秒完成，均无历史调用。最后一次并行样本约 45 秒完成。样本不足以推断稳定提速。
+- [协作准入测试](../internal/room/collaboration_test.go#L201)在 `f49f8abd` 上因缺少来源消息先返回 403，未验证到任务平台不可用时的 409。已补齐测试数据，分别验证两种拒绝，并保留越权和并发上限检查。生产准入顺序未变。复跑同批 Room 集成测试，239 项通过、4 项跳过，仅此项由失败转为通过。
+- 跨机断线、复用真实私信来源和浏览器操作成本仍留在 A9 联合验收。
+
+复跑真实样本需可用的 DSH 模型配置和已登录的 Codex。用例在临时目录生成配对凭据并启动单名额 Worker。
+
+```sh
+for mode in group group-parallel; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" TEAMX_INPUT_COMPARISON_CONFIG="$PWD/.teamx/config.toml" \
+    go test -tags=e2e ./internal/room -run '^TestRemoteMemberManagedReal$' -count=1 -timeout=9m -v
+done
+```
 
 #### A9b · 创建时复用助理
 

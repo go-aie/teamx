@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,15 +104,42 @@ func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 	return &roomMessagePreview{Author: message.Author, Text: string(text)}
 }
 
+// Group is resolved by the server. The public create endpoint does not accept
+// arbitrary rosters, devices or instructions from the browser.
+type roomGroupSelection struct {
+	Scheduling schedulingMode     `json:"scheduling,omitempty"`
+	Members    []roomMemberTarget `json:"members"`
+}
+
+type roomMemberTarget struct {
+	AgentID string `json:"agent_id"`
+	Device  string `json:"device,omitempty"`
+}
+
 type roomSelection struct {
-	MemberReads   bool   `json:"member_reads,omitempty"`
-	MemberDevice  string `json:"member_device,omitempty"`
-	Collaboration bool   `json:"collaboration,omitempty"`
-	IsDirect      bool   `json:"is_direct"`
-	AgentRoleID   string `json:"agent_role_id,omitempty"`
-	TeamID        string `json:"team_id,omitempty"`
-	CreateID      string `json:"create_id"`
-	Name          string `json:"name,omitempty"`
+	Group         *roomGroupSelection `json:"group,omitempty"`
+	MemberReads   bool                `json:"member_reads,omitempty"`
+	MemberDevice  string              `json:"member_device,omitempty"`
+	Collaboration bool                `json:"collaboration,omitempty"`
+	IsDirect      bool                `json:"is_direct"`
+	AgentRoleID   string              `json:"agent_role_id,omitempty"`
+	TeamID        string              `json:"team_id,omitempty"`
+	CreateID      string              `json:"create_id"`
+	Name          string              `json:"name,omitempty"`
+}
+
+func (s roomSelection) equal(other roomSelection) bool {
+	if s.Group != nil && other.Group != nil {
+		if s.Group.Scheduling != other.Group.Scheduling || !slices.Equal(s.Group.Members, other.Group.Members) {
+			return false
+		}
+		s.Group, other.Group = nil, nil
+	}
+	return s == other
+}
+
+func (s roomSelection) hasRemoteMember() bool {
+	return s.MemberDevice != "" || s.Group != nil && slices.ContainsFunc(s.Group.Members, func(m roomMemberTarget) bool { return m.Device != "" })
 }
 
 type roomCreateRequest struct {
@@ -524,7 +552,18 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 	if isCollaborationConfig(c.Version) {
 		snapshot.InputLog = &roomLogRoot{Version: 1}
 	}
-	for _, member := range c.Members {
+	group := e.Selection.Group
+	if group != nil && (c.Version != managedConfigVersion || c.Scheduling != group.Scheduling || c.Collaboration != nil ||
+		len(c.Members) != len(group.Members) || c.PlatformToolsVersion != 1) {
+		return ErrIdentity
+	}
+	if group != nil || e.Selection.MemberDevice != "" {
+		if c.WorkspaceVersion != 1 || c.Workspace.Repository != nil || c.Workspace.Binding != nil || len(c.Workspace.MemberDirectories) != 0 ||
+			group != nil && c.Workspace.Root != "workspaces" || len(init.Resources) != 0 {
+			return fmt.Errorf("%w: text conversations require separate default workspaces and no shared resources", ErrIdentity)
+		}
+	}
+	for i, member := range c.Members {
 		if _, err := memberComputerTarget(member.ComputerTarget, member.ComputerDeviceID, member.ComputerEnabled); err != nil || !validComputerAccess(member.ComputerTarget, member.ComputerAccess) || member.ComputerTarget == "local" && !c.IsDirect {
 			return ErrInvalid
 		}
@@ -535,13 +574,18 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		} else if member.ModelSelectionVersion != 0 {
 			return ErrInvalid
 		}
-		runner := managedRunner(c, member.AgentID)
-		if device := e.Selection.MemberDevice; device != "" {
-			runner = memberRunner(device, member.Runner.Host)
-			runner.MemberReads = e.Selection.MemberReads
-			if c.Version != managedConfigVersion || len(c.Members) != 1 || member.ModelSelection != nil || member.ComputerEnabled || member.ComputerTarget != "" || member.ComputerDeviceID != "" || len(member.ToolEnv) != 0 || c.WorkspaceVersion != 1 || c.Workspace.Repository != nil || c.Workspace.Binding != nil || len(init.Resources) != 0 || member.Instructions != remoteAssistantRole {
-				return ErrIdentity
+		runner := e.Selection.runner(c, i, member.AgentID, member.Runner.Host)
+		if group != nil {
+			target := group.Members[i]
+			if target.AgentID != member.AgentID || member.Instructions != groupMemberRole || member.Participation != "" || len(member.ToolEnv) != 0 ||
+				target.Device == "" && c.Runtime.ManagedModels && member.ModelSelection == nil {
+				return fmt.Errorf("%w: member %q differs from group selection", ErrIdentity, target.AgentID)
 			}
+		} else if runner.Device != "" && (c.Version != managedConfigVersion || len(c.Members) != 1 || member.Instructions != remoteAssistantRole) {
+			return ErrIdentity
+		}
+		if runner.Device != "" && (member.ModelSelection != nil || member.ComputerEnabled || member.ComputerTarget != "" || member.ComputerDeviceID != "" || len(member.ToolEnv) != 0) {
+			return fmt.Errorf("%w: remote member %q cannot use local model, computer or tool settings", ErrIdentity, member.AgentID)
 		}
 		if !validText(member.Name) || !validText(member.Instructions) || member.ReadThrough != 0 ||
 			member.Runner != runner || c.IsDirect && member.AgentID != c.AgentRoleID {
@@ -606,7 +650,7 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		if e.CreateID != selection.CreateID {
 			continue
 		}
-		if e.Selection != selection {
+		if !e.Selection.equal(selection) {
 			return roomSummary{}, ErrConflict
 		}
 		if e.Status == "deleting" {
@@ -1015,7 +1059,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	if req.RoomIdentity != (RoomIdentity{}) {
+	if req.RoomIdentity != (RoomIdentity{}) || req.Group != nil {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -1027,18 +1071,23 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrBusy)
 		return
 	}
-	if req.MemberDevice != "" {
-		if _, ok := m.workerManagementOrigin(r); !ok || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) {
-			writeAPIError(w, ErrIdentity)
-			return
-		}
-	}
-	result, err := m.create(req.roomSelection)
+	result, err := m.createForOperator(r, req.Caller, req.roomSelection)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Authorize the resolved destinations before reserving a Room. Each new
+// device binding is checked against this same owner and Space in prepare.
+func (m *roomManager) createForOperator(r *http.Request, caller Caller, selection roomSelection) (roomSummary, error) {
+	if selection.hasRemoteMember() {
+		if _, ok := m.workerManagementOrigin(r); !ok || caller.Kind != "human" || caller.MembershipID != "" || caller.ID != requestOperator(r) || !m.workerOwner(caller.ID) || !m.config.access.ownsRequest(r) {
+			return roomSummary{}, ErrIdentity
+		}
+	}
+	return m.create(selection)
 }
 
 // Freeze the previous threshold once; never derive it from a new service default.

@@ -125,8 +125,8 @@ func (b dshBackend) memberRemote() bool {
 // its Session. A prepared worker has a separate Assignment reservation.
 func (b dshBackend) matchesRemoteMember(id MemberIdentity) bool {
 	r := b.runtimeBinding()
-	return b.memberRemote() && b.profile.remote.member == id &&
-		b.runner.MemberReads == b.profile.remote.memberReads && b.runner.Device != "" && r.device == b.runner.Device && r.host == b.runner.Host
+	return b.memberRemote() && b.profile.remote.member == id && b.runner.validRemoteMember(b.isDirect, id.AgentID) &&
+		b.runner.MemberReads == b.profile.remote.memberReads && r.device == b.runner.Device && r.host == b.runner.Host
 }
 
 func (b dshBackend) reserveTurn(id MemberIdentity) (func(), error) {

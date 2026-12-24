@@ -259,6 +259,8 @@ func collectResources(source fs.FS, root string, excluded map[string]bool) ([]ro
 	return resources, err
 }
 
+const groupMemberRole = "Respect the requested speaking order and who was addressed. If you need another member's reply first, end this turn silently so they can run. Their message will wake you. Do not wait or poll. Speak only when asked or when you can add a useful result, correction or question."
+
 func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 	var defaultName, openingMessage string
 	var sourceRuntime *teamRuntime
@@ -266,7 +268,13 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 	var resources []roomResource
 	mode := schedulingSerial
 	w := workspaceConfig{Root: "workspaces"}
-	if selection.IsDirect {
+	if group := selection.Group; group != nil {
+		defaultName, openingMessage, sourceRuntime = "讨论", "开始讨论", m.defaultRuntime
+		mode = group.Scheduling
+		for _, target := range group.Members {
+			members = append(members, teamMember{ID: target.AgentID, Name: target.AgentID, Instructions: groupMemberRole})
+		}
+	} else if selection.IsDirect {
 		role, ok := builtinAgentRole(selection.AgentRoleID)
 		if !ok {
 			return roomIndexEntry{}, fmt.Errorf("%w: agent role unavailable", ErrRequest)
@@ -326,7 +334,10 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 	init := &roomInitialization{Config: managedRoomConfig{Scheduling: mode, PlatformToolsVersion: 1, Version: managedConfigVersion, RoomIdentity: e.RoomIdentity, Name: name, TeamID: selection.TeamID,
 		IsDirect: selection.IsDirect, AgentRoleID: selection.AgentRoleID,
 		Runtime: &runtime, OpeningMessage: openingMessage, SessionMaxTurns: m.maxTurns, Workspace: &w, WorkspaceVersion: 1}, Resources: resources}
-	for _, member := range members {
+	if selection.Group != nil && len(selection.Group.Members) != len(members) {
+		return e, ErrIdentity
+	}
+	for i, member := range members {
 		membership, err := newOpaqueID()
 		if err != nil {
 			return e, err
@@ -338,22 +349,31 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			e.AgentNames[membership] = agentDisplayName{AgentID: member.ID, AgentName: member.AgentName}
 		}
 		init.Config.Members = append(init.Config.Members, managedMember{MemberState: MemberState{AgentID: member.ID, MembershipID: membership,
-			Runner: managedRunner(init.Config, member.ID)}, Name: member.Name, Instructions: member.Instructions,
+			Runner: selection.runner(init.Config, i, member.ID, "")}, Name: member.Name, Instructions: member.Instructions,
 			ToolEnv: member.ToolEnv, Workspace: workspaceMemberPath(w, membership)})
-		if selection.MemberDevice != "" {
-			runner, err := m.selectMemberDevice(selection.MemberDevice, selection.MemberReads)
-			if err != nil {
-				return e, err
+		configured := &init.Config.Members[i]
+		if device := configured.Runner.Device; device != "" {
+			if member.ModelSelection != nil || len(member.ToolEnv) != 0 || len(resources) != 0 || !equalWorkspace(w, workspaceConfig{Root: "workspaces"}) {
+				return e, invalidField("members", fmt.Sprintf("成员 %s 仅支持纯文本，不能指定内置模型、工具环境或共享资源。", member.ID))
 			}
-			configured := &init.Config.Members[len(init.Config.Members)-1]
-			configured.Runner, configured.Instructions = runner, remoteAssistantRole
+			runner, err := m.selectMemberDevice(device, selection.MemberReads)
+			if err != nil {
+				if selection.Group == nil {
+					return e, err
+				}
+				return e, fmt.Errorf("成员 %s: %w", member.ID, err)
+			}
+			configured.Runner.Host = runner.Host
+			if selection.IsDirect {
+				configured.Instructions = remoteAssistantRole
+			}
 		} else if member.ModelSelection != nil || runtime.ManagedModels {
 			selection := modelSelection{Mode: "default"}
 			if member.ModelSelection != nil {
 				selection = *member.ModelSelection
 			}
-			init.Config.Members[len(init.Config.Members)-1].ModelSelection = &selection
-			init.Config.Members[len(init.Config.Members)-1].ModelSelectionVersion = 1
+			configured.ModelSelection = &selection
+			configured.ModelSelectionVersion = 1
 		}
 	}
 	e.Initialization = init
@@ -361,12 +381,33 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 }
 
 func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexEntry {
+	if selection.Group != nil {
+		group := *selection.Group
+		group.Members = slices.Clone(group.Members)
+		selection.Group = &group
+	}
 	now := time.Now().UTC()
 	return roomIndexEntry{roomSummary: roomSummary{RoomIdentity: RoomIdentity{RoomID: id, RoomInstance: instance}, TeamID: selection.TeamID,
 		IsDirect: selection.IsDirect, AgentRoleID: selection.AgentRoleID, Name: name, CreateID: selection.CreateID, Status: "creating", CreatedAt: now, UpdatedAt: now}, Selection: selection}
 }
 
 func validSelection(s roomSelection) bool {
+	if g := s.Group; g != nil {
+		if s.MemberReads || s.MemberDevice != "" || s.Collaboration || s.IsDirect || s.AgentRoleID != "" || s.TeamID != "" || s.CreateID == defaultAssistantCreateID || len(g.Members) == 0 || len(g.Members) > maxMembers {
+			return false
+		}
+		if _, err := g.Scheduling.effective(); err != nil {
+			return false
+		}
+		seen := map[string]bool{}
+		for _, target := range g.Members {
+			if !teamIdentifier(target.AgentID) || seen[target.AgentID] || target.Device != "" && !validWorkerID(target.Device) {
+				return false
+			}
+			seen[target.AgentID] = true
+		}
+		return true
+	}
 	if s.MemberReads && s.MemberDevice == "" {
 		return false
 	}
@@ -381,6 +422,28 @@ func validSelection(s roomSelection) bool {
 	}
 	return s.AgentRoleID == "" && teamIdentifier(s.TeamID)
 }
+
+// Creation and recovery derive the same profile key from the frozen source.
+// A device is shared capacity. Only the member identifies its Room profile.
+func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) RunnerConfig {
+	if s.Group != nil {
+		return groupRunner(agentID, s.Group.Members[i].Device, host)
+	}
+	if s.MemberDevice != "" {
+		r := memberRunner(s.MemberDevice, host)
+		r.MemberReads = s.MemberReads
+		return r
+	}
+	return managedRunner(c, agentID)
+}
+
+func groupRunner(agentID, device, host string) RunnerConfig {
+	if device == "" {
+		return RunnerConfig{Kind: "dsh", Profile: "room/" + agentID}
+	}
+	return RunnerConfig{Kind: "codex", Profile: "remote/room/" + agentID, Device: device, Host: host}
+}
+
 func managedRunner(c managedRoomConfig, agent string) RunnerConfig {
 	if codexPreset(c.Collaboration) && agent != c.Collaboration.Definition.Lead.AgentID {
 		return RunnerConfig{Kind: "codex", Profile: "collaboration/" + agent}

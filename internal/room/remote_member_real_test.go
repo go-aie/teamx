@@ -41,7 +41,8 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
 	interrupt := mode == "proof"
 	reads := mode == "read"
-	if mode != "1" && !interrupt && !reads {
+	group := mode == "group" || mode == "group-parallel"
+	if mode != "1" && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
 	root := t.TempDir()
@@ -149,6 +150,20 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		}
 		t.Log("Codex", *p.Status().Report)
 	})
+	if group {
+		runRealGroup(t, d, mode == "group-parallel")
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("group events", counts)
+		want := 2
+		if mode == "group-parallel" {
+			want = 1
+		}
+		if counts["send"] != 1 || counts["page"] != want || counts["proof"] != want || counts["claim"] != want || counts["finish"] != want {
+			t.Fatal("unsettled group conversation")
+		}
+		return
+	}
 	code := os.Getenv("TEAMX_R0C_CODE")
 	if code == "" {
 		code = "ABCD234"
@@ -245,5 +260,111 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	}
 	if scan.Err() != nil || turns != len(steps) {
 		t.Fatal("native turns", turns, scan.Err())
+	}
+}
+
+// Reuse the paired device. The mixed Room has its own members and sessions.
+func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
+	cfg, err := readStartupConfig(os.Getenv("TEAMX_INPUT_COMPARISON_CONFIG"), true, false)
+	if err != nil || cfg.Runtime == nil {
+		t.Fatal("DSH config unavailable", err)
+	}
+	cfg.Server.DataDir = nil
+	models, err := loadModelExecution(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := models.prepareRuntimes(t.Context(), []dshProfile{cfg.Runtime.profile()}, cfg.execution, cfg.executionBinding, inspectSelectedRuntime); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Runtime.ManagedModels = true
+	m, access := d.m, d.m.config.access
+	cli := productionFixtureCLI(t)
+	m.mu.Lock()
+	m.defaultRuntime = cfg.Runtime
+	server := httptest.NewUnstartedServer(access.wrap(m))
+	endpoint := "http://" + server.Listener.Addr().String()
+	access.internal, access.public, access.activeListen = endpoint, endpoint, server.Listener.Addr().String()
+	m.config = fixtureServiceConfig(serviceConfig{models: models, access: access, endpoint: endpoint, cliPath: cli, unifiedInputs: true, dshTurnTimeout: 3 * time.Minute, execution: cfg.execution})
+	device := d.proxy.Status().Device
+	m.mu.Unlock()
+	server.Start()
+	t.Cleanup(server.Close)
+	mode := schedulingSerial
+	var release func()
+	if parallel {
+		mode = schedulingParallel
+		// Hold the only slot under the paired DM's actual membership.
+		runner := memberRunner(device, d.proxy.Status().Hello.Host)
+		release, err = d.svc.memberBackend(runner).reserveTurn(d.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
+	}
+	room := createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
+		Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device}},
+	}})
+	svc := openRoomOK(t, m, room, "group-open")
+	_, state := readManagedRoom(t, m, room)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	// Exercise the hard serial order: the member who needs a peer's answer
+	// gets the first turn. Do not send a second message to restart the work.
+	local := apiRequest{Caller: humanCaller, AgentID: "Alice", MembershipID: state.Members[0].MembershipID}
+	if !parallel {
+		if _, err := svc.control(ctx, local, "pause"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := rand.Text()[:8]
+	_, err = svc.postMessage(ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: rand.Text(), inferMentions: true, Text: "@Alice 请先在房间里只发「" + code + "」。@Bob 请等 Alice 发言后，只回复她发的代号加上 -OK。每人只发一次，之后保持静默。"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parallel {
+		bob := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: "Bob", MembershipID: state.Members[1].MembershipID}
+		waitMember(t, ctx, svc.target(bob.MembershipID), bob, func(s MemberStatus) bool { return s.ExecutionID > 0 })
+		if _, err := svc.control(ctx, local, "run"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for {
+		list, err := svc.members(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settled := list.LatestSeq >= 3
+		for _, member := range list.Members {
+			status := member.Execution
+			if status == nil || status.Paused {
+				t.Fatal("member stopped", member.AgentID, status)
+			}
+			if release != nil && member.AgentID == "Bob" && list.LatestSeq == 2 && status.Notice != nil && status.Notice.Code == "device_wait" {
+				if member.UnreadCount != 2 || status.SessionTurns == nil || status.SessionTurns.Total != 0 || status.ExecutionID != 0 {
+					t.Fatal("waiting consumed input or turn")
+				}
+				t.Log("local publication while paired DM held the device slot")
+				release()
+				release = nil
+			}
+			settled = settled && !status.Active && member.UnreadCount == 0 && status.Agent != nil && status.Agent.Turn != nil && status.Agent.Turn.Status == "completed"
+		}
+		if settled {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("group did not settle", list.LatestSeq)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	v, err := svc.store.LoadRoom()
+	if err != nil || len(v.Messages) != 3 || len(v.Messages[0].Mentions) != 2 || v.Messages[1].AuthorMembershipID != state.Members[0].MembershipID || v.Messages[1].Text != code || v.Messages[2].AuthorMembershipID != state.Members[1].MembershipID || v.Messages[2].Text != code+"-OK" {
+		t.Fatal("unexpected publication", v.LatestSeq, err)
 	}
 }

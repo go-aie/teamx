@@ -117,6 +117,9 @@ func (r *Room) Add(ctx actorx.Context, msg AddMember, reply actorx.Reply[MemberI
 	if r.state.Version == collaborationRoomVersion {
 		return fmt.Errorf("%w: collaboration membership requires managed assignment lifecycle", ErrConflict)
 	}
+	if msg.Runner.Device != "" || r.state.hasRemoteMember() {
+		return fmt.Errorf("%w: remote membership is fixed at creation", ErrConflict)
+	}
 	if r.state.IsDirect {
 		return fmt.Errorf("%w: direct conversation membership is fixed", ErrConflict)
 	}
@@ -151,6 +154,9 @@ func (r *Room) Remove(ctx actorx.Context, msg RemoveMember, reply actorx.Reply[M
 	}
 	if r.state.IsDirect {
 		return fmt.Errorf("%w: delete the direct conversation instead of removing its agent", ErrConflict)
+	}
+	if r.state.hasRemoteMember() {
+		return fmt.Errorf("%w: remote membership is fixed at creation", ErrConflict)
 	}
 	m := r.state.Members[i]
 	result := r.memberInfo(m)
@@ -215,11 +221,15 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if err := r.writable(msg.RoomIdentity); err != nil {
 		return err
 	}
-	if _, err := r.caller(msg.Caller); err != nil {
+	author, err := r.caller(msg.Caller)
+	if err != nil {
 		return err
 	}
-	remote := r.state.IsDirect && len(r.state.Members) == 1 && r.state.Members[0].Runner.Device != ""
-	if remote && (len(msg.Attachments) > 0 || msg.WorkspaceRootID != "" || msg.Caller.Kind == "agent" && msg.memberInput == nil) {
+	if len(msg.Attachments) > 0 && r.state.hasRemoteMember() {
+		return ErrRequest
+	}
+	remote := author >= 0 && r.state.Members[author].Runner.Device != ""
+	if remote && (msg.WorkspaceRootID != "" || msg.memberInput == nil) {
 		return ErrRequest
 	}
 	if msg.browserRetrySeq != 0 {
@@ -289,8 +299,8 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 		if err != nil {
 			return err
 		}
-		if _, newest := r.unread(r.state.Members[0]); update.Status != "unchanged" || newest != 0 {
-			return errors.New("Message not sent. New user input is waiting. End this turn without retrying.")
+		if _, newest := r.unread(r.state.Members[author]); update.Status != "unchanged" || newest != 0 {
+			return errors.New("Message not sent. New Room input is waiting. End this turn without retrying.")
 		}
 	}
 	if msg.browserRetrySeq != 0 && msg.browserRetrySeq != r.state.LatestSeq {

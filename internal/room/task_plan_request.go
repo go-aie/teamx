@@ -130,6 +130,13 @@ func (m *roomManager) bindTaskPlan(s *RoomSnapshot, repository bool) {
 // The registry is serialized by the manager, which may itself be waiting
 // for the Room actor. Never read it from the message commit callback.
 func (s *service) postMessage(ctx context.Context, msg PostMessage) (PostReceipt, error) {
+	if msg.inferMentions && strings.Contains(msg.Text, "@") {
+		mentions, err := s.inferMessageMentions(ctx, msg.Text)
+		if err != nil {
+			return PostReceipt{}, err
+		}
+		msg.Mentions = mentions
+	}
 	if s.isDirect && msg.Caller.Kind == "human" && s.isTaskRepository != nil {
 		msg.taskRepository = s.isTaskRepository(msg.Text)
 	}

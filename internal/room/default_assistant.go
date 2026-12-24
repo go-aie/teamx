@@ -87,7 +87,7 @@ func (m *roomManager) validateDefaultAssistant() error {
 	// role is renamed. New reservations use the current role definition.
 	selection := defaultAssistantSelection()
 	selection.AgentRoleID = entry.AgentRoleID
-	if entry.Selection != selection {
+	if !entry.Selection.equal(selection) {
 		return ErrIdentity
 	}
 	if !(record.Status == "pending" && entry.Status == "creating" ||

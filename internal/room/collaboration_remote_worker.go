@@ -70,6 +70,13 @@ func (m *roomManager) remoteOccupancy(tasks map[string][]string) map[string]int 
 		if device := entry.Selection.MemberDevice; device != "" && tasks != nil {
 			tasks[device] = append(tasks[device], "私信 · "+entry.Name+" · "+entry.RoomID)
 		}
+		if group := entry.Selection.Group; group != nil && tasks != nil {
+			for _, member := range group.Members {
+				if member.Device != "" {
+					tasks[member.Device] = append(tasks[member.Device], "房间 · "+entry.Name+" · "+member.AgentID+" · "+entry.RoomID)
+				}
+			}
+		}
 		if !entry.Selection.Collaboration {
 			continue
 		}

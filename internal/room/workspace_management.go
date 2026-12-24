@@ -272,7 +272,7 @@ func (m *roomManager) startWorkspaceApply(req workspaceApplyRequest) (workspaceO
 	if err != nil {
 		return workspaceOperation{}, err
 	}
-	if entry.Selection.MemberDevice != "" {
+	if entry.Selection.Group != nil || entry.Selection.MemberDevice != "" {
 		return workspaceOperation{}, ErrRequest
 	}
 	if saved.Collaboration != nil {

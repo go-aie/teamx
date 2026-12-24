@@ -50,6 +50,10 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrClosing)
 		return
 	}
+	if s.textOnly {
+		writeAPIError(w, ErrRequest)
+		return
+	}
 	if s.restarting.Load() {
 		writeAPIError(w, ErrBusy)
 		return
