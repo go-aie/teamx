@@ -1,7 +1,10 @@
 package localtasks
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"time"
@@ -13,6 +16,14 @@ type DraftOrigin struct {
 	SourceSeq    uint64 `json:"source_seq"`
 	AgentID      string `json:"agent_id"`
 	MembershipID string `json:"membership_id"`
+}
+
+// OperationKey preserves the wire identity used by existing create receipts.
+// An empty ID identifies a single draft for the entire request.
+func (o DraftOrigin) OperationKey(id string) string {
+	caller := identity.Caller{Author: identity.Author{Kind: "agent", ID: o.AgentID}, MembershipID: o.MembershipID}
+	key, _ := json.Marshal([]any{caller, o.SourceSeq, id})
+	return fmt.Sprintf("agent.%x", sha256.Sum256(key))
 }
 
 type draftSource struct {

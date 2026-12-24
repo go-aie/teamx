@@ -24,8 +24,9 @@ type planCopies struct {
 }
 
 type planDirectory struct {
-	path string
-	info os.FileInfo
+	path      string
+	info      os.FileInfo
+	duplicate *duplicateEdit
 }
 
 func (d planDirectory) matches() bool {
@@ -68,7 +69,7 @@ func (c *planCopies) init(roomDir string) error {
 			if err != nil {
 				return err
 			}
-			c.dirs[seq] = planDirectory{filepath.Join(c.root, name), info}
+			c.dirs[seq] = planDirectory{path: filepath.Join(c.root, name), info: info}
 		}
 	}
 	return c.retire()
@@ -176,7 +177,7 @@ func (c *planCopies) open(seq uint64, workspace string, files map[string][]byte)
 	if err := os.Rename(stage, dir); err != nil {
 		return "", err
 	}
-	c.dirs[seq] = planDirectory{dir, info}
+	c.dirs[seq] = planDirectory{path: dir, info: info}
 	return dir, syncDirectory(c.root)
 }
 

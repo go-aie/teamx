@@ -1,6 +1,8 @@
 package room
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -62,9 +64,18 @@ func (m *roomManager) saveTaskPlan(r *http.Request, svc *service, q taskSetReque
 		// Collection order cannot tell us which file the user already had.
 		// Consult the bound draft only when explaining a duplicate.
 		if original, readErr := m.taskSets.ReadDraft(owner, base); readErr == nil {
-			return repair(duplicateTaskEdit(original, duplicate))
+			return repair(dir.duplicateTaskEdit(original, duplicate, files))
 		}
 		return repair(fmt.Errorf("%w。请为不同任务使用不同的 ID", err))
+	}
+
+	// A repair that simply dropped the different copy may lose the requested
+	// revision. Warn once without assuming which version the user intended.
+	if d := dir.duplicate; d != nil {
+		dir.duplicate = nil
+		if err := d.checkRepair(p); err != nil {
+			return repair(err)
+		}
 	}
 
 	// History clear and roster changes publish under roomCommit. Keep the
@@ -107,7 +118,38 @@ func (m *roomManager) saveTaskPlan(r *http.Request, svc *service, q taskSetReque
 	return finishTaskPlan(c, seq, receipt)
 }
 
-func duplicateTaskEdit(base *localtasks.Package, duplicate *localtasks.DuplicateTaskIDError) error {
+// Only the active copy needs this comparison. Never cache task bodies.
+type duplicateEdit struct {
+	id, original, extra string
+	bodyChanged         bool
+	digest              [sha256.Size]byte
+}
+
+func (d *duplicateEdit) checkRepair(p *localtasks.Package) error {
+	for _, t := range p.Tasks {
+		switch t.File {
+		case d.extra:
+			for _, other := range p.Tasks {
+				if other.ID != t.ID && other.Document == t.Document && slices.Equal(other.DependsOn, t.DependsOn) {
+					return fmt.Errorf("%q 改用不同 ID 后与 %q 的内容和依赖完全相同。请移除多余副本，若确需两项独立任务可原样重试", t.File, other.File)
+				}
+			}
+		case d.original:
+			if _, exists := p.Files[d.extra]; exists || t.ID != d.id {
+				continue
+			}
+			if d.bodyChanged && sha256.Sum256([]byte(t.Body)) == d.digest {
+				return fmt.Errorf("已移除 %q，但 %q 正文仍与基准相同。副本中的正文变更未保留，请补入所需原文。若确实无需修改正文可原样重试", d.extra, t.File)
+			}
+			if !d.bodyChanged && sha256.Sum256(p.Files[t.File]) == d.digest {
+				return fmt.Errorf("已移除 %q，但 %q 与基准完全相同，任务 %q 的正文和依赖均未修改。请核对并补入所需变更。若确实只需移除重复文件，可原样重试", d.extra, t.File, d.id)
+			}
+		}
+	}
+	return nil
+}
+
+func (dir *planDirectory) duplicateTaskEdit(base *localtasks.Package, duplicate *localtasks.DuplicateTaskIDError, files map[string][]byte) error {
 	a, b := duplicate.First, duplicate.Second
 	path := base.TaskFile(a.ID)
 	if path == "" {
@@ -127,18 +169,29 @@ func duplicateTaskEdit(base *localtasks.Package, duplicate *localtasks.Duplicate
 	}
 	hint := "请保留各原任务的 ID，新增任务请用不同的 ID"
 	if _, existed := base.Files[b.File]; a.File == path && !existed {
-		hint = "修改已有任务请先将所需变更合入原文件，再移除多建的副本，无需声明删除。新增任务请用不同的 ID"
+		if bytes.Equal(files[path], base.Files[path]) && (a.Document != b.Document || !slices.Equal(a.DependsOn, b.DependsOn)) {
+			d := &duplicateEdit{id: a.ID, original: path, extra: b.File, bodyChanged: a.Body != b.Body}
+			if d.bodyChanged {
+				d.digest = sha256.Sum256([]byte(a.Body))
+				detail += "两处正文不同，请逐字保留需要的两份原文。"
+			} else {
+				d.digest = sha256.Sum256(files[path])
+			}
+			dir.duplicate = d
+			detail += "原文件与基准完全相同，仅移除副本会丢失差异。"
+		}
+		hint = "修改已有任务时，在原文件中保留原文并补入新增正文和依赖，再移除多建的副本，无需声明删除。仅当用户另要一项独立任务时才给副本分配新 ID"
 	}
 	return fmt.Errorf("任务 ID %q 重复，文件为 %q 和 %q。%s原文件是 %q。%s", a.ID, a.File, b.File, detail, path, hint)
 }
 
 func finishTaskPlan(c *planCopies, seq uint64, receipt localtasks.EditReceipt) (any, error) {
-	next := "TeamX 已在改稿消息下显示结果，无需 send 或 open。副本已清理，原消息仍绑定改稿前的版本。"
+	next := fmt.Sprintf("仅消息 %d 的保存结果已显示，无需重复通知。原消息仍绑定保存前的版本。新消息追问请用 send 答复，必要时用 collaboration tasks open 核对当前版本。", seq)
 	if err := c.remove(seq); err != nil && !errors.Is(err, os.ErrNotExist) {
 		next = fmt.Sprintf("操作已结清，清理副本失败。用原消息 %d 的保存命令重试清理。", seq)
 	}
 	if receipt.Status == "unchanged" {
-		next = fmt.Sprintf("本次内容与基准 v%d 相同，未发布新版本。", receipt.Version) + next
+		next = fmt.Sprintf("保存内容与基准 v%d 相同，未发布新版本。", receipt.Version) + next
 	}
 
 	return struct {

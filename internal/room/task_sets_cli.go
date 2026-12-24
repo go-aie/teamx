@@ -41,7 +41,7 @@ Once all edits succeed, run the save command returned by open this turn. An unch
 const taskMoreHelp = `For earlier receipts, recovery, multiple requests or several drafts from one request see tasks save --help.
 `
 const taskRequestHelp = `A published receipt confirms a new version for that request. An unchanged receipt means no new version.
-For multiple requests this turn add --source-seq SEQ for the relevant human message. Never use the creation message to open a later revision. For multiple drafts from one request give each create a distinct stable --id.
+For multiple requests this turn add --source-seq SEQ for the relevant human message. Never use the creation message to open a later revision. For multiple drafts from one request use a distinct stable --id from the first create onward. Never switch between default and named creates for one request.
 Across turns use the original --source-seq and unchanged input to check a create or save receipt, including the original ID if supplied and any deletion list. Never retry against a new message.
 Inspect unsaved_requests with open --recover OLD_SEQ [--path FILE]. Only on request resume with --edit or discard --recover OLD_SEQ. Compare changed bases before editing.
 `

@@ -2,10 +2,8 @@ package room
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -80,21 +78,13 @@ func (m *roomManager) taskSetOwnerLocked(ctx context.Context, q *taskSetRequest)
 		// An old create command repeated during a later turn must not create
 		// a new draft just because we supplied a different request sequence.
 		for _, d := range m.visiblePlans(room, msg, o) {
-			if d.MatchesOperation(o, draftOperation(q.Caller, d.SourceSeq, q.Operation)) {
+			if d.MatchesOperation(o, d.OperationKey(q.Operation)) {
 				return o, invalidField("id", "该 --id 已用于之前的建稿请求，本次未新建。查看已有计划用 collaboration tasks open，明确改稿时加 --edit。核对旧回执请指定原 --source-seq，另建请使用新 ID。")
 			}
 		}
 	}
 	q.SourceSeq = msg.Seq
-	// An empty ID gives a direct request one default draft, distinct from
-	// every named draft and from operations of a previous membership.
-	q.Operation = draftOperation(q.Caller, msg.Seq, q.Operation)
 	return o, nil
-}
-
-func draftOperation(caller Caller, seq uint64, id string) string {
-	key, _ := json.Marshal([]any{caller, seq, id})
-	return fmt.Sprintf("agent.%x", sha256.Sum256(key))
 }
 
 func (m *roomManager) taskSetServiceLocked(info ServiceInfo) (*service, error) {
@@ -298,7 +288,11 @@ func runTaskSet(ctx context.Context, store *localtasks.Store, o localtasks.Owner
 		return nil, ErrRequest
 	}
 	if q.Caller.Kind == "agent" {
-		receipt, err := store.CreateDraft(o, localtasks.DraftOrigin{SourceSeq: q.SourceSeq, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}, q.Operation, p)
+		origin := localtasks.DraftOrigin{SourceSeq: q.SourceSeq, AgentID: q.Caller.ID, MembershipID: q.Caller.MembershipID}
+		receipt, err := store.CreateDraft(o, origin, origin.OperationKey(q.Operation), p)
+		if errors.Is(err, localtasks.ErrConflict) {
+			return nil, conflictReason("task_plan", err.Error(), "本次未建稿。核对回执请用原参数和原内容，勿换 ID 重建。已有草稿需要修正时，用 send 说明差异，请用户另发改稿消息。")
+		}
 		if err != nil {
 			return nil, err
 		}

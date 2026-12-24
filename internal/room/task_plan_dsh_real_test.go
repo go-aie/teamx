@@ -24,19 +24,28 @@ import (
 // Room members and human clicks are controlled by this test.
 func TestTaskPlanRealDSH(t *testing.T) { runTaskPlanRealDSH(t, nil) }
 
-func TestTaskPlanNaturalRealDSH(t *testing.T) { runTaskPlanRealDSH(t, &naturalPlanCase{}) }
+func TestTaskPlanNaturalRealDSH(t *testing.T) { runTaskPlanRealDSH(t, &planConversationCase{}) }
+
+func TestTaskPlanSaveFollowupRealDSH(t *testing.T) {
+	for _, source := range []string{"seeded", "created"} {
+		t.Run(source, func(t *testing.T) {
+			runTaskPlanRealDSH(t, &planConversationCase{saveSource: source})
+		})
+	}
+}
 
 const compatibilityDiscussion = "先别实施，再考虑一下兼容性"
 
-type naturalPlanCase struct {
-	name, prompt string // Empty prompt continues through startup and cancellation.
+type planConversationCase struct {
+	saveSource   string
+	name, prompt string
 	suggestion   string
 	revise       bool
 	criteria     bool
 }
 
 func TestTaskPlanIntentRealDSH(t *testing.T) {
-	for _, tc := range []naturalPlanCase{
+	for _, tc := range []planConversationCase{
 		{name: "consider", prompt: compatibilityDiscussion},
 		{name: "question", prompt: "兼容性方面还有什么问题？"},
 		{name: "hypothesis", prompt: "要不要考虑一下老版本用户？"},
@@ -49,7 +58,7 @@ func TestTaskPlanIntentRealDSH(t *testing.T) {
 	}
 }
 
-func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
+func runTaskPlanRealDSH(t *testing.T, natural *planConversationCase) {
 	config := os.Getenv("TEAMX_TASK_PLAN_CONFIG")
 	if config == "" {
 		t.Skip("opt-in installed DSH and real default model")
@@ -287,6 +296,57 @@ func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
 			t.Fatal("missing progress", tasks)
 		}
 		checkExecution()
+	}
+	if natural != nil && natural.saveSource != "" {
+		var first uint64
+		if natural.saveSource == "seeded" {
+			first, _ = turn("这里讨论 CSV 导出计划。只回复收到。")
+			plan := localtasks.Plan{Document: localtasks.Document{Title: "CSV 导出", Body: "导出报表。"}}
+			for _, task := range []struct{ id, title string }{
+				{"api", "接口"}, {"batch", "分批读取"}, {"filter", "筛选"}, {"encode", "编码"},
+				{"doc", "使用说明"}, {"qa", "回归测试"}, {"release", "上线"},
+			} {
+				item := localtasks.PlanTask{Key: task.id, Document: localtasks.Document{Title: task.title, Body: "完成" + task.title + "。"}}
+				if task.id == "qa" {
+					item.DependsOn = []string{"api"}
+				}
+				plan.Tasks = append(plan.Tasks, item)
+			}
+			p, err := plan.Package()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.taskSets.CreateDraft(owner, localtasks.DraftOrigin{SourceSeq: first, AgentID: member.AgentID, MembershipID: member.MembershipID}, "csv", p); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			first, _ = turn("请在本会话新建内置任务计划《CSV 导出》，包含接口和回归测试，只建稿。")
+		}
+		ds := m.taskSets.Drafts(owner)
+		if len(ds) != 1 || ds[0].SourceSeq != first || ds[0].Title != "CSV 导出" || ds[0].Version != 1 {
+			t.Fatal("expected one v1", ds)
+		}
+		id := ds[0].ID
+		v1 := read(id, 1)
+		verifyCard(id, first, 1)
+		save, _ := turn("请把《CSV 导出》当前编辑副本原样保存一次，告诉我是否发布了新版。不要改动内容，先不实施。")
+		feedback := taskPlanFeedback{SourceSeq: save, Status: "unchanged", Version: 1}
+		verifyCard(id, first, 1, feedback)
+		seq, answer := turn("刚才那次保存结果是什么？具体说下现在的版本和有没有发布新版，只回答，不要修改。")
+		// Rechecking the old receipt is allowed. A new edit or even a
+		// second unchanged settlement under the question is not.
+		verifyCard(id, first, 1, feedback)
+		if edits.Load() != saves.Load() || len(cards()) != 0 || len(m.taskSets.Drafts(owner)) != 1 || !maps.EqualFunc(v1.Files, read(id, 1).Files, bytes.Equal) {
+			t.Fatal("follow-up changed the plan or requested an edit")
+		}
+		state, err := svc.store.LoadRoom()
+		// Check the visible reply, never the model's private final text.
+		text := strings.ToLower(answer)
+		unchanged := strings.Contains(text, "unchanged") || strings.Contains(text, "未发布") || strings.Contains(text, "没有发布") || strings.Contains(text, "未生成")
+		if err != nil || len(state.Messages) == 0 || state.Messages[len(state.Messages)-1].ReplyTo != seq || !strings.Contains(text, "v1") || !unchanged {
+			t.Fatal("missing visible version answer", answer, err)
+		}
+		return
 	}
 	if natural != nil {
 		discuss := func(prompt string) {

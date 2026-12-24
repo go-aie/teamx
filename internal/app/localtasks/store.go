@@ -280,6 +280,16 @@ func (s *Store) apply(o Owner, action string, c Change, p *Package, source *draf
 		if !errors.Is(e, os.ErrNotExist) {
 			return View{}, e
 		}
+		// Check after replay and under the publication lock. A retry cannot
+		// turn a single draft into a batch by switching operation IDs.
+		if source != nil {
+			single := taskSetID(o, source.DraftOrigin.OperationKey(""))
+			for _, prior := range s.draftIndex(o) {
+				if prior.DraftOrigin == source.DraftOrigin && (id == single || prior.ID == single) {
+					return View{}, fmt.Errorf("%w: 同一建稿请求不能混用默认操作和具名操作", ErrConflict)
+				}
+			}
+		}
 		v = snapshot{Schema: 1, Owner: o, ID: id, Source: source}
 	} else {
 		var current *Package

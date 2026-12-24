@@ -142,6 +142,9 @@ func TestPublication(t *testing.T) {
 	if err != nil || second.ID == first.ID || len(store.Drafts(owner)) != 2 {
 		t.Fatal(second, err)
 	}
+	if _, err := store.CreateDraft(owner, origin, origin.OperationKey(""), p); !errors.Is(err, ErrConflict) || len(store.Drafts(owner)) != 2 {
+		t.Fatal("default create after named drafts", err)
+	}
 	pinned := Version{owner, first.ID, first.Version, first.Digest}
 	if err := store.Reserve(pinned, "start"); err != nil {
 		t.Fatal(err)

@@ -44,6 +44,20 @@ func (s RoomSnapshot) planReplyTarget(seq uint64, caller Caller) bool {
 	return s.IsDirect && caller.Kind == "agent" && ref.ID != "" && ref.AgentID == caller.ID && ref.MembershipID == caller.MembershipID
 }
 
+// Expose only the applicable commands to the original member receiving
+// live input. A binding does not imply intent to read, edit or launch.
+func (s RoomSnapshot) planInputHint(msg RoomMessage, id MemberIdentity, writable bool) string {
+	if id.RoomIdentity != s.RoomIdentity || !validHumanEvidence(msg) || len(s.Members) != 1 || s.Members[0].Runner.Kind != "dsh" ||
+		!s.planReplyTarget(msg.Seq, agentCallerIdentity(id)) {
+		return ""
+	}
+	ref := s.TaskPlans[msg.Seq]
+	if ref.Explicit && writable && ref.Digest != "" {
+		return "已绑定内置计划。查看用 collaboration tasks open，明确要求改稿或原样保存时加 --edit。追问用 send 回复。"
+	}
+	return "如涉及已有计划，可用 collaboration tasks open 查看。追问请用 send 回复，旧卡片不会答复新消息。"
+}
+
 // This is private Room commit metadata, never part of a message or Inbox page.
 // Message sequence (not completion time) orders explicit choices and creations.
 type taskPlanRequest struct {

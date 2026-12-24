@@ -175,6 +175,12 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 	sources := map[uint64]string{}
 	for _, m := range entries {
 		page.roomEntries = append(page.roomEntries, projectRoomMessage(m))
+		if hint := room.planInputHint(m, s.storage.id, !s.service.hostTools.restricted); hint != "" {
+			if page.planHints == nil {
+				page.planHints = make(map[uint64]string)
+			}
+			page.planHints[m.Seq] = hint
+		}
 		sources[m.Seq] = fmt.Sprintf("Room #%d", m.Seq)
 	}
 	if len(entries) == 0 {

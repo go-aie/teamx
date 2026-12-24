@@ -394,7 +394,8 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	open(false, post("after-external", "继续看它"))
 	open(false, post("unknown", "查看《不存在的计划》"))
 	open(false, post("conflict", "比较《下载》和《导出》"))
-	if !bytes.Contains(open(true, post("choose", "再看《导出》"), "--task", "api"), []byte("secret-one")) {
+	choice := post("choose", "再看《导出》")
+	if !bytes.Contains(open(true, choice, "--task", "api"), []byte("secret-one")) {
 		t.Fatal("explicit target")
 	}
 	launchSeq := number(post("launch", "按这份计划启动代码协作"))
@@ -405,6 +406,20 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	request, err := roomHumanMessage(snapshotAtStart, launchSeq)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Only live input for the bound assistant should suggest draft commands.
+	id := MemberIdentity{RoomIdentity: snapshotAtStart.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
+	explicit := snapshotAtStart.Messages[number(choice)-1]
+	if hint := snapshotAtStart.planInputHint(explicit, id, true); !strings.Contains(hint, "tasks open") || !strings.Contains(hint, "--edit") || strings.Contains(hint, first) {
+		t.Fatal("explicit plan input", hint)
+	}
+	if !strings.Contains(snapshotAtStart.planInputHint(request, id, true), "send") || strings.Contains(snapshotAtStart.planInputHint(explicit, id, false), "--edit") {
+		t.Fatal("wrong follow-up or restricted plan hint")
+	}
+	replacement := id
+	replacement.MembershipID = "replacement"
+	if snapshotAtStart.planInputHint(explicit, replacement, true) != "" || snapshotAtStart.planInputHint(snapshotAtStart.Messages[0], id, true) != "" {
+		t.Fatal("plan hint without binding")
 	}
 	input := collaborationSelection{SourceSeq: launchSeq}
 	if err := m.bindTaskLaunch(snapshotAtStart, request, caller, &input); err != nil || input.TaskSet != first || input.TaskVersion != 1 {
@@ -498,6 +513,31 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	if msg := string(call(false, "save", editTwo)); !strings.Contains(msg, `原文件是 "tasks/test.md"`) || !strings.Contains(msg, "tasks/extra.md") || !strings.Contains(msg, `["api"] 和 ["api" "perf"]`) || strings.Contains(msg, "--delete") {
 		t.Fatal("missing original path for duplicate ID", msg)
 	}
+	if err := os.Remove(filepath.Join(w.Directory, "tasks/extra.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(call(false, "save", editTwo)); !strings.Contains(got, "正文和依赖均未修改") || !strings.Contains(got, "未保存") {
+		t.Fatal("lost changes after duplicate repair", got)
+	}
+	const extra = "---\nid: test\ntitle: Test\ndepends_on: [api]\n---\ncheck more"
+	write("tasks/extra.md", extra)
+	call(false, "save", editTwo)
+	write("tasks/extra.md", strings.Replace(extra, "id: test", "id: another", 1))
+	write("tasks/test.md", extra)
+	if got := string(call(false, "save", editTwo)); !strings.Contains(got, "内容和依赖完全相同") {
+		t.Fatal("duplicate renamed after merge", got)
+	}
+	write("tasks/test.md", strings.TrimSuffix(extra, " more"))
+	write("tasks/extra.md", extra)
+	call(false, "save", editTwo)
+	if err := os.Remove(filepath.Join(w.Directory, "tasks/extra.md")); err != nil {
+		t.Fatal(err)
+	}
+	write("tasks/test.md", strings.Replace(strings.TrimSuffix(extra, " more"), "[api]", "[]", 1))
+	if got := string(call(false, "save", editTwo)); !strings.Contains(got, "正文变更未保留") {
+		t.Fatal("lost body after dependency edit", got)
+	}
+	write("tasks/extra.md", revisedTest)
 	if err := os.Remove(filepath.Join(w.Directory, "tasks/test.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +624,7 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 		t.Fatal("reopening a settled copy", msg)
 	}
 	endTurn()
-	if !bytes.Contains(unchanged, []byte(`"status":"unchanged"`)) || !bytes.Contains(unchanged, []byte("未发布新版本")) ||
+	if !bytes.Contains(unchanged, []byte(`"status":"unchanged"`)) || !bytes.Contains(unchanged, []byte("未发布新版本")) || !bytes.Contains(unchanged, []byte("追问请用 send")) ||
 		!bytes.Equal(unchanged, call(true, "save", same)) {
 		t.Fatal("unchanged edit or replay", string(unchanged))
 	}
@@ -801,6 +841,14 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 	if w := managerHTTP(m, taskSetsPath, create); w.Code != 409 {
 		t.Fatal("changed draft retry", w.Code, w.Body.String())
 	}
+	plan.Title = "导出"
+	fix := create
+	fix.Operation, fix.SourceSeq = "export-fix", 1
+	plan.Tasks[0].Body = "updated CSV"
+	if w := managerHTTP(m, taskSetsPath, fix); w.Code != 409 || !strings.Contains(w.Body.String(), "勿换 ID") || !strings.Contains(w.Body.String(), "send") {
+		t.Fatal("named retry created another draft", w.Code, w.Body.String())
+	}
+	plan.Tasks[0].Body = "CSV"
 	end()
 	var d localtasks.DraftReceipt
 	if err := json.Unmarshal(first.Body.Bytes(), &d); err != nil || taskPlanCard(t, m, svc.info, d.ID).SourceSeq != 1 {
