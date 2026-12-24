@@ -246,7 +246,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   let createDirect = false, deviceRead = null;
-  const deviceHints = new Map();
+  const deviceHints = new Map(), readDevices = new Set();
   const remoteSelected = () => createDirect && state.remoteDirect && $("direct-backend").value === "codex";
   const remoteConversation = () => !!selectedEntry()?.remote_codex;
 
@@ -274,6 +274,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       const names = bound.map(deviceName);
       const available = [], unavailable = [];
       deviceHints.clear();
+      readDevices.clear();
       for (const d of bound) {
         const reason = !d.Authorized ? "授权已失效" :
           !d.Online ? "离线" : !d.TextDM ? (d.Scope.PerCollaboration ? "需升级 Worker" : "仅限指定仓库") :
@@ -286,6 +287,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           unavailable.push(option);
         } else {
           available.push(option);
+          if (d.ReadDM) readDevices.add(d.ID);
           const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
           deviceHints.set(d.ID, [d.Model, "在线", status].filter(Boolean).join(" · "));
         }
@@ -316,6 +318,9 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("create-direct-description").hidden = !createDirect || remote;
     $("create-execution").hidden = !createDirect || !state.remoteDirect;
     $("direct-remote").hidden = !remote;
+    const canRead = remote && readDevices.has($("direct-device").value) && deviceHints.has($("direct-device").value);
+    $("direct-reads-option").hidden = !canRead;
+    if (!canRead) $("direct-reads").checked = false;
     $("team").required = !createDirect;
     $("create-name-label").textContent = createDirect ? "私信名称" : "房间名称";
     $("new-room-name").placeholder = createDirect ? "个人助理" : "默认使用团队名";
@@ -328,7 +333,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("new-room-name").disabled = disabled;
     $("direct-backend").disabled = $("direct-manage").disabled = disabled;
     $("direct-refresh").setAttribute("aria-busy", String(!!deviceRead));
-    $("direct-refresh").disabled = $("direct-device").disabled = disabled || !!deviceRead;
+    $("direct-reads").disabled = $("direct-refresh").disabled = $("direct-device").disabled = disabled || !!deviceRead;
     $("create-room").disabled = disabled || remote && (!!deviceRead || !deviceHints.has($("direct-device").value)) || (createDirect ? !state.catalog?.agent_roles?.some(role => role.id === "assistant") : !team);
     $("create-room").textContent = state.managementSending ? "正在创建…" : "创建并进入";
     $("team-hint").hidden = !!remote;
@@ -994,6 +999,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     });
     $("direct-refresh").addEventListener("click", loadDirectDevices);
     $("direct-device").addEventListener("change", () => {
+      $("direct-reads").checked = false;
       notice("direct-device-hint", deviceHints.get($("direct-device").value) || "");
       renderCreateSelection();
     });
@@ -1012,7 +1018,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if (new TextEncoder().encode(name).length > 256) { notice("create-error", `${createDirect ? "私信" : "房间"}名称请控制在 256 字节内。`); return; }
       if (!layoutUI.canLeaveAuxiliary()) return;
       state.management = { kind: "create", selectOnComplete: true, selectionVersion, operator: state.operator, opening: createDirect ? "" : team.opening_message,
-        payload: { create_id: randomUUID(), name, ...(createDirect ? {is_direct:true, agent_role_id:"assistant", ...(remoteSelected() ? {member_device:$("direct-device").value} : {})} : {team_id:team.id}) } };
+        payload: { create_id: randomUUID(), name, ...(createDirect ? {is_direct:true, agent_role_id:"assistant", ...(remoteSelected() ? {member_device:$("direct-device").value, ...($("direct-reads").checked && readDevices.has($("direct-device").value) ? {member_reads:true} : {})} : {})} : {team_id:team.id}) } };
       saveManagement(); void runManagement();
     });
 

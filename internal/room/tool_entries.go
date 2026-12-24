@@ -27,6 +27,12 @@ func (m *roomManager) resolveToolBindingLocked(f toolBindingsFile, req toolsRequ
 			return entry.Binding, entry.Definition, loadErr
 		}
 		entry, err = platforms.ResolveToolEntry(f.Bindings, definitions, query, &file)
+		if err == nil && req.memberRead != nil {
+			err = req.memberRead.check(m, f, entry, file, req.Tool)
+		}
+	} else if req.memberRead != nil {
+		// A type alias or process entry cannot establish an exact account.
+		return entry.Binding, entry.Definition, ErrIdentity
 	}
 	return entry.Binding, entry.Definition, toolEntryError(err)
 }
@@ -165,6 +171,9 @@ func (m *roomManager) withToolEntry(ctx context.Context, req toolsRequest) (cont
 	}
 	// Workspace Git retains its independent repository admission contract.
 	if req.Tool == "workspace-git" {
+		if req.memberRead != nil {
+			return ctx, ErrIdentity
+		}
 		if m.config.hostTools.restricted {
 			return ctx, hostToolUnavailable("managed_repository")
 		}
@@ -248,4 +257,81 @@ func managedWorkerToolDenied() error {
 		Message: "TeamX handles platform access for this assignment. No tool binding change is needed.",
 		Hint:    `Work in the assigned directory. Use "$TEAMX_CLI" collaboration status --check -- COMMAND and collaboration submit_delivery --help. Ask the Lead for missing platform information via collaboration message.`,
 	}
+}
+
+func (m *roomManager) discoveryBindingsLocked(ctx context.Context, req toolsRequest) (toolBindingsFile, error) {
+	if m.managedWorkerLocked(req) {
+		return toolBindingsFile{}, managedWorkerToolDenied()
+	}
+	if err := m.checkToolMemberAdmissionLocked(ctx, req, toolDiscoveryRead); err != nil {
+		return toolBindingsFile{}, err
+	}
+	return m.readToolBindingsLocked(req.RoomIdentity)
+}
+
+func (m *roomManager) toolListLocked(ctx context.Context, req toolsRequest) ([]agentToolEntry, uint64, error) {
+	f, err := m.discoveryBindingsLocked(ctx, req)
+	if err != nil {
+		return nil, 0, err
+	}
+	if req.memberRead != nil {
+		allowed := map[string]bool{}
+		for _, d := range m.toolDefinitions() {
+			allowed[d.Name] = m.platformCatalog.MemberRead(d.Provider) != nil
+		}
+		f.Bindings = slices.DeleteFunc(f.Bindings, func(b tool.Binding) bool {
+			return !allowed[b.Tool] || b.ActionAuthorization != nil || len(b.CapabilityEvidence) != 0
+		})
+	}
+	selections, err := m.selectionsLocked(f, req.Caller)
+	if err != nil {
+		return nil, 0, err
+	}
+	entries := projectToolSelections(m.platformCatalog, m.config.hostTools.restricted, selections)
+	if req.memberRead != nil {
+		for i, e := range entries {
+			// No transport, internal routing, action or management information.
+			entries[i] = agentToolEntry{Name: e.Name, ToolType: e.ToolType, Description: e.Description, PlatformName: e.PlatformName, Username: e.Username, Status: e.Status, UnavailableReason: e.UnavailableReason, Capabilities: []string{}}
+			if e.UnavailableReason == "" && e.Name != "" {
+				entries[i].Capabilities = []string{"read"}
+				entries[i].Skill = `tools_skill({"entry":"` + e.Name + `"})`
+			}
+		}
+	}
+	return entries, f.Revision, nil
+}
+
+func (m *roomManager) toolSkill(ctx context.Context, req toolsRequest) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, err := m.discoveryBindingsLocked(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkToolEntryLocked(req); err != nil {
+		return nil, err
+	}
+	_, d, err := m.resolveToolBindingLocked(f, req)
+	if err != nil {
+		return nil, ErrRequest
+	}
+	if req.Topic == "" {
+		if text, ok := m.platformCatalog.ToolText(d.Name, m.config.hostTools.restricted); ok && text.Topics["managed-code"] != "" {
+			lead, err := m.managedToolLead(req.RoomIdentity, d.Provider)
+			if err != nil {
+				return nil, err
+			}
+			if lead != nil {
+				req.Topic = "managed-code"
+			}
+		}
+	}
+	data, err := m.entrySkillTopic(d, req.Tool, req.Topic)
+	if err != nil {
+		if req.Topic != "" {
+			return nil, invalidField("topic", err.Error())
+		}
+		return nil, ErrRequest
+	}
+	return data, nil
 }

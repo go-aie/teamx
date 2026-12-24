@@ -17,8 +17,42 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
+func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
+	// A v1 server strictly decodes the old request and ignores the offer.
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var old struct {
+			Session, Revision string
+			Hello             *Hello
+			Report            *Report
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(MemberReadHeader) != MemberReadTools {
+			t.Error("incompatible member handshake")
+		}
+		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
+	}))
+	defer s.Close()
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberRead: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	for _, action := range []string{"connect", "sync"} {
+		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
+			t.Fatal(action, err)
+		}
+	}
+}
+
 func TestMemberToolEvent(t *testing.T) {
 	limit := strings.Repeat("x", 128<<10)
+	for _, name := range []string{"tools_list", "tools_skill", "tools_run"} {
+		event := Event{Kind: "cli", Args: []string{name}, Call: "c", Input: limit}
+		if event.ValidMemberEvent() || event.ValidForTools("unknown") || !event.ValidForTools(MemberReadTools) {
+			t.Fatal("registration boundary", name)
+		}
+		event.Input += "x"
+		if event.ValidForTools(MemberReadTools) {
+			t.Fatal("excess read input")
+		}
+	}
 	for _, tc := range []struct {
 		args        []string
 		call, input string

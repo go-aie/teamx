@@ -245,6 +245,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		if id.Scope.Members || id.Scope.PerCollaboration {
 			c.Hello.MemberTools = workerlink.MemberTools
+			c.MemberRead = true
 		}
 		c.Execute = scopedExecutor(root, &checked, display, c.Hello.ExecutionScope(), roomMemberFactory)
 		c.OnReceipt = display.receipt

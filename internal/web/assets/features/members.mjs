@@ -109,7 +109,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       const data = await request(`/v1/tools/bindings?${q}`);
       if (!current() || !toolsCurrent(v) || read !== v.cliRead) return;
       v.cli = data;v.cliConnected=true;
-      if (!v.attentionBusy) {
+      if (!v.member.remote && !v.attentionBusy) {
         try { const attention=await request("/v1/member/input-attention",{...v.identity,agent_id:v.member.agent_id,membership_id:v.member.membership_id,expected_version:0});if(current()&&toolsCurrent(v)&&read===v.cliRead)v.attention=attention; } catch { /* Older runtimes do not expose input preferences. */ }
       }
       if (!background) v.cliResult = null;
@@ -159,7 +159,12 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     input.setAttribute("aria-label",`${typeof item==="string" ? item : item.name} 使用工具`);
     input.checked=v?.cliPending?.tool===key ? v.cliPending.enabled : v?.cliConflict?.tool===key ? v.cliConflict.enabled : !!b;
     input.disabled=!v?.cli || !v.cliConnected || workspaceUI.workspaceView?.platformsConnected===false || !d || !!workspaceUI.workspaceView?.memberToolBusy || onboardingUI.onboarding.busy || !state.connected || !state.catalogConnected || discussionBusy() || (!b && typeof item!=="string" && item.validation?.status!=="valid");
-    text.textContent="工具";label.append(input,text);
+    if (v?.member.remote) {
+      text.textContent = [item.name, item.validation?.username].filter(Boolean).join(" · ");
+      input.setAttribute("aria-label", `允许只读查询 ${text.textContent}`);
+      input.setAttribute("aria-describedby","agent-read-notice");
+    } else text.textContent="工具";
+    label.append(input,text);
     input.addEventListener("change",()=>changeMemberTool(v,item,input.checked));return label;
   }
 
@@ -175,12 +180,12 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     ws.memberToolBusy=true;v.cliPending={tool:key,enabled};v.cliResult=null;v.cliRead=(v.cliRead || 0)+1;renderMemberTools(v);
     let message="";
     try {
-      const next=await request("/v1/tools/bind",{...v.identity,expected_binding_revision:v.cli.target_revisions?.[bindingKey] ?? 0,binding,enabled,platform_version:enabled && typeof item!=="string" ? item.version : 0},undefined,enabled && profileUI.supports?.(d) ? 70000 : 10000);
+      const next=await request("/v1/tools/bind",{...v.identity,...(v.member.remote && enabled ? {read_device:v.member.runner.device} : {}),expected_binding_revision:v.cli.target_revisions?.[bindingKey] ?? 0,binding,enabled,platform_version:enabled && typeof item!=="string" ? item.version : 0},undefined,enabled && profileUI.supports?.(d) ? 70000 : 10000);
       if(toolsCurrent(v))v.cli={...v.cli,...next};
       message=`${typeof item==="string" ? item : item.name} 工具${enabled ? "已启用" : "已停用"}。`;
       if(enabled && next.capabilities?.capabilities?.some(c=>c.configured && c.state!=="ready"))message+=" 部分动作暂不可用，请核对平台权限或本人投递核验状态。";
     } catch(error) {
-      if(error.code==="conflict")v.cliConflict={tool:key,enabled};
+      if(error.code==="conflict" && !v.member.remote)v.cliConflict={tool:key,enabled};
       message=error.code==="conflict" ? "该成员的工具设置已变化，本次未保存。请核对当前设置后重试。" : error.code==="user_authorization_required" ? "尚未保存，请先补全当前平台连接的用户授权。" : ["conflict","identity","request","capacity"].includes(error.code) ? "保存失败，请核对当前成员、平台与权限后重试。" : "保存结果未确认，请核对读回状态；不会自动重发。";
     } finally {
       ws.memberToolBusy=false;v.cliPending=null;
@@ -295,8 +300,35 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     }
   }
 
+  function renderRemoteReads(member, v, ws) {
+    const area = $("agent-reads");
+    area.hidden = !member?.remote || !member.runner.member_reads;
+    const accounts = $("agent-read-accounts");
+    accounts.replaceChildren();
+    if (area.hidden) return;
+    const device = member.remote.name || member.runner.host;
+    $("agent-read-notice").textContent = `开启后，该账号的查询结果将交给「${device}」上的 Codex 及其模型服务。可随时在此停用，已交付的内容无法收回。`;
+    const status = $("agent-read-status");
+    if (!v || !toolsCurrent(v) || !v.cli || !ws?.allPlatforms) {
+      status.textContent = v?.cliReadState?.error || ws?.platformsConnected === false ? "账号状态不可用，请刷新。" : "正在读取账号…";
+      return;
+    }
+    const items = memberPlatformItems(ws, v).filter(item =>
+      v.cli.catalog.some(d => d.member_read && d.provider === item.provider));
+    for (const item of items) accounts.append(toolSwitch(v, item));
+    const issues = items.map(item => toolIssue(v, item)).filter(Boolean);
+    status.textContent = !v.cliConnected ? "账号状态不可用，请刷新。" : issues.join(" ") ||
+      (!items.length ? "待配置，请先在设置中连接支持只读查询的账号。" :
+        items.some(item => toolBinding(v, item)) ? "" : "待配置，尚未授权任何账号。");
+  }
+
   function renderMemberPlatforms() {
     const ws=workspaceUI.workspaceView,target=notificationsUI.memberNotificationTarget(),v=memberToolsView;
+    renderRemoteReads(selectedAgent(), v, ws);
+    if (selectedAgent()?.remote) {
+      $("member-notification-sources").hidden=true;
+      return;
+    }
     $("member-notification-sources").hidden=!state.managed || !ws || !target;
     if(!ws || !target)return;
     const items=memberPlatformItems(ws,v),configured=items.filter(item=>memberHasPlatform(item,target,v));
@@ -491,7 +523,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     }
     readingView?.();
     const selected = selectAgentTab(tab);
-    if (state.managed && !current.remote) void openMemberTools(current, { automatic });
+    if (state.managed && (!current.remote || current.runner.member_reads)) void openMemberTools(current, { automatic });
     if (compactViewport(window) && !conversationFocus) {
       $("activity-dialog").scrollIntoView({ block: "start" });
       $("close-activity").focus({preventScroll:true});
@@ -547,7 +579,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
     const remote = member.remote;
-    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model, "仅文本"].filter(Boolean).join(" · ") : "");
+    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
     $("agent-status").textContent = remote?.issue && member.execution?.paused ? "已暂停 · " + remote.issue : remote?.issue || (member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
       ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status);
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));

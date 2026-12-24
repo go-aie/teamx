@@ -58,14 +58,15 @@ type snapshot struct {
 	Report            *workerlink.Report
 }
 type Proxy struct {
-	work     map[string]*operation
-	mu       sync.Mutex
-	current  snapshot
-	path     string
-	writer   *persistence.Writer
-	changed  chan struct{}
-	lastSync time.Time
-	wait     time.Duration
+	memberRead bool // only the current authenticated session
+	work       map[string]*operation
+	mu         sync.Mutex
+	current    snapshot
+	path       string
+	writer     *persistence.Writer
+	changed    chan struct{}
+	lastSync   time.Time
+	wait       time.Duration
 }
 
 // GrantIdentity reads the routing fields without recovering or changing turns.
@@ -290,6 +291,7 @@ func (s snapshot) canRecheck() bool {
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
+	MemberRead         bool
 	Scope              workerlink.Scope
 	Name               string
 	Paused, Revoked    bool
@@ -353,7 +355,7 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{
+	v := Status{MemberRead: p.memberRead,
 		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
@@ -403,6 +405,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 		w.WriteHeader(400)
 		return
 	}
+	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
 	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -462,6 +465,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 					return result, 503
 				}
 			}
+			p.memberRead = q.MemberRead && h.ExecutionScope().Members
 			p.lastSync = time.Now()
 		case "recheck":
 			// A job may have been admitted since the device last synchronized.

@@ -11,6 +11,36 @@ const toolToggle=(ui,id)=>row(ui,id).children[1].children[2].children[0];
 
 const directRoom=()=>({service_epoch:"manager",operator:"tester",teams:[],rooms:[{room_id:"R",room_instance:"instance-R",name:"助理",is_direct:true,status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:"runtime"}}]});
 
+test("remote read access shows the saved account after a conflict and sends the selected device only on enable",async()=>{
+ const api=fixture({empty:true}),room=directRoom(),device="d".repeat(64);
+ room.rooms[0].remote_codex=true;
+ api.members.splice(1);
+ Object.assign(api.members[0],{remote:{name:"测试电脑"},runner:{kind:"codex",device,member_reads:true}});
+ api.platforms.push({id:"mail",name:"Gmail",provider:"gmail",version:7,validation:{status:"valid",username:"reader@example.test"}});
+ api.tools.catalog.push({name:"gmail",provider:"gmail",member_read:true});
+ api.hook=(path,body)=>{
+   if(path==="/v1/rooms")return room;
+   if(path!=="/v1/tools/bind")return;
+   if(calls(api,path).length===1)throw Object.assign(new Error("changed"),{code:"conflict"});
+   api.tools.bindings=body.enabled?[body.binding]:[];
+   return structuredClone(api.tools);
+ };
+ const ui=await launch(api);await settle();
+ const accounts=ui.el("agent-read-accounts"),toggle=()=>accounts.children[0].children[0];
+ assert.equal(accounts.children.length,1);
+ assert.match(ui.el("agent-read-notice").textContent,/测试电脑.*无法收回/);
+ assert.equal(ui.el("agent-tab-platforms").hidden,true);
+ for(const [enabled,saved] of [[true,false],[true,true],[false,false]]){
+   const input=toggle();input.checked=enabled;await input.emit("change");await settle();
+   const {body}=calls(api,"/v1/tools/bind").at(-1);
+   assert.equal(body.binding.platform_id,"mail");
+   assert.equal(body.read_device,enabled?device:undefined);
+   assert.equal(body.platform_version,enabled?7:0);
+   assert.equal(toggle().checked,saved);
+ }
+ assert.equal(calls(api,"/v1/tools/bind").length,3);
+});
+
 test("switching member tabs preserves an automatic pending tool read and completes the platform count",async()=>{
  const api=fixture();let release;
  api.members.splice(1);

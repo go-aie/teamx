@@ -15,12 +15,16 @@ import (
 )
 
 func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) agent.Factory {
-	return v.RoomMemberFactory(request, membertools.RoomTextV1(), t.memberTool)
+	defs := membertools.RoomTextV1()
+	if t.tools == link.MemberReadTools {
+		defs = membertools.RoomReadV1()
+	}
+	return v.RoomMemberFactory(request, defs, t.memberTool)
 }
 
 func (t deviceTurn) memberTool(ctx context.Context, call, name, args string) (string, error) {
 	event := link.Event{Kind: "cli", Call: call, Args: []string{name}, Input: args}
-	if !event.ValidMemberEvent() {
+	if !event.ValidForTools(t.tools) {
 		return "", link.ErrProtocol
 	}
 	reply, err := t.send(ctx, event)

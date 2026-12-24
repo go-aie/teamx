@@ -310,7 +310,7 @@ func (b dshBackend) sessionToolEnv(opts SessionOptions, lead bool) (map[string]s
 		toolEnv["TEAMX_AGENT_ID"] != opts.AgentID || toolEnv["TEAMX_MEMBERSHIP_ID"] != opts.MembershipID {
 		return nil, errors.Join(errBackendPaused, ErrIdentity)
 	}
-	if b.runtimeBinding().tools == toolsRoomText {
+	if b.memberRemote() {
 		return nil, nil
 	}
 	if b.managedAssignment != "" {
@@ -337,6 +337,8 @@ func (b dshBackend) sessionToolEnv(opts SessionOptions, lead bool) (map[string]s
 func (b dshBackend) sessionGuides(lead bool) (string, string) {
 	r := b.runtimeBinding()
 	switch {
+	case r.tools == toolsRoomRead:
+		return remoteReadGuide, ""
 	case r.tools == toolsRoomText:
 		return remoteMemberGuide, ""
 	case r.backend == "codex":

@@ -197,6 +197,10 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				if title == "" {
 					return turn, r, errors.New("unauthorized member tool")
 				}
+				if len(q.Arguments) > 128<<10 && membertools.IsRead(q.Tool) && len(q.CallID) <= 256 {
+					e = errors.New("Request exceeds 128 KiB. No read performed. Narrow the request.")
+					break
+				}
 				if len(q.Arguments) > 128<<10 || len(q.CallID) > 256 {
 					return turn, r, errProof
 				}

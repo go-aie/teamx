@@ -66,17 +66,20 @@ type RoomMessage struct {
 
 // Device and Host are frozen only for managed remote conversations.
 type RunnerConfig struct {
-	Device  string `json:"device,omitempty"`
-	Host    string `json:"host,omitempty"`
-	Kind    string `json:"kind"`
-	Profile string `json:"profile"`
+	MemberReads bool   `json:"member_reads,omitempty"`
+	Device      string `json:"device,omitempty"`
+	Host        string `json:"host,omitempty"`
+	Kind        string `json:"kind"`
+	Profile     string `json:"profile"`
 }
 
 func (r RunnerConfig) valid() bool {
 	if r.Device != "" || r.Host != "" {
-		return r == memberRunner(r.Device, r.Host) && validWorkerID(r.Device) && validText(r.Host) && len(r.Host) <= 128
+		expected := memberRunner(r.Device, r.Host)
+		expected.MemberReads = r.MemberReads
+		return r == expected && validWorkerID(r.Device) && validText(r.Host) && len(r.Host) <= 128
 	}
-	return (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	return !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
 // Decode only the current runner configuration.

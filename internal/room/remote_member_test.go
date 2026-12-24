@@ -32,7 +32,18 @@ type remoteDM struct {
 
 func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
+	return newRemoteConversation(t, false, connect)
+}
+func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy, string, link.Scope)) remoteDM {
+	t.Helper()
 	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
+	if reads {
+		space, err := newOpaqueID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope.Space = space
+	}
 	key := rand.Text()
 	device := link.Fingerprint(key)
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)
@@ -43,13 +54,22 @@ func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) 
 		t.Fatal(err)
 	}
 	connect(p, key, scope)
-	m := directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
 	a := workerTestAccess(t.TempDir(), scope)
+	var m *roomManager
+	if reads {
+		m, _, _, _, _ = connectNativeWithInputs(t, true, func(m *roomManager, _ *service) { m.config.access = a })
+		m.config.cliPath = os.Args[0]
+		t.Setenv("TEAMX_REMOTE_MEMBER_READS", "1")
+		m.defaultRuntime = testTeamDefinition(t).Runtime
+	} else {
+		m = directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
+	}
 	a.executions = make(map[[32]byte]executionBinding)
 	m.config.access, m.config.unifiedInputs = a, true
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{device: p}}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice = device
+	sel.MemberReads = reads
 	room, err := m.create(sel)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +82,9 @@ func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) 
 	}
 	config, state := readManagedRoom(t, m, room)
 	member := state.Members[0]
-	if config.Members[0].ModelSelection != nil || member.Runner != memberRunner(device, p.Status().Hello.Host) {
+	expected := memberRunner(device, p.Status().Hello.Host)
+	expected.MemberReads = reads
+	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
 	}
 	svc := openRoomOK(t, m, room, "open-dm")
@@ -96,7 +118,7 @@ func (d remoteDM) check(t *testing.T, start time.Time, user PostReceipt, want st
 		if !status.Active && s.LatestSeq > user.Seq && d.proxy.Status().Capacity == 1 {
 			msg := s.Messages[user.Seq]
 			if s.LatestSeq != user.Seq+1 || msg.Author.Kind != "agent" || msg.AuthorMembershipID != d.id.MembershipID || msg.Text != want || s.Members[0].ReadThrough < user.Seq || len(s.TaskPlans) != 0 {
-				t.Fatal("unexpected publication", msg.Text, s.LatestSeq, s.Members[0].ReadThrough)
+				t.Fatal("unexpected publication", s.LatestSeq, s.Members[0].ReadThrough)
 			}
 			t.Logf("user_seq=%d published_ms=%d settled_ms=%d", user.Seq, msg.CreatedAt.Sub(start).Milliseconds(), time.Since(start).Milliseconds())
 			return

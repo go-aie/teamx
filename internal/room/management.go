@@ -104,6 +104,7 @@ func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 }
 
 type roomSelection struct {
+	MemberReads   bool   `json:"member_reads,omitempty"`
 	MemberDevice  string `json:"member_device,omitempty"`
 	Collaboration bool   `json:"collaboration,omitempty"`
 	IsDirect      bool   `json:"is_direct"`
@@ -537,6 +538,7 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		runner := managedRunner(c, member.AgentID)
 		if device := e.Selection.MemberDevice; device != "" {
 			runner = memberRunner(device, member.Runner.Host)
+			runner.MemberReads = e.Selection.MemberReads
 			if c.Version != managedConfigVersion || len(c.Members) != 1 || member.ModelSelection != nil || member.ComputerEnabled || member.ComputerTarget != "" || member.ComputerDeviceID != "" || len(member.ToolEnv) != 0 || c.WorkspaceVersion != 1 || c.Workspace.Repository != nil || c.Workspace.Binding != nil || len(init.Resources) != 0 || member.Instructions != remoteAssistantRole {
 				return ErrIdentity
 			}

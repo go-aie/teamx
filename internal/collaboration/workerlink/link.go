@@ -107,11 +107,17 @@ func (h Hello) ValidLimit() bool {
 }
 
 type Report struct{ Agent, Version, Model, Failure string }
+
+// Negotiated per live connection, outside the strictly decoded v1 Hello
+// and pair records. The server acknowledges the offer on opted-in Jobs only.
+const MemberReadHeader = "X-TeamX-Member-Read"
+
 type Request struct {
-	Session  string
-	Hello    *Hello `json:",omitempty"`
-	Revision string
-	Report   *Report `json:",omitempty"`
+	MemberRead bool `json:"-"`
+	Session    string
+	Hello      *Hello `json:",omitempty"`
+	Revision   string
+	Report     *Report `json:",omitempty"`
 }
 type Turn struct {
 	Member         string `json:",omitempty"`
@@ -130,6 +136,7 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	MemberRead           bool
 	OnConnection         func(online bool)
 	OnReceipt            func(Turn, bool)
 	Execute              Executor
@@ -164,6 +171,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	if c.MemberRead && (action == "connect" || action == "sync") && c.Hello.ExecutionScope().Members {
+		req.Header.Set(MemberReadHeader, MemberReadTools)
+	}
 	resp, err := c.Client.Do(req)
 	if err != nil {
 		var cert *tls.CertificateVerificationError

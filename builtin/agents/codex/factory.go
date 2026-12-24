@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -73,7 +74,8 @@ func (factory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path stri
 }
 
 type state struct {
-	RoomTools                                                     bool `json:",omitempty"`
+	ToolDigest                                                    string `json:",omitempty"`
+	RoomTools                                                     bool   `json:",omitempty"`
 	Thread, Workspace, Account, Assignment, Instructions, Runtime string
 	Version, HostDigest                                           string
 	Model, ConfigDigest                                           string
@@ -140,7 +142,20 @@ func (factory) CheckReset(dir string) error {
 	_, err := settledState(dir)
 	return err
 }
+
+// Older RoomTools snapshots registered exactly room-text/v1. Any other
+// registration must match the original native thread, including schemas.
+func (f factory) toolDigest() string {
+	if f.tool == nil || slices.Equal(f.tools, membertools.RoomTextV1()) {
+		return ""
+	}
+	raw, _ := json.Marshal(f.tools)
+	return hashText(string(raw))
+}
 func (f factory) checkDelivery(v state) error {
+	if v.ToolDigest != f.toolDigest() {
+		return errProof
+	}
 	if v.RoomTools != (f.tool != nil) || v.Call != "" && v.injected() != f.inject {
 		return errProof
 	}
@@ -313,7 +328,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		retained = true
 		return w, nil
 	}
-	w.v = state{RoomTools: f.tool != nil, Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
+	w.v = state{ToolDigest: f.toolDigest(), RoomTools: f.tool != nil, Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}

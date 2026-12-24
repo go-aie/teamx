@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/registry"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -45,14 +46,16 @@ type toolSelection struct {
 }
 type toolsRequest struct {
 	ServiceInfo
-	Caller     Caller   `json:"caller"`
-	Tool       string   `json:"tool,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Args       []string `json:"args,omitempty"`
-	toolRun    bool     // set only by serveToolRun
-	platformID string   // server-owned routing evidence; never accepted over HTTP
+	Caller     Caller           `json:"caller"`
+	Tool       string           `json:"tool,omitempty"`
+	Topic      string           `json:"topic,omitempty"`
+	Args       []string         `json:"args,omitempty"`
+	memberRead *memberReadGrant // Server-only. Never decoded from a tool request.
+	toolRun    bool             // set only by serveToolRun
+	platformID string           // server-owned routing evidence; never accepted over HTTP
 }
 type toolBindingChange struct {
+	ReadDevice   string `json:"read_device,omitempty"`
 	ServiceEpoch string `json:"service_epoch"`
 	RoomIdentity
 	Caller                  Caller       `json:"caller"`
@@ -169,6 +172,11 @@ func (m *roomManager) checkActionLedgerReaderLocked(ctx context.Context, req too
 }
 
 func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req toolsRequest, access toolMemberAccess) error {
+	if req.memberRead != nil {
+		return m.checkMemberAccessLocked(ctx, req, access, func(v MemberState) bool {
+			return canUseTools(v) || v.Runner.MemberReads && v.Runner.Device != ""
+		})
+	}
 	return m.checkMemberAccessLocked(ctx, req, access, canUseTools)
 }
 
@@ -378,12 +386,26 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	}
 	if req.Enabled {
 		members, err := m.toolRosterLocked(ctx, req.RoomIdentity)
-		if err != nil || !memberEligible(members, b.AgentID, b.MembershipID, canBindTools) {
+		if err != nil || !memberEligible(members, b.AgentID, b.MembershipID, func(v MemberState) bool {
+			if req.ReadDevice == "" {
+				return canBindTools(v)
+			}
+			if !entry.IsDirect || !entry.Selection.MemberReads || entry.Selection.MemberDevice != req.ReadDevice ||
+				!v.Runner.MemberReads || v.Runner.Device != req.ReadDevice || !m.workerOwner(req.Caller.ID) ||
+				b.ActionAuthorization != nil || len(b.CapabilityEvidence) != 0 || req.ExpectedBindingRevision == nil {
+				return false
+			}
+			runner, e := m.selectMemberDevice(req.ReadDevice, true)
+			return e == nil && v.Runner == runner
+		}) {
 			return f, nil, ErrIdentity
 		}
 		d, err := m.toolDefinition(b.Tool)
 		if err != nil {
 			return f, nil, err
+		}
+		if req.ReadDevice != "" && m.platformCatalog.MemberRead(d.Provider) == nil {
+			return f, nil, ErrIdentity
 		}
 		if d.Provider != "" {
 			file, err := m.platforms.Load()
@@ -478,7 +500,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 		projectCommittedCapabilityToolChange(req.prepared, f)
 	}
 	pending := m.cancelPlatformCallsLocked(func(c *platformCall) bool {
-		return c.owner == req.RoomIdentity && c.tool == b.Tool && c.platformID == b.PlatformID && c.agentID == b.AgentID && c.membershipID == b.MembershipID
+		return c.owner == req.RoomIdentity && c.agentID == b.AgentID && c.membershipID == b.MembershipID && (c.tool == membertools.ToolsList || c.tool == b.Tool && c.platformID == b.PlatformID)
 	})
 	err = m.notifyCollaborationLeadToolLocked(ctx, req.RoomIdentity)
 	return f, pending, err

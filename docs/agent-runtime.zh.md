@@ -21,6 +21,8 @@
 
 [正式适配器](../builtin/agents/codex/preflight.go)的 `CheckedRuntime.Factory` 继续绑定 Assignment 和协作 CLI。受控私信通过 `CheckedRuntime.RoomMemberFactory` 注册 `send`、`history_list`、`history_read`，与 Worker 共用 [RunPage](../builtin/agents/codex/page.go)。[R1](implementation/remote-codex-member-r1.zh.md) 只允许夹具创建。设备须有明确的成员用途授权和 `room-text/v1` 能力。成员按轮预留与协作共用的名额，发布和历史授权仍由 Room 核验。
 
+[A4 隔离验证](AGENT-BACKEND-MEMBER-INTERACTION-PLAN.zh.md#65-a4-实施与验证记录2026-12-24)为主动选择只读查询的新私信协商 `room-read/v1`，在文本工具上增加 `tools_list`、`tools_skill`、`tools_run`。工具集随会话冻结，账号授权由 Server 在查询、交付和重放时核验。停用账号后，原生线程仍可见通用工具名。旧文本私信不升级，正式输入和历史范围保持不变。
+
 每轮最多确认一页。还有未读时继续调度，末页才允许工作。若 Server 已确认末页且设备回执证明工作尚未放行，沿原代际和原调用复核原生正文，无需再读新页。发布结果未知时先按原消息 ID、作者、正文和回复目标核对 Room 记录。撤权后仅允许通过独立可信渠道核对原操作的退出证明。
 
 成员路径仅在同一页内复用进程。用只读权限注入正文，取消订阅后从隔离目录独立读取[原生会话记录](../builtin/agents/codex/injection.go)，再由 Room 确认消费。末页确认后再次检查账号、权限和原生证据，才允许工作。输入证明缺失时保留原调用，禁止换接收方式重投。工作一经放行，恢复只能核对原操作。已发布、进程已退出和设备已有退出回执需分别验证，见 [R0c.6](implementation/remote-codex-member-r0c6.zh.md)。

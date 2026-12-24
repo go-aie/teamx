@@ -27,6 +27,12 @@ func (m *roomManager) readToolMessages(ctx context.Context, req toolsRequest, q 
 	defer m.finishPlatformCall(call)
 	reads := m.connectionProviders[a.definition.Provider].Runtime.Reads
 	q.Access = referenceAccessBase(MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, a.account)
+	if req.memberRead != nil {
+		if a.account.CLIProfile != nil || reads.AccountMessages == nil || reads.Messages != nil {
+			return nil, ErrIdentity
+		}
+		q.Access.ToolBindingRevision = req.memberRead.revision
+	}
 	var result json.RawMessage
 	var readErr error
 	switch {

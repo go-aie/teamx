@@ -21,6 +21,7 @@ import (
 )
 
 type toolCatalogView struct {
+	MemberRead bool `json:"member_read,omitempty"`
 	tool.Definition
 	Actions []platform.ActionSpec `json:"actions,omitempty"`
 }
@@ -28,7 +29,7 @@ type toolCatalogView struct {
 func (m *roomManager) toolCatalogViewLocked() []toolCatalogView {
 	views := []toolCatalogView{}
 	for _, d := range m.toolDefinitions() {
-		v := toolCatalogView{Definition: d}
+		v := toolCatalogView{Definition: d, MemberRead: m.platformCatalog.MemberRead(d.Provider) != nil}
 		if caps, err := m.referenceCapabilities(d.Provider); err == nil {
 			for _, cap := range caps.Actions {
 				if cap.Spec.RequiresAuthorization {
@@ -103,8 +104,6 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 		if !decodeToolRequest(w, r, &req) {
 			return
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
 		if len(req.Args) != 0 || r.URL.Path == "/v1/tools/list" && req.Tool != "" {
 			writeAPIError(w, ErrRequest)
 			return
@@ -113,60 +112,24 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, invalidField("topic", "only tools skill accepts a topic"))
 			return
 		}
-		if m.managedWorkerLocked(req) {
-			writeAPIError(w, managedWorkerToolDenied())
-			return
-		}
-		if err := m.checkToolMemberAdmissionLocked(r.Context(), req, toolDiscoveryRead); err != nil {
-			writeAPIError(w, err)
-			return
-		}
-		f, err := m.readToolBindingsLocked(req.RoomIdentity)
-		if err != nil {
-			writeAPIError(w, err)
-			return
-		}
 		if r.URL.Path == "/v1/tools/skill" {
-			if err := m.checkToolEntryLocked(req); err != nil {
+			data, err := m.toolSkill(r.Context(), req)
+			if err != nil {
 				writeAPIError(w, err)
 				return
 			}
-			_, d, err := m.resolveToolBindingLocked(f, req)
-			if err == nil {
-				if req.Topic == "" {
-					if text, ok := m.platformCatalog.ToolText(d.Name, m.config.hostTools.restricted); ok && text.Topics["managed-code"] != "" {
-						lead, err := m.managedToolLead(req.RoomIdentity, d.Provider)
-						if err != nil {
-							writeAPIError(w, err)
-							return
-						}
-						if lead != nil {
-							req.Topic = "managed-code"
-						}
-					}
-				}
-				data, err := m.entrySkillTopic(d, req.Tool, req.Topic)
-				if err == nil {
-					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-					_, _ = w.Write(data)
-					return
-				}
-				if req.Topic != "" {
-					writeAPIError(w, invalidField("topic", err.Error()))
-					return
-				}
-			}
-			writeAPIError(w, ErrRequest)
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = w.Write(data)
 			return
 		}
-		selections, err := m.selectionsLocked(f, req.Caller)
+		m.mu.Lock()
+		entries, _, err := m.toolListLocked(r.Context(), req)
+		m.mu.Unlock()
 		if err != nil {
 			writeAPIError(w, err)
 			return
 		}
-		// Bound but unavailable entries retain their diagnostics. Disabled
-		// historical bindings are already excluded by selectionsLocked.
-		_ = json.NewEncoder(w).Encode(projectToolSelections(m.platformCatalog, m.config.hostTools.restricted, selections))
+		_ = json.NewEncoder(w).Encode(entries)
 		return
 	case "/v1/tools/bindings":
 		if r.Method != http.MethodGet {
@@ -242,7 +205,12 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, invalidField("expected_binding_revision", "required exact binding observation; explicit 0 means never configured"))
 			return
 		}
-		if err := m.prepareBindingEvidence(r.Context(), &req); err != nil {
+		if req.ReadDevice != "" {
+			if _, ok := m.workerManagementOrigin(r); !ok || !req.Enabled || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) || req.Binding.ActionAuthorization != nil || len(req.Binding.CapabilityEvidence) != 0 {
+				writeAPIError(w, ErrIdentity)
+				return
+			}
+		} else if err := m.prepareBindingEvidence(r.Context(), &req); err != nil {
 			writeAPIError(w, configurationNotApplied(err))
 			return
 		}

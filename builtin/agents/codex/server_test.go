@@ -188,6 +188,16 @@ func TestMemberToolsRoomTextV1(t *testing.T) {
 	if !bytes.Equal(req.Params.DynamicTools, compact.Bytes()) {
 		t.Fatalf("room-text/v1 registration changed: %s", req.Params.DynamicTools)
 	}
+	read := CheckedRuntime{}.RoomMemberFactory("request", membertools.RoomReadV1(), w.tool).(factory)
+	original := state{RoomTools: true}
+	extended := state{RoomTools: true, ToolDigest: read.toolDigest()}
+	if w.checkDelivery(original) != nil || read.checkDelivery(extended) != nil || w.checkDelivery(extended) == nil || read.checkDelivery(original) == nil {
+		t.Fatal("resumed with different native tools")
+	}
+	read.tools[3].Schema = "{}"
+	if read.checkDelivery(extended) == nil {
+		t.Fatal("ignored schema mismatch")
+	}
 	// A conflicting declaration must fail before any native request.
 	for _, name := range []string{"history_read", "collaboration", ""} {
 		defs[0].Name = name
@@ -259,10 +269,14 @@ func TestMemberToolCallbacks(t *testing.T) {
 		{"send", "send", "发送消息", false},
 		{"list", "history_list", "查询历史", true},
 		{"read", "history_read", "查询历史", true},
+		{"platform", "tools_run", "查询平台", true},
 		{"replacement", "example", "测试", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defs := membertools.RoomTextV1()
+			if membertools.IsRead(tc.tool) {
+				defs = membertools.RoomReadV1()
+			}
 			if tc.tool == "example" {
 				defs = replacement
 			}

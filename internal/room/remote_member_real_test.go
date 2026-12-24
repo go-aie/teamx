@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -21,12 +23,25 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
+type operationMeter struct {
+	http.ResponseWriter
+	bytes int
+}
+
+func (m *operationMeter) Unwrap() http.ResponseWriter { return m.ResponseWriter }
+func (m *operationMeter) Write(b []byte) (int, error) {
+	n, e := m.ResponseWriter.Write(b)
+	m.bytes += n
+	return n, e
+}
+
 // The fixture supplies the private pairing and creation selection. Both
 // processes use their normal startup, admission, tools and receipt paths.
 func TestRemoteMemberManagedReal(t *testing.T) {
 	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
 	interrupt := mode == "proof"
-	if mode != "1" && !interrupt {
+	reads := mode == "read"
+	if mode != "1" && !interrupt && !reads {
 		t.Skip("isolated real model comparison")
 	}
 	root := t.TempDir()
@@ -40,7 +55,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	}
 	var mu sync.Mutex
 	counts := map[string]int{}
-	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteConversation(t, reads, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == link.Prefix+"operation" {
 				var body bytes.Buffer
@@ -70,6 +85,20 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 					}
 				}
 				counts[kind]++
+				if reads && kind == "tools_run" {
+					var call struct{ Args []string }
+					operation := "other"
+					if json.Unmarshal([]byte(e.Input), &call) == nil && len(call.Args) > 0 {
+						switch call.Args[0] {
+						case "search", "message", "thread":
+							operation = call.Args[0]
+						}
+						if slices.Contains(call.Args, "--cursor") {
+							counts["continuation"]++
+						}
+					}
+					counts["read_"+operation]++
+				}
 				loseProof := interrupt && kind == "proof" && counts[kind] == 1
 				mu.Unlock()
 				if loseProof {
@@ -84,7 +113,13 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 					return
 				}
 			}
-			p.ServeDevice(w, r, "http://"+r.Host)
+			meter := &operationMeter{ResponseWriter: w}
+			p.ServeDevice(meter, r, "http://"+r.Host)
+			if reads && r.URL.Path == link.Prefix+"operation" {
+				mu.Lock()
+				counts["operation_bytes"] += meter.bytes + int(r.ContentLength)
+				mu.Unlock()
+			}
 		}))
 		t.Cleanup(ts.Close)
 		b, _ := json.Marshal(map[string]any{"Origin": ts.URL, "Key": key, "Scope": scope})
@@ -123,7 +158,33 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	if interrupt {
 		steps = steps[:1]
 	}
+	mail := testMail{subject: "TeamX-Read-Test-" + rand.Text()[:8], code: rand.Text()[:8]}
+	if reads {
+		d.m.platformHTTP = &mail
+		d.readBinding(t, true)
+		steps = []memberExchange{
+			{"请搜索 Gmail 主题为 " + mail.subject + " 的一封邮件，读取正文。仅回复邮箱、消息 ID 和正文验证码，用空格分隔。", "person@example.com ab12 " + mail.code},
+			{"刚才那封邮件的消息 ID 是什么？只回复 ID。", "ab12"},
+			{"请重新查询该邮箱。如果当前没有授权入口，只回复「已停用」。", "已停用"},
+		}
+	}
 	for i, step := range steps {
+		if reads && i == 1 {
+			old := d.m
+			room, e := old.workspaceRoom(d.id.RoomIdentity)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = old.close(); e != nil {
+				t.Fatal(e)
+			}
+			d.m = testManagerWithCatalog(t, old.store.dir, managerTestProfiles(t), old.platformCatalog)
+			d.m.config, d.m.workers, d.m.defaultRuntime, d.m.platformHTTP = old.config, old.workers, old.defaultRuntime, &mail
+			d.svc = openRoomOK(t, d.m, room.roomSummary, "after-restart")
+		}
+		if reads && i == 2 {
+			d.readBinding(t, false)
+		}
 		start := time.Now()
 		user := d.post(t, step.question)
 		attempts := 1
@@ -133,7 +194,14 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		}
 		d.check(t, start, user, step.answer, 3*time.Minute)
 		mu.Lock()
-		if counts["page"] != 1 || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || i == 2 && counts["command"] != 1 || i != 2 && counts["command"] != 0 || i == 3 && (counts["history_list"] == 0 || counts["history_read"] == 0) {
+		commands := 0
+		if !reads && i == 2 {
+			commands = 1
+		}
+		if reads && (mail.search.Load() != 1 || mail.body.Load() != 1 || i == 0 && counts["tools_run"] != 2 || i == 2 && counts["tools_list"] == 0) {
+			t.Error("unexpected read behavior", counts, "search requests", mail.search.Load(), "body requests", mail.body.Load())
+		}
+		if counts["page"] != 1 || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || i == 3 && (counts["history_list"] == 0 || counts["history_read"] == 0) {
 			t.Error("unexpected calls", counts)
 		}
 		t.Log("events", counts)

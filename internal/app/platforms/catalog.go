@@ -42,6 +42,9 @@ type ProfileSettings struct {
 }
 
 type Tool struct {
+	// MemberRead opts an internal account reader into remote text delivery.
+	// Only the bounded Messages operation is available on its Host.
+	MemberRead                      platformtools.Bind
 	Guidance                        *guidance.Tool
 	Bind                            platformtools.Bind
 	Process                         *ProcessAdapter
@@ -238,7 +241,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 		}
 		if d.Tool != nil {
 			t := d.Tool
-			if !tool.ValidName(t.Definition.Name) || t.Definition.Name != d.Type.ToolType || t.Definition.Provider != p || tools[t.Definition.Name] || t.Definition.Executable != "" || t.Definition.InternalOnly == (t.Executable != "") || t.Definition.InternalOnly != (t.Bind != nil) {
+			if t.MemberRead != nil && !t.Definition.InternalOnly || !tool.ValidName(t.Definition.Name) || t.Definition.Name != d.Type.ToolType || t.Definition.Provider != p || tools[t.Definition.Name] || t.Definition.Executable != "" || t.Definition.InternalOnly == (t.Executable != "") || t.Definition.InternalOnly != (t.Bind != nil) {
 				return nil, fmt.Errorf("%s: invalid or duplicate tool implementation", p)
 			}
 			if t.Process != nil && (t.Definition.InternalOnly || t.Process.Program == nil || t.Process.Arguments == nil || t.Process.Prepare == nil) {
@@ -461,7 +464,7 @@ func NewCatalogWithTools(independent []Tool, factories ...Factory) (*Catalog, er
 	}
 	for _, t := range independent {
 		d := t.Definition
-		if !tool.ValidName(d.Name) || tools[d.Name] || t.Executable == "" || d.Executable != "" || d.Provider != "" || d.InternalOnly || t.Bind != nil || len(d.Environment) != 0 {
+		if !tool.ValidName(d.Name) || tools[d.Name] || t.Executable == "" || d.Executable != "" || d.Provider != "" || d.InternalOnly || t.Bind != nil || t.MemberRead != nil || len(d.Environment) != 0 {
 			return nil, fmt.Errorf("invalid or duplicate independent tool: %q", d.Name)
 		}
 		if err := validateToolGuidance(t.Guidance); err != nil {
@@ -712,6 +715,17 @@ func cloneReferences(v platform.ReferenceCapabilities) platform.ReferenceCapabil
 		v.Actions[op] = action
 	}
 	return v
+}
+
+func (c *Catalog) MemberRead(provider string) platformtools.Bind {
+	if c != nil {
+		for _, d := range c.definitions {
+			if d.Type.Provider == provider && d.Tool != nil && d.Connection != nil && d.Connection.Authorization != nil {
+				return d.Tool.MemberRead
+			}
+		}
+	}
+	return nil
 }
 
 // ToolRuntime returns only the explicitly selected built-in application adapter.

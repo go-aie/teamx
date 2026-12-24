@@ -401,6 +401,7 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	}}
 	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
+		c.MemberRead = true
 	}
 	c.Execute = execute
 	done := make(chan struct{})
@@ -643,7 +644,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	stopB := connectControlled(t, ts, workers[b], keys[b], scope, 2)
 	stopC := connectControlled(t, ts, workers[unselected], keys[unselected], scope, 4)
 	dm := roomManager{config: serviceConfig{access: m.config.access, unifiedInputs: true}, workers: m.workers, defaultRuntime: m.defaultRuntime}
-	if _, err := dm.selectMemberDevice(b); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
+	if _, err := dm.selectMemberDevice(b, false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
 		t.Fatal("expected repository restriction on private conversation", err)
 	}
 	config := launchRemotePair(t, m, in, card, workers[b], workers[a])

@@ -39,6 +39,7 @@ const MemberCapability = "codex-member/r0"
 const PublicationUnknown = "Publication outcome unknown. Stop and reconcile the original message before continuing."
 
 const MemberTools = "room-text/v1"
+const MemberReadTools = "room-read/v1"
 
 // MemberOwner is stable across generation changes. Never use the R0
 // single-generation grant as authority for an ordinary member.
@@ -71,6 +72,9 @@ func (t Turn) ValidOwner(s Scope) bool {
 	return s.Members && s.Valid() && t.Assignment == "" && validGeneration(t.Generation) && strings.HasPrefix(t.Member, "member:") && err == nil && len(key) == 32 && e == nil && len(req) == 32
 }
 func (s Scope) AllowsJob(j Job) bool {
+	if j.Tools != "" && (j.Tools != MemberReadTools || !s.Members || j.Member == "" || !j.BriefActivity) {
+		return false
+	}
 	if p := j.Previous; p != nil && (!s.Members || j.Member == "" || !j.Resume || len(p.Call) != 26 || p.Call == j.Call || len(p.BodySHA256) != 64) {
 		return false
 	}
@@ -93,6 +97,7 @@ func (s Scope) AllowsJob(j Job) bool {
 }
 
 type Job struct {
+	Tools         string            `json:",omitempty"` // empty retains the exact room-text/v1 digest
 	Previous      *agent.ClosedPage `json:",omitempty"`
 	Member        string            `json:",omitempty"`
 	BriefActivity bool              `json:",omitempty"`
@@ -119,7 +124,15 @@ type Event struct {
 	Result              agent.TurnResult
 	Failure             string
 }
+
+// Delivery stays on the Server. Finish joins the original invocation
+// after output. Only Check may be retained for operation-local retries.
+type Delivery struct {
+	Finish func()
+	Check  func(context.Context) (context.Context, func(), error)
+}
 type Reply struct {
+	Delivery        *Delivery          `json:"-"`
 	Page            *agent.PageContent `json:",omitempty"`
 	Revision        uint64
 	Job             *Job
@@ -157,6 +170,11 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("X-Worker-Session", c.Session)
 	client := c.Client
+	if e.Kind == "cli" && len(e.Args) == 1 && membertools.IsRead(e.Args[0]) {
+		read := *client
+		read.Timeout = time.Minute
+		client = &read
+	}
 	if e.Kind == "source" {
 		download := *client
 		download.Timeout = SourceTimeout
@@ -224,7 +242,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
+		if v.Job.Tools != "" && !c.MemberRead || !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
 		result, err = c.Execute(ctx, *v.Job, send)
@@ -320,7 +338,8 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 }
 
 // Reject cross-purpose payloads before looking up a cached response.
-func (e Event) ValidMemberEvent() bool {
+func (e Event) ValidMemberEvent() bool { return e.ValidForTools(MemberTools) }
+func (e Event) ValidForTools(tools string) bool {
 	if e.Delta != nil || e.Checked != "" || e.Revision != 0 || e.Output != "" || e.Exit != 0 || len(e.Call) > 256 {
 		return false
 	}
@@ -350,7 +369,7 @@ func (e Event) ValidMemberEvent() bool {
 	case "page", "proof":
 		return len(e.Call) == 26 && len(e.Body) <= 4<<20
 	case "cli":
-		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && membertools.AllowsRoomTextV1(e.Args[0])
+		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (membertools.AllowsRoomTextV1(e.Args[0]) || tools == MemberReadTools && membertools.IsRead(e.Args[0]))
 	}
 	return false
 }

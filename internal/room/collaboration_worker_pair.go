@@ -292,6 +292,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	tasks := map[string][]string{}
 	usage := m.remoteOccupancy(tasks)
+	reads := m.memberReadsAvailable()
 	m.mu.Unlock()
 	router := w.router
 	router.mu.Lock()
@@ -313,7 +314,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		ID, Name, Host, OS, Arch, Model, Impact string
 		Scope                                   link.Scope
 		Tasks                                   []string
-		Paused, Revoked, TextDM                 bool
+		Paused, Revoked, TextDM, ReadDM         bool
 		Expires, RenewUntil                     time.Time
 		Online, Authorized, Ready, Checking     bool
 		Origin                                  string `json:",omitempty"`
@@ -349,7 +350,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			reconnect = s.Origin
 		}
 		devices = append(devices, device{Origin: reconnect, Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
-			Model: codex.Model, TextDM: s.Hello.ExecutionScope().Members, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			Model: codex.Model, TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}

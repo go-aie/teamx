@@ -512,6 +512,20 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	if _, code := p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Version: "test"}}); code != 200 {
 		t.Fatal(code)
 	}
+	// A text-only Worker can settle and run its old jobs, never claim
+	// the extended registration or receive its new JSON field.
+	read := j
+	read.Tools, read.BriefActivity = link.MemberReadTools, true
+	if !h.ExecutionScope().AllowsJob(read) || link.Digest(j) == link.Digest(read) {
+		t.Fatal("tool set missing from job identity")
+	}
+	if _, err := p.RunMember(t.Context(), device, read, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal("read job on old worker", err)
+	}
+	read.Tools = "unknown"
+	if h.ExecutionScope().AllowsJob(read) || h.ExecutionScope().AllowsJob(link.Job{Assignment: "worker", Tools: link.MemberReadTools, BriefActivity: true}) {
+		t.Fatal("unknown or mixed tools admitted")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -622,5 +636,22 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	status := p.Status()
 	if !status.CompletedMember(j.ID, j.Member, b.Generation, turn.Request) || status.Completed(j.ID, "") || status.CompletedMember(j.ID, j.Member, "other", turn.Request) || status.Pending(j.ID) {
 		t.Fatal("cross-purpose receipt")
+	}
+}
+
+func TestMemberReadReceiptLimit(t *testing.T) {
+	var op operation
+	value := link.Reply{Output: string(bytes.Repeat([]byte("<"), 128<<10))}
+	if op.boundRead(value) != value || op.readBytes <= len(value.Output) {
+		t.Fatal("encoded output not counted")
+	}
+	large := value
+	large.Output += "!"
+	if r := op.boundRead(large); r.Output != "" || r.Failure == "" {
+		t.Fatal("oversized output delivered")
+	}
+	op.readBytes = 4 << 20
+	if r := op.boundRead(value); r.Output != "" || r.Failure == "" || op.readBytes != 4<<20 {
+		t.Fatal("cache budget exceeded")
 	}
 }

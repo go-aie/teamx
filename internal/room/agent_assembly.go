@@ -62,7 +62,7 @@ func (b dshBackend) runtimeBinding() memberRuntimeBinding {
 	case r.backend != "codex":
 		r.tools = toolsBusiness
 	case b.memberRemote():
-		r.tools = toolsRoomText
+		r.tools = b.profile.remote.memberToolSet()
 	}
 	return r
 }

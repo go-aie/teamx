@@ -21,6 +21,7 @@ import (
 )
 
 type remoteFactory struct {
+	memberReads        bool
 	member             MemberIdentity
 	manager            *roomManager
 	input              func() *inputSession
@@ -53,6 +54,12 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	}
 	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
+func (f remoteFactory) memberToolSet() string {
+	if f.memberReads {
+		return link.MemberReadTools
+	}
+	return link.MemberTools
+}
 func (f remoteFactory) ready() bool { return f.proxy != nil && f.accepts(f.proxy.Status()) }
 
 // Use one live report for both target validation and the caller's version
@@ -66,7 +73,7 @@ func (f remoteFactory) accepts(s server.Status) bool {
 		return false
 	}
 	if f.member != (MemberIdentity{}) {
-		return s.Hello.ExecutionScope().Members
+		return s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead)
 	}
 	return s.Hello.Scope.AllowsRepository(f.repo)
 }
@@ -90,7 +97,7 @@ func readRemote(dir string) (remoteSession, error) {
 		return v, ErrIdentity
 	}
 	if v.Member != "" {
-		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || v.Tools != link.MemberTools || (v.Operation == "") != (v.Request == "") || v.Operation != "" && (len(v.Operation) != 26 || !validWorkerID(v.Request)) || v.Page != nil && !v.Page.valid() {
+		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || (v.Operation == "") != (v.Request == "") || v.Operation != "" && (len(v.Operation) != 26 || !validWorkerID(v.Request)) || v.Page != nil && !v.Page.valid() {
 			return v, ErrIdentity
 		}
 		if p := v.Publication; p != nil {
@@ -120,7 +127,9 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	}
 	if v.Member != "" {
 		var saved managedRoomConfig
-		if readSnapshot(filepath.Join(m.roomDir(opts.RoomID), "room-config.json"), &saved, maxPrivateFileBytes) != nil || saved.RoomIdentity != opts.RoomIdentity || !saved.IsDirect || len(saved.Members) != 1 || saved.Members[0].Runner != memberRunner(v.Device, v.Host) || saved.Members[0].MembershipID != opts.MembershipID {
+		expected := memberRunner(v.Device, v.Host)
+		expected.MemberReads = v.Tools == link.MemberReadTools
+		if readSnapshot(filepath.Join(m.roomDir(opts.RoomID), "room-config.json"), &saved, maxPrivateFileBytes) != nil || saved.RoomIdentity != opts.RoomIdentity || !saved.IsDirect || len(saved.Members) != 1 || saved.Members[0].Runner != expected || saved.Members[0].MembershipID != opts.MembershipID {
 			return ErrIdentity
 		}
 	}
@@ -183,7 +192,7 @@ func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 	if err != nil {
 		return err
 	}
-	if (v.Member != "") != (f.member != (MemberIdentity{})) || v.Member != "" && (v.Host != f.host || v.Binding.MemberIdentity != f.member) || v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
+	if (v.Member != "") != (f.member != (MemberIdentity{})) || v.Member != "" && (v.Tools != f.memberToolSet() || v.Host != f.host || v.Binding.MemberIdentity != f.member) || v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
 		return ErrIdentity
 	}
 	if v.Operation != "" && (f.proxy == nil || !v.completed(f.proxy.Status())) {
@@ -220,7 +229,7 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 		if f.input == nil || l.ExecutionBinding.MemberIdentity != f.member || l.ToolEnv["TEAMX_ASSIGNMENT_ID"] != "" {
 			return nil, ErrIdentity
 		}
-		state.Member, state.Host, state.Tools = link.MemberOwner(l.ExecutionBinding), f.host, link.MemberTools
+		state.Member, state.Host, state.Tools = link.MemberOwner(l.ExecutionBinding), f.host, f.memberToolSet()
 		if state.Member == "" {
 			return nil, ErrIdentity
 		}
@@ -301,6 +310,9 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	}
 	if c.state.Member != "" {
 		job.Member, job.BriefActivity = c.state.Member, true
+		if c.state.Tools == link.MemberReadTools {
+			job.Tools = c.state.Tools
+		}
 		t := remoteTurn{remoteComponent: c, page: page}
 		if err := t.prepareMember(ctx, &job); err != nil {
 			return zero, err
@@ -438,7 +450,7 @@ type remoteTurn struct {
 
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
 	if t.state.Member != "" {
-		if e.Operation != t.state.Operation || !e.ValidMemberEvent() {
+		if e.Operation != t.state.Operation || !e.ValidForTools(t.state.Tools) {
 			return v, link.ErrAuthorization
 		}
 	}

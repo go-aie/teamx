@@ -19,6 +19,7 @@ import (
 )
 
 type deviceTurn struct {
+	tools    string
 	progress *turnProgress
 	base     link.Manifest
 	dir      string
@@ -251,7 +252,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			go func() { defer close(done); progress.remind(watching) }()
 			defer func() { cancel(); <-done }()
 		}
-		t := deviceTurn{progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
+		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout}
 		var f agent.Factory
 		if member != nil {

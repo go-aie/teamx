@@ -97,6 +97,7 @@ type AccessContext struct {
 	PlatformID                 string          `json:"platform_id"`
 	Generation                 string          `json:"generation"`
 	PlatformVersion            uint64          `json:"platform_version"`
+	ToolBindingRevision        uint64          `json:"tool_binding_revision,omitempty"`
 	ActionAuthorizationVersion uint64          `json:"action_authorization_version,omitempty"`
 	CredentialVersion          uint64          `json:"credential_version"`
 }

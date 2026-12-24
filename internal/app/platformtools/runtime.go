@@ -42,6 +42,7 @@ type Bind func(Host) Runtime
 // Prepared keeps cancellation and settlement on the original admitted Call.
 // Close is invoked after execution AND transport output have finished.
 type Prepared struct {
+	Help    bool
 	Context context.Context
 	Close   func()
 	Run     func() ([]byte, error)
@@ -49,11 +50,12 @@ type Prepared struct {
 
 func Prepare(ctx context.Context, entry string, args []string, bind Bind, host Host) (Prepared, error) {
 	runtime := bind(host)
-	ctx, close, err := host.Admit(ctx, runtime.Help(args))
+	help := runtime.Help(args)
+	ctx, close, err := host.Admit(ctx, help)
 	if err != nil {
 		return Prepared{}, err
 	}
-	return Prepared{Context: ctx, Close: close, Run: func() ([]byte, error) { return runtime.Run(ctx, entry, args) }}, nil
+	return Prepared{Help: help, Context: ctx, Close: close, Run: func() ([]byte, error) { return runtime.Run(ctx, entry, args) }}, nil
 }
 
 // Diagnostic is authored application input/readiness feedback. The transport

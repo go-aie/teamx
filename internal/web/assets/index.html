@@ -524,6 +524,12 @@
             <div class="agent-state-row"><div class="agent-profile-status"><span id="agent-status" class="member-status" role="status"></span><span id="agent-model-alert" role="status" aria-live="polite" hidden></span></div><div id="agent-actions" class="member-actions" hidden></div></div>
           </div>
           <p id="agent-remote" class="agent-enable-hint quiet" hidden></p>
+          <section id="agent-reads" class="agent-enable-hint" aria-label="平台只读查询" hidden>
+            <strong>平台只读查询</strong>
+            <div id="agent-read-notice" class="quiet"></div>
+            <div id="agent-read-accounts"></div>
+            <div id="agent-read-status" class="quiet" role="status"></div>
+          </section>
           <p id="agent-error" class="agent-error form-error" role="status" hidden></p>
           <div id="agent-recovery-actions" class="member-actions agent-recovery-actions" hidden></div>
           <p id="agent-enable-hint" class="agent-enable-hint quiet" role="status" hidden></p>
@@ -757,6 +763,7 @@
           </div>
           <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
           <p id="direct-device-hint" class="quiet" role="status"></p>
+          <label id="direct-reads-option" class="workspace-check" hidden><input type="checkbox" id="direct-reads">使用平台只读查询，创建后在助理设置中选择账号</label>
           <p id="direct-device-notice" class="quiet">创建后，私信正文、可见历史和角色指令将发送至所选设备及其使用的模型服务。设备不可更换。</p>
         </div>
       </div>

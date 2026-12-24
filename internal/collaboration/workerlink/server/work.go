@@ -42,6 +42,7 @@ type operation struct {
 	done      chan link.Event
 	mu        sync.Mutex
 	receipts  map[string]receipt
+	readBytes int
 }
 type receipt struct {
 	digest string
@@ -65,7 +66,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	p.mu.Lock()
 	s := p.current
 	scope := s.Hello.ExecutionScope()
-	if job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	if job.Tools != "" && !p.memberRead || job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
@@ -205,7 +206,11 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(409)
 		return
 	}
-	if s.Turns[e.Operation].Member != "" && !e.ValidMemberEvent() {
+	var tools string
+	if op != nil {
+		tools = op.job.Tools
+	}
+	if s.Turns[e.Operation].Member != "" && !e.ValidForTools(tools) {
 		p.mu.Unlock()
 		w.WriteHeader(400)
 		return
@@ -240,7 +245,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	p.mu.Lock()
-	if !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
+	if tools != "" && e.Kind != "finish" && !p.memberRead || !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
@@ -313,10 +318,25 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 				w.WriteHeader(429)
 				return
 			}
-			v, err := op.handle(op.ctx, e)
+			callCtx := op.ctx
+			if e.Kind == "cli" && tools == link.MemberReadTools && membertools.IsRead(e.Args[0]) {
+				use, cancel := context.WithCancel(op.ctx)
+				defer cancel()
+				stop := context.AfterFunc(r.Context(), cancel)
+				defer stop()
+				callCtx = use
+			}
+			v, err := op.handle(callCtx, e)
 			reply = v
 			if err != nil {
 				reply.Failure = err.Error()
+			}
+			if delivery := reply.Delivery; delivery != nil {
+				if delivery.Finish != nil {
+					defer delivery.Finish()
+				}
+				reply.Delivery = &link.Delivery{Check: delivery.Check}
+				reply = op.boundRead(reply)
 			}
 			if e.Kind != "source" {
 				op.receipts[e.ID] = receipt{digest, reply}
@@ -375,7 +395,46 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 			reply = link.Reply{Failure: context.Canceled.Error()}
 		}
 	}
+	if delivery := reply.Delivery; delivery != nil {
+		use, release, err := delivery.Check(op.ctx)
+		if err != nil {
+			reply = link.Reply{Failure: "Access changed. No result delivered. Check tools_list before continuing."}
+		} else {
+			defer release()
+			controller := http.NewResponseController(w)
+			_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			done := make(chan struct{})
+			stop := context.AfterFunc(use, func() { _ = controller.SetWriteDeadline(time.Now()); close(done) })
+			defer func() {
+				if !stop() {
+					<-done
+				}
+			}()
+			if use.Err() != nil || r.Context().Err() != nil {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			if json.NewEncoder(w).Encode(reply) == nil {
+				_ = controller.Flush()
+			}
+			return
+		}
+	}
 	json.NewEncoder(w).Encode(reply)
+}
+
+// Charge escaped wire bytes to the operation. Never cache a prefix as a
+// successful response, or let retries execute the same rejected read again.
+func (op *operation) boundRead(reply link.Reply) link.Reply {
+	raw, err := json.Marshal(reply)
+	if err != nil || len(raw)+1 > link.MaxTransfer || len(reply.Output)+len(reply.Failure) > 128<<10 {
+		return link.Reply{Failure: "Result not delivered in full. Narrow the request or use a smaller page."}
+	}
+	if op.readBytes+len(raw) > 4<<20 {
+		return link.Reply{Failure: "Read budget exhausted. No result delivered. Stop and narrow the task in a new turn."}
+	}
+	op.readBytes += len(raw)
+	return reply
 }
 
 // WaitSettled joins a canceled turn without inferring process exit from

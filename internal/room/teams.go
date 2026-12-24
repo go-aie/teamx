@@ -341,7 +341,7 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			Runner: managedRunner(init.Config, member.ID)}, Name: member.Name, Instructions: member.Instructions,
 			ToolEnv: member.ToolEnv, Workspace: workspaceMemberPath(w, membership)})
 		if selection.MemberDevice != "" {
-			runner, err := m.selectMemberDevice(selection.MemberDevice)
+			runner, err := m.selectMemberDevice(selection.MemberDevice, selection.MemberReads)
 			if err != nil {
 				return e, err
 			}
@@ -367,6 +367,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if s.MemberReads && s.MemberDevice == "" {
+		return false
+	}
 	if s.MemberDevice != "" {
 		return !s.Collaboration && s.IsDirect && s.AgentRoleID == assistantRoleID && s.TeamID == "" && s.CreateID != defaultAssistantCreateID && validWorkerID(s.MemberDevice)
 	}
