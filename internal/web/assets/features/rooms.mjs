@@ -283,7 +283,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
             !d.Online ? "离线" : !d.TextDM ? (d.Scope.PerCollaboration ? "需升级 Worker" : "仅限指定仓库") :
             d.Paused ? "暂停接单" : r.Checking ? "正在预检" : r.Failure === "paused" ? "实例已暂停" :
             r.Failure === "login" ? "登录失效" : !r.Ready ? "预检未通过" : "";
-          const label = r.Runtime ? device + " · Codex · " + r.Runtime : device;
+          const claude = r.Backend === "claude";
+          const label = r.Runtime ? device + (claude ? " · Claude Code · " : " · Codex · ") + r.Runtime : device;
           const key = r.Runtime ? d.ID + "/" + r.Runtime : d.ID;
           const option = new Option(reason ? label + " · " + reason : label, key);
           if (reason) {
@@ -293,13 +294,13 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
             available.push(option);
             if (d.ReadDM) readDevices.add(key);
             const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
-            const hint = [r.Runtime && label + " · OpenAI", r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
+            const hint = [r.Runtime && label + (claude ? " · OpenCSG" : " · OpenAI"), r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
             deviceHints.set(key, {device:d.ID, hint, choice:r.Choice});
           }
         }
       }
       const current = deviceHints.get(previous);
-      const selected = current && current.choice?.model === previousChoice?.model && current.choice?.effort === previousChoice?.effort ? previous : "";
+      const selected = current && current.choice?.backend === previousChoice?.backend && current.choice?.model === previousChoice?.model && current.choice?.effort === previousChoice?.effort ? previous : "";
       const placeholder = new Option(available.length ? "请选择设备" : "暂无可用设备", "");
       setSelectOptions("direct-device", [placeholder, ...available, ...unavailable], selected);
       notice("direct-device-hint", available.length ? deviceHints.get(selected)?.hint || "" : unavailableDeviceHint(bound));
@@ -538,7 +539,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     renderDefaultAssistant();
     const visibleRooms = catalog.rooms.filter(matchesFilter);
     $("rooms-empty").hidden = visibleRooms.length > 0;
-    $("rooms-empty").textContent = !catalog.rooms.length ? state.externalOnly ? "点击右上角 ＋ 新建私信，在「管理设备」中配对 Codex。" : "还没有会话。点击右上角 ＋，新建私信或房间。"
+    $("rooms-empty").textContent = !catalog.rooms.length ? state.externalOnly ? "点击右上角 ＋ 新建私信，在「管理设备」中配对设备。" : "还没有会话。点击右上角 ＋，新建私信或房间。"
       : `暂无${filterLabels[conversationFilter]}。点击右上角 ＋ 新建，或切换筛选查看其他会话。`;
     $("new-room").disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending || !!catalog.write_error;
     const now = Date.now();

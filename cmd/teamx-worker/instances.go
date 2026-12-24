@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
@@ -17,13 +18,14 @@ import (
 )
 
 type instance struct {
-	ID      string  `toml:"id"`
-	Backend string  `toml:"backend"`
-	Home    *string `toml:"home"`
-	Binary  *string `toml:"binary"`
-	Model   *string `toml:"model"`
-	Effort  *string `toml:"model_reasoning_effort"`
-	Paused  bool    `toml:"paused"`
+	Credential *string `toml:"credential_file"`
+	ID         string  `toml:"id"`
+	Backend    string  `toml:"backend"`
+	Home       *string `toml:"home"`
+	Binary     *string `toml:"binary"`
+	Model      *string `toml:"model"`
+	Effort     *string `toml:"model_reasoning_effort"`
+	Paused     bool    `toml:"paused"`
 }
 
 func loadInstances() ([]instance, error) {
@@ -46,12 +48,24 @@ func loadInstances() ([]instance, error) {
 		return nil, fmt.Errorf("%s 无效，请检查 [[agents]]、字段和 TOML 语法，最多 %d 个实例；不接新工作请写 agents = []", path, link.MaxRuntimes)
 	}
 	seen := map[string]bool{}
-	for _, a := range config.Agents {
-		if !link.ValidRuntime(a.ID) || seen[a.ID] || a.Backend != "codex" {
-			return nil, fmt.Errorf("%s 实例 ID 无效或重复，或后端不受支持，请用唯一的小写 ID 和 backend = \"codex\"", path)
+	for i := range config.Agents {
+		a := &config.Agents[i]
+		if !link.ValidRuntime(a.ID) || seen[a.ID] || a.Backend != "codex" && a.Backend != link.Claude {
+			return nil, fmt.Errorf("%s 实例 ID 无效或重复，或后端不受支持，请用唯一的小写 ID 和 backend = \"codex\" 或 \"claude\"", path)
+		}
+		if a.Backend == link.Claude {
+			if a.Home != nil || a.Effort != nil || a.Model != nil && *a.Model != claude.Model {
+				return nil, fmt.Errorf("%s 仅支持 Claude Code + OpenCSG %s，不使用 home 或 model_reasoning_effort", a.ID, claude.Model)
+			}
+			if a.Credential == nil {
+				path := filepath.Join(home, ".teamx-worker", a.ID+".token")
+				a.Credential = &path
+			}
+		} else if a.Credential != nil {
+			return nil, fmt.Errorf("%s 的 Codex 实例不使用 credential_file", a.ID)
 		}
 		seen[a.ID] = true
-		for _, p := range []*string{a.Home, a.Binary} {
+		for _, p := range []*string{a.Home, a.Binary, a.Credential} {
 			if p == nil {
 				continue
 			}
@@ -59,7 +73,7 @@ func loadInstances() ([]instance, error) {
 				*p = filepath.Join(home, tail)
 			}
 			if !filepath.IsAbs(*p) {
-				return nil, fmt.Errorf("%s 的 home 和 binary 须为绝对路径或以 ~/ 开头", a.ID)
+				return nil, fmt.Errorf("%s 的 home、binary 和 credential_file 须为绝对路径或以 ~/ 开头", a.ID)
 			}
 		}
 	}
@@ -89,6 +103,14 @@ func doctor(ctx context.Context, instances []instance, full bool) error {
 			fmt.Println(a.ID, "已暂停")
 			continue
 		}
+		if a.Backend == link.Claude {
+			if _, err := a.checkClaude(ctx, full); err != nil {
+				failures = append(failures, fmt.Errorf("Claude Code %s %w", a.ID, err))
+			} else {
+				fmt.Printf("[%s] Claude Code %s · OpenCSG %s · 本机安装与凭据文件检查通过\n", a.ID, claude.Version, claude.Model)
+			}
+			continue
+		}
 		binary, auth, prefs, err := a.inputs()
 		var checked codex.CheckedRuntime
 		if err == nil {
@@ -111,6 +133,8 @@ func runtimeRoot(root, id string) string {
 	return filepath.Join(root, "runtime-"+id)
 }
 
+var errAccountChanged = errors.New("实例账号已变化，请恢复原登录或为新账号使用其他 ID。")
+
 // The device lock serializes starts. Keep the first checked account even
 // across pauses and list edits, independently of native thread rotation.
 func bindAccount(root, account string) error {
@@ -127,7 +151,7 @@ func bindAccount(root, account string) error {
 		return err
 	}
 	if saved != account {
-		return fmt.Errorf("实例账号已变化，请恢复原登录或为新账号使用其他 ID。%w", codex.ErrLogin)
+		return errAccountChanged
 	}
 	return nil
 }
@@ -138,7 +162,7 @@ func configureInstances(c *link.Connector, instances []instance, root string, di
 	} else {
 		c.Runtimes = map[string]link.Runtime{}
 		c.OnIncompatible = func() {
-			fmt.Fprintln(os.Stderr, "请先升级 TeamX 服务端以启用实例清单，当前仅核对旧回执。")
+			fmt.Fprintln(os.Stderr, "请检查成员用途授权并升级 TeamX 服务端。不兼容的实例仅核对旧回执。")
 		}
 		if len(instances) == 0 {
 			fmt.Fprintln(os.Stderr, "实例列表为空，仅核对旧回执。")
@@ -146,6 +170,10 @@ func configureInstances(c *link.Connector, instances []instance, root string, di
 	}
 	for _, a := range instances {
 		dir := runtimeRoot(root, a.ID)
+		if a.Backend == link.Claude {
+			c.Runtimes[a.ID] = a.claudeRuntime(dir, display, c.Hello.ExecutionScope(), quiet)
+			continue
+		}
 		var checked atomic.Pointer[codex.CheckedRuntime]
 		var changed func() bool
 		needs := func() bool { return changed != nil && changed() }
@@ -198,13 +226,16 @@ func instancePrefix(id string) string {
 func logReport(id string, r link.Report, err error, quiet bool) link.Report {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, instancePrefix(id)+err.Error())
-		r = link.Report{Agent: "codex", Failure: "preflight"}
+		if r.Agent == "" {
+			r.Agent = "codex"
+		}
+		r = link.Report{Agent: r.Agent, Failure: "preflight"}
 		switch {
 		case errors.Is(err, codex.ErrNetwork):
 			r.Failure = "network"
-		case errors.Is(err, codex.ErrLogin):
+		case errors.Is(err, errAccountChanged), errors.Is(err, codex.ErrLogin), errors.Is(err, claude.ErrLogin):
 			r.Failure = "login"
-		case errors.Is(err, codex.ErrRuntimeTimeout), errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
+		case errors.Is(err, claude.ErrRuntime), errors.Is(err, codex.ErrRuntimeTimeout), errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
 			r.Failure = "runtime"
 		}
 	}
@@ -212,4 +243,49 @@ func logReport(id string, r link.Report, err error, quiet bool) link.Report {
 		fmt.Printf("%sinspection version=%q model=%q failure=%q\n", instancePrefix(id), r.Version, r.Model, r.Failure)
 	}
 	return r
+}
+
+func (a instance) checkClaude(ctx context.Context, full bool) (claude.Runtime, error) {
+	var binary string
+	if a.Binary != nil {
+		binary = *a.Binary
+	}
+	return claude.Check(ctx, binary, *a.Credential, full)
+}
+
+func (a instance) claudeRuntime(root string, display progress, scope link.Scope, quiet bool) link.Runtime {
+	var current atomic.Pointer[claude.Runtime]
+	var changed func() bool
+	probe := func(ctx context.Context) link.Report {
+		report := link.Report{Agent: link.Claude}
+		if a.Paused {
+			report.Failure = "paused"
+			return report
+		}
+		changed = claude.LoginChanged(*a.Credential)
+		runtime, err := a.checkClaude(ctx, false)
+		if err == nil {
+			err = bindAccount(root, runtime.AccountFingerprint())
+		}
+		if err == nil {
+			current.Store(&runtime)
+			report.Model, report.Version, report.ModelOverride = claude.Model, claude.Version, a.Model != nil
+		} else {
+			current.Store(nil)
+		}
+		return logReport(a.ID, report, err, quiet)
+	}
+	execute := deviceExecutor(root, display, scope, func(j link.Job) (turnFactory, error) {
+		runtime := current.Load()
+		if runtime == nil || j.Runtime != a.ID || j.Backend != link.Claude || j.Model != claude.Model || j.Member == "" || !scope.Members {
+			return nil, link.ErrAuthorization
+		}
+		return func(t deviceTurn, request string) opener {
+			return claude.Factory{Runtime: *runtime, Request: request, Tools: t.definitions(), Call: t.memberTool, Authorize: func(ctx context.Context) error {
+				_, err := t.call(ctx, link.Event{Kind: "authorize", Call: j.Call})
+				return err
+			}}
+		}, nil
+	})
+	return link.Runtime{Backend: link.Claude, Probe: probe, NeedsProbe: func() bool { return changed != nil && changed() }, Execute: execute}
 }

@@ -137,16 +137,16 @@ func (b *dshBackend) bindAssignment(id MemberIdentity) {
 	}
 }
 
-// Codex has two supported roles. Only ordinary remote members use Room tools.
+// Only ordinary remote members use Room tools. Assignments require Codex.
 // Check the actual device factory as well as the frozen selection before Open.
-func (b dshBackend) checkCodexSession(id MemberIdentity) error {
+func (b dshBackend) checkRoomPageSession(id MemberIdentity) error {
 	f := b.profile.remote
 	if f != nil && (b.access == nil || f.access != b.access) {
 		return ErrIdentity
 	}
 	if b.managedAssignment != "" {
 		// A remote worker takes its device from the Assignment, never the DM.
-		if b.runner.Device != "" || b.memberRemote() || f == nil && !personalCodex(b.access) {
+		if b.runner.Kind != "codex" || b.runner.Device != "" || b.memberRemote() || f == nil && !personalCodex(b.access) {
 			return ErrIdentity
 		}
 		return nil
@@ -180,7 +180,7 @@ func (b dshBackend) CheckRun() error {
 	if b.memberRemote() {
 		return nil
 	}
-	if b.runner.Kind == "codex" {
+	if b.runner.usesRoomPage() {
 		_, err := b.selectedFactory().InspectRuntime(context.Background(), agent.Launch{})
 		return err
 	}
@@ -257,8 +257,8 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 		return nil, err
 	}
 	b.bindAssignment(opts.MemberIdentity)
-	if b.runner.Kind == "codex" {
-		if err := b.checkCodexSession(opts.MemberIdentity); err != nil {
+	if b.runner.usesRoomPage() {
+		if err := b.checkRoomPageSession(opts.MemberIdentity); err != nil {
 			release()
 			return nil, err
 		}
@@ -290,7 +290,7 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 // the bindings. A remote assistant receives no CLI environment.
 func (b dshBackend) sessionToolEnv(opts SessionOptions, lead bool) (map[string]string, error) {
 	toolEnv := make(map[string]string, len(b.profile.ToolEnv)+8)
-	if b.runner.Kind != "codex" {
+	if !b.runner.usesRoomPage() {
 		for key, value := range b.profile.ToolEnv {
 			toolEnv[key] = value
 		}
@@ -419,7 +419,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	if !b.memberRemote() {
 		component.BinaryPath, component.Workspace = p.BinaryPath, p.Workspace
 	}
-	if b.runner.Kind != "codex" {
+	if !b.runner.usesRoomPage() {
 		component.Execution, component.Environment = b.execution, b.environment
 		component.BinaryArgs, component.Artifact, component.Model = p.BinaryArgs, p.Artifact, p.Model.Clone()
 	}

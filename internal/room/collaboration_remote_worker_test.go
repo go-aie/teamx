@@ -433,7 +433,7 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 	if names != nil {
 		c.Runtimes = map[string]link.Runtime{}
 		for _, name := range names {
-			c.Runtimes[name] = link.Runtime{Probe: func(context.Context) link.Report { return report }, Execute: execute}
+			c.Runtimes[name] = link.Runtime{Backend: report.Agent, Probe: func(context.Context) link.Report { return report }, Execute: execute}
 		}
 	}
 	done := make(chan struct{})

@@ -82,16 +82,28 @@ func (r RunnerConfig) valid() bool {
 	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
+func (r RunnerConfig) usesRoomPage() bool { return r.Kind == "codex" || r.Device != "" }
+
 func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 	if !validRuntimeID(r.Runtime) || !validWorkerID(r.Device) || !validText(r.Host) || len(r.Host) > 128 {
 		return false
 	}
-	if !direct {
-		return teamIdentifier(agentID) && r == groupRunner(agentID, r.Device, r.Host).withRuntime(r.Runtime)
+	expected := memberRunner(r.Device, r.Host)
+	if direct {
+		if agentID != assistantRoleID {
+			return false
+		}
+		expected.MemberReads = r.MemberReads
+	} else {
+		if !teamIdentifier(agentID) {
+			return false
+		}
+		expected = groupRunner(agentID, r.Device, r.Host)
 	}
-	expected := memberRunner(r.Device, r.Host).withRuntime(r.Runtime)
-	expected.MemberReads = r.MemberReads
-	return agentID == assistantRoleID && r == expected
+	if r.Kind == "claude" && r.Runtime != "" {
+		expected.Kind = r.Kind
+	}
+	return r == expected.withRuntime(r.Runtime)
 }
 
 func (s RoomSnapshot) hasRemoteMember() bool {

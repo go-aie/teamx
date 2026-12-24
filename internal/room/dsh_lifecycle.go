@@ -249,7 +249,7 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 		backend.inputService = s
 	}
 
-	if runner.Kind == "codex" {
+	if runner.usesRoomPage() {
 		if remote := backend.profile.remote; remote != nil {
 			f := *remote
 			if !backend.memberRemote() {
@@ -365,7 +365,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 	if err != nil {
 		return result, err
 	}
-	if runner.Kind == "codex" && b.profile.remote == nil && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
+	if runner.usesRoomPage() && b.profile.remote == nil && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
 		result.blocked = "Codex worker unavailable on this installation"
 		return result, nil
 	}

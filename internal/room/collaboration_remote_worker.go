@@ -21,29 +21,44 @@ const (
 
 // Zero preserves the original fixed model and the encoding of old approvals.
 type remoteChoice struct {
+	Backend string `json:"backend,omitempty"`
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
 	Runtime string `json:"runtime,omitempty"`
 }
 
-func (c remoteChoice) effective() codex.Selection {
+func (c remoteChoice) effective() remoteChoice {
 	if c == (remoteChoice{}) {
-		return codex.DefaultSelection()
+		defaults := codex.DefaultSelection()
+		c.Model, c.Effort = defaults.Model, defaults.Effort
 	}
-	return codex.Selection{Model: c.Model, Effort: c.Effort}
+	return c
+}
+func (c remoteChoice) memberValid() bool {
+	if c.Backend == link.Claude {
+		return link.ValidRuntime(c.Runtime) && validText(c.Model) && len(c.Model) <= 256 && c.Effort == ""
+	}
+	return c.valid()
 }
 func (c remoteChoice) valid() bool {
-	if c.Runtime != "" {
-		return link.ValidRuntime(c.Runtime) && c.effective().Valid()
+	if c.Backend != "" {
+		return false
 	}
-	return c == (remoteChoice{}) || c.effective().Valid() && c.effective() != codex.DefaultSelection()
+	if c == (remoteChoice{}) {
+		return true
+	}
+	selection := codex.Selection{Model: c.Model, Effort: c.Effort}
+	return validRuntimeID(c.Runtime) && selection.Valid() && (c.Runtime != "" || selection != codex.DefaultSelection())
 }
 func reportedChoice(s server.Status) remoteChoice {
+	if s.Report != nil && s.Report.Agent == link.Claude {
+		return remoteChoice{Backend: link.Claude, Runtime: s.Runtime, Model: s.Report.Model}
+	}
 	if s.Report == nil || s.Report.Effort == "" {
 		return remoteChoice{}
 	}
 	c := remoteChoice{Runtime: s.Runtime, Model: s.Report.Model, Effort: s.Report.Effort}
-	if c.Runtime == "" && c.effective() == codex.DefaultSelection() {
+	if c == (remoteChoice{}).effective() {
 		return remoteChoice{}
 	}
 	return c
@@ -266,7 +281,7 @@ func anyReadyRemote(s server.Status) bool {
 		return true
 	}
 	for id := range s.Runtimes {
-		if readyRemote(s.ForRuntime(id)) {
+		if readyMemberRuntime(s.ForRuntime(id)) {
 			return true
 		}
 	}
@@ -333,6 +348,9 @@ func (m *roomManager) remoteDevices(repo string, allowed map[string]string) []re
 			ids = slices.Sorted(maps.Keys(s.Runtimes))
 		}
 		for _, rid := range ids {
+			if host == "" && s.Runtimes[rid].Agent == link.Claude {
+				continue
+			}
 			d := remoteDevice{ID: targetKey(id, rid), Runtime: rid, Host: host, Reason: "授权或仓库准入失效"}
 			if rid != "" {
 				d.Device = id

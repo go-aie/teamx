@@ -56,11 +56,11 @@ curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install.sh |
 
 ## 安装 TeamX Worker
 
-已有 TeamX Server 时，参与协作的电脑只需安装 Codex 和 Worker。支持 macOS（Apple Silicon、Intel）和 Linux（arm64、amd64，预览）。Windows 暂未提供安装包。
+已有 TeamX Server 时，在设备上安装 Worker 和要使用的 Agent。代码协作使用 Codex，文本私信和房间也可使用 [Claude Code](#配置-claude-code-文本成员)。支持 macOS（Apple Silicon、Intel）和 Linux（arm64、amd64，预览）。Windows 暂未提供安装包。
 
 **Linux 预览**请使用普通用户，确保 bubblewrap 和用户命名空间可用。两种架构的候选包已验证进程、沙箱和回环 HTTPS 恢复，真实 Codex 登录、模型线程恢复与完整跨机协作仍待验证。
 
-1. 在目标电脑上安装 Codex 并用 ChatGPT 登录。
+1. 使用 Codex 时，在目标电脑上安装 Codex 并用 ChatGPT 登录。仅使用 Claude Code 时，按下方说明配置实例。
 2. 打开 TeamX 网页「设置 → 协作」，点击 ＋ 添加设备。展开「如何安装 TeamX Worker？」，复制在线安装命令，在目标电脑的终端运行。目标电脑无法访问 GitHub 时，展开「离线安装」。准备期间不计时。
 3. 点击「开始配对」，复制连接命令并在同一终端运行。在 5 分钟内把终端显示的配对码填回网页，核对设备并确认绑定。若已过期，点击「重新配对」并运行新命令。协作期间保持终端运行。
 
@@ -85,6 +85,24 @@ bash install-worker.sh --archive teamx-worker-*.tar.gz
 终端默认显示连接状态、工作区准备、Codex 启动或恢复、检查结果、交付文件数和本轮耗时。方括号内的短标识用于区分并发执行的各轮任务。终端不逐条显示工具操作，也不显示完整命令、任务正文或模型回复。执行期间约两分钟没有新进度时会显示已用时间。本轮执行结束后，若回执未获服务端确认，终端会单独提示。交付物仍需按协作流程验收。
 
 如只想保留配对提示和异常等必要信息，在连接命令末尾加 `--quiet`，例如 `teamx-worker connect https://teamx.example.com --quiet`。
+
+### 配置 Claude Code 文本成员
+
+使用支持该功能的 Server 和 Worker，先升级 Server。当前验证组合为 macOS 上的 Claude Code `2.1.132` 和 OpenCSG `deepseek-v4.1-flash-1017`。Worker 从 `PATH` 或 `~/.local/bin/claude` 查找程序。把 OpenCSG 令牌单独保存在设备上的 `~/.teamx-worker/writer.token`，仅含令牌本身，使用普通文件并设置权限 `0600`。无需 Claude 订阅登录。不要把令牌写进 TOML 或发到房间。
+
+在 `~/.teamx-worker/config.toml` 中添加以下实例。可选路径支持绝对路径和 `~/` 开头的路径。
+
+```toml
+[[agents]]
+id = "writer"
+backend = "claude"
+# binary = "~/.local/bin/claude"
+# credential_file = "~/.teamx-worker/writer.token"
+```
+
+默认凭据文件名为 `<id>.token`。不要配置 `home` 或 `model_reasoning_effort`。运行 `teamx-worker doctor` 检查本地版本和凭据文件。只有 `doctor --full` 会向各启用实例的模型发送测试请求并检查恢复，消耗额度。修改配置后重启 Worker，用原地址连接，确认设备已获成员授权。在「新建私信」选择设备和实例，核对接收文本、历史与指令的模型服务后创建。已有助理可以加入多个文本房间。
+
+清单列出这台设备要启用的全部实例。可同时保留[命名 Codex 实例](scion.zh.md#同一设备使用多个-codex-实例)，共用设备名额。没有配置文件时仍使用原单实例 Codex。命名实例不能接管旧单实例会话。停用或换凭据前先暂停并核对未结清的工作。更换令牌请使用新 ID，保留原目录和原凭据供旧会话恢复。写入 `agents = []` 可停止接收新工作并继续核对原回执。
 
 ## 下载与校验
 

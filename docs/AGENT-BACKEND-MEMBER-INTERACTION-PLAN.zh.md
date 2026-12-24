@@ -1,16 +1,18 @@
 # TeamX Agent 架构解耦与多运行时接入方案
 
-2026-12-24 · 按 `eb1d5c25` 核对。本文是 A 系列的开发与验收主线。[实施档案](implementation/agent-backend-member-interaction-history.zh.md)保存 A0–A5、A9a 和 A9b 的原始设计、命令、逐轮结果及失败样本。[原远程 Codex 方案](REMOTE-CODEX-MEMBER-PLAN.zh.md)仅用于追溯 R0–R2。
+2026-12-24 · 按 `3c84fed7` 和 A8b 工作区候选核对。本文是 A 系列的开发与验收主线。[实施档案](implementation/agent-backend-member-interaction-history.zh.md)保存 A0–A5、A9a 和 A9b 的原始设计、命令、逐轮结果及失败样本。[原远程 Codex 方案](REMOTE-CODEX-MEMBER-PLAN.zh.md)仅用于追溯 R0–R2。
 
 ## 1. 下一步与已交付范围
 
 **[A6a 已实施，隔离协作复测通过](implementation/agent-backend-member-interaction-a6a.zh.md)。** 重启 Worker 后，新会话可使用兼容的本机模型偏好。原命令、私信和建房操作不变。隔离实测通过了旧线程续聊、换代、建房和已绑定协作任务恢复。用 `gpt-6.1-terra / high` 新派并行任务时，原夹具两次缺少 BETA 结果文件。夹具改为复用正式工具指引后，一次完整复测通过。
 
-**[A8a 已完成隔离验证](implementation/agent-backend-member-interaction-a8a.zh.md)。** Claude Code 2.1.132 在本地无工具进程接收文本，经 Room 确认后再恢复原会话请求 OpenCSG DeepSeek。三组对照和四个中断点已有记录。仅验证了这套分阶段方案，正式成员入口仍关闭。
+**[A8a 已完成隔离验证](implementation/agent-backend-member-interaction-a8a.zh.md)。** Claude Code 2.1.132 在本地无工具进程接收文本，经 Room 确认后再恢复原会话请求 OpenCSG DeepSeek。三组对照和四个中断点已有记录。该阶段仅验证分阶段方案，正式入口由 A8b 接入。
 
-**[A6b 已实施，同机双 Codex 隔离验证通过](implementation/agent-backend-member-interaction-a6b.zh.md)。** 一次配对可选择多个命名实例，共用设备名额。用同一登录和两套配置验证了私信重启续聊、并行协作和名额复用。不同真实账号、跨机和第二种真实后端仍需分别验证。
+**[A6b 已实施，同机双 Codex 隔离验证通过](implementation/agent-backend-member-interaction-a6b.zh.md)。** 一次配对可选择多个命名实例，共用设备名额。用同一登录和两套配置验证了私信重启续聊、并行协作和名额复用。第二种真实后端见 A8b。不同 Codex 账号与跨机多实例仍需分别验证。
 
-**后续推荐顺序为 A8b → A10b → A11。** A10a 是独立实验，最迟在开放 A10b 的对应来源前完成。下表区分推荐顺序和技术依赖。
+**[A8b 已实施，同机隔离验收通过](implementation/agent-backend-member-interaction-a8b.zh.md)。** Claude Code 文本成员可新建私信，与同设备 Codex 和内置 DSH 组成房间。已验证三组原生对照、确认及退出回执丢失后的恢复、共享名额和受控只读调用。三后端房间前两次失败，恢复 DSH 显示名传递后连续两次通过。跨机、安装升级与真实平台仍待独立验收。
+
+**后续推荐顺序为 A10b → A11。** A10a 是独立实验，最迟在开放 A10b 的对应来源前完成。下表区分推荐顺序和技术依赖。
 
 | 工作 | 最小交付 | 依赖与停止条件 |
 | --- | --- | --- |
@@ -231,7 +233,9 @@ model_reasoning_effort = "high"
 
 ## 5. A8b · 接通 Claude Code 文本私信和混合房间
 
-**先通过 A8a，再扩展生产接线。** 同设备选择依赖 A6b。复用已有 [Factory、Host、Session](../agent/backend.go) 和[接入检查](agent-runtime.zh.md#接入与复用检查)。只为原生进程、工具协议、持久接收和恢复差异新增适配，不让业务模块识别模型提供方。
+**[实施与逐轮记录](implementation/agent-backend-member-interaction-a8b.zh.md) · [配置 Claude Code](installation.zh.md#配置-claude-code-文本成员)**
+
+先通过 A8a，再扩展生产接线。 同设备选择依赖 A6b。复用已有 [Factory、Host、Session](../agent/backend.go) 和[接入检查](agent-runtime.zh.md#接入与复用检查)。只为原生进程、工具协议、持久接收和恢复差异新增适配，不让业务模块识别模型提供方。
 
 | 顺序 | 实施范围 | 通过条件 |
 | --- | --- | --- |
@@ -323,7 +327,7 @@ Agent 可以固定到旧发行目录以恢复原会话。服务端命令仍使�
 # A6a 的发现、预检、配置与线程
 go test -count=1 ./builtin/agents/codex ./cmd/teamx-worker
 # A6b、A8b 的连接、恢复、成员身份与共享名额
-go test -race -count=1 ./internal/collaboration/workerlink/...
+go test -race -count=1 ./internal/collaboration/workerlink/... ./builtin/agents/claude
 go test -count=1 ./internal/room -run '^Test(RemoteLastSlot|RemoteSettledPause|RemoteMember|RemoteGroup|DirectConversationAssistant)'
 # A10 的输入消费与授权
 go test -count=1 ./internal/inputstream ./internal/membertools

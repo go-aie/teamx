@@ -114,7 +114,7 @@ func (s *inputSession) readWorkerPage(ctx context.Context, call string) (agent.P
 		}
 		for _, entry := range page.roomEntries {
 			if len(entry.Attachments) > 0 {
-				return nil, &inputSourceUnavailable{Reason: "Codex worker requires text-only Room input"}
+				return nil, &inputSourceUnavailable{Reason: "This member requires text-only Room input"}
 			}
 		}
 		return s.renderInputPage(a, page)

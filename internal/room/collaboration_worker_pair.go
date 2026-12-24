@@ -310,6 +310,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type runtimeView struct {
+		Backend                       string       `json:",omitempty"`
 		Runtime                       string       `json:",omitempty"`
 		Choice                        remoteChoice `json:",omitzero"`
 		Model                         string       `json:",omitempty"`
@@ -321,8 +322,11 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		Ready, Checking               bool
 	}
 	describe := func(s server.Status) runtimeView {
-		v := runtimeView{Runtime: s.Runtime, Ready: readyRemote(s), Checking: s.Online && s.Report == nil}
+		v := runtimeView{Runtime: s.Runtime, Ready: readyMemberRuntime(s), Checking: s.Online && s.Report == nil}
 		if r := s.Report; r != nil {
+			if r.Agent == link.Claude {
+				v.Backend = link.Claude
+			}
 			switch r.Failure {
 			case "login", "network", "runtime", "preflight", "paused":
 				v.Failure = r.Failure
@@ -524,7 +528,7 @@ func (m *roomManager) manageWorkerLocked(subject userSubject, q workerRequest) e
 		return err
 	case "pause", "resume":
 		if q.Action == "resume" && (!s.Authorized || !anyReadyRemote(s)) {
-			return invalidField("device", "请确认设备授权有效、在线且通过 Codex 预检后再恢复派工。")
+			return invalidField("device", "请确认设备授权有效、在线且通过预检后再恢复派工。")
 		}
 		return p.SetPaused(q.Action == "pause", s.Revision)
 	}

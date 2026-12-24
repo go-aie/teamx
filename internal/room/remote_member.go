@@ -23,6 +23,26 @@ const remoteMemberGuide = remoteMemberCommon + `No shared files, platform access
 
 func validRuntimeID(id string) bool                       { return id == "" || link.ValidRuntime(id) }
 func (r RunnerConfig) withRuntime(id string) RunnerConfig { r.Runtime = id; return r }
+func (c remoteChoice) runnerKind() string {
+	if c.Backend == "" {
+		return "codex"
+	}
+	return c.Backend
+}
+func (r RunnerConfig) withChoice(c remoteChoice) RunnerConfig {
+	if r.Device != "" {
+		r.Kind = c.runnerKind()
+	}
+	return r.withRuntime(c.Runtime)
+}
+
+func readyMemberRuntime(s server.Status) bool {
+	if s.Report != nil && s.Report.Agent == link.Claude {
+		return s.Online && s.Hello.ExecutionScope().Members && s.Report.Failure == "" && s.Report.Version != "" && reportedChoice(s).memberValid()
+	}
+	return readyRemote(s)
+}
+
 func memberRunner(device, host string) RunnerConfig {
 	return RunnerConfig{Kind: "codex", Profile: "remote/" + assistantRoleID, Device: device, Host: host}
 }
@@ -51,7 +71,7 @@ func (m *roomManager) selectMemberDevice(device, runtime string, reads bool) (Ru
 	if reason := memberDeviceIssue(s); reason != "" {
 		return RunnerConfig{}, remoteChoice{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
 	}
-	runner := memberRunner(device, s.Hello.Host).withRuntime(runtime)
+	runner := memberRunner(device, s.Hello.Host).withChoice(reportedChoice(s))
 	if reads {
 		if !s.MemberRead || !m.memberReadsAvailable() {
 			return RunnerConfig{}, remoteChoice{}, invalidField("member_reads", "只读查询不可用，请检查设备版本和已选平台。")
@@ -87,7 +107,7 @@ func memberDeviceIssue(s server.Status) string {
 		return "请升级 TeamX Worker 并用原目录重连"
 	case s.Paused:
 		return "设备已暂停接单"
-	case !readyRemote(s):
+	case !readyMemberRuntime(s):
 		return runtimeIssue(s)
 	}
 	return ""
@@ -141,6 +161,9 @@ func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
 		}
 		v.Name += " · " + s.Runtime
 	}
+	if v.Issue == "" && reportedChoice(s).Backend != f.choice.Backend {
+		v.Issue = "实例后端已变化，请恢复原配置"
+	}
 	if f.memberReads && v.Issue == "" && !s.MemberRead {
 		v.Issue = "请升级原设备的 TeamX Worker 以恢复只读会话"
 	}
@@ -162,7 +185,7 @@ func (f *remoteFactory) memberDetails(root string, status *MemberStatus) *remote
 	}
 	dir := filepath.Join(root, "agents", f.member.MembershipID, status.CurrentGeneration)
 	v, err := readRemote(dir)
-	if err == nil && v.Started && v.Member != "" && v.Binding.MemberIdentity == f.member && v.Device == f.device && v.Host == f.host && v.Choice.Runtime == f.choice.Runtime {
+	if err == nil && v.Started && v.Member != "" && v.Binding.MemberIdentity == f.member && v.Device == f.device && v.Host == f.host && v.Choice.Runtime == f.choice.Runtime && v.Choice.Backend == f.choice.Backend {
 		target := v.Choice.effective()
 		view.Model, view.Effort = target.Model, target.Effort
 	}
@@ -178,7 +201,7 @@ func (b dshBackend) memberRemote() bool {
 func (b dshBackend) matchesRemoteMember(id MemberIdentity) bool {
 	r := b.runtimeBinding()
 	return b.memberRemote() && b.profile.remote.member == id && b.runner.validRemoteMember(b.isDirect, id.AgentID) &&
-		b.runner.MemberReads == b.profile.remote.memberReads && r.runtime == b.runner.Runtime && r.device == b.runner.Device && r.host == b.runner.Host
+		b.runner.MemberReads == b.profile.remote.memberReads && b.runner.Kind == b.profile.remote.choice.runnerKind() && r.runtime == b.runner.Runtime && r.device == b.runner.Device && r.host == b.runner.Host
 }
 
 func (b dshBackend) reserveTurn(id MemberIdentity) (func(), error) {

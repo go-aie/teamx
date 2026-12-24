@@ -11,6 +11,12 @@ import (
 // strict v1 pairing or Hello. An empty ID always means the original device.
 const RuntimeHeader = "X-TeamX-Runtimes"
 const RuntimeProtocol = "runtimes/v1"
+
+// Claude is a named, text-member-only runtime. The original Hello still
+// identifies the v1 transport. The server acknowledges additional backends
+// independently of directory and tool negotiation.
+const Claude = "claude"
+
 const MaxRuntimes = 32
 
 var runtimeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
@@ -18,6 +24,7 @@ var runtimeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 func ValidRuntime(id string) bool { return runtimeName.MatchString(id) }
 
 type Runtime struct {
+	Backend    string
 	Probe      func(context.Context) Report
 	NeedsProbe func() bool
 	Execute    Executor
@@ -50,6 +57,9 @@ func (p *runtimeProbes) refresh(ctx context.Context, runtimes map[string]Runtime
 	}
 	force := !s.Recorded && !p.dirty
 	for id, r := range runtimes {
+		if r.Backend == Claude && !s.ClaudeMembers {
+			continue
+		}
 		if ch := p.pending[id]; ch != nil {
 			select {
 			case report := <-ch:
@@ -65,7 +75,11 @@ func (p *runtimeProbes) refresh(ctx context.Context, runtimes map[string]Runtime
 		}
 		ch := make(chan Report, 1)
 		p.pending[id] = ch
-		p.reports[id] = Report{Agent: "codex", Failure: "checking"}
+		backend := r.Backend
+		if backend == "" {
+			backend = "codex"
+		}
+		p.reports[id] = Report{Agent: backend, Failure: "checking"}
 		p.dirty = true
 		p.wg.Go(func() { ch <- r.Probe(ctx) })
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/hostboot"
@@ -118,6 +119,7 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 }
 
 type receipt struct {
+	Backend            string `json:",omitempty"`
 	Runtime            string `json:",omitempty"`
 	Member             string `json:",omitempty"`
 	Operation, Request string
@@ -160,33 +162,55 @@ func executor(root string, current *atomic.Pointer[codex.CheckedRuntime], displa
 type memberFactory func(*codex.CheckedRuntime, deviceTurn, string) agent.Factory
 
 func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], display progress, scope link.Scope, factory memberFactory) link.Executor {
-	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
-		progress := display.begin(j.ID)
-		defer func() { progress.end(err) }()
+	return deviceExecutor(root, display, scope, func(j link.Job) (turnFactory, error) {
 		checked := current.Load()
 		if checked == nil {
-			return result, codex.ErrRuntime
+			return nil, codex.ErrRuntime
+		}
+		if j.Backend != "" || j.Member != "" && factory == nil {
+			return nil, link.ErrProtocol
 		}
 		target := codex.Selection{Model: j.Model, Effort: j.Effort}
 		if target == (codex.Selection{}) {
 			target = codex.DefaultSelection()
 		}
 		if !target.Valid() {
-			return result, link.ErrProtocol
+			return nil, link.ErrProtocol
 		}
 		bound := checked.ForSession(target)
+		return func(t deviceTurn, request string) opener {
+			if j.Member != "" {
+				return factory(&bound, t, request)
+			}
+			return bound.Factory(func(agent.Launch) codex.CLI { return t.cli })
+		}, nil
+	})
+}
+
+// Device execution needs only the component constructor. The server owns
+// the Session, Host, and Room-side recovery checks.
+type opener interface {
+	Open(context.Context, agent.Launch, bool) (agent.Component, error)
+}
+type turnFactory func(deviceTurn, string) opener
+
+func deviceExecutor(root string, display progress, scope link.Scope, selectRuntime func(link.Job) (turnFactory, error)) link.Executor {
+	return func(ctx context.Context, j link.Job, send link.Send) (result agent.TurnResult, err error) {
+		progress := display.begin(j.ID)
+		defer func() { progress.end(err) }()
+		factory, err := selectRuntime(j)
+		if err != nil {
+			return result, err
+		}
 		gen := j.Binding.Generation
 		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || !scope.AllowsJob(j) {
 			return result, link.ErrProtocol
 		}
-		member := factory
-		if j.Member == "" {
-			member = nil
-		}
+		member := j.Member != ""
 		owner := j.Assignment
-		if member != nil && j.Member != "" {
+		if member {
 			owner = j.Member
-		} else if member != nil || j.Member != "" || owner == "" || len(j.Parent) != 64 {
+		} else if owner == "" || len(j.Parent) != 64 {
 			return result, link.ErrProtocol
 		}
 		dir := filepath.Join(root, link.Fingerprint(owner))
@@ -204,15 +228,15 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return result, e
 		}
-		current := receipt{Runtime: j.Runtime, Operation: j.ID, Request: link.Digest(j)}
+		current := receipt{Backend: j.Backend, Runtime: j.Runtime, Operation: j.ID, Request: link.Digest(j)}
 		if scope.Members && j.Member != "" {
 			current.Member = j.Member
 		}
-		if member != nil && (!j.BriefActivity || scope.Members) {
+		if member && (!j.BriefActivity || scope.Members) {
 			current.Generation = gen
 			current.Boot = hostboot.Current()
 		}
-		if (old.Runtime != current.Runtime || old.Member != current.Member) && old.Operation != "" {
+		if (old.Backend != current.Backend || old.Runtime != current.Runtime || old.Member != current.Member) && old.Operation != "" {
 			return result, link.ErrUnsettled
 		}
 		if old.Operation == j.ID {
@@ -239,7 +263,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			return result, err
 		}
 		defer func() {
-			if errors.Is(err, codex.ErrPending) {
+			if errors.Is(err, codex.ErrPending) || errors.Is(err, claude.ErrPending) {
 				err = errors.Join(err, link.ErrUnsettled)
 			} else {
 				current.Done = true
@@ -263,8 +287,8 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		}
 		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout}
-		var f agent.Factory
-		if member != nil {
+		request := ""
+		if member {
 			if scope.Members {
 				t.dir = filepath.Join(dir, "workspace-"+link.Fingerprint(gen))
 				l.Workspace = t.dir
@@ -272,26 +296,24 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			if err = link.PrivateDirectory(t.dir); err != nil {
 				return result, err
 			}
-			request := ""
 			if !j.BriefActivity || scope.Members {
 				request = current.Request
 			}
-			f = member(&bound, t, request)
 		} else {
 			if e = t.prepare(ctx, j, writer); e != nil {
 				return result, errors.Join(e, link.ErrWorkspacePreparation)
 			}
 			l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}
-			f = bound.Factory(func(agent.Launch) codex.CLI { return t.cli })
 		}
+		f := factory(t, request)
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {
 			return result, link.ErrSource
 		}
 		if e == nil {
-			progress.line("恢复 Codex 会话", false)
+			progress.line("恢复会话", false)
 		} else {
-			progress.line("启动 Codex", false)
+			progress.line("启动会话", false)
 		}
 		c, e := f.Open(ctx, l, e == nil)
 		if c != nil {
@@ -316,17 +338,17 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 				return err
 			}}
 		}
-		if reader, ok := c.(agent.ActivityReader); ok && (member == nil || j.BriefActivity) {
+		if reader, ok := c.(agent.ActivityReader); ok && (!member || j.BriefActivity) {
 			reporting, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
 			go func() { defer close(done); reportActivity(reporting, reader, j.ToolTiming, send) }()
 			defer func() { cancel(); <-done }()
 		}
 		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
-		if scope.Members && j.Member != "" && errors.Is(err, codex.ErrMemberWorkPending) {
+		if scope.Members && j.Member != "" && (errors.Is(err, codex.ErrMemberWorkPending) || errors.Is(err, claude.ErrWorkPending)) {
 			err = link.ErrMemberWorkPending
 		}
-		if member != nil {
+		if member {
 			out := agent.TurnResult{StopReason: r.StopReason}
 			if j.BriefActivity {
 				out = link.ToolActivity(r, j.ToolTiming)

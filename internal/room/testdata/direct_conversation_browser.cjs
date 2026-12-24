@@ -256,15 +256,18 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   });
   await picker.route('**/v1/collaboration/workers',route=>route.fulfill({json:{devices:[{
    ID:device,Host:'mac',Scope:{PerCollaboration:true},TextDM:true,Authorized:true,Online:true,Ready:true,Used:1,Limit:1,
-   Runtimes:[{Runtime:'personal',Failure:'login'},{Runtime:'work',Ready:true,Model:'gpt-6.1-sol',Effort:'high',Choice:{runtime:'work',model:'gpt-6.1-sol',effort:'high'}}]
+   Runtimes:[{Runtime:'writer',Backend:'claude',Ready:true,Model:'deepseek-v4.1-flash-1017',Choice:{runtime:'writer',backend:'claude',model:'deepseek-v4.1-flash-1017',effort:''}},{Runtime:'personal',Failure:'login'},{Runtime:'work',Ready:true,Model:'gpt-6.1-sol',Effort:'high',Choice:{runtime:'work',model:'gpt-6.1-sol',effort:'high'}}]
   }]}}));
   await picker.goto(endpoint);
   await picker.locator('#new-room').click();await picker.getByRole('menuitem',{name:'新建私信',exact:true}).click();
   await picker.locator('#direct-backend').selectOption('codex');
-  await picker.locator('#direct-device').selectOption(device+'/work');
   for(const width of [1440,390]){
    await picker.setViewportSize({width,height:844});
+   await picker.locator('#direct-device').selectOption(device+'/work');
    assert.match(await picker.locator('#direct-device-hint').innerText(),/work.*OpenAI.*等待名额/);
+   await picker.locator('#direct-device').selectOption(device+'/writer');
+   assert.match(await picker.locator('#direct-device-hint').innerText(),/Claude Code.*writer.*OpenCSG.*deepseek.*等待名额/);
+   assert.doesNotMatch(await picker.locator('#direct-device-hint').innerText(),/OpenAI|推理强度/);
    assert.equal(await picker.locator('#direct-device option:disabled').filter({hasText:/personal.*登录失效/}).count(),1);
    assert.equal(await picker.locator('#create-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   }

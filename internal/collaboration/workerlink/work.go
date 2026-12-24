@@ -81,6 +81,9 @@ func (t Turn) ValidOwner(s Scope) bool {
 	return s.Members && s.Valid() && t.Assignment == "" && validGeneration(t.Generation) && strings.HasPrefix(t.Member, "member:") && err == nil && len(key) == 32 && e == nil && len(req) == 32
 }
 func (s Scope) AllowsJob(j Job) bool {
+	if j.Backend != "" && (j.Backend != Claude || j.Runtime == "" || !s.Members || j.Member == "" || j.Model == "" || j.Effort != "" || !j.BriefActivity) {
+		return false
+	}
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
@@ -109,6 +112,7 @@ func (s Scope) AllowsJob(j Job) bool {
 }
 
 type Job struct {
+	Backend string `json:",omitempty"`
 	Runtime string `json:",omitempty"`
 	// Omitted on legacy jobs to retain the exact original request digest.
 	Model         string            `json:",omitempty"`
@@ -263,7 +267,11 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		if v.Job.Tools != "" && !c.MemberRead || !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
-		result, err = c.executor(t.Runtime)(ctx, *v.Job, send)
+		if (c.Runtimes[t.Runtime].Backend == Claude) != (v.Job.Backend == Claude) {
+			err = ErrProtocol
+		} else {
+			result, err = c.executor(t.Runtime)(ctx, *v.Job, send)
+		}
 	}
 	if errors.Is(err, ErrUnsettled) {
 		return
@@ -384,6 +392,8 @@ func (e Event) ValidForTools(tools string) bool {
 			return Digest(e.Result) == Digest(ToolActivity(e.Result, true))
 		}
 		return Digest(e.Result) == Digest(FinishActivity(e.Result, true))
+	case "authorize":
+		return len(e.Call) == 26
 	case "page", "proof":
 		return len(e.Call) == 26 && len(e.Body) <= 4<<20
 	case "cli":

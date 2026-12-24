@@ -13,7 +13,7 @@ import (
 
 func TestAgentFactoryDependencyBoundary(t *testing.T) {
 	root := filepath.Join("..", "..")
-	for _, dir := range []string{"agent", "builtin/agents/dsh", "builtin/agents/codex", "internal/room"} {
+	for _, dir := range []string{"agent", "builtin/agents/dsh", "builtin/agents/codex", "builtin/agents/claude", "internal/room"} {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			t.Fatal(err)

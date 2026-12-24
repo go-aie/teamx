@@ -138,6 +138,7 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
+	ClaudeMembers    bool   `json:",omitempty"`
 	RuntimeList      bool   `json:",omitempty"`
 	ModelPreferences bool   `json:",omitempty"`
 	Turns            []Turn `json:",omitempty"`
@@ -314,6 +315,14 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 				s, err = c.call(ctx, "recheck", Request{Revision: s.Revision})
 			}
 			if err == nil && c.Runtimes != nil && s.RuntimeList {
+				if probes.reports == nil && !s.ClaudeMembers && c.OnIncompatible != nil {
+					for _, runtime := range c.Runtimes {
+						if runtime.Backend == Claude {
+							c.OnIncompatible()
+							break
+						}
+					}
+				}
 				if probes.refresh(ctx, c.Runtimes, s) {
 					rev := s.Revision
 					s, err = c.call(ctx, "report", Request{Revision: rev, Runtimes: probes.reports})

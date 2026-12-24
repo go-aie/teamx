@@ -264,13 +264,15 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 		if info != nil && !info.IsDir() {
 			return serviceConfig{}, fmt.Errorf("%w: member workspace is not a directory", ErrRequest)
 		}
-		if member.Runner.Kind == "codex" {
-			profile := codexProfile(p.Workspace, member.Instructions)
+		if member.Runner.usesRoomPage() {
+			profile := dshProfile{Workspace: p.Workspace, Instructions: member.Instructions}
+			if member.Runner.Device == "" {
+				profile = codexProfile(p.Workspace, member.Instructions)
+			}
 			if member.Runner.Device != "" {
 				if m.config.access == nil || !m.config.unifiedInputs {
 					return serviceConfig{}, ErrIdentity
 				}
-				profile.BinaryPath = ""
 				profile.remote = m.remoteMemberFactory(member.Runner, MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}, entry.Selection.deviceChoice(i))
 			} else if x := saved.Collaboration; x != nil && x.remote() {
 				profile.BinaryPath = ""

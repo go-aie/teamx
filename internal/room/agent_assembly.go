@@ -51,7 +51,7 @@ func (b dshBackend) runtimeBinding() memberRuntimeBinding {
 	if f := b.profile.remote; f != nil {
 		r.device, r.host, r.runtime = f.device, f.host, f.choice.Runtime
 	}
-	if r.backend == "codex" {
+	if b.runner.usesRoomPage() {
 		r.input = inputRoomPage
 	} else if b.inboxMCP != nil {
 		r.input = inputMCP
@@ -59,7 +59,7 @@ func (b dshBackend) runtimeBinding() memberRuntimeBinding {
 	switch {
 	case b.managedAssignment != "":
 		r.tools = toolsCollaboration
-	case r.backend != "codex":
+	case r.input != inputRoomPage:
 		r.tools = toolsBusiness
 	case b.memberRemote():
 		r.tools = b.profile.remote.memberToolSet()

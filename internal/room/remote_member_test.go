@@ -87,6 +87,9 @@ func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*s
 	config, state := readManagedRoom(t, m, room)
 	member := state.Members[0]
 	expected := memberRunner(device, p.Status().Hello.Host).withRuntime(runtime)
+	if sel.MemberChoice.Backend == link.Claude {
+		expected.Kind = link.Claude
+	}
 	expected.MemberReads = reads
 	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
@@ -184,12 +187,12 @@ func TestRemoteMemberV1PendingSession(t *testing.T) {
 	}
 	f.access = svc.access
 	backend := svc.memberBackend(runner)
-	if err := backend.checkCodexSession(id); err != nil {
+	if err := backend.checkRoomPageSession(id); err != nil {
 		t.Fatal("original binding rejected", err)
 	}
 	other := id
 	other.MembershipID = "replacement"
-	if backend.checkCodexSession(other) == nil || svc.memberBackend(memberRunner(v.Device, "other-host")).checkCodexSession(id) == nil {
+	if backend.checkRoomPageSession(other) == nil || svc.memberBackend(memberRunner(v.Device, "other-host")).checkRoomPageSession(id) == nil {
 		t.Fatal("member factory admitted a different membership or device host")
 	}
 	launch, err := backend.componentOptions(opts, sessionReference{Directory: job.Binding.Generation})
@@ -750,5 +753,42 @@ func resumeRemoteWork(t *testing.T, d remoteDM, timeout time.Duration) {
 	}
 	if _, err := d.svc.control(ctx, apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}, "enable"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteMemberClaudeSelection(t *testing.T) {
+	const runtime = "writer"
+	report := link.Report{Agent: link.Claude, Version: "test", Model: "text"}
+	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
+		ts := httptest.NewTLSServer(p)
+		t.Cleanup(ts.Close)
+		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, nil, report, runtime))
+	})
+	s := d.proxy.Status().ForRuntime(runtime)
+	choice := reportedChoice(s)
+	if choice.Backend != link.Claude || choice.Effort != "" || choice.Runtime != runtime || !choice.memberValid() || choice.valid() || readyRemote(s) || len(d.m.remoteDevices("test", d.m.workers.hosts())) != 0 {
+		t.Fatal("member exposed as a collaboration worker")
+	}
+	d.checkPlatformDenied(t)
+	original := assistantChoices(t, d.m)[0]
+	if original.Source == nil || !strings.Contains(original.Destination, "Claude Code · OpenCSG") || strings.Contains(original.Destination, "推理强度") {
+		t.Fatal(original)
+	}
+	group := chooseAssistants(t, d.m, "room", 200, *original.Source)
+	_, state := readManagedRoom(t, d.m, group)
+	member := state.Members[0]
+	if member.Runner.Kind != link.Claude || member.Runner.Runtime != runtime || member.MembershipID == d.id.MembershipID || !member.Runner.validRemoteMember(false, member.AgentID) {
+		t.Fatal("wrong group binding")
+	}
+	other := choice
+	other.Backend = ""
+	other.Effort = codex.DefaultEffort
+	v := remoteSession{Choice: choice, Member: "member", Binding: agent.ExecutionBinding{Generation: "rotated"}}
+	if v.matchesChoice(other) {
+		t.Fatal("rotation changed backend")
+	}
+	member.Runner.Runtime = ""
+	if member.Runner.validRemoteMember(false, member.AgentID) {
+		t.Fatal("unnamed Claude runtime")
 	}
 }

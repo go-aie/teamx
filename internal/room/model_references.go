@@ -207,7 +207,7 @@ func (c *modelController) referencesLocked() ([]memberModelReference, error) {
 					break
 				}
 			}
-			if !current || member.Runner.Kind == "codex" {
+			if !current || member.Runner.usesRoomPage() {
 				continue
 			}
 			if member.ModelSelection == nil {

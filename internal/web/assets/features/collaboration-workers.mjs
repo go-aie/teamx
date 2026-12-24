@@ -387,7 +387,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
 
   function runtimeStatus(r) {
     if (r.Checking) return "正在预检";
-    if (r.Ready) return "已登录";
+    if (r.Ready) return r.Backend==="claude" ? "本机预检通过" : "已登录";
     return {paused:"已暂停", login:"登录失效，请恢复原账号", network:"网络异常", runtime:"请检查安装"}[r.Failure] || "预检未通过";
   }
 
@@ -406,7 +406,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       const source = (file,override) => override ? "Worker 实例配置" : file ? "config.toml 顶层" : "TeamX 默认";
       for (const r of d.Runtimes || [d]) {
         if (r.Runtime) {
-          field("Codex 实例",r.Runtime+" · "+runtimeStatus(r));
+          field(r.Backend==="claude" ? "Claude Code 实例" : "Codex 实例",r.Runtime+" · "+runtimeStatus(r));
+          if (r.Backend==="claude") field("模型服务","OpenCSG · 仅文本成员");
           if (!r.Ready) continue;
         }
         field("新会话模型",r.Model ? r.Model+"（"+source(r.ModelFromFile,r.ModelOverride)+"）" : "待预检");
@@ -476,7 +477,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
         info.append(node("small",d.Authorized ? last+"。若 Worker 已退出，请重新运行连接命令。" : last));
       } else if (d.Runtimes) {
         if (!d.Runtimes.length) warning("没有启用实例，仅核对旧回执。");
-        for (const r of d.Runtimes) info.append(node("small",r.Runtime+" · "+runtimeStatus(r)));
+        for (const r of d.Runtimes) info.append(node("small",(r.Backend==="claude" ? "Claude Code · " : "Codex · ")+r.Runtime+" · "+runtimeStatus(r)));
       } else if (d.Checking) {
         info.append(node("small","正在检查 Codex，请保持终端运行。"));
       } else if (d.Authorized && d.Failure==="login") {
@@ -500,7 +501,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     const row = node("article"), info = node("span");
     const minutes = Math.ceil((Date.parse(d.Expires)-now)/60000);
     const usage = d.Used<0 ? "名额使用情况未知" : `已用名额 ${d.Used}/${d.Limit || "—"}`;
-    info.append(node("strong",deviceName(d)),node("small",systemLabel(d)+(d.Ready ? " · Codex 已就绪 · " : " · Codex · ")+usage));
+    info.append(node("strong",deviceName(d)),node("small",systemLabel(d)+(d.Runtimes ? " · " : d.Ready ? " · Codex 已就绪 · " : " · Codex · ")+usage));
     deviceHints(info,d,minutes);
     const open = button("",()=>openDetail(d,now));
     open.className = "connection-row";
@@ -562,7 +563,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     $("worker-rename").disabled = d.Revoked;
     $("worker-rename").setAttribute("aria-label",d.Revoked ? deviceName(d) : deviceName(d)+"，修改设备名称");
     const status = $("worker-status");
-    status.replaceChildren(statusDot(d),node("span",(d.Online ? "在线" : "离线")+(d.Ready ? " · Codex 已就绪" : "")));
+    status.replaceChildren(statusDot(d),node("span",(d.Online ? "在线" : "离线")+(d.Ready && !d.Runtimes ? " · Codex 已就绪" : "")));
     deviceHints(status,d,Math.ceil((Date.parse(d.Expires)-now)/60000));
     if (!d.Online && d.Authorized && !d.Revoked && d.Origin && d.Limit && d.Scope.Execution) {
       status.append(reconnectCommand(d,"worker-reconnect-copy"));

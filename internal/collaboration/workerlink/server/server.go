@@ -178,9 +178,16 @@ func (p *Proxy) save(next snapshot) error {
 	if err := p.writer.Save(p.path, next, grantBytes); err != nil {
 		return err
 	}
-	for _, op := range p.work {
-		if next.Revoked || next.Session != op.session {
-			op.cancel()
+	for id, op := range p.work {
+		if next.Revoked {
+			op.cancel(nil)
+		} else if next.Session != op.session {
+			t := next.Turns[id]
+			if t.Claimed && t.Member != "" {
+				op.cancel(errMemberReconnect)
+			} else {
+				op.cancel(nil)
+			}
 		}
 	}
 	p.current = next
@@ -505,6 +512,11 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				if !p.runtimeList || q.Report != nil || s.Report != nil || !validReports(q.Runtimes) {
 					return result, 400
 				}
+				for _, r := range q.Runtimes {
+					if r.Agent == workerlink.Claude && !s.Hello.ExecutionScope().Members {
+						return result, 400
+					}
+				}
 				if s.Runtimes == nil || !maps.Equal(s.Runtimes, q.Runtimes) {
 					// Fence delayed reports from an earlier login check.
 					s.Revision = rand.Text()
@@ -518,7 +530,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 					return result, 409
 				}
 				r := q.Report
-				if r == nil || !validReport(*r) || r.ModelOverride || r.EffortOverride {
+				if r == nil || !validReport(*r) || r.Agent == workerlink.Claude || r.ModelOverride || r.EffortOverride {
 					return result, 400
 				}
 				if s.Report == nil {
@@ -550,7 +562,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		default:
 			return result, 404
 		}
-		result = workerlink.State{RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
+		result = workerlink.State{ClaudeMembers: p.runtimeList && s.Hello.ExecutionScope().Members, RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

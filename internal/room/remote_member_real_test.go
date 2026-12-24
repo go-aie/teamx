@@ -38,16 +38,45 @@ func (m *operationMeter) Write(b []byte) (int, error) {
 // The fixture supplies the private pairing and creation selection. Both
 // processes use their normal startup, admission, tools and receipt paths.
 func TestRemoteMemberManagedReal(t *testing.T) {
-	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
+	testRemoteMemberMode(t, os.Getenv("TEAMX_REMOTE_MEMBER_REAL"))
+}
+func testRemoteMemberMode(t *testing.T, mode string) {
+	if mode == "claude-pairs" {
+		for i := range 3 {
+			t.Setenv("TEAMX_R0C_CODE", rand.Text()[:7])
+			order := []string{"native", "worker"}
+			if i == 1 {
+				slices.Reverse(order)
+			}
+			for _, path := range order {
+				t.Run(path, func(t *testing.T) {
+					if path == "native" {
+						compareNativeClaude(t)
+						return
+					}
+					testRemoteMemberMode(t, "claude")
+				})
+			}
+		}
+		return
+	}
 	instances := mode == "instances" || mode == "group-instances"
+	lifecycle := mode == "claude-lifecycle"
+	disconnect := mode == "claude-disconnect"
+	lostExit := make(chan link.Event, 1)
+	var droppedSession string
+	claude := disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group"
 	var runtime string
+	if claude {
+		runtime = "writer"
+	}
 	if instances {
 		runtime = "personal"
 	}
-	interrupt := mode == "proof"
-	reads := mode == "read"
-	group := mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
-	if mode != "1" && !instances && !interrupt && !reads && !group {
+	interrupt := mode == "proof" || mode == "claude-proof"
+	reads := mode == "read" || mode == "claude-read"
+	group := mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
+	if !claude && mode != "1" && !instances && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
 	root := t.TempDir()
@@ -92,6 +121,18 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 					}
 				}
 				counts[kind]++
+				if disconnect && kind == "finish" {
+					session := r.Header.Get("X-Worker-Session")
+					if droppedSession == "" {
+						droppedSession = session
+						lostExit <- e
+					}
+					if session == droppedSession {
+						mu.Unlock()
+						w.WriteHeader(http.StatusConflict)
+						return
+					}
+				}
 				if reads && kind == "tools_run" {
 					var call struct{ Args []string }
 					operation := "other"
@@ -106,8 +147,18 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 					}
 					counts["read_"+operation]++
 				}
+				loseReply := lifecycle && kind == "send" && counts[kind] == 1
 				loseProof := interrupt && kind == "proof" && counts[kind] == 1
 				mu.Unlock()
+				if loseReply {
+					out := httptest.NewRecorder()
+					p.ServeDevice(out, r, "http://"+r.Host)
+					if out.Code != 200 {
+						t.Error("send not committed", out.Code)
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if loseProof {
 					// Serve the proof normally but lose the acknowledgement at
 					// the device boundary. Force an explicit continuation.
@@ -142,8 +193,12 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 			}
 			ctx, stop := context.WithCancel(t.Context())
 			cmd := exec.CommandContext(ctx, binary, "connect", ts.URL, "--state", dir, "--max-workers", "1", "--quiet")
-			if instances {
-				writeRuntimeFixture(t, root)
+			if claude || instances {
+				if claude {
+					writeClaudeFixture(t, root, mode == "claude-group")
+				} else {
+					writeRuntimeFixture(t, root)
+				}
 				home := os.Getenv("CODEX_HOME")
 				if home == "" {
 					user, err := os.UserHomeDir()
@@ -165,7 +220,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 			stopWorker = func() { stop(); <-done }
 			t.Cleanup(stopWorker)
 			deadline := time.After(90 * time.Second)
-			for p.Status().Revision == prior || p.Status().Capacity == 0 || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
+			for p.Status().Revision == prior || p.Status().Capacity == 0 || claude && !readyMemberRuntime(p.Status().ForRuntime(runtime)) || mode == "claude-group" && !readyRemote(p.Status().ForRuntime("work")) || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
 				select {
 				case err := <-done:
 					t.Fatal("worker exited", err)
@@ -174,10 +229,51 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 				case <-time.After(20 * time.Millisecond):
 				}
 			}
-			t.Log("Codex", *p.Status().ForRuntime(runtime).Report)
+			t.Log("runtime", *p.Status().ForRuntime(runtime).Report)
 		}
 		restart()
 	})
+	if disconnect {
+		code := rand.Text()[:8]
+		d.post(t, "只回复 "+code+"。")
+		var exit link.Event
+		select {
+		case exit = <-lostExit:
+		case <-time.After(time.Minute):
+			t.Fatal("no exit")
+		}
+		if s := d.proxy.Status(); !s.Pending(exit.Operation) || s.Capacity != 0 || exit.Failure != "" {
+			t.Fatal("premature slot release or failed job")
+		}
+		restart()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		status := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active })
+		room, err := d.svc.store.LoadRoom()
+		s := d.proxy.Status()
+		mu.Lock()
+		t.Log("exit", exit.Operation, status.Status, status.Error, counts)
+		once := counts["page"] == 1 && counts["send"] == 1
+		mu.Unlock()
+		if err != nil || len(room.Messages) != 2 || room.Messages[1].Text != code || room.Messages[1].AuthorMembershipID != d.id.MembershipID || !once || !s.MatchesRequest(exit.Operation, runtime, exit.Request) || s.Pending(exit.Operation) || s.Capacity != 1 {
+			t.Fatal("lost original exit or duplicate execution", err)
+		}
+		if status.Paused || status.WorkContinuation != nil {
+			t.Fatal("original work did not settle", status.WorkContinuation)
+		}
+		d.check(t, time.Now(), d.post(t, "请只回复刚才代号，前面加上「确认-」，不加引号。"), "确认-"+code, time.Minute)
+		return
+	}
+	if lifecycle {
+		exerciseClaudeLifecycle(t, d, restart)
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("lifecycle events", counts)
+		if counts["page"] != 3 || counts["proof"] != 3 || counts["send"] != 2 || counts["claim"] != 3 || counts["finish"] != 3 {
+			t.Fatal("unexpected lifecycle counts", counts)
+		}
+		return
+	}
 	if instances && !group {
 		sel := directSelection("second")
 		s := d.proxy.Status()
@@ -224,8 +320,18 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		}
 		return
 	}
+	if mode == "claude-group" {
+		runRealGroup(t, d, false, true, runtime)
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("mixed events", counts)
+		if counts["claim"] != counts["finish"] || counts["proof"] != counts["page"] || counts["page"] != counts["claim"] {
+			t.Fatal("unsettled operations")
+		}
+		return
+	}
 	if group {
-		runRealGroup(t, d, mode == "group-parallel" || instances, mode == "group-sources", runtime)
+		runRealGroup(t, d, mode == "group-parallel" || mode == "claude-parallel" || instances, mode == "group-sources", runtime)
 		mu.Lock()
 		defer mu.Unlock()
 		t.Log("group events", counts)
@@ -233,7 +339,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		if mode == "group-sources" {
 			want, sends = 4, 3
 		}
-		if mode == "group-parallel" || instances {
+		if mode == "group-parallel" || mode == "claude-parallel" || instances {
 			want = 1
 		}
 		if counts["send"] != sends || counts["page"] != want || counts["proof"] != want || counts["claim"] != want || counts["finish"] != want {
@@ -247,6 +353,9 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		t.Setenv("TEAMX_R0C_CODE", code)
 	}
 	steps := append(baselineDialogue(t), memberExchange{"请实际使用 history_list 和 history_read 核对本次对话第一条消息，公开回复当时代号，不加其他文字。", code})
+	if claude {
+		steps = append(steps[:2], steps[3])
+	}
 	if interrupt {
 		steps = steps[:1]
 	}
@@ -261,7 +370,10 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		}
 	}
 	for i, step := range steps {
-		if reads && i == 1 {
+		if claude && i == 1 {
+			restart()
+		}
+		if (reads || claude) && i == 1 {
 			old := d.m
 			room, e := old.workspaceRoom(d.id.RoomIdentity)
 			if e != nil {
@@ -287,18 +399,22 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		d.check(t, start, user, step.answer, 3*time.Minute)
 		mu.Lock()
 		commands := 0
-		if !reads && i == 2 {
+		if !claude && !reads && i == 2 {
 			commands = 1
 		}
 		if reads && (mail.search.Load() != 1 || mail.body.Load() != 1 || i == 0 && counts["tools_run"] != 2 || i == 2 && counts["tools_list"] == 0) {
 			t.Error("unexpected read behavior", counts, "search requests", mail.search.Load(), "body requests", mail.body.Load())
 		}
-		if counts["page"] != 1 || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || i == 3 && (counts["history_list"] == 0 || counts["history_read"] == 0) {
+		if counts["page"] != 1 || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
 			t.Error("unexpected calls", counts)
 		}
 		t.Log("events", counts)
 		counts = map[string]int{}
 		mu.Unlock()
+	}
+	if claude {
+		logClaudeUsage(t, filepath.Join(dir, "runtime-writer", "*", "sessions", "*"))
+		return
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "sessions", "*", "native", "sessions", "*", "*", "*", "rollout-*.jsonl"))
 	if len(files) != 1 {
@@ -367,12 +483,16 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string
 	m.mu.Unlock()
 	server.Start()
 	t.Cleanup(server.Close)
+	if runtime == "writer" && reuse {
+		runClaudeRooms(t, d)
+		return
+	}
 	mode := schedulingSerial
 	var release func()
 	if parallel {
 		mode = schedulingParallel
 		// Hold the only slot under the paired DM's actual membership.
-		runner := memberRunner(device, d.proxy.Status().Hello.Host).withRuntime(runtime)
+		runner := memberRunner(device, d.proxy.Status().Hello.Host).withChoice(reportedChoice(d.proxy.Status().ForRuntime(runtime)))
 		release, err = d.svc.memberBackend(runner).reserveTurn(d.id)
 		if err != nil {
 			t.Fatal(err)
@@ -417,7 +537,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string
 			}()
 		}
 	} else {
-		if runtime != "" {
+		if runtime == "personal" {
 			runtime = "work"
 		}
 		room = createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
@@ -507,5 +627,155 @@ model_reasoning_effort="medium"
 `
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func writeClaudeFixture(t *testing.T, root string, mixed bool) {
+	t.Helper()
+	dir := filepath.Join(root, ".teamx-worker")
+	if err := link.PrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	binary := os.Getenv("TEAMX_A8A_CLAUDE")
+	if !filepath.IsAbs(binary) {
+		t.Fatal("missing Claude Code binary")
+	}
+	config := "[[agents]]\nid='writer'\nbackend='claude'\nbinary='" + binary + "'\n"
+	if mixed {
+		config += "[[agents]]\nid='work'\nbackend='codex'\nmodel='gpt-6.1-sol'\nmodel_reasoning_effort='low'\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "writer.token"), []byte(claudeProbeKey(t)), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runClaudeRooms(t *testing.T, d remoteDM) {
+	m := d.m
+	status := d.proxy.Status()
+	sel := directSelection("coder")
+	sel.MemberDevice, sel.MemberChoice = status.Device, reportedChoice(status.ForRuntime("work"))
+	coder := createDirectConversation(t, m, sel)
+	ensureAssistant(t, m)
+	local := assistantSummary(t, m)
+	for id, name := range map[RoomIdentity]string{local.RoomIdentity: "Alice", d.id.RoomIdentity: "Bob", coder.RoomIdentity: "Carol"} {
+		if w := managerHTTP(m, "/v1/rooms/rename", roomRenameRequest{m.epoch, humanCaller, id, name, "个人助理"}); w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	private := rand.Text()[:8]
+	d.check(t, time.Now(), d.post(t, "请记住私信代号 "+private+"，只回复代号。"), private, 2*time.Minute)
+	for i, names := range [][]string{{"Carol", "Bob"}, {"Alice", "Carol", "Bob"}} {
+		byName := map[string]assistantSource{}
+		for _, choice := range assistantChoices(t, m) {
+			if choice.Source == nil {
+				t.Fatal(choice.Issue)
+			}
+			byName[choice.Name] = *choice.Source
+			t.Log(choice.Name, choice.Destination)
+		}
+		var sources []assistantSource
+		for _, name := range names {
+			sources = append(sources, byName[name])
+		}
+		room := chooseAssistants(t, m, []string{"external", "mixed"}[i], 200, sources...)
+		svc := openRoomOK(t, m, room, "open-"+room.RoomID)
+		_, state := readManagedRoom(t, m, room)
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+		defer cancel()
+		code := rand.Text()[:8]
+		text := "请每人只发一次，之后保持静默。"
+		for _, name := range names {
+			text += "@" + name + " 请只发「" + name + "-" + code + "」。 "
+		}
+		_, err := svc.postMessage(ctx, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: rand.Text(), inferMentions: true, Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			list, err := svc.members(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			idle := true
+			for _, member := range list.Members {
+				s := member.Execution
+				if s == nil || s.Paused {
+					t.Fatal("paused", member.AgentID, s)
+				}
+				idle = idle && !s.Active && member.UnreadCount == 0 && s.Agent != nil && s.Agent.Turn != nil && s.Agent.Turn.Status == "completed"
+			}
+			if idle {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("mixed room timeout", list.LatestSeq)
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		history, err := svc.store.LoadRoom()
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := map[string]string{}
+		for j, name := range names {
+			expected[state.Members[j].MembershipID] = name + "-" + code
+		}
+		for _, msg := range history.Messages[1:] {
+			if want, ok := expected[msg.AuthorMembershipID]; !ok || msg.Text != want {
+				t.Errorf("unexpected publication seq=%d author=%s text=%q want=%q", msg.Seq, msg.Author.ID, msg.Text, want)
+			}
+			delete(expected, msg.AuthorMembershipID)
+		}
+		if len(expected) > 0 {
+			t.Errorf("missing replies %v", expected)
+		}
+		for _, m := range state.Members {
+			t.Log("member", m.AgentID, m.Runner.Kind, "runtime", m.Runner.Runtime, "membership", m.MembershipID)
+		}
+		t.Log("settled", names, history.LatestSeq)
+	}
+	d.check(t, time.Now(), d.post(t, "请只回复最初的私信代号。"), private, 2*time.Minute)
+}
+
+func exerciseClaudeLifecycle(t *testing.T, d remoteDM, restart func()) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	if err := d.proxy.SetPaused(true, ""); err != nil {
+		t.Fatal(err)
+	}
+	code := rand.Text()[:8]
+	d.post(t, "记住代号 "+code+"。")
+	for range 19 {
+		d.post(t, "背景材料，无需逐条回复。")
+	}
+	last := d.post(t, "请只回复第一条消息中的代号，不加其他文字。")
+	stopped := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return v.Notice != nil && v.Notice.Code == "device_wait" })
+	if stopped.ExecutionID != 0 || stopped.Active {
+		t.Fatal("paused device admitted a turn")
+	}
+	if err := d.proxy.SetPaused(false, d.proxy.Status().Revision); err != nil {
+		t.Fatal(err)
+	}
+	d.check(t, time.Now(), last, code, time.Minute)
+	restart()
+	silent := d.post(t, "这条消息只需阅读，请保持静默，不要回复。")
+	waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool {
+		state, err := d.svc.store.LoadRoom()
+		return err == nil && !v.Active && state.Members[0].ReadThrough >= silent.Seq && d.proxy.Status().Capacity == 1
+	})
+	if state, err := d.svc.store.LoadRoom(); err != nil || state.LatestSeq != silent.Seq {
+		t.Fatal("unexpected publication", err)
+	}
+	if err := d.proxy.Revoke(); err != nil {
+		t.Fatal(err)
+	}
+	d.post(t, "撤权后的消息。")
+	waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Notice != nil && v.Notice.Code == "device_wait" })
+	if state, err := d.svc.store.LoadRoom(); err != nil || state.Members[0].ReadThrough != silent.Seq {
+		t.Fatal("consumed after revocation", err)
 	}
 }

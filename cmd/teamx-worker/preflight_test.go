@@ -104,7 +104,7 @@ func TestInstanceConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, bad := range []string{"", "agents = 1", "[[agents]]\nid='x'\nbackend='other'", "[[agents]]\nid='../x'\nbackend='codex'", "[[agents]]\nid='x'\nbackend='codex'\nlegacy=true", strings.Repeat("[[agents]]\nid='x'\nbackend='codex'\n", 2)} {
+	for _, bad := range []string{"", "agents = 1", "[[agents]]\nid='writer'\nbackend='claude'\nmodel_reasoning_effort='high'", "[[agents]]\nid='work'\nbackend='codex'\ncredential_file='~/token'", "[[agents]]\nid='x'\nbackend='other'", "[[agents]]\nid='../x'\nbackend='codex'", "[[agents]]\nid='x'\nbackend='codex'\nlegacy=true", strings.Repeat("[[agents]]\nid='x'\nbackend='codex'\n", 2)} {
 		write(".teamx-worker", bad)
 		if _, err := loadInstances(); err == nil {
 			t.Fatalf("accepted %q", bad)
@@ -125,9 +125,12 @@ func TestInstanceConfiguration(t *testing.T) {
  id="broken"
  backend="codex"
  model=""
+ [[agents]]
+ id="writer"
+ backend="claude"
  `)
 	list, err := loadInstances()
-	if err != nil || len(list) != 2 {
+	if err != nil || len(list) != 3 || list[2].Credential == nil || *list[2].Credential != filepath.Join(home, ".teamx-worker", "writer.token") {
 		t.Fatal(list, err)
 	}
 	bin, auth, p, err := list[0].inputs()

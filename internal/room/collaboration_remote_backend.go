@@ -74,7 +74,7 @@ func (f remoteFactory) status() server.Status { return f.proxy.Status().ForRunti
 // or capacity check. The next operation must obtain a fresh report.
 func (f remoteFactory) accepts(s server.Status) bool {
 	if s.Runtime != f.choice.Runtime || f.access == nil || s.Device != f.device || s.Hello.Host != f.host ||
-		s.Scope.Account != f.access.space.OwnerUserID || s.Scope.Space != f.access.space.SpaceID || !readyRemote(s) {
+		s.Scope.Account != f.access.space.OwnerUserID || s.Scope.Space != f.access.space.SpaceID || !readyMemberRuntime(s) || reportedChoice(s).Backend != f.choice.Backend {
 		return false
 	}
 	if _, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space); err != nil {
@@ -83,7 +83,7 @@ func (f remoteFactory) accepts(s server.Status) bool {
 	if f.member != (MemberIdentity{}) {
 		return s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead)
 	}
-	return s.Hello.Scope.AllowsRepository(f.repo)
+	return f.choice.Backend == "" && s.Hello.Scope.AllowsRepository(f.repo)
 }
 func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
 	if f.proxy == nil {
@@ -101,7 +101,7 @@ func readRemote(dir string) (remoteSession, error) {
 	if err != nil {
 		return v, err
 	}
-	if !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
+	if !v.Choice.memberValid() || v.Member == "" && !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
 		return v, ErrIdentity
 	}
 	if v.Member != "" || v.Choice.Runtime != "" {
@@ -145,7 +145,7 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if (v.Member != "") != (runner.Device != "") {
 		return ErrIdentity
 	}
-	if v.Member != "" && (runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
+	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
 		return ErrIdentity
 	}
 	if v.Operation == "" {
@@ -187,7 +187,7 @@ func (f remoteFactory) CheckResume(dir string) error {
 	return f.checkSettled(v)
 }
 func (f remoteFactory) checkSettled(v remoteSession) error {
-	if f.device != "" && (v.Device != f.device || v.Choice.Runtime != f.choice.Runtime) {
+	if f.device != "" && (v.Device != f.device || v.Choice.Runtime != f.choice.Runtime || v.Choice.Backend != f.choice.Backend) {
 		return ErrIdentity
 	}
 	if v.Operation != "" && (f.proxy == nil || f.device != v.Device || !v.completed(f.proxy.Status())) {
@@ -209,7 +209,7 @@ func (f remoteFactory) CheckReset(dir string) error {
 // Only later member rotations may adopt a new device default. The first
 // generation and all assignments remain bound to the confirmed destination.
 func (v remoteSession) matchesChoice(approved remoteChoice) bool {
-	return v.Choice == approved || v.Choice.Runtime == approved.Runtime && v.Member != "" && v.Binding.Generation != dshStateDir("session.json")
+	return v.Choice == approved || v.Choice.Backend == approved.Backend && v.Choice.Runtime == approved.Runtime && v.Member != "" && v.Binding.Generation != dshStateDir("session.json")
 }
 
 func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
@@ -412,7 +412,9 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if !job.Resume && c.state.Choice != reportedChoice(s) {
 		return zero, errors.New("设备模型或推理强度与已确认的会话不符，请恢复原配置后重连")
 	}
-	if s.Report.Effort != "" {
+	if c.state.Choice.Backend != "" {
+		job.Backend, job.Model = c.state.Choice.Backend, c.state.Choice.Model
+	} else if s.Report.Effort != "" {
 		choice := c.state.Choice.effective()
 		job.Model, job.Effort = choice.Model, choice.Effort
 	} else if c.state.Choice != (remoteChoice{}) {
@@ -585,6 +587,9 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		return v, ErrIdentity
 	}
 	if t.state.Member != "" {
+		if e.Kind == "authorize" && t.page != nil && e.Call == t.page.Call && t.state.Choice.Backend == link.Claude {
+			return v, nil // Proxy checked the live grant under the operation lock.
+		}
 		t.usedTool = true
 		return t.memberCall(ctx, e)
 	}

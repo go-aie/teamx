@@ -21,7 +21,7 @@ import (
 func (b dshBackend) sessionModel(opts SessionOptions, ref sessionReference) (dshBackend, bool, error) {
 	frozen, err := b.restoreModelSnapshot(opts, ref)
 	if err == nil {
-		if b.runner.Kind == "codex" {
+		if b.runner.usesRoomPage() {
 			return b, false, ErrIdentity
 		}
 		return frozen, true, nil
@@ -214,7 +214,7 @@ func (h *sessionHost) Opened(artifact *agent.Artifact) error {
 // Source eligibility and the Assignment handoff are independent of how a
 // page is delivered. A continuation still needs current worker admission.
 func (b dshBackend) checkTurnInput(ctx context.Context, input UnreadChanged) error {
-	if b.runner.Kind == "codex" && (b.inputService == nil || input.Inbox != nil) {
+	if b.runner.usesRoomPage() && (b.inputService == nil || input.Inbox != nil) {
 		return ErrIdentity
 	}
 	if b.managedAssignment == "" {
@@ -362,7 +362,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 		// Mentions in formal input use current display names, while the
 		// frozen Session identifies a group member by its Room-local ID.
-		if runner := s.backend.runner; runner == groupRunner(s.opts.AgentID, runner.Device, runner.Host).withRuntime(runner.Runtime) {
+		if runner := s.backend.runner; runner == groupRunner(s.opts.AgentID, "", "") || runner.validRemoteMember(false, s.opts.AgentID) {
 			if name := svc.agentName(s.opts.AgentID, s.opts.MembershipID); name != s.opts.AgentID {
 				notification += fmt.Sprintf("\nYour current display name in this Room is %q.", name)
 			}
@@ -482,7 +482,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if input.UnreadCount > 0 {
 			page = s.input.workerPage()
 		} else if workContext == nil {
-			return nil, errors.New("Codex requires formal Room input or a saved continuation")
+			return nil, errors.New("backend requires formal Room input or a saved continuation")
 		}
 	} else if s.input != nil && s.backend.access != nil {
 		s.input.executionContext = ctx

@@ -32,9 +32,12 @@ func capability(h link.Hello) bool {
 }
 
 type Handler func(context.Context, link.Event) (link.Reply, error)
+
+var errMemberReconnect = errors.New("member device reconnected")
+
 type operation struct {
 	ctx       context.Context
-	cancel    context.CancelFunc
+	cancel    context.CancelCauseFunc
 	session   string
 	job       link.Job
 	authorize func(context.Context) error
@@ -74,7 +77,12 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	// Check under the same lock as reservation. A reconnect between Room
 	// admission and Run must never redirect a fresh generation. Resumes are
 	// checked by the device against its original checkpoint instead.
-	if report.Effort == "" {
+	if job.Backend == link.Claude || report.Agent == link.Claude {
+		if job.Backend != report.Agent || job.Model != report.Model {
+			p.mu.Unlock()
+			return zero, link.ErrAuthorization
+		}
+	} else if report.Effort == "" {
 		if job.Model != "" || job.Effort != "" {
 			p.mu.Unlock()
 			return zero, link.ErrProtocol
@@ -101,8 +109,8 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 			return zero, link.ErrUnsettled
 		}
 	}
-	use, cancel := context.WithCancel(ctx)
-	defer cancel()
+	use, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	op := &operation{authorize: authorize, ctx: use, cancel: cancel, session: s.Session, job: job, handle: handle, done: make(chan link.Event, 1), receipts: map[string]receipt{}}
 	s.setTurn(job.ID, pending)
 	// Keep the last durable receipt per assignment until its next turn.
@@ -136,6 +144,8 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	stopped := use.Done()
+	var reconcileUntil time.Time
 	for {
 		select {
 		case e := <-op.done:
@@ -150,7 +160,15 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 				return e.Result, errors.New(code)
 			}
 			return e.Result, nil
-		case <-use.Done():
+		case <-stopped:
+			// A new connection cancels all callbacks immediately. Keep only
+			// the original waiter for one heartbeat window so an exact exit
+			// can still settle confirmed work without running it again.
+			if context.Cause(use) == errMemberReconnect && ctx.Err() == nil {
+				stopped = ctx.Done()
+				reconcileUntil = time.Now().Add(20 * time.Second)
+				continue
+			}
 			if ctx.Err() != nil {
 				return zero, ctx.Err()
 			}
@@ -160,8 +178,11 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 			if status.Completed(job.ID, job.Assignment) || status.CompletedMember(job.ID, pending.Member, pending.Generation, pending.Request) {
 				continue
 			}
-			if !status.Online || status.Report == nil || status.Report.Failure != "" {
-				cancel()
+			if status.Online && context.Cause(use) == errMemberReconnect && (reconcileUntil.IsZero() || time.Now().Before(reconcileUntil)) {
+				continue
+			}
+			if !reconcileUntil.IsZero() || !status.Online || status.Report == nil || status.Report.Failure != "" {
+				cancel(nil)
 				return zero, errors.New("device disconnected; reconcile pending operation " + job.ID)
 			}
 		}
@@ -256,7 +277,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		// A matching exit can still settle a previously claimed job.
 		if e.Kind != "finish" && op.authorize != nil && op.authorize(op.ctx) != nil {
 			if e.Kind != "activity" {
-				op.cancel()
+				op.cancel(nil)
 			}
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -282,10 +303,10 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 			return
 		}
 		if op != nil {
-			if op.session == session {
+			if op.session == session || context.Cause(op.ctx) == errMemberReconnect {
 				op.done <- e
 			} else {
-				op.cancel()
+				op.cancel(nil)
 			}
 		}
 		p.mu.Unlock()
@@ -317,6 +338,17 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		// Ephemeral diagnostics never consume the 256 business receipts.
 		if r.Context().Err() != nil || len(e.Result.Events) > link.MaxActivityEvents {
 			w.WriteHeader(400)
+			return
+		}
+		if _, err := op.handle(op.ctx, e); err != nil {
+			w.WriteHeader(409)
+			return
+		}
+	case "authorize":
+		// op.authorize ran under the operation lock. This check has no
+		// side effects and must never reuse a previous authorization.
+		if op.job.Backend != link.Claude || op.authorize == nil || op.job.Call != e.Call {
+			w.WriteHeader(409)
 			return
 		}
 		if _, err := op.handle(op.ctx, e); err != nil {

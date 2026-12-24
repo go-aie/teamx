@@ -171,9 +171,9 @@ var (
 
 // MemberTool forwards one native dynamic call, including its original identity.
 // The host owns argument validation, permissions and publication receipts.
-type MemberTool func(ctx context.Context, call, name, arguments string) (string, error)
+type MemberTool = membertools.Call
 
-var ErrMemberChannel = errors.New("member tool channel interrupted; check the original operation")
+var ErrMemberChannel = membertools.ErrChannel
 
 func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.Definition, tool MemberTool) agent.Factory {
 	f := r.MemberFactory(nil).(factory)

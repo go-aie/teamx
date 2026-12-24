@@ -307,7 +307,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     accounts.replaceChildren();
     if (area.hidden) return;
     const device = member.remote.name || member.runner.host;
-    $("agent-read-notice").textContent = `开启后，该账号的查询结果将交给「${device}」上的 Codex 及其模型服务。可随时在此停用，已交付的内容无法收回。`;
+    $("agent-read-notice").textContent = `开启后，该账号的查询结果将交给「${device}」上的 ${member.runner.kind === "claude" ? "Claude Code 和 OpenCSG" : "Codex 及其模型服务"}。可随时在此停用，已交付的内容无法收回。`;
     const status = $("agent-read-status");
     if (!v || !toolsCurrent(v) || !v.cli || !ws?.allPlatforms) {
       status.textContent = v?.cliReadState?.error || ws?.platformsConnected === false ? "账号状态不可用，请刷新。" : "正在读取账号…";
@@ -580,7 +580,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
     const remote = member.remote;
-    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model && "当前会话已核验模型 " + remote.model, remote.effort && "推理强度配置 " + remote.effort, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
+    notice("agent-remote", remote ? [member.runner.kind === "claude" ? "Claude Code · OpenCSG" : "远程 Codex", remote.name, member.runner.host, remote.model && (member.runner.kind === "claude" ? "会话模型配置 " : "当前会话已核验模型 ") + remote.model, remote.effort && "推理强度配置 " + remote.effort, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
     $("agent-status").textContent = remote?.issue && member.execution?.paused ? "已暂停 · " + remote.issue : remote?.issue || (member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
       ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status);
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));

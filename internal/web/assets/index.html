@@ -782,7 +782,7 @@
       <p id="create-direct-description" class="quiet" hidden>梳理需求、处理事务、汇总进展。每条私信独立保存对话与设置。</p>
       <div id="create-execution" hidden>
         <label for="direct-backend">执行方式</label>
-        <select id="direct-backend" class="field-control"><option value="dsh">DSH</option><option value="codex">远程 Codex · 试用</option></select>
+        <select id="direct-backend" class="field-control"><option value="dsh">DSH</option><option value="codex">私有设备 · 试用</option></select>
         <div id="direct-remote" hidden>
           <p class="quiet">仅支持文本对话和本私信历史，不同步文件，不使用平台工具。</p>
           <div class="direct-device-heading"><label for="direct-device">设备</label>
@@ -946,8 +946,8 @@
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
       <div id="worker-prepare" hidden>
         <h4>准备设备</h4>
-        <p class="quiet">TeamX Worker 让这台电脑上的 Codex 参与代码协作和文本私信。请在要添加的电脑上完成以下准备。</p>
-        <p class="worker-step"><span>1</span><strong>安装 Codex 并用 ChatGPT 登录</strong></p>
+        <p class="quiet">Codex 可参与文本讨论和代码协作。Claude Code 仅支持文本私信和房间讨论。</p>
+        <p class="worker-step"><span>1</span><strong>安装 Codex 并登录 ChatGPT，或为 Claude Code 配置 OpenCSG 实例</strong></p>
         <p class="worker-step"><span>2</span><strong>安装 TeamX Worker</strong></p>
         <details id="worker-install">
           <summary>如何安装 TeamX Worker？</summary>
@@ -1033,7 +1033,7 @@
           <p id="worker-members-review" hidden>这台设备支持文本私信和房间讨论。新建私信或选助理建房时，确认使用这台设备后，会话正文、可见历史和角色指令会发送给设备及其模型服务。</p>
           <strong id="worker-host"></strong>
           <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
-          <p>授权后，设备上的 Codex 可接收源码和任务内容，并调用模型和协作工具。</p>
+          <p>仅 Codex 可在单独授权后接收源码并使用协作工具。</p>
         </div>
         <details id="worker-device-details" hidden>
           <summary>查看设备指纹</summary>

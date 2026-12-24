@@ -94,11 +94,11 @@ func TestCodexWorkerSessionTools(t *testing.T) {
 		svc := service{store: store, unifiedInputs: true, access: access, environment: []string{"DSH_SECRET=private"},
 			dshProfiles: map[string]dshProfile{runner.Profile: {Instructions: codexWorkerInstructions, remote: remote}}}
 		b := svc.memberBackend(runner)
-		if b.checkCodexSession(id) == nil {
+		if b.checkRoomPageSession(id) == nil {
 			t.Fatal("worker factory admitted an ordinary member")
 		}
 		b.managedAssignment = "assigned"
-		if err := b.checkCodexSession(id); err != nil {
+		if err := b.checkRoomPageSession(id); err != nil {
 			t.Fatal("assigned worker rejected", err)
 		}
 		opts, err := b.componentOptions(adapterOptions(store, id), sessionReference{Directory: "session.json.dsh"})

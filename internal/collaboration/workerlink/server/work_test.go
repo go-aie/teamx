@@ -695,18 +695,21 @@ func TestRuntimeReconciliation(t *testing.T) {
 		return code
 	}
 	r := link.Report{Agent: "codex", Version: "test", Model: "test", Effort: "low"}
-	list := map[string]link.Report{"a": r, "b": r, "bad": {Agent: "codex", Failure: "login"}, "paused": {Agent: "codex", Failure: "paused"}}
+	list := map[string]link.Report{"writer": {Agent: link.Claude, Version: "test", Model: "text"}, "a": r, "b": r, "bad": {Agent: "codex", Failure: "login"}, "paused": {Agent: "codex", Failure: "paused"}}
 	if s, code := connect(false); code != 200 || s.RuntimeList || report(s, list) != 400 {
 		t.Fatal("inventory without offer")
 	}
 	c.Session = rand.Text()
 	s, code := connect(true)
+	if !s.ClaudeMembers || report(s, map[string]link.Report{"writer": {Agent: link.Claude, Version: "test", Model: "text", Effort: "low"}}) != 400 {
+		t.Fatal("invalid Claude negotiation")
+	}
 	if code != 200 || !s.RuntimeList || report(s, list) != 200 || p.Status().Capacity != 2 {
 		t.Fatal("inventory", code)
 	}
 	revision := p.Status().Revision
 	job := link.Job{ID: rand.Text(), Assignment: "owner", Model: r.Model, Effort: r.Effort, Binding: agent.ExecutionBinding{Generation: "gen"}}
-	for _, name := range []string{"", "bad", "paused", "missing"} {
+	for _, name := range []string{"", "bad", "paused", "missing", "writer"} {
 		job.Runtime = name
 		if _, err := p.Run(t.Context(), id, job, nil); !errors.Is(err, link.ErrAuthorization) {
 			t.Fatal("fallback", name, err)
@@ -759,5 +762,36 @@ func TestRuntimeReconciliation(t *testing.T) {
 	}
 	if event("finish", "b", link.Digest(job)) != 409 || event("finish", "a", link.Digest(other)) != 409 || event("finish", "a", link.Digest(job)) != 200 || p.Status().Capacity != 1 {
 		t.Fatal("wrong settlement")
+	}
+
+	// During a live member turn the replacement may only return the
+	// original exit. It cannot acquire the old job or enable more work.
+	s, code = connect(true)
+	if code != 200 || report(s, list) != 200 {
+		t.Fatal("restore inventory")
+	}
+	binding := agent.ExecutionBinding{UserID: scope.Account, SpaceID: scope.Space, MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "dm", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "a"}, Generation: "g"}
+	job = link.Job{ID: rand.Text(), Member: link.MemberOwner(binding), Binding: binding, Call: rand.Text(), Instructions: "role", Runtime: "writer", Backend: link.Claude, Model: "text", BriefActivity: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	revision = p.Status().Revision
+	go func() {
+		_, err := p.RunMember(ctx, id, job, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil })
+		done <- err
+	}()
+	s, code = p.handle(ctx, id, "wait", link.Request{Session: c.Session, Revision: revision})
+	if code != 200 || len(s.Turns) != 1 || event("claim", "writer", "") != 200 {
+		t.Fatal("member claim", s)
+	}
+	c.Session = rand.Text()
+	s, code = connect(true)
+	if code != 200 || len(s.Turns) != 1 || !s.Turns[0].Reconcile || event("claim", "writer", "") == 200 || event("finish", "writer", link.Digest(other)) != 409 || !p.Status().Pending(job.ID) {
+		t.Fatal("replacement acquired live work", s)
+	}
+	if event("finish", "writer", link.Digest(job)) != 200 {
+		t.Fatal("lost member exit")
+	}
+	if err := <-done; err != nil || !p.Status().CompletedMember(job.ID, job.Member, binding.Generation, link.Digest(job)) {
+		t.Fatal("original member turn did not settle", err)
 	}
 }

@@ -86,7 +86,7 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 	case !v.Remote && m.defaultRuntime == nil:
 		v.Issue = "未配置房间运行环境"
 	case v.Remote:
-		v.Destination = "远程 Codex"
+		v.Destination = "远程设备"
 		if _, ok := m.workerManagementOrigin(r); !ok {
 			v.Issue = "当前入口无法使用远程设备"
 			break
@@ -101,14 +101,18 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 		if name == "" {
 			name = member.Runner.Host
 		}
-		v.Destination = fmt.Sprintf("%s · %s · Codex · OpenAI", name, targetKey(s.Device[:8], member.Runner.Runtime))
-		if readyRemote(s) {
+		v.Destination = fmt.Sprintf("%s · %s", name, targetKey(s.Device[:8], member.Runner.Runtime))
+		if readyMemberRuntime(s) {
 			v.choice = reportedChoice(s)
 			target := v.choice.effective()
-			v.Destination += fmt.Sprintf(" %s · 推理强度配置 %s", target.Model, target.Effort)
+			if v.choice.Backend != "" {
+				v.Destination += " · Claude Code · OpenCSG " + target.Model
+			} else {
+				v.Destination += fmt.Sprintf(" · Codex · OpenAI %s · 推理强度配置 %s", target.Model, target.Effort)
+			}
 		}
 		v.Issue = memberDeviceIssue(s)
-		if v.Issue == "" && member.Runner.Host != s.Hello.Host {
+		if v.Issue == "" && (member.Runner.Host != s.Hello.Host || e.Selection.MemberChoice.Backend != v.choice.Backend) {
 			v.Issue = "设备与原私信不符"
 		}
 		binding = s.PairID

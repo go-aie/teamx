@@ -11,7 +11,19 @@ func validReports(list map[string]link.Report) bool {
 		return false
 	}
 	for id, r := range list {
-		if !link.ValidRuntime(id) || !validReport(r) || r.Agent != "codex" || r.Failure == "" && (r.Model == "" || r.Effort == "") {
+		if !link.ValidRuntime(id) || !validReport(r) {
+			return false
+		}
+		switch r.Agent {
+		case "codex":
+			if r.Failure == "" && (r.Model == "" || r.Effort == "") {
+				return false
+			}
+		case link.Claude:
+			if r.Effort != "" || r.EffortOverride || r.EffortFromFile || r.ModelFromFile || r.Failure == "" && r.Model == "" {
+				return false
+			}
+		default:
 			return false
 		}
 	}

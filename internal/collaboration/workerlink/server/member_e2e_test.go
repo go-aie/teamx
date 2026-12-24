@@ -100,7 +100,7 @@ func TestMemberReplyAuthorization(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
-			op := &operation{ctx: ctx, cancel: cancel, session: session, job: job, receipts: map[string]receipt{}}
+			op := &operation{ctx: ctx, cancel: func(error) { cancel() }, session: session, job: job, receipts: map[string]receipt{}}
 			op.handle = func(context.Context, link.Event) (link.Reply, error) {
 				calls++
 				if !tc.revoke {

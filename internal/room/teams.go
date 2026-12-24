@@ -412,7 +412,7 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
-	if !s.MemberChoice.valid() || s.MemberDevice == "" && s.MemberChoice != (remoteChoice{}) {
+	if !s.MemberChoice.memberValid() || s.MemberDevice == "" && s.MemberChoice != (remoteChoice{}) {
 		return false
 	}
 	if g := s.Group; g != nil {
@@ -427,7 +427,7 @@ func validSelection(s roomSelection) bool {
 		}
 		seen := map[string]bool{}
 		for _, target := range g.Members {
-			if !target.Choice.valid() || target.Device == "" && target.Choice != (remoteChoice{}) || !teamIdentifier(target.AgentID) || seen[target.AgentID] || target.Device != "" && !validWorkerID(target.Device) {
+			if !target.Choice.memberValid() || target.Device == "" && target.Choice != (remoteChoice{}) || !teamIdentifier(target.AgentID) || seen[target.AgentID] || target.Device != "" && !validWorkerID(target.Device) {
 				return false
 			}
 			seen[target.AgentID] = true
@@ -462,10 +462,10 @@ func (s roomSelection) remoteOnly() bool {
 // A device is shared capacity. Only the member identifies its Room profile.
 func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) RunnerConfig {
 	if s.Group != nil {
-		return groupRunner(agentID, s.Group.Members[i].Device, host).withRuntime(s.deviceChoice(i).Runtime)
+		return groupRunner(agentID, s.Group.Members[i].Device, host).withChoice(s.deviceChoice(i))
 	}
 	if s.MemberDevice != "" {
-		r := memberRunner(s.MemberDevice, host).withRuntime(s.MemberChoice.Runtime)
+		r := memberRunner(s.MemberDevice, host).withChoice(s.MemberChoice)
 		r.MemberReads = s.MemberReads
 		return r
 	}

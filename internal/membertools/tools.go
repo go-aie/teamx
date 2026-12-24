@@ -3,10 +3,18 @@
 package membertools
 
 import (
+	"context"
+	"errors"
 	"slices"
 
 	"github.com/go-aie/teamx/internal/inputstream"
 )
+
+// Call binds a native tool ID to the current member operation. A lost
+// channel leaves publication uncertain and must stop the native turn.
+type Call func(ctx context.Context, call, name, arguments string) (string, error)
+
+var ErrChannel = errors.New("member tool channel interrupted; check the original operation")
 
 const (
 	Send        = "send"

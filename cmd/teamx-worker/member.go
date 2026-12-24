@@ -8,6 +8,7 @@ import (
 	"runtime"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/membertools"
@@ -15,11 +16,14 @@ import (
 )
 
 func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) agent.Factory {
-	defs := membertools.RoomTextV1()
+	return v.RoomMemberFactory(request, t.definitions(), t.memberTool)
+}
+
+func (t deviceTurn) definitions() []membertools.Definition {
 	if t.tools == link.MemberReadTools {
-		defs = membertools.RoomReadV1()
+		return membertools.RoomReadV1()
 	}
-	return v.RoomMemberFactory(request, defs, t.memberTool)
+	return membertools.RoomTextV1()
 }
 
 func (t deviceTurn) memberTool(ctx context.Context, call, name, args string) (string, error) {
@@ -29,7 +33,7 @@ func (t deviceTurn) memberTool(ctx context.Context, call, name, args string) (st
 	}
 	reply, err := t.send(ctx, event)
 	if err != nil || reply.Failure == link.PublicationUnknown {
-		return "", codex.ErrMemberChannel
+		return "", membertools.ErrChannel
 	}
 	if reply.Failure != "" {
 		return "", errors.New(reply.Failure)
@@ -73,7 +77,13 @@ func recoverMember(root, member string, turn link.Turn, reaped string) (agent.Tu
 		}
 	} else {
 		// A joined native result takes precedence even if the host rebooted.
-		binding, err := codex.MemberExit(filepath.Join(dir, session), turn.Request)
+		exit := codex.MemberExit
+		if rec.Backend == link.Claude {
+			exit = claude.MemberExit
+		} else if rec.Backend != "" {
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+		binding, err := exit(filepath.Join(dir, session), turn.Request)
 		if err == nil {
 			if turn.Member != "" && (link.MemberOwner(binding) != member || binding.Generation != turn.Generation) || turn.Member == "" && link.MemberKey(binding) != member {
 				return agent.TurnResult{}, link.ErrUnsettled

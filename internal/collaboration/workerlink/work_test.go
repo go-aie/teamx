@@ -357,7 +357,8 @@ func TestRuntimeProbesAreIndependent(t *testing.T) {
 		login := make(chan struct{})
 		good := Report{Agent: "codex", Version: "test", Model: "test", Effort: "low"}
 		instances := map[string]Runtime{
-			"work": {Probe: func(context.Context) Report { return good }},
+			"work":   {Probe: func(context.Context) Report { return good }},
+			"writer": {Backend: Claude, Probe: func(context.Context) Report { t.Error("Claude probe without server support"); return Report{} }},
 			"other": {Probe: func(context.Context) Report {
 				<-login
 				return Report{Agent: "codex", Failure: "login"}
@@ -367,7 +368,7 @@ func TestRuntimeProbesAreIndependent(t *testing.T) {
 		p.refresh(t.Context(), instances, State{})
 		synctest.Wait()
 		p.refresh(t.Context(), instances, State{Recorded: true})
-		if p.reports["work"] != good || p.reports["other"].Failure != "checking" {
+		if len(p.reports) != 2 || p.reports["work"] != good || p.reports["other"].Failure != "checking" {
 			t.Error("slow login blocked healthy instance", p.reports)
 		}
 		close(login)
