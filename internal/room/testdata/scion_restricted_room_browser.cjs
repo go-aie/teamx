@@ -21,7 +21,7 @@ const path = require('node:path');
   }, {scoped, input});
   try {
     await page.goto(endpoint);
-    await page.locator('#workspace-trigger').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('#workspace-trigger').hidden);
     if (stage === 'prepare') {
       if (!await page.locator('#agent-tab-platforms').isVisible()) await page.locator('.member-summary').first().click();
       await page.locator('#agent-tab-platforms').click();
@@ -72,6 +72,7 @@ const path = require('node:path');
       assert.equal(status.operation?.status, 'failed');
       assert.equal(status.operation.operation_id, saved.workspace.operation_id);
       if (await page.locator('#notification-detail').isVisible()) await page.locator('#close-notification').click();
+      await page.locator('#compose-more').click();
       await page.locator('#workspace-trigger').click();
       await page.locator('#workspace-select-settings').click();
       await page.locator('#workspace-retry').waitFor();
@@ -95,6 +96,7 @@ const path = require('node:path');
       assert.equal(status.workspace.binding.project, input.repo);
       await page.reload();
       await page.waitForTimeout(500);
+      await page.locator('#compose-more').click();
       await page.locator('#workspace-trigger').click();
       await page.locator('#workspace-select-settings').click();
       await page.locator('#workspace-dialog').waitFor({state:'visible'});

@@ -914,19 +914,20 @@ test("lost send is isolated and explicit retry retains the original epoch after 
   const api = server([makeRoom("A"), makeRoom("B")]), ui = await launch(api);
   await ui.el("messages").children.find(el=>el.id==="message-1").querySelector(".reply-button").emit("click");
   api.hook = path => path === "/v1/send" ? Promise.reject(new Error("response lost")) : undefined;
+  await ui.el("compose-more").emit("click");
   await ui.el("plan-tasks").emit("click");
   await ui.draft("uncertain-A"); await ui.el("compose").emit("submit");
   const original = api.calls.find(call => call.path === "/v1/send").data;
   assert.equal(original.reply_to,1);assert.equal(ui.el("cancel-reply").disabled,true);
   assert.equal(original.plan_tasks,true);
-  assert.equal(ui.el("plan-tasks").disabled,true);
+  assert.equal(ui.el("cancel-plan-tasks").disabled,true);
   await ui.el("cancel-reply").emit("click");assert.equal(ui.el("reply-context").hidden,false);
   await ui.select("B"); await ui.draft("B stays editable");
-  assert.equal(ui.el("plan-tasks").getAttribute("aria-pressed"),"false");
+  assert.equal(ui.el("cancel-plan-tasks").hidden,true);
   assert.equal(ui.el("message-input").readOnly, false);
   await ui.select("A");
   assert.equal(ui.el("message-input").value, "uncertain-A");
-  assert.equal(ui.el("plan-tasks").getAttribute("aria-pressed"),"true");
+  assert.equal(ui.el("cancel-plan-tasks").hidden,false);
   assert.equal(ui.el("message-input").readOnly, true);
   api.hook = null; await ui.el("compose").emit("submit");
   assert.deepEqual(api.calls.filter(c => c.path === "/v1/send").at(-1).data, original);
@@ -2175,14 +2176,15 @@ test("composer menu closes on Escape, independent directory settings and Room sw
   const menu = ui.el("compose-menu"), trigger = ui.el("compose-more");
   const open = () => trigger.emit("click");
   assert.equal(ui.el("workspace-label").textContent, "各自默认");
-  assert.equal(ui.el("workspace-control").hidden, false);
+  assert.equal(ui.el("workspace-shortcut").hidden, true);
+  assert.equal(ui.el("workspace-trigger").hidden, false);
   await open(); assert.equal(trigger.getAttribute("aria-expanded"), "true");
   await menu.emit("keydown", { key: "Escape" });
   assert.equal(menu.open, false); assert.equal(trigger.getAttribute("aria-expanded"), "false");
   await open(); await openWorkspaceSettings(ui);
   assert.equal(menu.open, false); assert.equal(ui.el("workspace-dialog").open, true);
   await ui.el("close-workspace").emit("click");
-  assert.equal(ui.document.activeElement, ui.el("workspace-trigger"));
+  assert.equal(ui.document.activeElement, ui.el("compose-more"));
   await open(); await ui.select("B");
   assert.equal(menu.open, false);
   assert.equal(api.calls.filter(c => c.path === "/v1/workspace/apply" || c.path === "/v1/send").length, 0);
@@ -2206,7 +2208,8 @@ test("Workspace allows discussion before explicit Git-only binding; keeps draft/
   assert.equal(ui.el("workspace-dialog").open, false);
   assert.match(ui.el("workspace-current").textContent, /workspaces\/repos/);
   assert.equal(ui.el("workspace-label").textContent, "各自默认");
-  assert.equal(ui.el("workspace-control").hidden, false);
+  assert.equal(ui.el("workspace-shortcut").hidden, true);
+  assert.equal(ui.el("workspace-trigger").hidden, false);
   await openWorkspaceSettings(ui); await ui.refresh();
   assert.equal(ui.el("workspace-dialog").open, true); // Completed settings remain available for inspection.
   assert.equal(api.calls.filter(c => c.path === "/v1/send").length, 1);
@@ -4877,7 +4880,9 @@ test("composer directory selector browses directly and applies one shared direct
   ws.workspace={root:"workspaces",repository:{url:"https://gitlab.invalid/group/project.git",kind:"git"},binding:{provider:"gitlab",platform_id:"a".repeat(32)}};
   const original=structuredClone(ws.workspace),ui=await launch(api);
   await ui.draft("保留未发送的内容");
+  await ui.el("compose-more").emit("click");
   await ui.el("workspace-trigger").emit("click");
+  assert.equal(ui.el("compose-menu").open,false);
   assert.equal(ui.el("workspace-selector").open,true);assert.equal(ui.el("workspace-dialog").open,false);
   await ui.el("workspace-select-browse").emit("click");
   await ui.el("directory-entries").children[0].emit("click");await ui.el("directory-select").emit("click");
@@ -4890,7 +4895,8 @@ test("composer directory selector browses directly and applies one shared direct
   const sent=api.calls.find(c=>c.path==="/v1/workspace/apply").data;
   assert.equal(sent.expected_version,1);assert.deepEqual(sent.target,{...original,member_directories:{"member-A":"/srv/projects/中文 项目","review-A":"/srv/projects/中文 项目"}});
   assert.equal(ui.el("workspace-selector").open,false);assert.equal(ui.el("workspace-label").textContent,"共用：中文 项目");
-  assert.match(ui.el("workspace-trigger").title,/\/srv\/projects\/中文 项目/);
+  assert.equal(ui.el("workspace-shortcut").hidden,false);
+  assert.match(ui.el("workspace-shortcut").title,/\/srv\/projects\/中文 项目/);
   assert.equal(ui.el("message-input").value,"保留未发送的内容");
 });
 
@@ -5141,7 +5147,13 @@ test("an unavailable external directory can be repaired in the selected Room wit
   assert.match(ui.el("connection").textContent,/可查看历史并修复/);
   assert.ok(ui.el("messages").children.some(el=>el.id==="message-1"));
   assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/open").length,0);
+  assert.equal(ui.el("workspace-shortcut").hidden,false);
+  assert.equal(ui.el("compose-more").disabled,false);
+  await ui.el("compose-more").emit("click");
+  assert.equal(ui.el("compose-menu").open,true);
+  assert.equal(ui.el("plan-tasks").disabled,true);
   await ui.el("workspace-trigger").emit("click");
+  assert.equal(ui.el("compose-menu").open,false);
   assert.equal(ui.el("workspace-select-options").children[0].disabled,false);
   await ui.el("workspace-select-options").children[0].emit("click");
   await ui.el("workspace-select-apply").emit("click");

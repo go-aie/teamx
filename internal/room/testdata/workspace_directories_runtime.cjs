@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
   const errors = [], requests = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => {
-    if (new URL(r.url()).pathname === '/v1/workspace/apply') requests.push(r.postDataJSON());
+    if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/v1/workspace/apply')) requests.push(r.postDataJSON());
   });
   page.setDefaultTimeout(30000);
   try {
@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
     await page.locator('#message-1').waitFor({state: 'visible'});
     assert.equal(await page.locator('#send').isDisabled(), true);
     await page.screenshot({animations: 'disabled', path: `${f.screenshots}/repair-history.png`});
-    await page.locator('#workspace-trigger').click();
+    await page.locator('#workspace-shortcut').click();
     await page.locator('#workspace-select-options button').filter({hasText: '各自默认'}).click();
     assert.equal(requests.length, 0, 'draft must not apply until clicked');
     await page.locator('#workspace-select-apply').click();

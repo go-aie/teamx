@@ -6,10 +6,11 @@ export function canPlanTasks(state, roomsUI) {
 
 // One action surface: an anchored desktop menu or an expanded mobile composer.
 export function createComposerActions({ env, runtime, nearBottom, scrollToBottom }) {
-  const { document, window } = env, { $, state } = runtime;
+  const { document, window } = env, { $ } = runtime;
   const menu = $("compose-menu"), trigger = $("compose-more");
   let mobile = false, drag = null;
-  const items = () => [$("add-images")].filter(item => !item.hidden && !item.disabled);
+  const actions = [$("add-images"), $("plan-tasks"), $("workspace-trigger")];
+  const items = () => actions.filter(item => !item.hidden && !item.disabled);
 
   function position() {
     const viewport = window.visualViewport;
@@ -48,7 +49,7 @@ export function createComposerActions({ env, runtime, nearBottom, scrollToBottom
     menu.classList.toggle("compose-sheet", mobile);
     menu.setAttribute("role", mobile ? "region" : "menu");
     if (mobile) trigger.removeAttribute("aria-haspopup"); else trigger.setAttribute("aria-haspopup", "menu");
-    $("add-images").setAttribute("role", mobile ? "button" : "menuitem");
+    for (const item of actions) item.setAttribute("role", mobile ? "button" : "menuitem");
     position();
     menu.show();
     position();
@@ -60,7 +61,8 @@ export function createComposerActions({ env, runtime, nearBottom, scrollToBottom
   }
 
   function render() {
-    trigger.disabled = !state.info || !state.connected || !!state.draft.pending || runtime.discussionBusy();
+    // A failed Room can still have a working directory repair path.
+    trigger.disabled = !items().length;
     if (compactViewport(window)) trigger.removeAttribute("aria-haspopup"); else trigger.setAttribute("aria-haspopup", "menu");
     if (trigger.disabled) close();
   }

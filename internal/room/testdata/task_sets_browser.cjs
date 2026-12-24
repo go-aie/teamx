@@ -121,25 +121,33 @@ const {execFileSync}=require("node:child_process");
       await page.locator("#conversation-open-tasks").click();
       await dialog.getByText(/规划任务/).waitFor();
       await click("关闭任务");
-      const planButton=page.getByRole("button",{name:"规划任务",exact:true}),input=page.locator("#message-input");
-      const toolbar=async pressed=>{
-        assert.equal(await planButton.getAttribute("aria-pressed"),String(pressed));
-        assert.equal(await planButton.locator(".compose-plan-close").isVisible(),pressed);
-        assert.ok(await page.locator(".compose-footer").evaluate(bar=>{
-          const items=["compose-more","plan-tasks","workspace-trigger","send"].map(id=>bar.querySelector("#"+id).getBoundingClientRect());
-          return bar.scrollWidth<=bar.clientWidth+1 && items.every((r,i)=>
-            r.width>0 && (!i || items[i-1].right<=r.left) && Math.abs(r.y+r.height/2-items[0].y-items[0].height/2)<1);
-        }));
+      const plus=page.locator("#compose-more"),option=page.locator("#plan-tasks"),input=page.locator("#message-input");
+      const cancel=page.getByRole("button",{name:"取消规划任务"});
+      const toolbar=async planning=>{
+        assert.equal(await cancel.isVisible(),planning);
+        assert.ok(await page.locator("#workspace-shortcut").isHidden());
+        const [left,text,right]=await Promise.all([plus,input,page.locator("#send")].map(el=>el.boundingBox()));
+        assert.equal(left.y,right.y);
+        if(planning){
+          const chip=await cancel.boundingBox();
+          assert.ok(text.y+text.height<=left.y && left.x+left.width<=chip.x && chip.x+chip.width<=right.x);
+        }else{
+          assert.ok(left.x+left.width<=text.x && text.x+text.width<=right.x && text.y===left.y);
+        }
       };
       await toolbar(false);
       await input.fill("新建导出计划");
-      await planButton.press("Enter");
+      await plus.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      assert.ok(await option.evaluate(n=>document.activeElement===n));
+      await option.press("Enter");
       await toolbar(true);
-      await planButton.click();
+      await cancel.click();
       assert.equal(await input.inputValue(),"新建导出计划");
       await page.setViewportSize({width:360,height:700});
       await toolbar(false);
-      await planButton.click();
+      await plus.click();
+      await option.click();
       await toolbar(true);
       assert.ok(await input.evaluate(n=>document.activeElement===n));
       const posts=[];

@@ -906,11 +906,10 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("message-input").disabled = !state.info || roomsUI.failedDirect();
     $("message-input").readOnly = !!state.draft.pending || discussionBusy();
     mentionPicker.refresh();
-    const planning = $("plan-tasks");
-    planning.hidden = !canPlanTasks(state, roomsUI);
-    planning.disabled = !state.info || !!state.draft.pending || discussionBusy();
-    planning.setAttribute("aria-pressed", String(!!state.draft.planTasks));
-    planning.title = state.draft.planTasks ? "取消规划任务" : "仅本条消息，新建任务草稿";
+    $("plan-tasks").hidden = !canPlanTasks(state, roomsUI) || !!state.draft.planTasks;
+    $("plan-tasks").disabled = !state.info || !state.connected || !!state.draft.pending || discussionBusy();
+    $("cancel-plan-tasks").hidden = !state.draft.planTasks;
+    $("cancel-plan-tasks").disabled = !!state.draft.pending || discussionBusy();
     $("send").disabled = !!state.authenticationUnavailable || !state.connected || state.draft.sending || discussionBusy() ||
       !state.draft.pending && draftBlocked($("message-input").value);
     $("cancel-reply").disabled=!!state.draft.pending;
@@ -920,7 +919,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("toggle-add").disabled = !state.connected || discussionBusy();
     $("add-member").disabled = !state.connected || !state.profiles.length || discussionBusy();
     $("compose-more").hidden = !!roomsUI.remoteConversation?.();
-    renderRestart(); workspaceUI.renderWorkspace(); composerActions.render(); attachmentsUI.render(); syncComposerLayout();
+    renderRestart(); workspaceUI.renderWorkspace(); attachmentsUI.render(); composerActions.render(); syncComposerLayout();
   }
 
   function syncComposerLayout() {
@@ -1089,14 +1088,17 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       }
     });
 
-    $("plan-tasks").addEventListener("click", () => {
-      if ($("plan-tasks").hidden || $("plan-tasks").disabled) return;
+    function selectPlanning(enabled) {
+      const action = $(enabled ? "plan-tasks" : "cancel-plan-tasks");
+      if (action.hidden || action.disabled) return;
       composerActions.close();
-      state.draft.planTasks = !state.draft.planTasks;
+      state.draft.planTasks = enabled;
       saveDraft();
       composerState();
       $("message-input").focus();
-    });
+    }
+    $("plan-tasks").addEventListener("click", () => selectPlanning(true));
+    $("cancel-plan-tasks").addEventListener("click", () => selectPlanning(false));
 
     $("compose").addEventListener("submit", async (event) => {
       event.preventDefault();

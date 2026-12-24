@@ -13,9 +13,9 @@ export function workspaceDirectoryLabel(workspace, members = [], group = members
 
 // The compact entry edits a directory draft. Applying uses the existing durable
 // Workspace operation, including its identity, version and recovery checks.
-export function createWorkspaceSelector({env, runtime, directories, closeMenu, openSettings, retry, refreshStatus, newOperation}) {
+export function createWorkspaceSelector({env, runtime, directories, closeMenu, opener, openSettings, retry, refreshStatus, newOperation}) {
   const {document, window} = env, {$} = runtime;
-  const panel = $("workspace-selector"), trigger = $("workspace-trigger");
+  const panel = $("workspace-selector"), trigger = $("workspace-trigger"), shortcut = $("workspace-shortcut");
   let signature = "", mobile = false;
   function position() {
     if (!panel.open) return;
@@ -24,15 +24,15 @@ export function createWorkspaceSelector({env, runtime, directories, closeMenu, o
     const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
     panel.style.maxHeight = `${Math.max(100,mobile ? Math.min(height * .85,height - 16) : height - 16)}px`;
     if (mobile) { panel.style.bottom = `${Math.max(0,window.innerHeight - top - height)}px`; return; }
-    const anchor = trigger.getBoundingClientRect(), box = panel.getBoundingClientRect();
+    const anchor = opener().getBoundingClientRect(), box = panel.getBoundingClientRect();
     const above = anchor.top - box.height - 8;
     panel.style.left = `${Math.max(left + 8,Math.min(anchor.left,left + width - box.width - 8))}px`;
     panel.style.top = `${Math.max(top + 8,Math.min(above >= top + 8 ? above : anchor.bottom + 8,top + height - box.height - 8))}px`;
   }
   function close(focus = true) {
     if (!panel.open) return;
-    panel.close(); trigger.setAttribute("aria-expanded","false");
-    if (focus) trigger.focus({preventScroll:true});
+    panel.close(); shortcut.setAttribute("aria-expanded","false");
+    if (focus) opener().focus({preventScroll:true});
     runtime.navigationChanged();
   }
   function render() {
@@ -89,13 +89,14 @@ export function createWorkspaceSelector({env, runtime, directories, closeMenu, o
     mobile = compactViewport(window); panel.classList.toggle("workspace-selector-sheet",mobile);
     panel.style.left = ""; panel.style.top = ""; panel.style.bottom = ""; panel.style.maxHeight = "";
     if (mobile) panel.showModal(); else panel.show();
-    trigger.setAttribute("aria-expanded","true"); render();
+    shortcut.setAttribute("aria-expanded","true"); render();
     // Avoid opening a phone keyboard before the user chooses to search.
     (mobile ? $("workspace-select-close") : $("workspace-select-search")).focus({preventScroll:true});
     runtime.navigationChanged();
   }
   function mount() {
     trigger.addEventListener("click",open);
+    shortcut.addEventListener("click",open);
     $("workspace-select-close").addEventListener("click",()=>close());
     $("workspace-select-search").addEventListener("input",render);
     $("workspace-select-search").addEventListener("keydown",event=>{
@@ -120,10 +121,10 @@ export function createWorkspaceSelector({env, runtime, directories, closeMenu, o
       const box = panel.getBoundingClientRect();
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) close();
     });
-    panel.addEventListener("close",()=>{if (!panel.open) {trigger.setAttribute("aria-expanded","false");runtime.navigationChanged();}});
+    panel.addEventListener("close",()=>{if (!panel.open) {shortcut.setAttribute("aria-expanded","false");runtime.navigationChanged();}});
     document.addEventListener("click",event=>{
       const inside = event.composedPath?.().includes(panel) || panel.contains(event.target);
-      if (panel.open && !mobile && !inside && !trigger.contains(event.target) && !$("directory-dialog").contains(event.target) && !$("directory-dialog").open) close(false);
+      if (panel.open && !mobile && !inside && !trigger.contains(event.target) && !shortcut.contains(event.target) && !$("directory-dialog").contains(event.target) && !$("directory-dialog").open) close(false);
     });
     const resize = () => {if (!panel.open) return; if (mobile !== compactViewport(window)) {close(false);open();} else position();};
     window.addEventListener("resize",resize);

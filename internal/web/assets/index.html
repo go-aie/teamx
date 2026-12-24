@@ -179,23 +179,23 @@
           <button id="attachment-scroll-next" class="attachment-scroll attachment-scroll-next" type="button" aria-label="向右滚动待发送图片" aria-controls="attachment-drafts" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
         <label id="message-input-label" class="sr-only" for="message-input">发送给 会话</label>
-        <div class="compose-input">
-          <div id="message-mirror" class="compose-mirror" aria-hidden="true" hidden></div>
-          <div id="mention-options" class="mention-options menu-surface" role="listbox" aria-label="提及成员" hidden></div>
-          <textarea id="message-input" rows="1" placeholder="发送给 会话" title="Enter 发送；Shift + Enter、Ctrl + Enter 或 ⌘ + Enter 换行" aria-describedby="message-shortcuts" aria-autocomplete="list" aria-controls="mention-options" aria-expanded="false" disabled></textarea>
-        </div>
-        <input id="attachment-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div class="compose-footer">
+          <div class="compose-input">
+            <div id="message-mirror" class="compose-mirror" aria-hidden="true" hidden></div>
+            <div id="mention-options" class="mention-options menu-surface" role="listbox" aria-label="提及成员" hidden></div>
+            <textarea id="message-input" rows="1" placeholder="发送给 会话" title="Enter 发送；Shift + Enter、Ctrl + Enter 或 ⌘ + Enter 换行" aria-describedby="message-shortcuts" aria-autocomplete="list" aria-controls="mention-options" aria-expanded="false" disabled></textarea>
+          </div>
+          <input id="attachment-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
           <button id="compose-more" class="compose-more" type="button" aria-label="添加内容" title="添加内容" aria-haspopup="menu" aria-expanded="false" aria-controls="compose-menu" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <button id="plan-tasks" class="compose-plan" type="button" aria-pressed="false" title="仅本条消息，新建任务草稿" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></svg>
-            规划任务
-            <svg class="compose-plan-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-          </button>
-          <div class="workspace-control" id="workspace-control" hidden>
-            <button id="workspace-trigger" class="workspace-button" type="button" aria-haspopup="dialog" aria-controls="workspace-selector" aria-expanded="false">
+          <div class="compose-options">
+            <button id="cancel-plan-tasks" class="compose-plan" type="button" aria-label="取消规划任务" title="取消规划任务" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></svg>
+              <svg class="compose-plan-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              规划
+            </button>
+            <button id="workspace-shortcut" class="workspace-button" type="button" aria-haspopup="dialog" aria-controls="workspace-selector" aria-expanded="false" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-              <span id="workspace-label">默认目录</span>
+              <span id="workspace-label"></span>
               <svg class="workspace-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
@@ -214,6 +214,16 @@
         <button id="add-images" class="compose-menu-item" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
           <span><span>添加图片</span><small id="attachment-hint"></small></span>
+        </button>
+        <button id="plan-tasks" class="compose-menu-item" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></svg>
+          <span>规划任务<small>仅本条消息，新建任务草稿</small></span>
+        </button>
+        <button id="workspace-trigger" class="compose-menu-item" type="button" aria-haspopup="dialog" aria-controls="workspace-selector" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          工作目录
+          <span id="workspace-menu-label"></span>
+          <svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </button>
       </dialog>
     </section>
@@ -804,7 +814,7 @@
   <dialog id="workspace-dialog" class="workspace-dialog dialog-surface" aria-labelledby="workspace-title">
     <header class="dialog-header"><h2 id="workspace-title">仓库设置</h2><button id="close-workspace" class="icon-button" type="button" aria-label="关闭仓库设置" title="关闭仓库设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="workspace-form" class="workspace-form" autocomplete="off">
-      <p class="quiet">仓库初始化用于各成员的默认目录。实际工作目录请在聊天框下方选择。</p>
+      <p class="quiet">仓库初始化用于各成员的默认目录。请从聊天框的「＋ → 工作目录」选择实际工作目录。</p>
       <p id="workspace-current" class="workspace-current"></p>
       <details><summary>成员实际目录</summary><ul id="workspace-paths" class="workspace-paths"></ul></details>
       <fieldset id="workspace-fields">

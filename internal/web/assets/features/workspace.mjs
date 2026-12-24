@@ -17,7 +17,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
 
   const directories = createMemberDirectories({ env, runtime, membersUI, workspaceView: () => workspaceView, isDirect:roomsUI.isDirect, busy: () => workspaceFormBusy() || roomsUI.managementBusy() || !!state.catalog?.busy, submit: change => submitWorkspace(false, change), changed:renderWorkspace });
   const selector = createWorkspaceSelector({env,runtime,directories:directories.composer,
-    closeMenu:() => conversationUI.closeComposerMenu(false),openSettings:openWorkspace,
+    closeMenu:() => conversationUI.closeComposerMenu(false),opener:workspaceOpener,openSettings:openWorkspace,
     retry:() => submitWorkspace(true), refreshStatus:refresh, newOperation:resetWorkspacePending});
 
   const workspaceKey = (room, operator) => JSON.stringify(["teamx.workspace", room.room_instance, operator]);
@@ -213,12 +213,14 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
   function renderWorkspace() {
     notificationsUI.renderNotifications();
     const ws = workspaceView, data = ws?.data, current = data?.workspace, op = data?.operation;
-    $("workspace-control").hidden = !state.managed || !ws || !!roomsUI.remoteConversation?.();
-    $("workspace-trigger").disabled = !ws?.data || !ws.connected;
+    const entry = $("workspace-trigger"), shortcut = $("workspace-shortcut");
+    entry.hidden = !state.managed || !ws || !!roomsUI.remoteConversation?.();
+    entry.disabled = shortcut.disabled = !data || !ws.connected;
     $("workspace-select-settings").hidden = data?.managed_repositories === false;
-    const {label,path} = workspaceDirectoryLabel(current, data?.members, !roomsUI.isDirect());
-    $("workspace-label").textContent = label;
-    $("workspace-trigger").title = `工作目录：${path}`;
+    const {label,path,mode} = workspaceDirectoryLabel(current, data?.members, !roomsUI.isDirect());
+    shortcut.hidden = entry.hidden || mode === "default";
+    $("workspace-menu-label").textContent = $("workspace-label").textContent = label;
+    entry.title = shortcut.title = `工作目录：${path}`;
     const status = ws?.pending ? "提交结果待确认" : op?.status === "running" ? workspaceStages[op.phase] || "正在应用"
       : op?.status === "failed" ? workspaceCanRevise() ? "初始化失败 · 可修改后重新应用" : "设置未完成 · 请核查后重试"
       : op?.status === "completed" ? "设置已生效" : "";
@@ -249,7 +251,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     $("workspace-fields").disabled = !data || !ws.connected || workspaceFormBusy() || roomsUI.managementBusy();
     $("workspace-root").readOnly = true;
     $("workspace-root-hint").textContent = repo ? "默认仓库目录已固定；指定目录不会被仓库初始化修改。" : git
-      ? "首次关联会在新的受管仓库目录中分别 clone；旧目录文件保留。" : "各成员的默认目录由 TeamX 管理；实际工作目录在聊天框下方选择。";
+      ? "首次关联会在新的受管仓库目录中分别 clone；旧目录文件保留。" : "TeamX 管理各成员的默认目录。可从聊天框的「＋ → 工作目录」切换目录。";
     $("workspace-repository").disabled = repo || !repositories;
     $("workspace-repo-url").readOnly = repo;
     $("workspace-branch").readOnly = repo;
@@ -387,7 +389,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
   }
 
   function workspaceOpener() {
-    return $("workspace-control").hidden ? $("compose-more") : $("workspace-trigger");
+    return $("workspace-shortcut").hidden ? $("compose-more") : $("workspace-shortcut");
   }
 
   async function openWorkspace() {

@@ -299,7 +299,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const complete=items&&connected&&links;
     $("task-sets-count").textContent=complete ? `共 ${count} 个任务集` : `已加载 ${count} 个任务集`;
     if(!rows.length&&complete){
-      const hint=canPlanTasks(state,roomsUI) ? "点输入框底部的「规划任务」请助手生成草稿，或" : "";
+      const hint=canPlanTasks(state,roomsUI) ? "点输入框的「＋ → 规划任务」请助手生成草稿，或" : "";
       body.append(el("p",hint+"点右上角「＋」新建任务集或导入 ZIP。","quiet"));
     }
     const history=el("details","","task-history"),visible=[];

@@ -34,7 +34,7 @@ const path = require('node:path');
           fs.writeFileSync(path.join(output,'selection-failure.json'),JSON.stringify({errors,text:await page.locator('body').innerText()},null,2)+'\n');
           throw error;
         }
-        await page.locator('#workspace-trigger').waitFor();
+        await page.waitForFunction(()=>!document.querySelector('#workspace-trigger').hidden);
         const state = await page.evaluate(async ({input}) => {
           const prefix = '/s/' + input.space_id;
           const rooms = await fetch(prefix + '/v1/rooms').then(r => r.json());

@@ -1,13 +1,12 @@
-/* A persistent directory selector shares the composer action toolbar. */
-.compose .workspace-control { min-width:0; }
-.workspace-button { display:flex; align-items:center; gap:6px; min-height:32px; max-width:100%; padding:4px 8px; border:0; border-radius:999px; background:transparent; color:var(--muted); font-size:var(--font-small); line-height:20px; }
+/* Assigned directories stay visible next to the active message options. */
+.workspace-button { display:flex; min-width:0; align-items:center; gap:6px; min-height:32px; max-width:100%; padding:4px 8px; border:0; border-radius:999px; background:transparent; color:var(--muted); font-size:var(--font-small); line-height:20px; }
 .workspace-button:hover { background:var(--surface-hover); }
 .workspace-button:focus-visible { outline:none; box-shadow:var(--focus-ring); }
 .workspace-button[aria-expanded="true"] { background:var(--soft); color:var(--accent); }
 .workspace-chevron { transition:transform .15s; }
 .workspace-button[aria-expanded="true"] .workspace-chevron { transform:rotate(180deg); }
 #workspace-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.workspace-control svg { width:16px; height:16px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.workspace-button svg { width:16px; height:16px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .workspace-summary { display:block; padding:0 16px 10px; font-size:var(--font-small); }
 .workspace-dialog { width:min(560px,calc(100vw - 32px)); }
 .workspace-selector { position:fixed; inset:auto; margin:0; width:min(360px,calc(100vw - 16px)); max-height:calc(100dvh - 16px); padding:8px; overflow:auto; z-index:25; }

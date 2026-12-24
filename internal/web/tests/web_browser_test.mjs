@@ -153,7 +153,8 @@ for (const width of [1440,390]) test(`composer separates image and directory act
   assert.equal(menu.open, true);
   assert.equal(menu.modal, false);
   assert.equal(menu.getAttribute("role"), width <= 640 ? "region" : "menu");
-  assert.equal(ui.el("workspace-control").hidden, false);
+  assert.equal(ui.el("workspace-shortcut").hidden, true);
+  assert.equal(ui.el("workspace-trigger").hidden, false);
   assert.equal(more.getAttribute("aria-expanded"), "true");
   await more.emit("click");
   assert.equal(menu.open, false);
@@ -165,7 +166,7 @@ for (const width of [1440,390]) test(`composer separates image and directory act
   assert.equal(menu.open, false);
   assert.equal(ui.el("workspace-dialog").open, true);
   await ui.el("close-workspace").emit("click");
-  assert.equal(ui.document.activeElement, ui.el("workspace-trigger"));
+  assert.equal(ui.document.activeElement, ui.el("compose-more"));
   await more.emit("click"); await more.emit("click");
   await ui.draft("手机草稿\n第二行");
   assert.equal(menu.open, false);
@@ -195,13 +196,13 @@ test("desktop composer menu flips at the viewport edge and navigates available a
   assert.ok(Number.parseFloat(menu.style.getPropertyValue("--compose-menu-top")) + menu.rect.height < trigger.rect.top);
   assert.ok(Number.parseFloat(menu.style.getPropertyValue("--compose-menu-left")) + menu.rect.width < ui.window.innerWidth);
   await menu.emit("keydown", {key:"End"});
-  assert.equal(ui.document.activeElement, ui.el("add-images"));
+  assert.equal(ui.document.activeElement, ui.el("workspace-trigger"));
   await menu.emit("keydown", {key:"Home"});
   assert.equal(ui.document.activeElement, ui.el("add-images"));
   ui.el("add-images").disabled = true;
   trigger.focus();
   await menu.emit("keydown", {key:"ArrowDown"});
-  assert.equal(ui.document.activeElement, trigger);
+  assert.equal(ui.document.activeElement, ui.el("plan-tasks"));
   ui.el("add-images").disabled = false;
   await ui.document.emit("click", {target:ui.el("timeline")});
   assert.equal(menu.open, false);

@@ -34,7 +34,10 @@ const assert = require('node:assert/strict');
     };
     const openPicker=async()=>{
       await closeSettings();
-      if(!await page.locator('#workspace-selector').evaluate(el=>el.open))await page.locator('#workspace-trigger').click();
+      if(!await page.locator('#workspace-selector').evaluate(el=>el.open)){
+        await page.locator('#compose-more').click();
+        await page.locator('#workspace-trigger').click();
+      }
       await page.locator('#workspace-select-browse').click();
       await page.waitForFunction(()=>document.querySelector('#directory-entries').getAttribute('aria-busy')==='false');
     };
@@ -103,13 +106,14 @@ const assert = require('node:assert/strict');
       await page.waitForFunction(()=>!document.querySelector('#message-input').disabled);
       if(viewport.width<=640)await page.locator('#room-list .room-choice').first().click();
       if(viewport.width===320){
+        await page.locator('#compose-more').click();
         await page.locator('#plan-tasks').click();
-        await page.waitForFunction(path=>document.querySelector('#workspace-trigger').title.endsWith(path),fixture.child);
+        await page.waitForFunction(path=>document.querySelector('#workspace-shortcut').title.endsWith(path),fixture.child);
         assert.ok(await page.locator('.compose-footer').evaluate(bar=>{
           const label=bar.querySelector('#workspace-label');
           return label.clientWidth>0 && label.scrollWidth>label.clientWidth && bar.scrollWidth<=bar.clientWidth+1;
         }));
-        await page.locator('#plan-tasks').click();
+        await page.locator('#cancel-plan-tasks').click();
       }
       if(await page.locator('#conversation-open-details').getAttribute('aria-expanded')!=='true')await toggleConversationDetails(page);
       await inspect();
@@ -151,7 +155,7 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(async({query,id,path})=>{const d=await(await fetch('/v1/workspace?'+query)).json();return d.operation?.status==='completed' && d.members.every(member=>d.workspace.member_directories?.[member.membership_id]===path);},{query:query.toString(),id:fixture.member.membership_id,path:fixture.child});
     await inspect();
     await closeSettings();
-    await page.locator('#workspace-trigger').click();
+    await page.locator('#workspace-shortcut').click();
     await page.locator('#workspace-select-options button').filter({hasText:'各自默认'}).click();
     await page.locator('#workspace-select-apply').click();
     await page.waitForFunction(async query=>{const d=await(await fetch('/v1/workspace?'+query)).json();return d.operation?.status==='completed' && !d.workspace.member_directories;},query.toString());

@@ -16,9 +16,12 @@ const api=fixture(), objects=new Map(), messages=new Map(), sends=[], uploads=[]
 const streams=new Set(); let loseReceipt=false, failUpload=false, holdUploads=false, held=[], directoryMode="", directorySelection, workspaceVersion=1, workspaceOperation;
 const directoryApplies=[];
 const json=(res,value,status=200)=>{res.writeHead(status,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(value));};
+const spaceID="a".repeat(32);
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,"http://fixture");
+    if(url.pathname==="/v1/spaces")return json(res,{default_space_id:spaceID,spaces:[{id:spaceID,name:"Review",status:"active",runtime_state:"ready"}]});
+    if(url.pathname.startsWith(`/s/${spaceID}/`))url.pathname=url.pathname.slice(3+spaceID.length);
     if(url.pathname==="/v1/updates") {
       res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store"});
       res.write(`event: hello\ndata: ${JSON.stringify({protocol:1,connection_id:"test",installation_id:"image-ui",service_epoch:"manager",global_versions:{}})}\n\n`);
@@ -75,7 +78,7 @@ const server=http.createServer(async(req,res)=>{
         if(url.pathname==="/v1/workspace"){
           const workspace={...data.workspace};
           if(directoryMode==="member")workspace.member_directories=Object.fromEntries(api.members.map(m=>[m.membership_id,"/srv/project"]));
-          if(directoryMode==="long")workspace.root="/srv/projects/"+"a-long-project-directory-".repeat(12);
+          if(directoryMode==="long")workspace.member_directories=Object.fromEntries(api.members.map(m=>[m.membership_id,"/srv/projects/"+"a-long-project-directory-".repeat(12)]));
           if(directorySelection!==undefined){if(directorySelection)workspace.member_directories=Object.fromEntries(api.members.map(m=>[m.membership_id,directorySelection]));else delete workspace.member_directories;}
           data={...data,workspace,workspace_version:workspaceVersion,operation:workspaceOperation,members:api.members.map(m=>({...m,default_directory:`/service/workspaces/${m.membership_id}`,effective_directory:workspace.member_directories?.[m.membership_id]||`/service/workspaces/${m.membership_id}`}))};
         }
@@ -103,16 +106,37 @@ try {
       if (width<600 && await page.locator("#conversation").evaluate(el=>el.inert)) await page.getByRole("button",{name:/Review/}).first().click();
       await page.locator("#message-input:not([disabled])").waitFor();
     };
+    const openDirectory = async () => {
+      await page.locator("#compose-more").click();
+      await page.locator("#workspace-trigger").click();
+      await page.locator("#workspace-selector").waitFor();
+    };
     await page.goto(origin);await page.locator("#compose-more:enabled").waitFor();await enter();
-    check(`${width}: full-width input sits above the shared action toolbar`,await page.evaluate(()=>{
+    check(`${width}: default input shares one row with add and send`,await page.evaluate(()=>{
       const plus=document.querySelector("#compose-more").getBoundingClientRect(), input=document.querySelector("#message-input").getBoundingClientRect(), send=document.querySelector("#send").getBoundingClientRect();
-      return input.bottom<=plus.top && input.left<=plus.right && input.right>=send.left && Math.abs(plus.bottom-send.bottom)<2 && plus.width>=44 && send.width>=44;
+      return Math.abs(input.top-plus.top)<1 && input.left>=plus.right && input.right<=send.left && Math.abs(plus.bottom-send.bottom)<2 && plus.width>=44 && send.width>=44;
     }));
-    check(`${width}: default directory stays directly selectable`,await page.locator("#workspace-trigger").isVisible()&&await page.locator("#workspace-label").textContent()==="默认目录");
+    check(`${width}: default directory stays in the menu`,await page.locator("#workspace-shortcut").isHidden()&&await page.locator("#workspace-menu-label").textContent()==="各自默认");
+    const composer=page.locator("#compose");
+    await composer.screenshot({animations:"disabled",path:path.join(out,`${width}-compact.png`)});
+    await page.locator("#compose-more").click();
+    await page.locator("#plan-tasks").click();
+    const plan=page.locator("#cancel-plan-tasks"), close=plan.locator(".compose-plan-close");
+    await page.mouse.move(0,0);
+    assert.equal(await close.isVisible(),width<600);
+    await composer.screenshot({animations:"disabled",path:path.join(out,`${width}-planning.png`)});
+    if(width===1440){
+      const rect=await plan.boundingBox();
+      await plan.hover();
+      assert.ok(await close.isVisible());
+      assert.deepEqual(await plan.boundingBox(),rect);
+    }
+    await plan.click();
+    check(`${width}: cancelling planning restores the compact composer`,await plan.isHidden()&&await page.locator("#message-input").evaluate(el=>el===document.activeElement));
     await page.locator("#message-input").fill("第一行\n第二行\n第三行");
-    check(`${width}: multiline input grows above the action toolbar`,await page.evaluate(()=>{
+    check(`${width}: multiline input grows with bottom-aligned actions`,await page.evaluate(()=>{
       const input=document.querySelector("#message-input").getBoundingClientRect(), plus=document.querySelector("#compose-more").getBoundingClientRect();
-      return input.height>plus.height && input.bottom<=plus.top;
+      return input.height>plus.height && Math.abs(input.bottom-plus.bottom)<1;
     }));
     await page.locator("#message-input").fill("整理本周项目进展");
     await page.screenshot({animations:"disabled",path:path.join(out,`${width}-composer.png`)});
@@ -123,67 +147,67 @@ try {
     }
     const defaultHeight=await page.locator("#compose").evaluate(el=>el.getBoundingClientRect().height);
     for(const mode of ["member","long"]){
-      directoryMode=mode;await page.reload();await enter();await page.locator("#workspace-trigger").waitFor();
-      check(`${width}: ${mode} directory shares the toolbar without adding height`,await page.locator("#workspace-trigger").evaluate((el,height)=>{
+      directoryMode=mode;await page.reload();await enter();await page.locator("#workspace-shortcut").waitFor();
+      check(`${width}: ${mode} directory adds one action row`,await page.locator("#workspace-shortcut").evaluate((el,height)=>{
         const r=el.getBoundingClientRect(),plus=document.querySelector("#compose-more").getBoundingClientRect(),send=document.querySelector("#send").getBoundingClientRect();
-        return plus.right<=r.left && r.right<=send.left && Math.abs(r.top+r.height/2-plus.top-plus.height/2)<1 && document.querySelector("#compose").getBoundingClientRect().height===height && document.documentElement.scrollWidth<=innerWidth;
+        return plus.right<=r.left && r.right<=send.left && Math.abs(r.top+r.height/2-plus.top-plus.height/2)<1 && document.querySelector("#compose").getBoundingClientRect().height===height+44 && document.documentElement.scrollWidth<=innerWidth;
       },defaultHeight));
-      if(mode==="long")check(`${width}: long directory label truncates while preserving its full tooltip`,await page.locator("#workspace-label").evaluate(el=>el.scrollWidth>el.clientWidth&&getComputedStyle(el).textOverflow==="ellipsis"&&el.parentElement.title.includes(el.textContent)));
+      if(mode==="long")check(`${width}: long directory label truncates while preserving its full tooltip`,await page.locator("#workspace-label").evaluate(el=>el.scrollWidth>el.clientWidth&&getComputedStyle(el).textOverflow==="ellipsis"&&el.parentElement.title.endsWith(el.textContent.replace(/^共用：/,""))));
       await page.locator("#compose-more:enabled").waitFor();await page.locator("#send:enabled").waitFor();
       await page.locator("#message-input").focus();await page.keyboard.press("Tab");
       assert.equal(await page.locator("#compose-more").evaluate(el=>el===document.activeElement),true);
-      await page.keyboard.press("Tab");assert.equal(await page.locator("#workspace-trigger").evaluate(el=>el===document.activeElement),true);
+      await page.keyboard.press("Tab");assert.equal(await page.locator("#workspace-shortcut").evaluate(el=>el===document.activeElement),true);
       await page.keyboard.press("Tab");assert.equal(await page.locator("#send").evaluate(el=>el===document.activeElement),true);
       check(`${width}: ${mode} directory keyboard order follows the visible toolbar`,true);
-      await page.locator("#workspace-trigger").click();await page.locator("#workspace-selector").waitFor();
+      await page.locator("#workspace-shortcut").click();await page.locator("#workspace-selector").waitFor();
       await page.locator("#workspace-selector").evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
       check(`${width}: ${mode} directory opens a compact selector inside the viewport`,await page.locator("#workspace-selector").evaluate(el=>{
         const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;
       }));
       await page.screenshot({animations:"disabled",path:path.join(out,`${width}-directory-selector-${mode}.png`)});
       await page.locator("#workspace-select-close").click();
-      await page.waitForFunction(()=>document.querySelector("#workspace-trigger")===document.activeElement);
+      await page.waitForFunction(()=>document.querySelector("#workspace-shortcut")===document.activeElement);
       await page.screenshot({animations:"disabled",path:path.join(out,`${width}-composer-${mode}-directory.png`)});
       if(width===1440 && mode==="member"){
-        await page.locator("#workspace-trigger").hover();
+        await page.locator("#workspace-shortcut").hover();
         await page.screenshot({animations:"disabled",path:path.join(out,`${width}-composer-directory-hover.png`)});
         await page.mouse.move(0,0);
       }
     }
-    directoryMode="";await page.reload();await enter();await page.locator("#workspace-trigger:enabled").waitFor();
-    await page.locator("#workspace-trigger").click();
+    directoryMode="";await page.reload();await enter();
+    await openDirectory();
     check(`${width}: compact directory entry leaves advanced settings closed`,!await page.locator("#workspace-dialog").isVisible());
     if(width<600){
-      await page.waitForFunction(()=>history.state?.teamxOverlay==="workspace-selector");await page.goBack();await page.locator("#workspace-selector").waitFor({state:"hidden"});
+      await page.locator("#workspace-selector").waitFor();await page.goBack();await page.locator("#workspace-selector").waitFor({state:"hidden"});
       check(`${width}: browser Back dismisses the directory sheet`,await page.locator("#message-input").isVisible());
     }else{
       await page.mouse.click(5,5);await page.locator("#workspace-selector").waitFor({state:"hidden"});check("desktop outside click dismisses the directory popover",true);
     }
-    await page.locator("#workspace-trigger").click();await page.locator("#workspace-select-browse").click();await page.locator("#directory-select:enabled").waitFor();
+    await openDirectory();await page.locator("#workspace-select-browse").click();await page.locator("#directory-select:enabled").waitFor();
     await page.locator("#directory-entries").getByRole("button",{name:"project"}).click();await page.locator("#directory-select:enabled").click();
     await page.locator("#directory-dialog").waitFor({state:"hidden"});
     check(`${width}: browsing changes only a draft and returns to the selector`,directoryApplies.length===0&&await page.locator("#workspace-selector").isVisible()&&await page.locator("#workspace-select-apply").isEnabled());
     await page.screenshot({animations:"disabled",path:path.join(out,`${width}-directory-selector-pending.png`)});
     await page.locator("#workspace-select-apply").click();await page.locator("#workspace-selector").waitFor({state:"hidden"});
-    check(`${width}: explicit apply updates the directory chip and preserves message draft`,directoryApplies.length===1&&await page.locator("#workspace-label").textContent()==="project"&&await page.locator("#message-input").inputValue()==="整理本周项目进展");
-    await page.locator("#workspace-trigger").click();await page.locator("#workspace-select-search").fill("PROJECT");
+    check(`${width}: explicit apply updates the directory chip and preserves message draft`,directoryApplies.length===1&&await page.locator("#workspace-label").textContent()==="共用：project"&&await page.locator("#message-input").inputValue()==="整理本周项目进展");
+    await page.locator("#workspace-shortcut").click();await page.locator("#workspace-select-search").fill("PROJECT");
     check(`${width}: directory search filters by name without exposing other options`,await page.locator("#workspace-select-options > button").count()===1);
     await page.locator("#workspace-select-search").fill("/srv/projects/typed");await page.locator("#workspace-select-browse").click();
     await page.waitForFunction(()=>document.querySelector("#directory-current").title==="/srv/projects/typed");await page.locator("#directory-cancel").click();
     check(`${width}: typed absolute paths use the existing validated browser`,directoryApplies.length===1&&await page.locator("#workspace-selector").isVisible());
     if(width<600){
-      await page.waitForFunction(()=>history.state?.teamxOverlay==="workspace-selector");await page.goBack();await page.locator("#workspace-selector").waitFor({state:"hidden"});
+      await page.locator("#workspace-selector").waitFor();await page.goBack();await page.locator("#workspace-selector").waitFor({state:"hidden"});
     }else{await page.keyboard.press("Escape");await page.locator("#workspace-selector").waitFor({state:"hidden"});}
     check(`${width}: dismissing a returned picker never applies another directory`,directoryApplies.length===1);
-    await page.locator("#workspace-trigger").click();
-    await page.locator("#workspace-select-search").fill("");await page.locator("#workspace-select-options").getByRole("button",{name:/^默认目录/}).click();
+    await page.locator("#workspace-shortcut").click();
+    await page.locator("#workspace-select-search").fill("");await page.locator("#workspace-select-options").getByRole("button",{name:/^各自默认/}).click();
     await page.locator("#workspace-select-apply").click();await page.locator("#workspace-selector").waitFor({state:"hidden"});
-    check(`${width}: default directory also requires explicit apply`,directoryApplies.length===2&&await page.locator("#workspace-label").textContent()==="默认目录");
+    check(`${width}: default directory also requires explicit apply`,directoryApplies.length===2&&await page.locator("#workspace-menu-label").textContent()==="各自默认");
     directorySelection=undefined;
     await page.locator("#compose-more").click(); await page.locator("#add-images:enabled").waitFor();
     const surface=page.locator("#compose-menu");
     await surface.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
-    check(`${width}: plus menu contains only image attachment actions`,await surface.locator("button").count()===1&&!(await surface.textContent()).includes("工作目录"));
+    check(`${width}: plus menu offers images, planning and directories`,await surface.locator("button:visible").evaluateAll(items=>items.map(b=>b.id).join(",")==="add-images,plan-tasks,workspace-trigger"));
     check(`${width}: expanded action surface stays inside viewport`,await surface.evaluate(el=>{
       const r=el.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
     }));
@@ -206,7 +230,7 @@ try {
       await page.mouse.move(grip.x+grip.width/2,grip.y+68,{steps:5});await page.mouse.up();
       await surface.waitFor({state:"hidden"});check(`${width}: dragging the sheet handle down dismisses it`,true);
       await page.locator("#compose-more").click();
-      await page.waitForFunction(()=>history.state?.teamxOverlay==="compose-menu");
+      await surface.waitFor();
       await page.goBack();await surface.waitFor({state:"hidden"});check(`${width}: browser Back closes the sheet within the conversation`,await page.locator("#message-input").isVisible());
       if(width===390){
         await page.setViewportSize({width:844,height:390});await page.locator("#compose-more").click();
@@ -336,7 +360,7 @@ try {
     await page.reload();await page.locator("#message-input:not([disabled])").waitFor();await enter();await page.locator('.attachment-draft[data-status="ready"]').waitFor();
     check(`${width}: reload restores uploaded draft using state API`,states.length>0&&await page.locator(".attachment-draft img").evaluate(img=>img.complete&&img.naturalWidth===160&&!img.src.startsWith("blob:")));
     await draftPreview.click();await page.waitForFunction(()=>document.querySelector(".message-image-dialog img")?.naturalWidth===160);
-    check(`${width}: restored draft preview uses authenticated content`,await page.locator(".message-image-dialog img").evaluate(el=>new URL(el.src).pathname==="/v1/attachments/content"));
+    check(`${width}: restored draft preview uses authenticated content`,await page.locator(".message-image-dialog img").evaluate((el,id)=>new URL(el.src).pathname===`/s/${id}/v1/attachments/content`,spaceID));
     await page.keyboard.press("Escape");
     // A file picker cancellation leaves the draft unchanged.
     const before=await page.locator(".attachment-draft").count();
@@ -372,18 +396,18 @@ try {
     assert.equal(await page.locator("#add-images").evaluate(el=>el===document.activeElement),true);
     await page.keyboard.press("Escape");await page.waitForFunction(()=>document.querySelector("#compose-more")===document.activeElement);assert.equal(await page.locator("#compose-more").evaluate(el=>el===document.activeElement),true);
     check(`${width}: menu keyboard navigation and Escape return focus`,true);
-    await page.locator("#workspace-trigger").click();await page.locator("#workspace-select-settings").click();await page.locator("#close-workspace").click();
-    await page.waitForFunction(()=>document.querySelector("#workspace-trigger")===document.activeElement);
-    check(`${width}: advanced workspace settings return focus to the directory trigger`,await page.locator("#workspace-trigger").evaluate(el=>el===document.activeElement));
+    await openDirectory();await page.locator("#workspace-select-settings").click();await page.locator("#close-workspace").click();
+    await page.waitForFunction(()=>document.querySelector("#compose-more")===document.activeElement);
+    check(`${width}: advanced workspace settings return focus to the plus button`,await page.locator("#compose-more").evaluate(el=>el===document.activeElement));
     check(`${width}: no horizontal overflow`,await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.locator("#message-input").fill("展开面板时直接发送");await page.locator("#compose-more").click();
     await page.locator("#send").click();await page.locator("#message-3 .attachment-preview").first().waitFor();
     check(`${width}: send stays usable while the action panel is open`,sends.at(-1).text==="展开面板时直接发送" && await page.locator("#message-input").inputValue()==="" && !await page.locator("#compose-menu").isVisible());
     await page.screenshot({animations:"disabled",path:path.join(out,`${width}-messages.png`)});
-    directoryMode="member";await page.reload();await enter();await page.locator("#workspace-trigger").waitFor();
+    directoryMode="member";await page.reload();await enter();await page.locator("#workspace-shortcut").waitFor();
     await add(["one.png","two.png","three.png","four.png"]);
     await page.waitForFunction(()=>document.querySelectorAll('.attachment-draft[data-status="ready"]').length===4);
-    check(`${width}: four images and member directory keep one accessible toolbar`,await page.locator("#workspace-trigger").evaluate(el=>{
+    check(`${width}: four images and member directory keep one accessible toolbar`,await page.locator("#workspace-shortcut").evaluate(el=>{
       const r=el.getBoundingClientRect(),send=document.querySelector("#send").getBoundingClientRect(),input=document.querySelector("#message-input").getBoundingClientRect();
       return input.bottom<=r.top && Math.abs(r.top+r.height/2-send.top-send.height/2)<1 && send.bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth;
     }));

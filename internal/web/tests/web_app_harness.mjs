@@ -78,7 +78,10 @@ class Element {
 }
 export const settle = async () => { for (let i=0; i<15; i++) await new Promise(resolve => setImmediate(resolve)); };
 export async function openWorkspaceSettings(ui) {
-  if (!ui.el("workspace-selector").open) await ui.el("workspace-trigger").emit("click");
+  if (!ui.el("workspace-selector").open) {
+    if (!ui.el("compose-menu").open) await ui.el("compose-more").emit("click");
+    await ui.el("workspace-trigger").emit("click");
+  }
   ui.el("workspace-select-settings").focus();
   await ui.el("workspace-select-settings").emit("click");
 }
