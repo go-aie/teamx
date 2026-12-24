@@ -68,6 +68,7 @@ type collaborationSummary struct {
 	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
+	selection     roomSelection
 	RemoteCodex   bool                       `json:"remote_codex,omitempty"`
 	Deletion      *collaborationDeletionView `json:"deletion,omitempty"`
 	Collaboration *collaborationSummary      `json:"collaboration,omitempty"`
@@ -107,6 +108,7 @@ func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 // Group is resolved by the server. The public create endpoint does not accept
 // arbitrary rosters, devices or instructions from the browser.
 type roomGroupSelection struct {
+	Sources    []assistantSource  `json:"sources,omitempty"`
 	Scheduling schedulingMode     `json:"scheduling,omitempty"`
 	Members    []roomMemberTarget `json:"members"`
 }
@@ -130,7 +132,7 @@ type roomSelection struct {
 
 func (s roomSelection) equal(other roomSelection) bool {
 	if s.Group != nil && other.Group != nil {
-		if s.Group.Scheduling != other.Group.Scheduling || !slices.Equal(s.Group.Members, other.Group.Members) {
+		if s.Group.Scheduling != other.Group.Scheduling || !slices.Equal(s.Group.Sources, other.Group.Sources) || !slices.Equal(s.Group.Members, other.Group.Members) {
 			return false
 		}
 		s.Group, other.Group = nil, nil
@@ -990,6 +992,10 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if web.Serve(w, r) {
 		return
 	}
+	if r.URL.Path == "/v1/rooms/assistants" {
+		m.serveRoomAssistants(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/rooms/open" {
 		m.serveRoomOpen(w, r)
 		return
@@ -1047,6 +1053,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ServiceEpoch string `json:"service_epoch"`
 		Caller       Caller `json:"caller"`
 		roomSelection
+		Assistants []assistantSource `json:"assistants,omitempty"`
 		RoomIdentity
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
@@ -1071,7 +1078,13 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrBusy)
 		return
 	}
-	result, err := m.createForOperator(r, req.Caller, req.roomSelection)
+	var result roomSummary
+	var err error
+	if req.Assistants != nil {
+		result, err = m.createAssistantRoom(r, req.Caller, req.roomSelection, req.Assistants)
+	} else {
+		result, err = m.createForOperator(r, req.Caller, req.roomSelection)
+	}
 	if err != nil {
 		writeAPIError(w, err)
 		return
@@ -1082,12 +1095,19 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Authorize the resolved destinations before reserving a Room. Each new
 // device binding is checked against this same owner and Space in prepare.
 func (m *roomManager) createForOperator(r *http.Request, caller Caller, selection roomSelection) (roomSummary, error) {
-	if selection.hasRemoteMember() {
-		if _, ok := m.workerManagementOrigin(r); !ok || caller.Kind != "human" || caller.MembershipID != "" || caller.ID != requestOperator(r) || !m.workerOwner(caller.ID) || !m.config.access.ownsRequest(r) {
-			return roomSummary{}, ErrIdentity
-		}
+	if err := m.checkCreateOperator(r, caller, selection); err != nil {
+		return roomSummary{}, err
 	}
 	return m.create(selection)
+}
+
+func (m *roomManager) checkCreateOperator(r *http.Request, caller Caller, selection roomSelection) error {
+	if selection.hasRemoteMember() {
+		if _, ok := m.workerManagementOrigin(r); !ok || caller.Kind != "human" || caller.MembershipID != "" || caller.ID != requestOperator(r) || !m.workerOwner(caller.ID) || !m.config.access.ownsRequest(r) {
+			return ErrIdentity
+		}
+	}
+	return nil
 }
 
 // Freeze the previous threshold once; never derive it from a new service default.

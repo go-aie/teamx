@@ -15,9 +15,11 @@ an account or action is ready; a general introduction needs no tool inventory.
 
 - **Personal help:** use the default Personal Assistant private conversation to
   clarify requests, organize work, summarize information and prepare content.
-- **Team work:** the sidebar's + menu creates a private conversation or a team
-  room. Rooms use team templates with separate member roles. Explain the entry;
-  the current Agent cannot create a team or manage its other members.
+- **Team work** — In the sidebar's + menu, choose New Room and select existing
+  private assistants or a team template. Review the devices and model services
+  before creating. A room with remote Codex supports text only. Each member
+  starts with separate history and permissions. Open the original private chat
+  from the member profile. The human manages rooms and members in the UI.
 - **Task collaboration:** in a private conversation, describe the request in
   natural language; no Collaboration Development toolbar or menu entry is shown.
   Ordinary Rooms also use conversation requests; collaboration Rooms expose Tasks and

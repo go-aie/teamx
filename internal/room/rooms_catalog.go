@@ -28,7 +28,7 @@ func (m *roomManager) publishRoomsCatalogLocked() {
 		view.assistant = &record
 	}
 	for _, entry := range m.index.Rooms {
-		summary := roomRuntimeSummary{roomSummary: entry.roomSummary, RemoteCodex: entry.Selection.hasRemoteMember(), RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
+		summary := roomRuntimeSummary{selection: entry.Selection, roomSummary: entry.roomSummary, RemoteCodex: entry.Selection.hasRemoteMember(), RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
 		if entry.LastMessageAt != nil {
 			stamp := *entry.LastMessageAt
 			summary.LastMessageAt = &stamp
@@ -61,6 +61,7 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 	view := m.catalog.Load()
 	displayName := requestOperatorDisplayName(r)
 	rooms := make([]roomRuntimeSummary, 0, len(view.rooms))
+	directs := map[MemberIdentity]bool{}
 	for _, base := range view.rooms {
 		summary := base
 		summary.SummaryStatus = "ready"
@@ -103,6 +104,10 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 			if saved.Collaboration != nil {
 				summary.Collaboration = &collaborationSummary{Source: saved.Collaboration.Definition.Source, Root: saved.Collaboration.Definition.Root}
 			}
+			if base.Status == "ready" && base.IsDirect && saved.IsDirect && snapshotErr == nil && len(saved.Members) == 1 && len(snapshot.Members) == 1 && checkManagedSnapshotIdentity(saved, snapshot) == nil {
+				member := saved.Members[0]
+				directs[MemberIdentity{RoomIdentity: base.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}] = true
+			}
 			for _, member := range saved.Members {
 				summary.Members = append(summary.Members, teamMemberSummary{ID: member.AgentID, Name: member.Name, AgentName: view.names.name(MemberIdentity{RoomIdentity: base.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID})})
 			}
@@ -122,6 +127,17 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		rooms = append(rooms, summary)
+	}
+	for _, room := range rooms {
+		g := room.selection.Group
+		if g == nil || len(g.Sources) != len(room.Members) {
+			continue
+		}
+		for i, source := range g.Sources {
+			if directs[source.MemberIdentity] && room.Members[i].ID == g.Members[i].AgentID {
+				room.Members[i].Source = &source.RoomIdentity
+			}
+		}
 	}
 	response := roomsResponse{settingsView: m.settings.snapshot().settingsView, ServiceEpoch: m.epoch, Rooms: rooms,
 		Operator: requestOperator(r), Busy: view.busy, Teams: view.teams, AgentRoles: builtinAgentRoleSummaries(), DefaultAssistant: view.assistant}

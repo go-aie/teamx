@@ -378,3 +378,17 @@
   .room-entry.delete-revealed .room-choice { padding-right:56px; }
   .room-entry:has(.room-delete):hover .room-time,.room-entry:has(.room-delete:focus-visible) .room-time { visibility:visible; }
 }
+
+.room-source { display:flex; gap:6px; margin-top:12px; }
+.room-source button { flex:1; min-height:40px; border-radius:var(--radius-control); background:transparent; color:var(--muted); }
+.room-source button[aria-pressed="true"] { background:var(--soft); color:var(--accent); font-weight:var(--weight-medium); }
+#assistant-count { flex:1; font-size:var(--font-small); color:var(--muted); }
+#assistant-list { max-height:min(32dvh,280px); overflow:auto; overscroll-behavior:contain; }
+#assistant-list label { display:flex; align-items:center; gap:12px; margin:0; padding:10px 8px; border-radius:var(--radius-control); color:var(--text); cursor:pointer; }
+#assistant-list label:hover { background:var(--surface-hover); }
+#assistant-list label:has(:disabled) { color:var(--muted); cursor:default; }
+#assistant-list input { width:18px; height:18px; margin:0; flex:none; accent-color:var(--accent); }
+#assistant-list span { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+#assistant-list strong { font-weight:var(--weight-medium); }
+#assistant-list small { font-size:var(--font-small); color:var(--muted); }
+#create-assistant-fields p { font-size:var(--font-small); line-height:1.55; margin:10px 0 0; overflow-wrap:anywhere; }

@@ -10,7 +10,9 @@ teamx serve --config .teamx/config.toml
 teamx serve --config /absolute/config.toml
 ```
 
-Use the left-hand **＋** to select a team and optional room name. Each team has one shared runtime and member roles. Creation saves runtime settings, expanded instructions and resource copies, with independent member identities, Sessions, cursors, workspaces and persistent budgets. The opening message remains an operator draft. Template edits take effect for new rooms after a service restart; existing rooms restore their saved configuration even if the template is removed. Missing external dependencies and unsafe recovery evidence still block execution.
+Use **＋ → New Room** to select existing private assistants or a team template. The room name is optional. For assistants, submit the ordered `source` objects from `GET /v1/rooms/assistants` as `assistants` to `POST /v1/rooms/create`. Confirm the listed destinations before submitting. Each member starts with a new identity and separate state. Rooms with remote Codex support text only.
+
+A team template defines a shared runtime and member roles. Creation saves runtime settings, expanded instructions and resource copies, with independent member identities, Sessions, cursors, workspaces and persistent budgets. The opening message remains an operator draft. Template edits take effect for new rooms after a service restart; existing rooms restore their saved configuration even if the template is removed. Missing external dependencies and unsafe recovery evidence still block execution.
 
 [Workspace](../../docs/workspace.zh.md) settings below the composer manage plain directories, an optional HTTPS repository and GitLab authentication. New rooms start with plain member directories; template suggestions stay inactive. Applying settings settles old execution, prepares and commits the target, then updates existing Session generations. Files and public history survive; old work is never automatically replayed. GitLab authentication references a shared OAuth connection; short-lived credentials stay managed by the service. Existing repositories/projects are read-only, and revisits only check local state.
 

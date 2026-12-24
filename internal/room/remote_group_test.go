@@ -183,7 +183,7 @@ func TestRemoteGroupConversation(t *testing.T) {
 		if err != nil || json.Unmarshal([]byte(list.Output), &history) != nil || len(history.Streams) != 1 {
 			return fail("group history", err)
 		}
-		if j.Binding.AgentID == "Bob" {
+		if strings.Contains(j.Prompt[0].Text, `display name in this Room is "Bob"`) {
 			receipt, err := send(ctx, link.Event{Kind: "cli", Call: "answer", Args: []string{"send"}, Input: `{"text":"@Charlie please read silently","reply_to":1}`})
 			if err != nil || receipt.Output == "" {
 				return fail("publish", err, receipt.Failure)
@@ -203,7 +203,15 @@ func TestRemoteGroupConversation(t *testing.T) {
 	})
 	m := d.m
 	device := d.proxy.Status().Device
-	room := createTestGroup(t, m, roomSelection{CreateID: "group", Group: &roomGroupSelection{Scheduling: schedulingSerial, Members: []roomMemberTarget{{AgentID: "local"}, {AgentID: "Bob", Device: device}, {AgentID: "Charlie", Device: device}}}})
+	if w := managerHTTP(m, "/v1/rooms/rename", roomRenameRequest{m.epoch, humanCaller, d.id.RoomIdentity, "Bob", "个人助理"}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	ensureAssistant(t, m)
+	sel := directSelection("charlie")
+	sel.MemberDevice, sel.Name = device, "Charlie"
+	createDirectConversation(t, m, sel)
+	choices := assistantChoices(t, m)
+	room := chooseAssistants(t, m, "group", 200, *choices[1].Source, *choices[0].Source, *choices[2].Source)
 	svc := openRoomOK(t, m, room, "open-group")
 	c, _ := readManagedRoom(t, m, room)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -247,7 +255,7 @@ func TestRemoteGroupConversation(t *testing.T) {
 		}
 		select {
 		case j := <-jobs:
-			if j.Binding.MemberIdentity != id(i) {
+			if j.Binding.MemberIdentity != id(i) || !strings.Contains(j.Prompt[0].Text, `"`+m.agentNames.name(id(i))+`"`) {
 				t.Fatal("wrong dispatch")
 			}
 			return j

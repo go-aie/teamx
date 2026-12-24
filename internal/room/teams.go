@@ -60,9 +60,10 @@ type teamSummary struct {
 }
 
 type teamMemberSummary struct {
-	AgentName string `json:"agent_name,omitempty"`
-	ID        string `json:"id"`
-	Name      string `json:"name"`
+	Source    *RoomIdentity `json:"source,omitempty"`
+	AgentName string        `json:"agent_name,omitempty"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
 }
 
 func (r teamRuntime) profile() dshProfile {
@@ -269,11 +270,13 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 	mode := schedulingSerial
 	w := workspaceConfig{Root: "workspaces"}
 	if group := selection.Group; group != nil {
-		defaultName, openingMessage, sourceRuntime = "讨论", "开始讨论", m.defaultRuntime
-		mode = group.Scheduling
+		if len(group.Sources) != 0 {
+			return roomIndexEntry{}, ErrRequest
+		}
 		for _, target := range group.Members {
 			members = append(members, teamMember{ID: target.AgentID, Name: target.AgentID, Instructions: groupMemberRole})
 		}
+		return m.prepareGroup(selection, members)
 	} else if selection.IsDirect {
 		role, ok := builtinAgentRole(selection.AgentRoleID)
 		if !ok {
@@ -301,6 +304,14 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 		}
 	}
 	e, err := m.prepareRoomConfiguration(selection, defaultName, openingMessage, sourceRuntime, members, resources, mode, w)
+	if err != nil {
+		return e, err
+	}
+	return e, validateInitialization(e, *e.Initialization, m.platformCatalog)
+}
+
+func (m *roomManager) prepareGroup(selection roomSelection, members []teamMember) (roomIndexEntry, error) {
+	e, err := m.prepareRoomConfiguration(selection, "讨论", "开始讨论", m.defaultRuntime, members, nil, selection.Group.Scheduling, workspaceConfig{Root: "workspaces"})
 	if err != nil {
 		return e, err
 	}
@@ -384,6 +395,7 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 	if selection.Group != nil {
 		group := *selection.Group
 		group.Members = slices.Clone(group.Members)
+		group.Sources = slices.Clone(group.Sources)
 		selection.Group = &group
 	}
 	now := time.Now().UTC()
@@ -394,6 +406,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 func validSelection(s roomSelection) bool {
 	if g := s.Group; g != nil {
 		if s.MemberReads || s.MemberDevice != "" || s.Collaboration || s.IsDirect || s.AgentRoleID != "" || s.TeamID != "" || s.CreateID == defaultAssistantCreateID || len(g.Members) == 0 || len(g.Members) > maxMembers {
+			return false
+		}
+		if g.Sources != nil && (len(g.Sources) != len(g.Members) || !validAssistantSources(g.Sources)) {
 			return false
 		}
 		if _, err := g.Scheduling.effective(); err != nil {

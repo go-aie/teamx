@@ -4284,6 +4284,33 @@ test("new direct creation uses a role without a team or seeded human task",async
   assert.equal(directRows(ui).length,1);
 });
 
+test("room creation confirms the selected destination and refresh never silently retargets a stale source",async()=>{
+  const dm={...makeRoom("Bob"),is_direct:true},api=server([dm]);
+  const source={room_id:dm.room_id,room_instance:dm.room_instance,agent_id:"assistant",membership_id:"first",revision:"original"};
+  const choice={name:"Bob",remote:true,destination:"Mac · Codex · OpenAI",source};
+  api.hook=path=>{
+    if(path==="/v1/rooms/assistants")return [choice,{name:"Carol",issue:"离线"}];
+    if(path==="/v1/rooms/create")throw Object.assign(Error("接收方已变化，未创建房间。"),{code:"conflict",field:"assistants"});
+  };
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
+  const list=ui.el("assistant-list"),create=ui.el("create-room");
+  assert.ok(list.children[1].children[0].disabled && create.disabled);
+  const bob=list.children[0].children[0];
+  bob.checked=true;await bob.emit("change");
+  assert.match(ui.el("assistant-delivery").textContent,/仅支持文本.*可见历史.*Mac.*OpenAI/);
+  assert.equal(create.textContent,"确认并创建");
+  await ui.el("create-form").emit("submit");await settle();
+  const data=api.calls.find(c=>c.path==="/v1/rooms/create").data;
+  assert.deepEqual(data.assistants,[source]);
+  assert.equal(data.team_id,undefined);assert.equal(data.member_device,undefined);
+  assert.match(ui.el("create-error").textContent,/未创建房间.*刷新助理列表/);
+  choice.source={...source,revision:"changed"};
+  await ui.el("assistant-refresh").emit("click");
+  assert.ok(create.disabled && !list.children[0].children[0].checked);
+  assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/create").length,1);
+});
+
 test("remote direct creation keeps only usable selections and refreshes model and capacity separately",async()=>{
   const api=server();
   api.catalog.agent_roles=[{id:"assistant",name:"个人助理"}];

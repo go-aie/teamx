@@ -360,6 +360,13 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		} else if runtime.input == inputRoomPage {
 			notification = ""
 		}
+		// Mentions in formal input use current display names, while the
+		// frozen Session identifies a group member by its Room-local ID.
+		if runner := s.backend.runner; runner == groupRunner(s.opts.AgentID, runner.Device, runner.Host) {
+			if name := svc.agentName(s.opts.AgentID, s.opts.MembershipID); name != s.opts.AgentID {
+				notification += fmt.Sprintf("\nYour current display name in this Room is %q.", name)
+			}
+		}
 	}
 	workContext, err := s.input.continuationContext(ctx, !s.recoverySupplied)
 	if err != nil {

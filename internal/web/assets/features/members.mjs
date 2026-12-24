@@ -555,6 +555,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     renderActivityNavigation();
     const selected=selectedAgent();
     $("activity-title").textContent = !roomsUI.isDirect() && selected ? `${compactAgentName(selected, state.members)} · 设置` : "设置";
+    $("open-source-direct").hidden = !selected || !memberRole(selected)?.source;
     $("agent-profile-name").textContent = selected ? agentName(selected) : "";
     if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
     $("agent-tabs").hidden = false;
@@ -1061,6 +1062,11 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   }
 
   function mount() {
+    $("open-source-direct").addEventListener("click", () => {
+      const member = selectedAgent();
+      const source = member && memberRole(member)?.source;
+      if (source) roomsUI.openRoomLink(source);
+    });
     executionHint.mount();
     document.addEventListener("pointerdown", event => {
       if (memberActionMenu && !memberActionMenu.menu.contains(event.target) && !memberActionMenu.toggle.contains(event.target)) closeMemberActionMenu();

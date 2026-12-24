@@ -199,6 +199,24 @@ func TestRemoteMemberReadConversation(t *testing.T) {
 		t.Fatal("unbound platform visible")
 	}
 	d.readBinding(t, true)
+	// Reusing the device never carries the DM's read tools or account.
+	var source *assistantSource
+	for _, choice := range assistantChoices(t, d.m) {
+		if choice.Source != nil && choice.Source.MemberIdentity == d.id {
+			source = choice.Source
+		}
+	}
+	if source == nil {
+		t.Fatal("read-enabled assistant unavailable")
+	}
+	group := chooseAssistants(t, d.m, "text-only", 200, *source)
+	saved, _ := readManagedRoom(t, d.m, group)
+	d.m.mu.Lock()
+	bindings, err := d.m.readToolBindingsLocked(group.RoomIdentity)
+	d.m.mu.Unlock()
+	if err != nil || len(bindings.Bindings) != 0 || saved.Members[0].Runner.MemberReads {
+		t.Fatal("private platform access copied", err)
+	}
 	close(ready)
 	start := time.Now()
 	user := d.post(t, "query")

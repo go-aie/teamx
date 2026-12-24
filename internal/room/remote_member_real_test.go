@@ -41,7 +41,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
 	interrupt := mode == "proof"
 	reads := mode == "read"
-	group := mode == "group" || mode == "group-parallel"
+	group := mode == "group" || mode == "group-parallel" || mode == "group-sources"
 	if mode != "1" && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
@@ -151,15 +151,18 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		t.Log("Codex", *p.Status().Report)
 	})
 	if group {
-		runRealGroup(t, d, mode == "group-parallel")
+		runRealGroup(t, d, mode == "group-parallel", mode == "group-sources")
 		mu.Lock()
 		defer mu.Unlock()
 		t.Log("group events", counts)
-		want := 2
+		want, sends := 2, 1
+		if mode == "group-sources" {
+			want, sends = 4, 3
+		}
 		if mode == "group-parallel" {
 			want = 1
 		}
-		if counts["send"] != 1 || counts["page"] != want || counts["proof"] != want || counts["claim"] != want || counts["finish"] != want {
+		if counts["send"] != sends || counts["page"] != want || counts["proof"] != want || counts["claim"] != want || counts["finish"] != want {
 			t.Fatal("unsettled group conversation")
 		}
 		return
@@ -264,7 +267,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 }
 
 // Reuse the paired device. The mixed Room has its own members and sessions.
-func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
+func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
 	cfg, err := readStartupConfig(os.Getenv("TEAMX_INPUT_COMPARISON_CONFIG"), true, false)
 	if err != nil || cfg.Runtime == nil {
 		t.Fatal("DSH config unavailable", err)
@@ -306,16 +309,51 @@ func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
 			}
 		}()
 	}
-	room := createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
-		Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device}},
-	}})
+	var room roomSummary
+	if reuse {
+		ensureAssistant(t, m)
+		alice := assistantSummary(t, m)
+		for id, name := range map[RoomIdentity]string{alice.RoomIdentity: "Alice", d.id.RoomIdentity: "Bob"} {
+			if w := managerHTTP(m, "/v1/rooms/rename", roomRenameRequest{m.epoch, humanCaller, id, name, "个人助理"}); w.Code != 200 {
+				t.Fatal(w.Body.String())
+			}
+		}
+		local := remoteDM{m, openRoomOK(t, m, alice, "alice-open"), d.proxy, modelMember(t, m, alice)}
+		for _, dm := range []remoteDM{local, d} {
+			tag := rand.Text()[:8]
+			dm.check(t, time.Now(), dm.post(t, "请只回复 "+tag+"，不加其他文字。"), tag, 2*time.Minute)
+		}
+		choices := assistantChoices(t, m)
+		if len(choices) != 2 || choices[0].Name != "Bob" || choices[1].Name != "Alice" || choices[0].Source == nil || choices[1].Source == nil {
+			t.Fatal(choices)
+		}
+		room = chooseAssistants(t, m, "discussion", 200, *choices[1].Source, *choices[0].Source)
+		other := chooseAssistants(t, m, "second", 200, *choices[0].Source)
+		otherMember := modelMember(t, m, other)
+		peer := remoteDM{m, openRoomOK(t, m, other, "second-open"), d.proxy, otherMember}
+		peer.checkPlatformDenied(t)
+		tag := rand.Text()[:8]
+		peer.check(t, time.Now(), peer.post(t, "请只回复 "+tag+"，不加其他文字。"), tag, 2*time.Minute)
+		for _, dm := range []remoteDM{local, d, peer} {
+			defer func() {
+				history, err := dm.svc.store.LoadRoom()
+				if err != nil || history.LatestSeq != 2 || history.Messages[1].AuthorMembershipID != dm.id.MembershipID {
+					t.Fatal("unrelated discussion changed history", err)
+				}
+			}()
+		}
+	} else {
+		room = createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
+			Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device}},
+		}})
+	}
 	svc := openRoomOK(t, m, room, "group-open")
 	_, state := readManagedRoom(t, m, room)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	// Exercise the hard serial order: the member who needs a peer's answer
 	// gets the first turn. Do not send a second message to restart the work.
-	local := apiRequest{Caller: humanCaller, AgentID: "Alice", MembershipID: state.Members[0].MembershipID}
+	local := apiRequest{Caller: humanCaller, AgentID: state.Members[0].AgentID, MembershipID: state.Members[0].MembershipID}
 	if !parallel {
 		if _, err := svc.control(ctx, local, "pause"); err != nil {
 			t.Fatal(err)
@@ -327,7 +365,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
 		t.Fatal(err)
 	}
 	if !parallel {
-		bob := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: "Bob", MembershipID: state.Members[1].MembershipID}
+		bob := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: state.Members[1].AgentID, MembershipID: state.Members[1].MembershipID}
 		waitMember(t, ctx, svc.target(bob.MembershipID), bob, func(s MemberStatus) bool { return s.ExecutionID > 0 })
 		if _, err := svc.control(ctx, local, "run"); err != nil {
 			t.Fatal(err)
@@ -338,7 +376,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		settled := list.LatestSeq >= 3
+		settled := true
 		for _, member := range list.Members {
 			status := member.Execution
 			if status == nil || status.Paused {
@@ -365,6 +403,9 @@ func runRealGroup(t *testing.T, d remoteDM, parallel bool) {
 	}
 	v, err := svc.store.LoadRoom()
 	if err != nil || len(v.Messages) != 3 || len(v.Messages[0].Mentions) != 2 || v.Messages[1].AuthorMembershipID != state.Members[0].MembershipID || v.Messages[1].Text != code || v.Messages[2].AuthorMembershipID != state.Members[1].MembershipID || v.Messages[2].Text != code+"-OK" {
+		for _, msg := range v.Messages {
+			t.Logf("seq=%d author=%s mentions=%d matches Alice=%t Bob=%t", msg.Seq, msg.Author.ID, len(msg.Mentions), msg.Text == code, msg.Text == code+"-OK")
+		}
 		t.Fatal("unexpected publication", v.LatestSeq, err)
 	}
 }

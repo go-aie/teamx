@@ -22,6 +22,8 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 内置 `assistant` 使用嵌入的[个人助理指令](../internal/room/prompts/assistant.md)，创建私信时冻结，更新程序不会覆盖已有会话的角色文本。平台接入统一按需读取 `"$TEAMX_CLI" platforms skill`，该入口随二进制嵌入且独立于工具绑定；已有会话可通过公共指南读取当前 Skill。角色职责不改变服务端身份或授权边界，接入流程不复制进固定指令。
 
+从私信选入普通房间的助理使用[讨论角色](../internal/room/teams.go)，不会带入个人助理指令。Session 身份采用房间内的成员 ID。显示名与 ID 不同时，[本轮上下文](../internal/room/dsh_host.go)提供当前显示名，便于识别消息中的提及。改名不改变授权身份。
+
 按需指引统一使用英文，由 Agent 按用户语言解释。入口按任务区分：
 
 | 需求 | 入口 | 前置条件 |

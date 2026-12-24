@@ -188,19 +188,29 @@ func loadModelExecution(c startupConfig) (*modelExecution, error) {
 func (e *modelExecution) target(id MemberIdentity, selection modelSelection, version uint64, profile dshProfile) (modelSessionSnapshot, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	entry, err := e.Catalog.resolve(selection)
-	if err != nil {
-		return modelSessionSnapshot{}, err
-	}
-	receipt := e.Validations[entry.ID]
-	if !modelValidationMatches(entry, receipt) {
-		return modelSessionSnapshot{}, errors.New("model validation does not match the execution target")
-	}
-	receipt, err = e.projectValidationLocked(profile, receipt)
+	_, receipt, err := e.resolveLocked(selection, profile)
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
 	return newModelSessionSnapshot(e.Catalog, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, "session.json.dsh", profile, receipt)
+}
+
+// Resolve a validated destination without constructing a Session or reading
+// credentials. The caller holds e.mu across the catalog and receipt reads.
+func (e *modelExecution) resolveLocked(selection modelSelection, profile dshProfile) (modelEntry, modelValidation, error) {
+	entry, err := e.Catalog.resolve(selection)
+	if err != nil {
+		return modelEntry{}, modelValidation{}, err
+	}
+	receipt := e.Validations[entry.ID]
+	if !modelValidationMatches(entry, receipt) {
+		return modelEntry{}, modelValidation{}, errors.New("model validation does not match the execution target")
+	}
+	receipt, err = e.projectValidationLocked(profile, receipt)
+	if err != nil {
+		return modelEntry{}, modelValidation{}, err
+	}
+	return entry, receipt, nil
 }
 
 func (e *modelExecution) catalog() modelCatalog {

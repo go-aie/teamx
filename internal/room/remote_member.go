@@ -28,14 +28,22 @@ func (m *roomManager) remoteDirectEnabled() bool {
 	return m.workers != nil && m.config.access != nil && m.workers.access == m.config.access && m.config.unifiedInputs && m.defaultRuntime != nil
 }
 
-func (m *roomManager) selectMemberDevice(device string, reads bool) (RunnerConfig, error) {
+func (m *roomManager) memberDeviceStatus(device string) (server.Status, error) {
 	p := m.workers.get(device)
 	if p == nil || !m.remoteDirectEnabled() {
-		return RunnerConfig{}, ErrIdentity
+		return server.Status{}, ErrIdentity
 	}
 	s := p.Status()
 	if !m.workerOwner(s.Scope.Account) || s.Scope.Space != m.config.access.space.SpaceID || s.Device != device {
-		return RunnerConfig{}, ErrIdentity
+		return server.Status{}, ErrIdentity
+	}
+	return s, nil
+}
+
+func (m *roomManager) selectMemberDevice(device string, reads bool) (RunnerConfig, error) {
+	s, err := m.memberDeviceStatus(device)
+	if err != nil {
+		return RunnerConfig{}, err
 	}
 	if reason := memberDeviceIssue(s); reason != "" {
 		return RunnerConfig{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
