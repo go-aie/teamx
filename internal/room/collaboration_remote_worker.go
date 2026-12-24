@@ -17,17 +17,41 @@ const (
 	remoteAtCapacity = "名额已满"
 )
 
+// Zero preserves the original fixed model and the encoding of old approvals.
+type remoteChoice codex.Selection
+
+func (c remoteChoice) effective() codex.Selection {
+	if c == (remoteChoice{}) {
+		return codex.DefaultSelection()
+	}
+	return codex.Selection(c)
+}
+func (c remoteChoice) valid() bool {
+	return c == (remoteChoice{}) || codex.Selection(c).Valid() && codex.Selection(c) != codex.DefaultSelection()
+}
+func reportedChoice(s server.Status) remoteChoice {
+	if s.Report == nil || s.Report.Effort == "" {
+		return remoteChoice{}
+	}
+	c := remoteChoice{Model: s.Report.Model, Effort: s.Report.Effort}
+	if codex.Selection(c) == codex.DefaultSelection() {
+		return remoteChoice{}
+	}
+	return c
+}
+
 type remoteDevice struct {
-	Paused     bool   `json:"paused,omitempty"`
-	Name       string `json:"name,omitempty"`
-	ID         string `json:"id"`
-	Host       string `json:"host"`
-	Model      string `json:"model"`
-	Reason     string `json:"reason,omitempty"`
-	Online     bool   `json:"online"`
-	MaxWorkers int    `json:"max_workers,omitempty"`
-	Available  int    `json:"available"`
-	occupied   int    // journal occupancy, independent of transient transport capacity
+	Choice     remoteChoice `json:"choice,omitzero"`
+	Paused     bool         `json:"paused,omitempty"`
+	Name       string       `json:"name,omitempty"`
+	ID         string       `json:"id"`
+	Host       string       `json:"host"`
+	Model      string       `json:"model"`
+	Reason     string       `json:"reason,omitempty"`
+	Online     bool         `json:"online"`
+	MaxWorkers int          `json:"max_workers,omitempty"`
+	Available  int          `json:"available"`
+	occupied   int          // journal occupancy, independent of transient transport capacity
 }
 type remoteWorker = server.Proxy
 
@@ -201,7 +225,14 @@ func remoteLimit(devices []remoteDevice) int {
 }
 
 func readyRemote(s server.Status) bool {
-	return s.Online && s.Hello.Scope.Execution && s.Report != nil && s.Report.Failure == "" && s.Report.Agent == "codex" && s.Report.Version != "" && s.Report.Model == codex.Model
+	r := s.Report
+	if !s.Online || !s.Hello.Scope.Execution || r == nil || r.Failure != "" || r.Agent != "codex" || r.Version == "" {
+		return false
+	}
+	if r.Effort == "" {
+		return r.Model == codex.Model && !r.ModelFromFile && !r.EffortFromFile
+	}
+	return (codex.Selection{Model: r.Model, Effort: r.Effort}).Valid()
 }
 
 func (m *roomManager) workerOwner(id string) bool {
@@ -233,7 +264,7 @@ func (m *roomManager) remoteDevices(repo string, allowed map[string]string) []re
 	used := m.remoteUsage()
 	var devices []remoteDevice
 	for _, id := range slices.Sorted(maps.Keys(allowed)) {
-		d := remoteDevice{ID: id, Host: allowed[id], Model: codex.Model, Reason: "授权或仓库准入失效"}
+		d := remoteDevice{ID: id, Host: allowed[id], Reason: "授权或仓库准入失效"}
 		if p := m.workers.get(id); p != nil {
 			s := p.Status()
 			if s.Scope.Account != m.config.access.space.OwnerUserID || s.Scope.Space != m.config.access.space.SpaceID || s.Revoked && d.Host == "" {
@@ -263,6 +294,8 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 	case used == nil:
 		d.Reason = "等待核对占用记录"
 	default:
+		d.Choice = reportedChoice(s)
+		d.Model = d.Choice.effective().Model
 		d.Online = true
 		if s.Paused {
 			d.Paused = true
@@ -296,11 +329,22 @@ func chooseRemote(devices []remoteDevice) string {
 	return best.ID
 }
 
+func (m *roomManager) approvedDevices(x *managedCollaboration) []remoteDevice {
+	devices := m.remoteDevices(x.Request.remoteRepository(), x.deviceHosts())
+	for i := range devices {
+		d := &devices[i]
+		if d.Online && d.Choice != x.DeviceChoices[d.ID] {
+			d.Available, d.Online, d.Reason = 0, false, "新会话模型或推理强度已变化，请恢复确认时的配置后重连"
+		}
+	}
+	return devices
+}
+
 func (m *roomManager) reserveDevice(x *managedCollaboration) (string, error) {
 	if !m.ownsRemote(x) {
 		return "", ErrIdentity
 	}
-	id := chooseRemote(m.remoteDevices(x.Request.remoteRepository(), x.deviceHosts()))
+	id := chooseRemote(m.approvedDevices(x))
 	if id == "" {
 		return "", errRemoteFull
 	}
@@ -314,7 +358,7 @@ func (m *roomManager) checkWorker(ctx context.Context, c *managedCollaboration) 
 	if !m.ownsRemote(c) {
 		return ErrIdentity
 	}
-	for _, d := range m.remoteDevices(c.Request.remoteRepository(), c.deviceHosts()) {
+	for _, d := range m.approvedDevices(c) {
 		if d.Online && !d.Paused {
 			return nil
 		}

@@ -347,7 +347,10 @@ func TestWorkerReconnectAfterSpaceRestart(t *testing.T) {
 		probes := 0
 		c := link.Connector{Key: key, Session: rand.Text(), Origin: "https://teamx.example",
 			Hello: link.Hello{Protocol: link.Protocol, Scope: scope, MaxWorkers: 4, OS: "linux", Arch: "amd64", Host: "user@host", Adapter: "codex/v1", Capability: link.Execute},
-			Probe: func(context.Context) link.Report { probes++; return link.Report{Agent: "codex", Version: "1"} },
+			Probe: func(context.Context, link.State) link.Report {
+				probes++
+				return link.Report{Agent: "codex", Version: "1"}
+			},
 			Client: &http.Client{Transport: workspaceHTTPFunc(func(req *http.Request) (*http.Response, error) {
 				defer req.Body.Close()
 				out := httptest.NewRecorder()

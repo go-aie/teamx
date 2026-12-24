@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-
-	"github.com/go-aie/teamx/builtin/agents/codex"
 )
 
 // The source is a creation receipt and a human navigation aid only. It never
@@ -19,6 +17,7 @@ type assistantSource struct {
 }
 
 type assistantChoice struct {
+	choice      remoteChoice
 	Name        string           `json:"name"`
 	Destination string           `json:"destination"`
 	Remote      bool             `json:"remote,omitempty"`
@@ -101,7 +100,12 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 		if name == "" {
 			name = member.Runner.Host
 		}
-		v.Destination = fmt.Sprintf("%s · %s · Codex · OpenAI %s", name, s.Device[:8], codex.Model)
+		v.Destination = fmt.Sprintf("%s · %s · Codex · OpenAI", name, s.Device[:8])
+		if readyRemote(s) {
+			v.choice = reportedChoice(s)
+			target := v.choice.effective()
+			v.Destination += fmt.Sprintf(" %s · 推理强度配置 %s", target.Model, target.Effort)
+		}
 		v.Issue = memberDeviceIssue(s)
 		if v.Issue == "" && member.Runner.Host != s.Hello.Host {
 			v.Issue = "设备与原私信不符"
@@ -191,7 +195,7 @@ func (m *roomManager) createAssistantRoom(r *http.Request, caller Caller, select
 			return roomSummary{}, conflictReason("assistants", fmt.Sprintf("%s：%s，未创建房间。", e.Name, reason), "请刷新助理列表后重新确认。")
 		}
 		id := fmt.Sprintf("assistant-%d", i+1)
-		group.Members = append(group.Members, roomMemberTarget{AgentID: id, Device: member.Runner.Device})
+		group.Members = append(group.Members, roomMemberTarget{AgentID: id, Device: member.Runner.Device, Choice: v.choice})
 		hosts = append(hosts, member.Runner.Host)
 		members = append(members, teamMember{ID: id, AgentName: e.Name, Name: "助理", Instructions: groupMemberRole, ModelSelection: member.ModelSelection})
 	}

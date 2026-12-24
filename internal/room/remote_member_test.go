@@ -69,6 +69,7 @@ func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy,
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{device: p}}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice = device
+	sel.MemberChoice = reportedChoice(p.Status())
 	sel.MemberReads = reads
 	room, err := m.create(sel)
 	if err != nil {
@@ -347,12 +348,17 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 
 func TestRemoteMemberConversation(t *testing.T) {
 	var d remoteDM
+	var reconnect func()
+	next := link.Report{Agent: "codex", Version: "0.179.0", Model: "gpt-6.1-terra", Effort: "high", ModelFromFile: true, EffortFromFile: true}
 	paged := make(chan struct{}, 1)
 	confirmed := make(chan agent.ClosedPage, 1)
 	closed := make(chan agent.ClosedPage, 1)
 	initialized, stale, updated := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		<-initialized
+		if j.Effort != "" && (!j.Resume || j.Model != codex.Model || j.Effort != codex.DefaultEffort) {
+			t.Error("changed existing generation", j.Model, j.Effort)
+		}
 		var result agent.TurnResult
 		fail := func(v ...any) (agent.TurnResult, error) { t.Error(v...); return result, ErrRequest }
 		if j.Member == "" || j.Assignment != "" || j.SourceDigest != "" || strings.Contains(j.Instructions, "TEAMX_") || !strings.Contains(j.Instructions, "history_read") {
@@ -453,6 +459,10 @@ func TestRemoteMemberConversation(t *testing.T) {
 		t.Cleanup(ts.Close)
 		stop := connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute)
 		t.Cleanup(stop)
+		reconnect = func() {
+			stop()
+			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, next))
+		}
 	})
 	close(initialized)
 	d.checkPlatformDenied(t)
@@ -500,6 +510,31 @@ func TestRemoteMemberConversation(t *testing.T) {
 		t.Fatal("did not exercise pagination")
 	}
 	device := d.proxy.Status().Device
+	src := *assistantChoices(t, d.m)[0].Source
+	original := chooseAssistants(t, d.m, "original", 200, src)
+	reconnect()
+	chooseAssistants(t, d.m, "stale", 409, src)
+	if chooseAssistants(t, d.m, "original", 200, src).RoomIdentity != original.RoomIdentity {
+		t.Fatal("lost original creation receipt")
+	}
+	if _, err := d.m.create(sel); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale direct device", err)
+	}
+	sel.MemberChoice = reportedChoice(d.proxy.Status())
+	if _, err := d.m.create(sel); err != nil {
+		t.Fatal(err)
+	}
+	current := assistantChoices(t, d.m)[0]
+	if current.Source == nil || !strings.Contains(current.Destination, next.Model) || !strings.Contains(current.Destination, next.Effort) {
+		t.Fatal(current)
+	}
+	group := chooseAssistants(t, d.m, "fresh", 200, *current.Source)
+	d.m.mu.Lock()
+	e, err := d.m.workspaceRoom(group.RoomIdentity)
+	d.m.mu.Unlock()
+	if err != nil || e.Selection.deviceChoice(0) != sel.MemberChoice {
+		t.Fatal("lost group target", err)
+	}
 	checkSlot := func(want int, choice string) {
 		t.Helper()
 		d.m.mu.Lock()
@@ -521,6 +556,10 @@ func TestRemoteMemberConversation(t *testing.T) {
 	newer := d.post(t, "another question")
 	close(updated)
 	d.check(t, time.Now(), newer, "answer", 5*time.Second)
+	list, err := d.svc.members(t.Context())
+	if err != nil || list.Members[0].Remote.Model != codex.Model || list.Members[0].Remote.Effort != codex.DefaultEffort {
+		t.Fatal("new preflight changed member details", err)
+	}
 	checkSlot(0, device)
 	d.post(t, "cancel after proof")
 	cancelCtx, finish := context.WithTimeout(t.Context(), 6*time.Second)

@@ -77,6 +77,10 @@ Codex 优先使用启动环境中的 `https_proxy`、`http_proxy` 或 `all_proxy
 
 本机和远程 Worker 都优先查找 `CODEX_HOME`（默认 `~/.codex`）下的 `packages/app-server-daemon/current/bin/codex`，找不到时从 `PATH` 查找原生 `codex`，登录文件默认为该主目录下的 `auth.json`。遇到标准 npm 启动脚本时，会查找对应平台包里的原生程序。需要指定其他安装或账号时，可分别用 `TEAMX_CODEX_BINARY` 和 `TEAMX_CODEX_AUTH` 覆盖对应的绝对路径。指定后不会自动切换到其他程序或账号。
 
+**设备上的新会话用哪个模型？** `teamx-worker` 启动时从 `CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）读取顶层的 `model` 和 `model_reasoning_effort`，这两项各自的默认值是 `gpt-6.1-sol` 和 `low`。只支持设备上当前 ChatGPT 账号可用的组合，不合并 Profile 或项目配置，也不会沿用个人工具、网络和权限设置。请先升级 TeamX 服务端，再升级 Worker。用 `teamx-worker doctor` 查看两项来源和预检结果。推理强度显示的是配置值。
+
+修改后用原命令重启 Worker。自动重连不会重新读取文件。已有私信、房间成员和协作任务续聊时保留原选择。新建会话或成员换代后才会使用新偏好。协作期间派发新任务仍需与启动时确认的选择一致。若设备提示配置不兼容，请按终端提示修正后重连，保留原私有目录以便核对回执。
+
 请保留同一安装包中与 `codex` 同目录的 `codex-code-mode-host`。macOS 校验 OpenAI 签名，Linux 检查原生程序架构、文件和目录的所有者及写权限。每个任务的会话使用独立的 `HOME` 和 `CODEX_HOME`。恢复旧会话时会核对原程序和配套工具的摘要，升级前请保留原安装包。
 
 远程 Codex 每轮最多执行 1 小时，包含模型和工具调用。一个任务可以有多轮。配对码过期不影响已绑定的设备。

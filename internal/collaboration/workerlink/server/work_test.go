@@ -30,7 +30,7 @@ func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Conne
 	c.Hello.Adapter = "codex/v1"
 	c.Hello.Capability = link.Execute
 	c.Hello.Host = "owner@mac"
-	c.Probe = func(context.Context) link.Report { return link.Report{Agent: "codex", Version: "0.178.0"} }
+	c.Probe = func(context.Context, link.State) link.Report { return link.Report{Agent: "codex", Version: "0.178.0"} }
 	c.Execute = exec
 	origin := httptest.NewTLSServer(p)
 	t.Cleanup(origin.Close)
@@ -512,6 +512,17 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	if _, code := p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Version: "test"}}); code != 200 {
 		t.Fatal(code)
 	}
+	if !s.ModelPreferences {
+		t.Fatal("server did not advertise model support")
+	}
+	custom := j
+	custom.Model, custom.Effort = "gpt-6.1-terra", "high"
+	if link.Digest(custom) == link.Digest(j) {
+		t.Fatal("model absent from request digest")
+	}
+	if _, err := p.RunMember(t.Context(), device, custom, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrProtocol) {
+		t.Fatal("custom model reached old worker", err)
+	}
 	// A text-only Worker can settle and run its old jobs, never claim
 	// the extended registration or receive its new JSON field.
 	read := j
@@ -605,7 +616,20 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	}
 	turn.Reconcile = true
 	s = connect()
-	if len(s.Turns) != 1 || s.Turns[0] != turn || event(cached) == 200 {
+	report := link.Report{Agent: "codex", Version: "test", Model: custom.Model, Effort: custom.Effort}
+	if _, code := p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &report}); code != 200 {
+		t.Fatal(code)
+	}
+	wrong := custom
+	wrong.Effort = "low"
+	if _, err := p.RunMember(t.Context(), device, wrong, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal("stale selection", err)
+	}
+	// A configuration error blocks new dispatch but keeps the exact exit obligation.
+	session = rand.Text()
+	s = connect()
+	s, code = p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Failure: "preflight"}})
+	if code != 200 || len(s.Turns) != 1 || s.Turns[0] != turn || event(cached) == 200 {
 		t.Fatal("replayed application request")
 	}
 	exit := link.Event{Kind: "finish", Operation: j.ID, Request: link.Fingerprint("wrong"), Result: agent.TurnResult{StopReason: "end_turn"}}

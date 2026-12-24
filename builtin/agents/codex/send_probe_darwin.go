@@ -44,7 +44,7 @@ func withSendProbe(ctx context.Context, workspace, cli string, model bool, measu
 	if e = os.Mkdir(home, 0700); e != nil {
 		return e
 	}
-	w := &worker{dir: dir, factory: factory{binary: binary, auth: auth, measure: measure}, v: state{Workspace: workspace, ConfigDigest: hashText(newSessionConfig())}}
+	w := &worker{dir: dir, factory: factory{binary: binary, auth: auth, measure: measure}, v: state{Model: Model, Workspace: workspace, ConfigDigest: hashText(newSessionConfig())}}
 	settings, env, e := w.appServerSettings(ctx, home)
 	if e != nil {
 		return e

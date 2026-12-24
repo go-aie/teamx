@@ -31,14 +31,15 @@ func newSessionConfig() string {
 
 // Keep the saved PATH. Older sessions may differ only by the new boundary
 // that stops Codex from loading project instructions above the workspace.
-func sessionConfigDigest(saved string) string {
+func (s Selection) sessionConfigDigest(saved string) string {
 	settings := []string{config}
 	if runtime.GOOS == "darwin" {
 		settings = append(settings, pythonConfig())
 	}
 	for _, current := range settings {
+		current = s.config(current)
 		digest := hashText(current)
-		if saved == digest || saved == hashText(strings.TrimPrefix(current, "project_root_markers = []\n")) {
+		if saved == digest || s == DefaultSelection() && saved == hashText(strings.TrimPrefix(current, "project_root_markers = []\n")) {
 			return digest
 		}
 	}
@@ -46,7 +47,7 @@ func sessionConfigDigest(saved string) string {
 }
 
 func (w *worker) usesFrameworkPython() bool {
-	return runtime.GOOS == "darwin" && w.v.ConfigDigest == hashText(pythonConfig())
+	return runtime.GOOS == "darwin" && w.v.ConfigDigest == hashText(w.v.selection().config(pythonConfig()))
 }
 
 func probePython(s *server) (bool, error) {

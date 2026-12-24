@@ -481,7 +481,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			p.lastSync = time.Now()
 			if q.Revision == s.Revision {
 				r := q.Report
-				if r == nil || len(r.Agent)+len(r.Model)+len(r.Version)+len(r.Failure) > 256 || r.Agent == "" || (r.Failure == "" && r.Version == "") {
+				if r == nil || len(r.Agent)+len(r.Model)+len(r.Effort)+len(r.Version)+len(r.Failure) > 256 || r.Agent == "" || (r.Failure == "" && r.Version == "") {
 					return result, 400
 				}
 				if s.Report == nil {
@@ -507,7 +507,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		default:
 			return result, 404
 		}
-		result = workerlink.State{Revision: s.Revision, Recorded: s.Report != nil, CanRecheck: s.canRecheck()}
+		result = workerlink.State{ModelPreferences: true, Revision: s.Revision, Recorded: s.Report != nil, CanRecheck: s.canRecheck()}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

@@ -397,7 +397,9 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     } else {
       if (d.Name && d.Name!==d.Host) field("运行账号与主机",d.Host || "等待首次连接");
       field("系统",systemLabel(d));
-      field("执行模型",d.Model+"（TeamX 指定）");
+      const source = fromFile => fromFile ? "config.toml 顶层" : "TeamX 默认";
+      field("新会话模型",d.Model ? d.Model+"（"+source(d.ModelFromFile)+"）" : "待预检");
+      if (d.Effort) field("推理强度配置",d.Effort+"（"+source(d.EffortFromFile)+"）");
       field("Codex 账号","使用设备上已登录的账号");
       if (mode==="details" && !d.Revoked && d.Limit && scope.Execution) concurrencyFields(fields,d);
       else field("并发上限",String(d.Limit || "待核对"));

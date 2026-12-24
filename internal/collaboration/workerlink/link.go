@@ -106,7 +106,13 @@ func (h Hello) ValidLimit() bool {
 	return h.MaxWorkers == 1 || h.Scope.Execution && h.MaxWorkers > 1 && h.MaxWorkers <= MaxWorkers
 }
 
-type Report struct{ Agent, Version, Model, Failure string }
+type Report struct {
+	Agent, Version, Model, Failure string
+	// Effort is present only after the server has advertised model selection.
+	Effort         string `json:",omitempty"`
+	ModelFromFile  bool   `json:",omitempty"`
+	EffortFromFile bool   `json:",omitempty"`
+}
 
 // Negotiated per live connection, outside the strictly decoded v1 Hello
 // and pair records. The server acknowledges the offer on opted-in Jobs only.
@@ -127,10 +133,11 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
-	Turns      []Turn `json:",omitempty"`
-	Revision   string
-	Recorded   bool
-	CanRecheck bool `json:",omitempty"`
+	ModelPreferences bool   `json:",omitempty"`
+	Turns            []Turn `json:",omitempty"`
+	Revision         string
+	Recorded         bool
+	CanRecheck       bool `json:",omitempty"`
 }
 
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
@@ -144,7 +151,7 @@ type Connector struct {
 	Client               *http.Client
 	Origin, Key, Session string
 	Hello                Hello
-	Probe                func(context.Context) Report
+	Probe                func(context.Context, State) Report
 	NeedsProbe           func() bool
 }
 
@@ -241,10 +248,10 @@ func (c *Connector) Run(ctx context.Context) error {
 
 // A probe can outlast the presence window. Keep the same authenticated
 // session alive without accepting work or confirming a report prematurely.
-func (c *Connector) probe(ctx context.Context) (Report, error) {
+func (c *Connector) probe(ctx context.Context, state State) (Report, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan Report, 1)
-	go func() { done <- c.Probe(ctx) }()
+	go func() { done <- c.Probe(ctx, state) }()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	defer cancel()
@@ -294,7 +301,7 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 			}
 			if err == nil && !s.Recorded {
 				if receipt.Revision != s.Revision {
-					report, probeErr := c.probe(ctx)
+					report, probeErr := c.probe(ctx, s)
 					if probeErr != nil {
 						return probeErr
 					}

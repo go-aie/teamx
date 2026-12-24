@@ -261,11 +261,12 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 		v.CodexModel, v.CodexHost = codex.Model, codexHost()
 		if x := c.Collaboration; x.remote() {
 			v.Remote = true
+			v.CodexModel = ""
 			v.RemoteParallel = x.RemoteParallel
 			var names, reasons []string
 			var devices []remoteDevice
 			if m.ownsRemote(x) {
-				devices = m.remoteDevices(x.Request.remoteRepository(), x.deviceHosts())
+				devices = m.approvedDevices(x)
 			}
 			private := len(devices) > 0 && req.Caller.ID == x.Definition.CodePolicy.Authorization.HumanID
 			for _, d := range devices {
@@ -276,7 +277,8 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 					continue
 				}
 				label := d.Host + " · " + d.ID[:min(10, len(d.ID))]
-				names = append(names, label)
+				target := x.DeviceChoices[d.ID].effective()
+				names = append(names, label+" · "+target.Model+"（推理强度配置 "+target.Effort+"）")
 				if d.Reason != "" {
 					reasons = append(reasons, label+" "+d.Reason)
 					if !d.Online {

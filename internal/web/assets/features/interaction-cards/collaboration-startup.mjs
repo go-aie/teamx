@@ -76,6 +76,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  parallelRow.append(node('span','并发上限'),parallelControls,parallelHint);settings.append(parallelRow);
  const recipients=node('p');recipients.className='collaboration-startup-recipients';
  const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
+ const deviceModel=d=>d.model?`OpenAI ${d.model} · 推理强度配置 ${d.choice?.effort||'low'}`:'';
  const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10);
  const environment=node('p');settings.append(environment);
  let previousParallel;
@@ -105,7 +106,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
    const choice=choices.get(d.id);
    choice.label.textContent=deviceLabel(d);
    choice.input.disabled=op.status!=='waiting'||scope.busy(op.operation_id)||((!d.online||d.paused)&&!choice.input.checked);
-   choice.hint.textContent=[d.online?'在线':'',d.reason,`可用 ${d.available}/${d.max_workers||1}`,'受管模型 '+d.model].filter(Boolean).join(' · ');
+   choice.hint.textContent=[d.online?'在线':'',d.reason,`可用 ${d.available}/${d.max_workers||1}`,deviceModel(d)].filter(Boolean).join(' · ');
   }
   if(remote()&&!op.initial.code_policy)for(const input of mergeInputs)input.checked=input.value==='lead_review';
   const fixed=remote()||!!op.initial.code_policy||op.schema===1||op.status!=='waiting';
@@ -131,7 +132,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const executor=remote()?`远程 Codex · ${selected.length} 台设备`:usingCodex()?'本机 Codex':code&&hasRemote?'DSH（可选远程 Codex）':code&&op.codex_model?'DSH（可选本机 Codex）':'DSH';
   overview.textContent=needsDevice?' · 远程 Codex · 待选择执行设备':` · ${executor} · 并发 ${parallel.value||'待填写'}`;
   environment.hidden=!usingCodex();
-  recipients.textContent=remote()&&selected.length?'接收设备 · '+selected.map(deviceLabel).join('、'):'';
+  recipients.textContent=remote()&&selected.length?'接收设备 · '+selected.map(d=>[deviceLabel(d),deviceModel(d)].filter(Boolean).join(' · ')).join('、'):'';
   environment.textContent=remote()?'名额跨 Room 共享 · 仅文本 · 沙箱禁网。未交付修改仅保存在原设备。'
    :usingCodex()?'仅文本 · 沙箱禁网 · 无第三方 MCP、插件或额外可写目录。工作时可只读访问系统 Command Line Tools 的 Python 框架。启动前通过一次只读模型请求检查登录和线程恢复。':'';
   flow.textContent=code?'':mode.value==='task_branch'?'发布任务分支并核验交付，不合入目标分支。':'按任务要求调查、分析并交付结果，不强制创建 Review 或合入。';
@@ -163,6 +164,12 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  function update(view){
   op=view.data||view;
   const changed=version!==op.version;
+  for(const d of op.devices||[]){
+   const choice=choices.get(d.id);
+   if(!choice)continue;
+   if(op.status==='waiting'&&(choice.model!==d.model||choice.effort!==d.choice?.effort))choice.input.checked=false;
+   choice.model=d.model;choice.effort=d.choice?.effort;
+  }
   if(changed||JSON.stringify([...choices.keys()])!==JSON.stringify((op.devices||[]).map(d=>d.id))){
    const checked=new Set(changed?[]:selectedDevices().map(d=>d.id));
    choices.clear();devices.replaceChildren(legend);
@@ -171,7 +178,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
     input.type='checkbox';input.value=d.id;input.checked=op.worker_backend==='remote'||checked.has(d.id);
     input.addEventListener('input',()=>{feedback.textContent='';describe();});
     const label=node('span');copy.append(label,hint);row.append(input,copy);devices.append(row);
-    choices.set(d.id,{input,hint,label});
+    choices.set(d.id,{input,hint,label,model:d.model,effort:d.choice?.effort});
    }
   }
   if(changed){
@@ -222,7 +229,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   if(!cancelling && (integration&&!integration.value||!parallel.reportValidity())){feedback.textContent=integration?'请选择集成验证任务，并核对并发上限。':'请核对并发上限。';settings.open=true;return;}
   const generation=scope.generation(),id=op.operation_id;
   const selected=integration?(op.tasks||[]).find(t=>t.ref.native_id===integration.value):null;
-  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model||hasRemote?{worker_backend:backend.value}:{}),...(remote()?{devices:selectedDevices().map(d=>d.id)}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),...(selected?{integration:selected.ref}:{}),max_parallel_workers:Number(parallel.value)}:{})};
+  const deviceChoices=Object.fromEntries(selectedDevices().filter(d=>d.choice).map(d=>[d.id,d.choice]));
+  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model||hasRemote?{worker_backend:backend.value}:{}),...(remote()?{devices:selectedDevices().map(d=>d.id),...(Object.keys(deviceChoices).length?{device_choices:deviceChoices}:{})}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),...(selected?{integration:selected.ref}:{}),max_parallel_workers:Number(parallel.value)}:{})};
   scope.begin(id);
   try {
    const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,usingCodex()?95000:55000);

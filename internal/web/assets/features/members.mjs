@@ -580,7 +580,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
     const remote = member.remote;
-    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
+    notice("agent-remote", remote ? ["远程 Codex", remote.name, member.runner.host, remote.model && "当前会话已核验模型 " + remote.model, remote.effort && "推理强度配置 " + remote.effort, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
     $("agent-status").textContent = remote?.issue && member.execution?.paused ? "已暂停 · " + remote.issue : remote?.issue || (member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
       ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status);
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));

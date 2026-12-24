@@ -18,16 +18,16 @@ const PreflightPhaseTimeout = 35 * time.Second
 
 // Preflight checks both permission profiles without sending a model turn.
 func Preflight(ctx context.Context, binary, auth string) (CheckedRuntime, error) {
-	return checkRuntime(ctx, binary, auth, false)
+	return checkRuntime(ctx, binary, auth, false, DefaultSelection())
 }
 
 // FullPreflight also verifies model access and resuming a nonempty thread.
 func FullPreflight(ctx context.Context, binary, auth string) (CheckedRuntime, error) {
-	return checkRuntime(ctx, binary, auth, true)
+	return checkRuntime(ctx, binary, auth, true, DefaultSelection())
 }
 
-func checkRuntime(ctx context.Context, binary, auth string, full bool) (CheckedRuntime, error) {
-	var checked CheckedRuntime
+func checkRuntime(ctx context.Context, binary, auth string, full bool, choice Selection) (CheckedRuntime, error) {
+	checked := CheckedRuntime{choice: choice}
 	err := checked.run(ctx, binary, auth, full)
 	if err == nil {
 		return checked, nil
@@ -68,20 +68,22 @@ func probeTimeout(method string) error {
 
 // CheckedRuntime keeps dispatch on the exact installation that passed preflight.
 type CheckedRuntime struct {
+	choice                Selection
+	required              Selection
 	binary, auth, account string
 	id                    runtimeID
 }
 
 func (r CheckedRuntime) Version() string { return r.id.Version }
 func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
-	return factory{binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
+	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
 }
 
 // MemberFactory explicitly selects native page injection and one app-server
 // per page. The host must bind send to the authorized member operation.
 // Assignment workers always use Factory and the separate receive turn.
 func (r CheckedRuntime) MemberFactory(send func(context.Context, string, string) (string, error)) agent.Factory {
-	return factory{binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, send: send, inject: true, reuse: true}
+	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, send: send, inject: true, reuse: true}
 }
 
 func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool) (err error) {
@@ -98,7 +100,7 @@ func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool
 	if os.Mkdir(ws, 0700) != nil {
 		return ErrWorkspace
 	}
-	f := factory{binary: binary, auth: auth, bind: func(agent.Launch) CLI { return nil }}
+	f := factory{choice: r.choice, binary: binary, auth: auth, bind: func(agent.Launch) CLI { return nil }}
 	l := agent.Launch{Workspace: ws, StateDir: filepath.Join(root, "probe"), ExecutionBinding: agent.ExecutionBinding{Generation: "probe", Probe: true}, ToolEnv: map[string]string{"TEAMX_ASSIGNMENT_ID": "probe"}, Instructions: "Preflight only. Do not use tools."}
 	start, cancelStart := context.WithTimeout(ctx, PreflightPhaseTimeout)
 	defer cancelStart()
@@ -114,7 +116,7 @@ func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool
 		return e
 	}
 	w := c.(*worker)
-	*r = CheckedRuntime{binary, auth, w.v.Account, w.v.runtimeID()}
+	r.binary, r.auth, r.account, r.id = binary, auth, w.v.Account, w.v.runtimeID()
 	checkWorker := func(s *server) error {
 		if _, e := w.attach(s, "worker"); e != nil {
 			if full {
@@ -132,6 +134,11 @@ func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool
 		native, e := w.attach(s, "receive")
 		if e != nil {
 			return e
+		}
+		if r.choice != DefaultSelection() {
+			if err := r.choice.checkAvailable(s); err != nil {
+				return err
+			}
 		}
 		if !full {
 			// Use a separate empty thread. Resuming requires a real turn.
@@ -170,4 +177,11 @@ func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.De
 	f := r.MemberFactory(nil).(factory)
 	f.request, f.tools, f.tool = request, slices.Clone(tools), tool
 	return f
+}
+
+// ForSession binds the Server's confirmed selection. A resumed generation
+// checks it against its own snapshot, independently of today's preferences.
+func (r CheckedRuntime) ForSession(s Selection) CheckedRuntime {
+	r.required = s
+	return r
 }

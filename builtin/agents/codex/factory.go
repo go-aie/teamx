@@ -49,22 +49,23 @@ var legacyRuntime = map[string]runtimeID{
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
-	tools          []membertools.Definition
-	tool           MemberTool
-	inject, reuse  bool
-	request        string // Optional digest for a minimal member exit receipt.
-	send           func(context.Context, string, string) (string, error)
-	measure        func(string, time.Duration)
-	measureScan    func() func(int64)
-	observeTurn    func(packet, string, string)
-	binary, auth   string
-	expected       runtimeID
-	checkedAccount string
-	bind           func(agent.Launch) CLI
+	choice, required Selection
+	tools            []membertools.Definition
+	tool             MemberTool
+	inject, reuse    bool
+	request          string // Optional digest for a minimal member exit receipt.
+	send             func(context.Context, string, string) (string, error)
+	measure          func(string, time.Duration)
+	measureScan      func() func(int64)
+	observeTurn      func(packet, string, string)
+	binary, auth     string
+	expected         runtimeID
+	checkedAccount   string
+	bind             func(agent.Launch) CLI
 }
 
 func NewFactory(binary, auth string, bind func(agent.Launch) CLI) agent.Factory {
-	return factory{binary: binary, auth: auth, bind: bind}
+	return factory{required: DefaultSelection(), binary: binary, auth: auth, bind: bind}
 }
 func (f factory) OpenSession(ctx context.Context, h agent.Host, resume bool) (*agent.Session, error) {
 	return agent.OpenSession(ctx, f, h, resume)
@@ -79,6 +80,7 @@ type state struct {
 	Thread, Workspace, Account, Assignment, Instructions, Runtime string
 	Version, HostDigest                                           string
 	Model, ConfigDigest                                           string
+	Effort                                                        string `json:",omitempty"`
 	// Receipt metadata never substitutes for the Room owner's confirmation.
 	Turn, Call, BodySHA256 string
 	Ready                  bool
@@ -111,11 +113,17 @@ func read(dir string) (state, error) {
 	if !v.validDelivery() {
 		return v, errProof
 	}
-	v.ConfigDigest = sessionConfigDigest(v.ConfigDigest)
-	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || v.ConfigDigest == "" || v.Binding.Generation != filepath.Base(dir) {
+	v.ConfigDigest = v.selection().sessionConfigDigest(v.ConfigDigest)
+	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || !v.selection().Valid() || v.ConfigDigest == "" || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil
+}
+func (v state) selection() Selection {
+	if v.Effort == "" && v.Model == Model {
+		return DefaultSelection()
+	}
+	return Selection{v.Model, v.Effort}
 }
 func (v state) injected() bool    { return v.Call != "" && v.Turn == "" }
 func hashText(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
@@ -154,6 +162,9 @@ func (f factory) toolDigest() string {
 	return hashText(string(raw))
 }
 func (f factory) checkDelivery(v state) error {
+	if f.required != (Selection{}) && v.selection() != f.required {
+		return errors.New("Codex session model or reasoning effort changed")
+	}
 	if v.ToolDigest != f.toolDigest() {
 		return errProof
 	}
@@ -297,7 +308,14 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	if w.timeout <= 0 {
 		w.timeout = 5 * time.Minute
 	}
+	choice := f.choice
 	if !resume {
+		if choice == (Selection{}) {
+			choice = DefaultSelection()
+		}
+		if !choice.Valid() || f.required != (Selection{}) && choice != f.required {
+			return nil, errors.New("Codex model or reasoning effort differs from preflight")
+		}
 		if e = os.Mkdir(w.dir, 0700); e != nil {
 			return nil, e
 		}
@@ -329,7 +347,7 @@ func (f factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 		retained = true
 		return w, nil
 	}
-	w.v = state{ToolDigest: f.toolDigest(), RoomTools: f.tool != nil, Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: Model, ConfigDigest: hashText(newSessionConfig()), AwaitingPage: true}
+	w.v = state{ToolDigest: f.toolDigest(), RoomTools: f.tool != nil, Workspace: l.Workspace, Assignment: l.ToolEnv["TEAMX_ASSIGNMENT_ID"], Binding: l.ExecutionBinding, Account: account, Instructions: l.Instructions, Runtime: id.Binary, HostDigest: id.Host, Version: id.Version, Model: choice.Model, Effort: choice.Effort, ConfigDigest: hashText(choice.config(newSessionConfig())), AwaitingPage: true}
 	if e = w.save(); e != nil {
 		return nil, e
 	}
@@ -368,6 +386,7 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 	if w.usesFrameworkPython() {
 		settings = pythonConfig()
 	}
+	settings = w.v.selection().config(settings)
 	env := appServerEnv(ctx, w.dir, home)
 	if runtime.GOOS == "linux" {
 		// bwrap re-execs the pinned executable via Codex's arg0 helper.
@@ -414,7 +433,7 @@ func (w *worker) withServer(ctx context.Context, fn func(*server) error) error {
 	if err != nil || !fallback {
 		return err
 	}
-	w.v.ConfigDigest = hashText(config)
+	w.v.ConfigDigest = hashText(w.v.selection().config(config))
 	if err := w.save(); err != nil {
 		return err
 	}
@@ -595,7 +614,7 @@ func (w *worker) attachTools(s *server, profile string, tools []object) (thread,
 	b := r.Sandbox
 	cwd, e := filepath.EvalSymlinks(r.Cwd)
 	want, _ := filepath.EvalSymlinks(w.v.Workspace)
-	if e != nil || cwd != want || r.Thread.ID == "" || w.v.Thread != "" && w.v.Thread != r.Thread.ID || r.Model != Model || r.ModelProvider != "openai" || r.ApprovalPolicy != "never" || r.ActivePermissionProfile.ID != profile || b.NetworkAccess == nil || *b.NetworkAccess || len(b.WritableRoots) != 0 || profile == "receive" && b.Type != "readOnly" || profile == "worker" && (b.Type != "workspaceWrite" || b.ExcludeSlashTmp == nil || !*b.ExcludeSlashTmp || b.ExcludeTmpdirEnvVar == nil || !*b.ExcludeTmpdirEnvVar) {
+	if e != nil || cwd != want || r.Thread.ID == "" || w.v.Thread != "" && w.v.Thread != r.Thread.ID || r.Model != w.v.Model || r.ModelProvider != "openai" || r.ApprovalPolicy != "never" || r.ActivePermissionProfile.ID != profile || b.NetworkAccess == nil || *b.NetworkAccess || len(b.WritableRoots) != 0 || profile == "receive" && b.Type != "readOnly" || profile == "worker" && (b.Type != "workspaceWrite" || b.ExcludeSlashTmp == nil || !*b.ExcludeSlashTmp || b.ExcludeTmpdirEnvVar == nil || !*b.ExcludeTmpdirEnvVar) {
 		return thread{}, errors.New("Codex thread, model or sandbox mismatch")
 	}
 	var mcp struct {

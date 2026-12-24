@@ -264,7 +264,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const read = {epoch:state.catalog?.service_epoch}, select = $("direct-device");
     deviceRead = read;
     // Keep the last list and hint in place until the replacement is ready.
-    const previous = select.value;
+    const previous = select.value, previousChoice = deviceHints.get(previous)?.choice;
     renderCreateSelection();
     try {
       const {devices} = await request("/v1/collaboration/workers");
@@ -289,13 +289,15 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           available.push(option);
           if (d.ReadDM) readDevices.add(d.ID);
           const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
-          deviceHints.set(d.ID, [d.Model, "在线", status].filter(Boolean).join(" · "));
+          const hint = [d.Model, d.Effort && "推理强度配置 " + d.Effort, "在线", status].filter(Boolean).join(" · ");
+          deviceHints.set(d.ID, {hint, choice:d.Choice});
         }
       }
-      const selected = deviceHints.has(previous) ? previous : "";
+      const current = deviceHints.get(previous);
+      const selected = current && current.choice?.model === previousChoice?.model && current.choice?.effort === previousChoice?.effort ? previous : "";
       const placeholder = new Option(available.length ? "请选择设备" : "暂无可用设备", "");
       setSelectOptions("direct-device", [placeholder, ...available, ...unavailable], selected);
-      notice("direct-device-hint", available.length ? deviceHints.get(selected) || "" : unavailableDeviceHint(bound));
+      notice("direct-device-hint", available.length ? deviceHints.get(selected)?.hint || "" : unavailableDeviceHint(bound));
     } catch (err) {
       if (read !== deviceRead) return;
       deviceHints.clear();
@@ -1087,7 +1089,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("direct-refresh").addEventListener("click", loadDirectDevices);
     $("direct-device").addEventListener("change", () => {
       $("direct-reads").checked = false;
-      notice("direct-device-hint", deviceHints.get($("direct-device").value) || "");
+      notice("direct-device-hint", deviceHints.get($("direct-device").value)?.hint || "");
       renderCreateSelection();
     });
     $("direct-manage").addEventListener("click", () => settingsUI.openSettings("workers", $("direct-manage")));
@@ -1123,6 +1125,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         payload.agent_role_id = "assistant";
         if (remoteSelected()) {
           payload.member_device = $("direct-device").value;
+          const choice = deviceHints.get(payload.member_device)?.choice;
+          if (choice) payload.member_choice = choice;
           if ($("direct-reads").checked && readDevices.has(payload.member_device)) payload.member_reads = true;
         }
       } else if (pickingAssistants) {

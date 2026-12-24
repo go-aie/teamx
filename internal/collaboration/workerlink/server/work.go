@@ -70,6 +70,18 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
+	// Check under the same lock as reservation. A reconnect between Room
+	// admission and Run must never redirect a fresh generation. Resumes are
+	// checked by the device against its original checkpoint instead.
+	if s.Report.Effort == "" {
+		if job.Model != "" || job.Effort != "" {
+			p.mu.Unlock()
+			return zero, link.ErrProtocol
+		}
+	} else if job.Model == "" || job.Effort == "" || !job.Resume && (job.Model != s.Report.Model || job.Effort != s.Report.Effort) {
+		p.mu.Unlock()
+		return zero, link.ErrAuthorization
+	}
 	pending := turn{Assignment: job.Assignment}
 	if job.Member != "" {
 		pending.Request = link.Digest(job)

@@ -114,11 +114,13 @@ type roomGroupSelection struct {
 }
 
 type roomMemberTarget struct {
-	AgentID string `json:"agent_id"`
-	Device  string `json:"device,omitempty"`
+	Choice  remoteChoice `json:"choice,omitzero"`
+	AgentID string       `json:"agent_id"`
+	Device  string       `json:"device,omitempty"`
 }
 
 type roomSelection struct {
+	MemberChoice  remoteChoice        `json:"member_choice,omitzero"`
 	Group         *roomGroupSelection `json:"group,omitempty"`
 	MemberReads   bool                `json:"member_reads,omitempty"`
 	MemberDevice  string              `json:"member_device,omitempty"`
@@ -128,6 +130,13 @@ type roomSelection struct {
 	TeamID        string              `json:"team_id,omitempty"`
 	CreateID      string              `json:"create_id"`
 	Name          string              `json:"name,omitempty"`
+}
+
+func (s roomSelection) deviceChoice(i int) remoteChoice {
+	if s.Group != nil {
+		return s.Group.Members[i].Choice
+	}
+	return s.MemberChoice
 }
 
 func (s roomSelection) equal(other roomSelection) bool {

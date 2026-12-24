@@ -189,6 +189,7 @@ test('local Codex is opt-in, keeps one slot and survives polling without leaking
 
 test('remote Codex freezes explicit destinations and Lead review, DSH sends no device list',async()=>{
  const devices=['a','b','c'].map(id=>({id,host:'owner@mac-'+id,model:'test-model',online:true,available:1,max_workers:1}));
+ devices[0].choice={model:devices[0].model,effort:'high'};
  const op={...operation(),devices},calls=[];
  const h=await harness(async(_,body)=>{calls.push(body);return op;},op);
  const [,,,backend,parallel]=h.fields;
@@ -215,10 +216,12 @@ test('remote Codex freezes explicit destinations and Lead review, DSH sends no d
  assert.doesNotMatch(h.permission.textContent,/owner@mac|scion.example|test-model/);
  assert.doesNotMatch(h.recipients.textContent,/owner@mac-c/);
  await h.start.emit('click');await settle();
+ assert.deepEqual(calls[0].device_choices,{a:devices[0].choice});
+ assert.match(h.recipients.textContent,/推理强度配置 high/);
  assert.equal(calls[0].max_parallel_workers,2);assert.equal(calls[0].worker_backend,'remote');assert.deepEqual(calls[0].devices,['a','b']);
  assert.equal(calls[0].subtask_merge_mode,'lead_review');
  b.checked=false;await b.emit('input');assert.equal(parallel.value,'1');assert.ok(slider.disabled);
- a.checked=false;await a.emit('input');assert.ok(!hint.hidden&&controlsRow.hidden);
+ devices[0].choice.effort='medium';h.card.update(op);assert.equal(a.checked,false);assert.ok(!hint.hidden&&controlsRow.hidden);
  backend.value='dsh';await backend.emit('input');
  assert.ok(hint.hidden);assert.equal(maximum.textContent,'31');assert.equal(slider.value,'3');
  await h.start.emit('click');await settle();

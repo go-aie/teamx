@@ -40,6 +40,13 @@ func TestMemberTrialFormat(t *testing.T) {
 // via attach on every transition.
 func TestMemberTrialPermissions(t *testing.T) {
 	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
+	prefs, err := ReadPreferences()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.v.Model, w.v.Effort = prefs.Model, prefs.Effort
+	w.v.ConfigDigest = hashText(prefs.Selection.config(newSessionConfig()))
+	t.Log("checking permissions", prefs.Model, prefs.Effort)
 	// A worker nested in a checkout must start without reading the host's instructions.
 	root := filepath.Dir(w.v.Workspace)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
@@ -48,7 +55,7 @@ func TestMemberTrialPermissions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("Host instructions."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	err := w.withServer(ctx, func(s *server) error {
+	err = w.withServer(ctx, func(s *server) error {
 		for i, profile := range []string{"receive", "worker", "receive"} {
 			th, e := w.attach(s, profile)
 			if e != nil {

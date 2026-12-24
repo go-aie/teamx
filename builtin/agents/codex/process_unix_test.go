@@ -97,7 +97,7 @@ func TestClosedSessionChecks(t *testing.T) {
 	if !ok {
 		t.Fatal("workspace root is not pinned")
 	}
-	if sessionConfigDigest(hashText(old+"unexpected = true\n")) != "" {
+	if DefaultSelection().sessionConfigDigest(hashText(old+"unexpected = true\n")) != "" {
 		t.Fatal("unexpected configuration accepted")
 	}
 	w.v.ConfigDigest = hashText(old)
@@ -278,6 +278,18 @@ func TestHostPaths(t *testing.T) {
 	t.Setenv("TEAMX_CODEX_BINARY", "")
 	t.Setenv("TEAMX_CODEX_AUTH", "")
 	t.Setenv("PATH", home)
+	if p, err := ReadPreferences(); err != nil || p.Selection != DefaultSelection() || p.ModelFromFile || p.EffortFromFile {
+		t.Fatal(p, err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex/config.toml"), []byte(`model = "gpt-6.1-terra"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadPreferences(); err != nil || p.Model != "gpt-6.1-terra" || p.Effort != DefaultEffort || !p.ModelFromFile || p.EffortFromFile {
+		t.Fatal(p, err)
+	}
 	path := filepath.Join(home, "codex")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\necho codex-cli 0.179.0"), 0700); err != nil {
 		t.Fatal(err)
@@ -312,6 +324,53 @@ func TestHostPaths(t *testing.T) {
 	t.Setenv("TEAMX_CODEX_AUTH", "invalid")
 	if b, a := Paths(); b != "missing" || a != "invalid" {
 		t.Fatal(b, a)
+	}
+	file := filepath.Join(home, "config.toml")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`model_reasoning_effort = "high"
+project_root_markers = [".git"]
+default_permissions = "worker"
+[features]
+hooks = true
+plugins = true
+[permissions.receive.network]
+enabled = true
+[mcp_servers.secret]
+command = "/private"
+[profiles.personal]
+model = "private"
+model_provider = "private"`)
+	p, err := ReadPreferences()
+	if err != nil || p.Model != Model || p.Effort != "high" || p.ModelFromFile || !p.EffortFromFile {
+		t.Fatal(p, err)
+	}
+	if p.Selection.config(config) != strings.Replace(config, `"low"`, `"high"`, 1) {
+		t.Fatal("inherited an unrelated setting")
+	}
+	for _, bad := range []string{`model = 1`, `model = ""`, `model_reasoning_effort = false`, `model_reasoning_effort = "secret"`, `model = "gpt-6.1-sol\"\n[features]\nhooks = true"`, `model = "gpt-6.1-sol"
+model_provider = "secret"`, `model_reasoning_effort = "high"
+openai_base_url = "secret"`, `model_reasoning_effort = "high"
+profile = "secret"
+[profiles.secret]
+model_provider = "secret"`, `model = "secret`} {
+		write(bad)
+		if _, e := ReadPreferences(); e == nil || !strings.Contains(e.Error(), file) || strings.Contains(e.Error(), "secret") {
+			t.Fatal("missing or unsafe error", e)
+		}
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPreferences(); err == nil {
+		t.Fatal("non-file treated as missing")
 	}
 }
 
@@ -389,9 +448,15 @@ func isolatedLaunch(t *testing.T) (CheckedRuntime, agent.Launch) {
 
 func TestAwaitingFirstPage(t *testing.T) {
 	r, l := isolatedLaunch(t)
-	f := r.Factory(func(agent.Launch) CLI { return nil })
+	want := Selection{"gpt-6.1-terra", "high"}
+	r.choice = want
+	bind := func(agent.Launch) CLI { return nil }
+	f := r.ForSession(want).Factory(bind)
 	l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": "a"}
 	dir := l.StateDir
+	if _, err := r.ForSession(DefaultSelection()).Factory(bind).Open(t.Context(), l, false); err == nil {
+		t.Fatal("started an unconfirmed target")
+	}
 	var w *worker
 	for _, resume := range []bool{false, true} {
 		c, err := f.Open(t.Context(), l, resume)
@@ -399,6 +464,9 @@ func TestAwaitingFirstPage(t *testing.T) {
 			t.Fatal(err)
 		}
 		w = c.(*worker)
+		if w.v.selection() != want || w.v.ConfigDigest != hashText(want.config(newSessionConfig())) {
+			t.Fatal("lost frozen assignment configuration")
+		}
 		if _, err = w.RunPrompt(t.Context(), nil); err != errProof {
 			t.Fatal("work before page confirmation", err)
 		}
@@ -414,8 +482,18 @@ func TestAwaitingFirstPage(t *testing.T) {
 		if err = w.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		if !resume {
+			r.choice = DefaultSelection()
+			if _, err := r.ForSession(r.choice).Factory(bind).Open(t.Context(), l, true); err == nil {
+				t.Fatal("wrong target resumed")
+			}
+			f = r.ForSession(want).Factory(bind)
+		}
 	}
 	for _, change := range []func(*state){
+		func(s *state) { s.Effort = "low" },
+		func(s *state) { s.Model = Model },
+		func(s *state) { s.ConfigDigest = hashText(config) },
 		func(s *state) { s.AwaitingPage = false },
 		func(s *state) { s.Thread = "old" },
 		func(s *state) { s.Active = true },
@@ -438,6 +516,7 @@ func TestAwaitingFirstPage(t *testing.T) {
 func TestInjectedPageRecovery(t *testing.T) {
 	for _, more := range []bool{true, false} {
 		r, l := isolatedLaunch(t)
+		r.choice = Selection{Model, "high"}
 		r.id.Version = "1.2.3-alpha.1"
 		l.ExecutionBinding.MembershipID = "member"
 		ctx := t.Context()
@@ -474,7 +553,12 @@ func TestInjectedPageRecovery(t *testing.T) {
 		if _, err := other.MemberFactory(send).Open(ctx, l, true); err == nil {
 			t.Fatal("changed CLI resumed an existing generation")
 		}
+		r.choice = DefaultSelection()
+		f = r.MemberFactory(send)
 		w = open(true)
+		if w.v.selection() != (Selection{Model, "high"}) || w.v.Thread != "thread" {
+			t.Fatal("resumed member adopted new preferences")
+		}
 		if w.v.More != more || !w.v.AwaitingProof || w.v.admitInjection("other", nil) == nil || w.v.admitInjection("call", nil) != nil {
 			t.Fatal("uncertain delivery lost or superseded")
 		}

@@ -65,6 +65,20 @@ func TestAttachAccountRead(t *testing.T) {
 	}
 }
 
+func TestAvailableModelAndEffort(t *testing.T) {
+	const pages = `{"id":1,"result":{"data":[],"nextCursor":"more"}}
+{"id":2,"result":{"data":[{"model":"gpt-6.1-terra","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}],"nextCursor":null}}`
+	for _, choice := range []Selection{{"gpt-6.1-terra", "high"}, {"gpt-6.1-terra", "low"}, {"gpt-6.1-other", "high"}} {
+		var out strings.Builder
+		s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(pages))}
+		err := choice.checkAvailable(&s)
+		want := choice == (Selection{"gpt-6.1-terra", "high"})
+		if (err == nil) != want || !strings.Contains(out.String(), `"cursor":"more"`) || strings.Contains(out.String(), "turn/start") {
+			t.Fatal(choice, err, out.String())
+		}
+	}
+}
+
 func TestTurnNetworkFailure(t *testing.T) {
 	for _, tc := range []struct {
 		info  string
@@ -258,6 +272,13 @@ func TestMemberToolCallbacks(t *testing.T) {
 {"id":4,"result":{"data":[{"name":"apps"},{"name":"plugins"},{"name":"hooks"},{"name":"remote_plugin"}]}}
 {"id":5,"result":{"turn":{"id":"t"}}}
 `
+	for _, id := range []string{"", "thread"} {
+		w := worker{v: state{Thread: id, Workspace: ".", Model: "gpt-6.1-terra", Effort: "high"}}
+		s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(attach))}
+		if _, err := w.attach(&s, "worker"); err == nil || !strings.Contains(err.Error(), "mismatch") {
+			t.Fatal("wrong model", err)
+		}
+	}
 	const request = `{"id":6,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","title":"private","arguments":{"text":"消息","reply_to":1}}}
 `
 	const done = `{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}`
@@ -290,6 +311,7 @@ func TestMemberToolCallbacks(t *testing.T) {
 			})
 			w := worker{factory: f.(factory)}
 			w.v.Workspace = "."
+			w.v.Model = Model
 			if tc.resume {
 				w.v.Thread = "thread"
 			}

@@ -14,14 +14,14 @@ func TestMacSessionPath(t *testing.T) {
 	for _, settings := range []string{config, pythonConfig()} {
 		previous := strings.TrimPrefix(settings, "project_root_markers = []\n")
 		for _, saved := range []string{settings, previous} {
-			w := worker{v: state{ConfigDigest: sessionConfigDigest(hashText(saved))}}
+			w := worker{v: state{ConfigDigest: DefaultSelection().sessionConfigDigest(hashText(saved))}}
 			got, _, err := w.appServerSettings(t.Context(), t.TempDir())
 			if err != nil || got != settings || w.v.ConfigDigest != hashText(settings) {
 				t.Fatal("saved PATH not preserved", err)
 			}
 		}
 	}
-	if sessionConfigDigest(hashText("other")) != "" || !strings.Contains(pythonConfig(), `PATH = "`+pythonBin+`:/usr/bin:/bin"`) {
+	if DefaultSelection().sessionConfigDigest(hashText("other")) != "" || !strings.Contains(pythonConfig(), `PATH = "`+pythonBin+`:/usr/bin:/bin"`) {
 		t.Fatal("unexpected sandbox configuration")
 	}
 }

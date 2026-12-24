@@ -93,7 +93,7 @@ func TestLostWakeupAndReconciliation(t *testing.T) {
 	defer ts.Close()
 	c.Client = ts.Client()
 	c.Origin = ts.URL
-	c.Probe = func(context.Context) workerlink.Report {
+	c.Probe = func(context.Context, workerlink.State) workerlink.Report {
 		if probes.Add(1) == 1 {
 			return workerlink.Report{Agent: "test", Version: "1"}
 		}
@@ -179,7 +179,7 @@ func TestPresenceDuringProbe(t *testing.T) {
 		c.Client = &http.Client{Transport: deviceTransport{p}}
 		c.Origin = "https://example.org"
 		calls := 0
-		c.Probe = func(ctx context.Context) workerlink.Report {
+		c.Probe = func(ctx context.Context, _ workerlink.State) workerlink.Report {
 			calls++
 			if calls == 1 {
 				time.Sleep(36 * time.Second)
@@ -247,7 +247,7 @@ func TestRecheckAfterSettlement(t *testing.T) {
 		c.Client = &http.Client{Transport: deviceTransport{p}}
 		var changed atomic.Bool
 		c.NeedsProbe = changed.Load
-		c.Probe = func(ctx context.Context) workerlink.Report {
+		c.Probe = func(ctx context.Context, _ workerlink.State) workerlink.Report {
 			if changed.Swap(false) {
 				return workerlink.Report{Agent: "codex", Version: "2"}
 			}

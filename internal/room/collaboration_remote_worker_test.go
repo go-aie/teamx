@@ -93,6 +93,11 @@ func TestRemoteStartupAndReservation(t *testing.T) {
 		t.Fatal("automatic merge admitted")
 	}
 	q.SubtaskMergeMode = collaboration.SubtaskMergeLeadReview
+	q.DeviceChoices = map[string]remoteChoice{device: {Model: codex.Model, Effort: "high"}}
+	if _, err = m.controlCollaborationStartup(ctx, q, "startup-confirm"); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale device confirmation", err)
+	}
+	q.DeviceChoices = nil
 	if p.Rename("Studio") != nil || p.SetPaused(true, "") != nil {
 		t.Fatal("pause")
 	}
@@ -349,7 +354,7 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 	if len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
 		t.Fatal("device", card.Devices)
 	}
-	q := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 2, WorkerBackend: "remote", Devices: ids, SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
+	q := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 2, WorkerBackend: "remote", Devices: ids, DeviceChoices: deviceChoices(card.Devices), SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
 	v, err := m.controlCollaborationStartup(t.Context(), q, "startup-confirm")
 	if err != nil || v.(collaborationStartup).Status != "completed" {
 		t.Fatal("launch", err, v)
@@ -394,11 +399,13 @@ func connectControlled(t *testing.T, ts *httptest.Server, p *server.Proxy, key s
 }
 func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor) func() {
 	t.Helper()
+	return connectReportedExecutor(t, ts, p, key, session, scope, limit, execute, link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model})
+}
+func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context) link.Report {
-		return link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model}
-	}}
+	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context, link.State) link.Report { return report }}
 	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
 		c.MemberRead = true
@@ -407,7 +414,10 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	done := make(chan struct{})
 	go func() { defer close(done); _ = c.Run(ctx) }()
 	deadline := time.Now().Add(4 * time.Second)
-	for p.Status().Capacity == 0 {
+	for {
+		if s := p.Status(); s.Capacity > 0 && s.Report != nil && *s.Report == report {
+			break
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("device offline")
 		}
@@ -644,7 +654,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	stopB := connectControlled(t, ts, workers[b], keys[b], scope, 2)
 	stopC := connectControlled(t, ts, workers[unselected], keys[unselected], scope, 4)
 	dm := roomManager{config: serviceConfig{access: m.config.access, unifiedInputs: true}, workers: m.workers, defaultRuntime: m.defaultRuntime}
-	if _, err := dm.selectMemberDevice(b, false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
+	if _, _, err := dm.selectMemberDevice(b, false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
 		t.Fatal("expected repository restriction on private conversation", err)
 	}
 	config := launchRemotePair(t, m, in, card, workers[b], workers[a])

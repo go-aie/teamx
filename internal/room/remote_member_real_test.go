@@ -344,7 +344,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
 		}
 	} else {
 		room = createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
-			Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device}},
+			Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device, Choice: reportedChoice(d.proxy.Status())}},
 		}})
 	}
 	svc := openRoomOK(t, m, room, "group-open")

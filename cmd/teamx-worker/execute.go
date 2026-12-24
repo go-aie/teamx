@@ -166,6 +166,14 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		if checked == nil {
 			return result, codex.ErrRuntime
 		}
+		target := codex.Selection{Model: j.Model, Effort: j.Effort}
+		if target == (codex.Selection{}) {
+			target = codex.DefaultSelection()
+		}
+		if !target.Valid() {
+			return result, link.ErrProtocol
+		}
+		bound := checked.ForSession(target)
 		gen := j.Binding.Generation
 		if gen == "" || gen == "." || !filepath.IsLocal(gen) || gen != filepath.Base(gen) || strings.ContainsAny(gen, "\\:") || !scope.AllowsJob(j) {
 			return result, link.ErrProtocol
@@ -267,13 +275,13 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			if !j.BriefActivity || scope.Members {
 				request = current.Request
 			}
-			f = member(checked, t, request)
+			f = member(&bound, t, request)
 		} else {
 			if e = t.prepare(ctx, j, writer); e != nil {
 				return result, errors.Join(e, link.ErrWorkspacePreparation)
 			}
 			l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}
-			f = checked.Factory(func(agent.Launch) codex.CLI { return t.cli })
+			f = bound.Factory(func(agent.Launch) codex.CLI { return t.cli })
 		}
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {

@@ -250,7 +250,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	}
 	profiles := make(map[string]dshProfile, len(saved.Members))
 	targets := make(map[string]modelSessionSnapshot)
-	for _, member := range saved.Members {
+	for i, member := range saved.Members {
 		p := base
 		p.Instructions = memberWorkspaceInstructions(*saved.Workspace, member, m.platformCatalog)
 		p.Workspace = resolveMemberWorkspace(dir, *saved.Workspace, member).Directory
@@ -272,6 +272,7 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 				}
 				profile.BinaryPath = ""
 				profile.remote = m.remoteMemberFactory(member.Runner, MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID})
+				profile.remote.choice = entry.Selection.deviceChoice(i)
 			} else if x := saved.Collaboration; x != nil && x.remote() {
 				profile.BinaryPath = ""
 				for _, a := range records {
@@ -283,6 +284,9 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 				if profile.remote == nil {
 					return serviceConfig{}, ErrIdentity
 				}
+			}
+			if profile.remote != nil {
+				profile.Model.ModelID = profile.remote.choice.effective().Model
 			}
 			profiles[member.Runner.Profile] = profile
 			continue

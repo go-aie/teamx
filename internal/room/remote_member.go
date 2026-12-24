@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -40,22 +40,22 @@ func (m *roomManager) memberDeviceStatus(device string) (server.Status, error) {
 	return s, nil
 }
 
-func (m *roomManager) selectMemberDevice(device string, reads bool) (RunnerConfig, error) {
+func (m *roomManager) selectMemberDevice(device string, reads bool) (RunnerConfig, remoteChoice, error) {
 	s, err := m.memberDeviceStatus(device)
 	if err != nil {
-		return RunnerConfig{}, err
+		return RunnerConfig{}, remoteChoice{}, err
 	}
 	if reason := memberDeviceIssue(s); reason != "" {
-		return RunnerConfig{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
+		return RunnerConfig{}, remoteChoice{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
 	}
 	runner := memberRunner(device, s.Hello.Host)
 	if reads {
 		if !s.MemberRead || !m.memberReadsAvailable() {
-			return RunnerConfig{}, invalidField("member_reads", "只读查询不可用，请检查设备版本和已选平台。")
+			return RunnerConfig{}, remoteChoice{}, invalidField("member_reads", "只读查询不可用，请检查设备版本和已选平台。")
 		}
 		runner.MemberReads = true
 	}
-	return runner, nil
+	return runner, reportedChoice(s), nil
 }
 
 // Keep new enrollment and dispatch opt-in during isolated acceptance.
@@ -100,13 +100,14 @@ func (m *roomManager) remoteMemberFactory(r RunnerConfig, id MemberIdentity) *re
 // turn normally has a pending receipt and does not need operator attention.
 type remoteMemberView struct {
 	Name    string `json:"name,omitempty"`
-	Model   string `json:"model"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
 	Issue   string `json:"issue,omitempty"`
 	Pending bool   `json:"pending,omitempty"`
 }
 
 func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
-	v := &remoteMemberView{Model: codex.Model}
+	v := &remoteMemberView{}
 	if f == nil || f.proxy == nil {
 		v.Issue = "原设备不可用"
 		return v
@@ -123,6 +124,22 @@ func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
 		v.Issue = "等待设备名额"
 	}
 	return v
+}
+
+// Only the device's page request after native attach is evidence for this
+// generation. Keep disk reads out of memberView, also used by the actor loop.
+func (f *remoteFactory) memberDetails(root string, status *MemberStatus) *remoteMemberView {
+	view := f.memberView(status)
+	if f == nil || status == nil || !validSessionGeneration(status.CurrentGeneration) {
+		return view
+	}
+	dir := filepath.Join(root, "agents", f.member.MembershipID, status.CurrentGeneration)
+	v, err := readRemote(dir)
+	if err == nil && v.Started && v.Member != "" && v.Binding.MemberIdentity == f.member && v.Device == f.device && v.Host == f.host {
+		target := v.Choice.effective()
+		view.Model, view.Effort = target.Model, target.Effort
+	}
+	return view
 }
 
 func (b dshBackend) memberRemote() bool {

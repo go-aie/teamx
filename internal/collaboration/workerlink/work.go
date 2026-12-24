@@ -97,6 +97,9 @@ func (s Scope) AllowsJob(j Job) bool {
 }
 
 type Job struct {
+	// Omitted on legacy jobs to retain the exact original request digest.
+	Model         string            `json:",omitempty"`
+	Effort        string            `json:",omitempty"`
 	Tools         string            `json:",omitempty"` // empty retains the exact room-text/v1 digest
 	Previous      *agent.ClosedPage `json:",omitempty"`
 	Member        string            `json:",omitempty"`

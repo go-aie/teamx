@@ -17,15 +17,20 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
-// Paths resolves host inputs before app-server gets its private HOME and CODEX_HOME.
-// An explicit override must never silently select another installation or account.
-func Paths() (binary, auth string) {
+func hostHome() string {
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		if user, err := os.UserHomeDir(); err == nil {
 			home = filepath.Join(user, ".codex")
 		}
 	}
+	return home
+}
+
+// Paths resolves host inputs before app-server gets its private HOME and CODEX_HOME.
+// An explicit override must never silently select another installation or account.
+func Paths() (binary, auth string) {
+	home := hostHome()
 	auth = os.Getenv("TEAMX_CODEX_AUTH")
 	if auth == "" && filepath.IsAbs(home) {
 		auth = filepath.Join(home, "auth.json")

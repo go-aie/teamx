@@ -21,6 +21,7 @@ import (
 )
 
 type remoteFactory struct {
+	choice             remoteChoice
 	memberReads        bool
 	member             MemberIdentity
 	manager            *roomManager
@@ -31,6 +32,7 @@ type remoteFactory struct {
 	worker             func(MemberIdentity) *collaboration.Runner
 }
 type remoteSession struct {
+	Choice                                      remoteChoice       `json:",omitzero"`
 	Publication                                 *memberPublication `json:",omitempty"`
 	Member                                      string             `json:",omitempty"`
 	Host                                        string             `json:",omitempty"`
@@ -52,7 +54,7 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	if !x.allowsDevice(id) || !m.ownsRemote(x) {
 		return nil
 	}
-	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
+	return &remoteFactory{choice: x.DeviceChoices[id], access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
 func (f remoteFactory) memberToolSet() string {
 	if f.memberReads {
@@ -93,7 +95,7 @@ func readRemote(dir string) (remoteSession, error) {
 	if err != nil {
 		return v, err
 	}
-	if v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
+	if !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
 		return v, ErrIdentity
 	}
 	if v.Member != "" {
@@ -187,10 +189,20 @@ func (f remoteFactory) CheckReset(dir string) error {
 	}
 	return f.checkSettled(v)
 }
+
+// Only later member rotations may adopt a new device default. The first
+// generation and all assignments remain bound to the confirmed destination.
+func (v remoteSession) matchesChoice(approved remoteChoice) bool {
+	return v.Choice == approved || v.Member != "" && v.Binding.Generation != dshStateDir("session.json")
+}
+
 func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 	v, err := readRemote(l.StateDir)
 	if err != nil {
 		return err
+	}
+	if !v.matchesChoice(f.choice) {
+		return ErrIdentity
 	}
 	if (v.Member != "") != (f.member != (MemberIdentity{})) || v.Member != "" && (v.Tools != f.memberToolSet() || v.Host != f.host || v.Binding.MemberIdentity != f.member) || v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
 		return ErrIdentity
@@ -251,9 +263,19 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 		if err != nil {
 			return nil, err
 		}
-		state.Started, state.Page = saved.Started, saved.Page
-	} else if err := os.Mkdir(l.StateDir, 0700); err != nil {
-		return nil, err
+		state.Started, state.Page, state.Choice = saved.Started, saved.Page, saved.Choice
+	} else {
+		s := f.proxy.Status()
+		if !f.accepts(s) {
+			return nil, link.ErrAuthorization
+		}
+		state.Choice = reportedChoice(s)
+		if !state.matchesChoice(f.choice) {
+			return nil, errors.New("设备模型或推理强度已变化，请恢复确认时的配置后重连")
+		}
+		if err := os.Mkdir(l.StateDir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	c := &remoteComponent{remoteFactory: f, l: l, run: run, state: state, writer: persistence.NewWriter(persistence.DefaultOperations())}
 	return c, c.save()
@@ -360,8 +382,21 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	c, page := t.remoteComponent, t.page
 	var zero agent.TurnResult
 	var err error
-	if !c.ready() {
+	if c.proxy == nil {
 		return zero, link.ErrAuthorization
+	}
+	s := c.proxy.Status()
+	if !c.accepts(s) {
+		return zero, link.ErrAuthorization
+	}
+	if !job.Resume && c.state.Choice != reportedChoice(s) {
+		return zero, errors.New("设备模型或推理强度与已确认的会话不符，请恢复原配置后重连")
+	}
+	if s.Report.Effort != "" {
+		choice := c.state.Choice.effective()
+		job.Model, job.Effort = choice.Model, choice.Effort
+	} else if c.state.Choice != (remoteChoice{}) {
+		return zero, errors.New("请升级原设备的 TeamX Worker，以核对已有会话的模型和推理强度")
 	}
 	c.state.Operation = job.ID
 	if job.Member != "" {

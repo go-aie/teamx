@@ -668,7 +668,7 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 			}
 		}
 		if m.Runner.Device != "" {
-			item.Remote = s.dshProfiles[m.Runner.Profile].remote.memberView(item.Execution)
+			item.Remote = s.dshProfiles[m.Runner.Profile].remote.memberDetails(s.store.dir, item.Execution)
 		}
 		result.Members = append(result.Members, item)
 	}

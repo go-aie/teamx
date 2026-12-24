@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
@@ -311,6 +310,9 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type device struct {
+		Choice                                  remoteChoice `json:",omitzero"`
+		Effort                                  string       `json:",omitempty"`
+		ModelFromFile, EffortFromFile           bool
 		ID, Name, Host, OS, Arch, Model, Impact string
 		Scope                                   link.Scope
 		Tasks                                   []string
@@ -349,8 +351,16 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if s.PairID != "" && (s.Origin == router.origin || (a.activeMode == accessLAN && link.LANOrigin(s.Origin) && a.lanHost(strings.TrimPrefix(s.Origin, "http://")))) {
 			reconnect = s.Origin
 		}
+		var model, effort string
+		var choice remoteChoice
+		var modelFromFile, effortFromFile bool
+		if readyRemote(s) {
+			choice = reportedChoice(s)
+			model, effort = s.Report.Model, choice.effective().Effort
+			modelFromFile, effortFromFile = s.Report.ModelFromFile, s.Report.EffortFromFile
+		}
 		devices = append(devices, device{Origin: reconnect, Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
-			Model: codex.Model, TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			Choice: choice, Model: model, Effort: effort, ModelFromFile: modelFromFile, EffortFromFile: effortFromFile, TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}

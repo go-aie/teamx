@@ -44,7 +44,21 @@ type collaborationStartup struct {
 	Blocker      string                       `json:"blocker,omitempty"`
 }
 
+func deviceChoices(devices []remoteDevice) map[string]remoteChoice {
+	var choices map[string]remoteChoice
+	for _, d := range devices {
+		if d.Choice != (remoteChoice{}) {
+			if choices == nil {
+				choices = map[string]remoteChoice{}
+			}
+			choices[d.ID] = d.Choice
+		}
+	}
+	return choices
+}
+
 type collaborationStartupRequest struct {
+	DeviceChoices    map[string]remoteChoice        `json:"device_choices,omitempty"`
 	Devices          []string                       `json:"devices,omitempty"`
 	Device           string                         `json:"device,omitempty"`
 	WorkerBackend    string                         `json:"worker_backend,omitempty"`
@@ -449,7 +463,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		}
 		req.Devices = []string{req.Device}
 	}
-	if req.Devices != nil && req.WorkerBackend != "remote" {
+	if (req.Devices != nil || req.DeviceChoices != nil) && req.WorkerBackend != "remote" {
 		return nil, ErrRequest
 	}
 	if (req.WorkerBackend != "" || req.MergeFinal != nil) && action != "startup-confirm" {
@@ -499,7 +513,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	if req.WorkerBackend == "remote" {
 		offered := deviceHosts(s.Devices)
 		for _, d := range s.Devices {
-			if d.Model != codex.Model {
+			if !d.Choice.valid() || d.Model != d.Choice.effective().Model {
 				delete(offered, d.ID)
 			}
 		}
@@ -507,6 +521,18 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 		for _, id := range req.Devices {
 			if offered[id] != "" {
 				selected[id] = offered[id]
+			}
+		}
+		for id := range req.DeviceChoices {
+			if selected[id] == "" {
+				m.mu.Unlock()
+				return nil, ErrIdentity
+			}
+		}
+		for _, d := range s.Devices {
+			if selected[d.ID] != "" && req.DeviceChoices[d.ID] != d.Choice {
+				m.mu.Unlock()
+				return nil, conflictReason("devices", "设备模型或推理强度与确认内容不符。", "请刷新启动卡并重新核对所选设备。")
 			}
 		}
 		if len(selected) == 0 || len(selected) != len(req.Devices) || s.Status != "waiting" && len(selected) != len(s.Devices) {
@@ -612,7 +638,7 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			devices := m.remoteDevices(selection.remoteRepository(), selected)
 			valid := len(devices) == len(selected)
 			for _, d := range devices {
-				valid = valid && d.Online && !d.Paused
+				valid = valid && d.Online && !d.Paused && d.Choice == req.DeviceChoices[d.ID]
 			}
 			if s.Schema != 2 || selection.TeamID != "" || selection.DeliveryMode != "code" || !valid || selection.MaxParallelWorkers > remoteLimit(devices) || selection.SubtaskMergeMode != collaboration.SubtaskMergeLeadReview {
 				m.mu.Unlock()

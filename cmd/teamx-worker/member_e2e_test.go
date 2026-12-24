@@ -175,7 +175,7 @@ func TestRemoteCodexMemberDevice(t *testing.T) {
 	}
 	var checked atomic.Pointer[codex.CheckedRuntime]
 	client := link.Connector{Hello: hello, Origin: conn.Origin, Key: config.Key, Session: rand.Text(), Client: &http.Client{Transport: memberMeter{transport}, Timeout: 15 * time.Second}}
-	client.Probe = func(ctx context.Context) link.Report {
+	client.Probe = func(ctx context.Context, _ link.State) link.Report {
 		binary, auth := codex.Paths()
 		v, err := codex.Preflight(ctx, binary, auth)
 		if err != nil {

@@ -151,7 +151,11 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	release := make(chan struct{})
 	done := make(chan error, 2)
 	run := func(a collaborationMemberRecord, label string, resume, overlap bool) error {
-		j := link.Job{ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), SourceDigest: link.Digest(link.Manifest{}), Resume: resume, Call: rand.Text(), Instructions: "Acknowledge JSON input only. Wait for explicit work instructions. Use collaboration for tool calls.", Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
+		j := link.Job{ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), SourceDigest: link.Digest(link.Manifest{}), Resume: resume, Call: rand.Text(), Instructions: codexGuide, Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
+		if m.workers.get(a.Device).Status().Report.Effort != "" {
+			target := config.Collaboration.DeviceChoices[a.Device].effective()
+			j.Model, j.Effort = target.Model, target.Effort
+		}
 		const body = `{"entries":[{"text":"Acknowledge only."}]}`
 		proof, called := false, false
 		started := time.Now()
@@ -212,11 +216,15 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 		t.Fatal("overcommitted")
 	}
 	thread := func(a collaborationMemberRecord) string {
-		var v struct{ Thread, Assignment, Workspace string }
+		var v struct{ Thread, Assignment, Workspace, Model, Effort string }
 		dir := filepath.Join(roots[a.Device], link.Fingerprint(a.ID))
 		data, e := os.ReadFile(filepath.Join(dir, "sessions/test/codex.json"))
 		if e != nil || json.Unmarshal(data, &v) != nil || v.Thread == "" || v.Assignment != a.ID || v.Workspace != filepath.Join(dir, "workspace") {
 			t.Fatal("session binding", e)
+		}
+		target := config.Collaboration.DeviceChoices[a.Device].effective()
+		if v.Model != target.Model || v.Effort != target.Effort {
+			t.Fatal("wrong frozen configuration", v.Model, v.Effort)
 		}
 		return v.Thread
 	}

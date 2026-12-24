@@ -19,6 +19,7 @@ import (
 // Only immutable intent and frozen role configuration live in the Room config.
 // Native facts remain remote; member operations are owned by the journal below.
 type managedCollaboration struct {
+	DeviceChoices  map[string]remoteChoice  `json:"device_choices,omitempty"`
 	TaskAccount    string                   `json:"task_account_digest,omitempty"`
 	Devices        map[string]string        `json:"devices,omitempty"`
 	Device         string                   `json:"device,omitempty"`
@@ -95,6 +96,11 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 	}
 	x := c.Collaboration
 
+	for id, choice := range x.DeviceChoices {
+		if !x.remote() || !x.allowsDevice(id) || !choice.valid() {
+			return ErrIdentity
+		}
+	}
 	for id, host := range x.deviceHosts() {
 		if len(id) != 64 || host == "" {
 			return ErrInvalid
@@ -597,6 +603,7 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 										return e, ErrIdentity
 									}
 									x.Devices = deviceHosts(req.devices)
+									x.DeviceChoices = deviceChoices(req.devices)
 									x.RemoteParallel = remoteLimit(req.devices) > 1
 								}
 								if err := m.checkWorker(ctx, x); err != nil {

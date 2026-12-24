@@ -4387,13 +4387,21 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(ui.el("direct-reads").checked,false);
   assert.equal(select.value,"");
   assert.ok(create.disabled);
-  list={devices:[{...device,Online:true},{...device,ID:"e".repeat(64),Revoked:true}]};
+  device.Online=true;
+  list={devices:[device,{...device,ID:"e".repeat(64),Revoked:true}]};
+  await refresh.emit("click");
+  select.value=device.ID;await select.emit("change");
+  device.Choice={model:device.Model,effort:"high"};
+  device.Effort="high";
   await refresh.emit("click");
   assert.equal(select.children[1].textContent,"mac");
+  assert.ok(create.disabled && select.value==="");
   select.value=device.ID;await select.emit("change");
+  assert.match(hint.textContent,/推理强度配置 high/);
   ui.el("direct-reads").checked=true;
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
+  assert.deepEqual(request.member_choice,device.Choice);
   assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.member_reads,true);assert.equal(request.team_id,undefined);
 });
 

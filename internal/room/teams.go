@@ -372,7 +372,10 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			if member.ModelSelection != nil || len(member.ToolEnv) != 0 || len(resources) != 0 || !equalWorkspace(w, workspaceConfig{Root: "workspaces"}) {
 				return e, invalidField("members", fmt.Sprintf("成员 %s 仅支持纯文本，不能指定内置模型、工具环境或共享资源。", member.ID))
 			}
-			runner, err := m.selectMemberDevice(device, selection.MemberReads)
+			runner, choice, err := m.selectMemberDevice(device, selection.MemberReads)
+			if err == nil && choice != selection.deviceChoice(i) {
+				return e, conflictReason("member_device", "设备模型或推理强度已变化，未创建会话。", "请刷新后重新确认。")
+			}
 			if err != nil {
 				if selection.Group == nil {
 					return e, err
@@ -409,6 +412,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if !s.MemberChoice.valid() || s.MemberDevice == "" && s.MemberChoice != (remoteChoice{}) {
+		return false
+	}
 	if g := s.Group; g != nil {
 		if s.MemberReads || s.MemberDevice != "" || s.Collaboration || s.IsDirect || s.AgentRoleID != "" || s.TeamID != "" || s.CreateID == defaultAssistantCreateID || len(g.Members) == 0 || len(g.Members) > maxMembers {
 			return false
@@ -421,7 +427,7 @@ func validSelection(s roomSelection) bool {
 		}
 		seen := map[string]bool{}
 		for _, target := range g.Members {
-			if !teamIdentifier(target.AgentID) || seen[target.AgentID] || target.Device != "" && !validWorkerID(target.Device) {
+			if !target.Choice.valid() || target.Device == "" && target.Choice != (remoteChoice{}) || !teamIdentifier(target.AgentID) || seen[target.AgentID] || target.Device != "" && !validWorkerID(target.Device) {
 				return false
 			}
 			seen[target.AgentID] = true
