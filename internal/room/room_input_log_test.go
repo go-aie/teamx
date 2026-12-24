@@ -250,6 +250,11 @@ func TestRoomLogCurrentFormatRetainsNativeStateWithoutUpgrade(t *testing.T) {
 	state := historyRoom(3, "current format")
 	state.InputLog = &roomLogRoot{Version: 1}
 	h := newRoomHarness(t, state, nil)
+	// The browser sends an explicit empty list for plain text. The next
+	// cursor commit must still match the immutable history on disk.
+	msg := h.post(humanCaller, "plain", "hello")
+	msg.Mentions = []MessageMention{}
+	roomCall[PostReceipt](t, h, msg)
 	a := agentCaller("A", "generation-A")
 	page := roomCall[ReadPage](t, h, ReadMessages{RoomIdentity: h.id, Caller: a, Mode: ReadUnread, Limit: 1})
 	roomCall[ReadConfirmation](t, h, h.confirm(a, page.ReadReceipt))

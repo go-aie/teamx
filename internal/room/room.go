@@ -346,7 +346,9 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	next.LatestSeq++
 	next.Messages = append(next.Messages, RoomMessage{
 		Seq: next.LatestSeq, ClientMessageID: msg.ClientMessageID, Author: msg.Caller.Author,
-		Text: msg.Text, ReplyTo: msg.ReplyTo, CreatedAt: r.now().UTC(), AuthorMembershipID: msg.Caller.MembershipID, Mentions: slices.Clone(msg.Mentions),
+		Text: msg.Text, ReplyTo: msg.ReplyTo, CreatedAt: r.now().UTC(), AuthorMembershipID: msg.Caller.MembershipID,
+		// Match the omitempty representation used by the immutable Room log.
+		Mentions:        append([]MessageMention(nil), msg.Mentions...),
 		WorkspaceRootID: msg.WorkspaceRootID,
 	})
 	if msg.FollowupNotice || msg.DurablePublication {
