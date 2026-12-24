@@ -5,6 +5,7 @@ import { taskFilters, createTaskPanel, renderTaskOverview, renderTaskDetail, pre
 import { taskKey, isIntegrationStep, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
+import { canPlanTasks } from "./composer-actions.mjs";
 import { sameService } from "../client.mjs";
 
 const bytes = data => Uint8Array.from(atob(data), c=>c.charCodeAt(0));
@@ -297,7 +298,10 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const count=rows.filter(row=>!row.parent).length;
     const complete=items&&connected&&links;
     $("task-sets-count").textContent=complete ? `共 ${count} 个任务集` : `已加载 ${count} 个任务集`;
-    if(!rows.length&&complete)body.append(el("p","可以直接在会话里说『帮我拆一下任务』，也可以新建草稿或导入 ZIP。","quiet"));
+    if(!rows.length&&complete){
+      const hint=canPlanTasks(state,roomsUI) ? "点输入框底部的「规划任务」请助手生成草稿，或" : "";
+      body.append(el("p",hint+"点右上角「＋」新建任务集或导入 ZIP。","quiet"));
+    }
     const history=el("details","","task-history"),visible=[];
     history.append(el("summary","历史与归档"));history.open=!!expanded;
     for(const {item,room,link,parent} of rows){
@@ -655,7 +659,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const source=el("select","","field-control"),empty=el("option","请选择明确要求启动协作的消息");
     empty.value="";source.append(empty);
     for(const message of [...state.messages.values()].sort((a,b)=>b.seq-a.seq)){
-      if(message.author.kind!=="human"||message.author.id!==state.operator||message.event||message.directed)continue;
+      if(message.author.kind!=="human"||message.author.id!==state.operator||message.plan_tasks||message.event||message.directed)continue;
       const option=el("option",message.text.slice(0,120));option.value=message.seq;source.append(option);
     }
     return source;

@@ -39,6 +39,15 @@ func (t directTurn) singleRequest(room RoomSnapshot) uint64 {
 	return seq
 }
 
+// Check both the Agent entry (before resolving a repository) and the
+// shared startup path used by the human sidebar and linked tasks.
+func (m RoomMessage) checkLaunchSource() error {
+	if m.PlanTasks {
+		return invalidField("source_seq", "本条消息仅请求规划任务，未启动协作。请选择另行明确要求启动的消息。")
+	}
+	return nil
+}
+
 func (s RoomSnapshot) planReplyTarget(seq uint64, caller Caller) bool {
 	ref := s.TaskPlans[seq]
 	return s.IsDirect && caller.Kind == "agent" && ref.ID != "" && ref.AgentID == caller.ID && ref.MembershipID == caller.MembershipID
@@ -47,7 +56,13 @@ func (s RoomSnapshot) planReplyTarget(seq uint64, caller Caller) bool {
 // Expose only the applicable commands to the original member receiving
 // live input. A binding does not imply intent to read, edit or launch.
 func (s RoomSnapshot) planInputHint(msg RoomMessage, id MemberIdentity, writable bool) string {
-	if id.RoomIdentity != s.RoomIdentity || !validHumanEvidence(msg) || len(s.Members) != 1 || s.Members[0].Runner.Kind != "dsh" ||
+	if id.RoomIdentity != s.RoomIdentity || !validHumanEvidence(msg) {
+		return ""
+	}
+	if msg.PlanTasks {
+		return "本条「规划任务」只新建内置草稿，见 collaboration tasks create --help。已有任务拆分且未要求调整时，先读原文，逐项照录任务、依赖和验收标准。不改项目文件、不启动协作。冲突或失败用 send 说明。"
+	}
+	if len(s.Members) != 1 || s.Members[0].Runner.Kind != "dsh" ||
 		!s.planReplyTarget(msg.Seq, agentCallerIdentity(id)) {
 		return ""
 	}
@@ -94,7 +109,8 @@ func (m *roomManager) bindTaskPlan(s *RoomSnapshot, repository bool) {
 	msg := s.Messages[len(s.Messages)-1]
 	member := s.Members[0]
 	owner := localtasks.Owner{RoomIdentity: s.RoomIdentity, Space: m.collaborationSpaceID(), Human: msg.Author.ID}
-	if owner.Space == "" || !validHumanEvidence(msg) {
+	// The composer explicitly requests a fresh draft, even when quoting a prior plan.
+	if msg.PlanTasks || owner.Space == "" || !validHumanEvidence(msg) {
 		return
 	}
 	drafts := m.visiblePlans(*s, msg, owner)
@@ -137,7 +153,7 @@ func (s *service) postMessage(ctx context.Context, msg PostMessage) (PostReceipt
 		}
 		msg.Mentions = mentions
 	}
-	if s.isDirect && msg.Caller.Kind == "human" && s.isTaskRepository != nil {
+	if s.isDirect && msg.Caller.Kind == "human" && !msg.PlanTasks && s.isTaskRepository != nil {
 		msg.taskRepository = s.isTaskRepository(msg.Text)
 	}
 	if s.isDirect && msg.Caller.Kind == "agent" && msg.ReplyTo == 0 && !msg.DurablePublication && !msg.FollowupNotice {

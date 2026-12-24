@@ -360,7 +360,7 @@ func runTaskPlanRealDSH(t *testing.T, natural *planConversationCase) {
 		if len(m.taskSets.Drafts(owner)) != 0 {
 			t.Fatal("premature draft")
 		}
-		first, _ := turn("帮我制定一个实施计划，先不实施")
+		first, _ := turn("帮我制定一个实施计划，保存到本会话的任务列表，先不实施")
 		drafts := m.taskSets.Drafts(owner)
 		if len(drafts) != 1 {
 			t.Fatal("expected one plan", drafts)

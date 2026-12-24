@@ -77,6 +77,7 @@ type PostMessage struct {
 	Text               string
 	WorkspaceRootID    string // trusted execution binding; never decoded from HTTP
 	ReplyTo            uint64
+	PlanTasks          bool
 	DurablePublication bool // internal accepted publication intent; never decoded from HTTP
 	FollowupNotice     bool // internal durable outbox delivery; never accepted by /v1/send
 }

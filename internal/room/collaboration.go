@@ -284,7 +284,7 @@ func (m *roomManager) checkCollaborationSource(req collaborationCreateRequest) e
 	}
 	for _, msg := range state.Messages {
 		if msg.Seq == req.SourceSeq && msg.ordinary() && msg.Author.Kind == "human" && msg.Author.ID == req.Caller.ID {
-			return nil
+			return msg.checkLaunchSource()
 		}
 	}
 	return ErrIdentity

@@ -27,7 +27,10 @@ func TestTaskSetsEmptyCatalog(t *testing.T) {
 	m.factory = controlledActivationFactory(nil, nil)
 	source := managerCreateWithMembers(t, m, "draft", 1)
 	svc := openRoomOK(t, m, source, "open")
-	managedPost(t, m, svc, "draft-here")
+	groupRequest := apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "draft-here", Text: "draft-here", PlanTasks: true}
+	if w := managerHTTP(m, "/v1/send", groupRequest); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
 	cfg, _ := testAccessConfig(t, t.TempDir())
 	access, err := newServerAccess(cfg, "http://127.0.0.1:8088")
 	if err != nil {
@@ -931,7 +934,37 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 
 	// A named create retried as a receipt lookup during a later revision
 	// must not silently acquire a new source and create a duplicate.
-	managedPost(t, m, svc, "另建一份同名计划")
+	// A one-message request can cite the prior plan without authorizing a
+	// revision or launch. It remains part of the immutable send identity.
+	planning := apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "another-plan", Text: "按刚才的方案来", ReplyTo: 1, PlanTasks: true}
+	for range 2 {
+		if w := managerHTTP(m, "/v1/send", planning); w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	planning.PlanTasks = false
+	if w := managerHTTP(m, "/v1/send", planning); w.Code != 409 {
+		t.Fatal("different intent reused original send", w.Code, w.Body.String())
+	}
+	snapshot, err = svc.store.LoadRoom()
+	if err != nil || snapshot.LatestSeq != 6 || !snapshot.Messages[5].PlanTasks || snapshot.Messages[5].Text != planning.Text {
+		t.Fatal("missing draft request", err)
+	}
+	id := MemberIdentity{RoomIdentity: svc.info.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
+	if _, bound := snapshot.TaskPlans[6]; bound || !strings.Contains(snapshot.planInputHint(snapshot.Messages[5], id, true), "tasks create") {
+		t.Fatal("new draft request inherited the previous plan")
+	}
+	launch.Input.SourceSeq = 6
+	if w := managerHTTP(m, path, launch); w.Code != 400 || !strings.Contains(w.Body.String(), "仅请求规划任务") {
+		t.Fatal("draft request allowed startup", w.Code, w.Body.String())
+	}
+	prepare := collaborationStartupRequest{
+		ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch},
+		Caller:      humanCaller, OperationID: "draft-is-not-startup",
+		Input: &collaborationSelection{SourceSeq: 6, TaskSet: d.ID, TaskVersion: 1, RepositoryURL: repo, TargetBranch: "main"}}
+	if _, err := m.controlCollaborationStartup(t.Context(), prepare, "startup"); err == nil || !strings.Contains(err.Error(), "仅请求规划任务") {
+		t.Fatal("sidebar accepted planning as launch authorization", err)
+	}
 	end = svc.planCopies.begin(t.Context(), 5, 6)
 	plan.Title, create.Operation = "导出", "another"
 	another := managerHTTP(m, taskSetsPath, create)

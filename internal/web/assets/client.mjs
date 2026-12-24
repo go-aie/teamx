@@ -69,6 +69,7 @@ export function createRoomDrafts(storage, installation = () => "", release = () 
       // Storage is optional, but malformed or foreign requests cannot gain a route.
       if (draft.pending && (draft.pending.info?.room_instance !== info.room_instance || draft.pending.operator !== operator ||
         typeof draft.pending.text !== "string" || !draft.pending.client_message_id || !draft.pending.info?.service_epoch)) draft.pending = null;
+      draft.planTasks = draft.pending ? draft.pending.plan_tasks === true : draft.planTasks === true;
       drafts.set(id, draft); owners.set(draft, id);
     }
     return drafts.get(id);
@@ -76,9 +77,9 @@ export function createRoomDrafts(storage, installation = () => "", release = () 
   function save(info, operator, draft) {
     const id = owners.get(draft) || key(info, operator);
     if (removed.has(id)) return;
-    const { text, replyTo, replyLabel, replyAuthor, pending, restartRequest, openingSeeded, mentions } = draft;
+    const { text, replyTo, replyLabel, replyAuthor, pending, restartRequest, openingSeeded, mentions, planTasks } = draft;
     const attachments = savedAttachments(draft.attachments);
-    try { storage?.setItem(id, JSON.stringify({ text, replyTo, replyLabel, replyAuthor, pending, restartRequest, openingSeeded, mentions, attachments })); }
+    try { storage?.setItem(id, JSON.stringify({ text, replyTo, replyLabel, replyAuthor, pending, restartRequest, openingSeeded, mentions, planTasks, attachments })); }
     catch { /* Retain the draft in memory if storage is unavailable or full. */ }
   }
   function seed(info, operator, opening) {

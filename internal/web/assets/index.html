@@ -187,6 +187,11 @@
         <input id="attachment-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div class="compose-footer">
           <button id="compose-more" class="compose-more" type="button" aria-label="添加内容" title="添加内容" aria-haspopup="menu" aria-expanded="false" aria-controls="compose-menu" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="plan-tasks" class="compose-plan" type="button" aria-pressed="false" title="仅本条消息，新建任务草稿" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></svg>
+            规划任务
+            <svg class="compose-plan-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
           <div class="workspace-control" id="workspace-control" hidden>
             <button id="workspace-trigger" class="workspace-button" type="button" aria-haspopup="dialog" aria-controls="workspace-selector" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>

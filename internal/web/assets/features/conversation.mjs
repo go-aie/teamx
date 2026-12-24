@@ -1,4 +1,4 @@
-import { createComposerActions } from "./composer-actions.mjs";
+import { canPlanTasks, createComposerActions } from "./composer-actions.mjs";
 import { createAttachments } from "./attachments.mjs";
 import { agentName, resolveAgentName, messageDisplayText } from "../agent-names.mjs";
 import { randomUUID } from "../random-id.mjs";
@@ -460,6 +460,12 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     el.classList.toggle("mentioned", unreadMention(message.seq) && ranges.length > 0 && !ownMessage(message));
     const time = el.querySelector("time");
     time.textContent = settingsUI.formatDate(message.created_at, {hour:"2-digit",minute:"2-digit"});
+    if (message.plan_tasks) {
+      const label = document.createElement("span");
+      label.className = "quiet";
+      label.textContent = "规划任务";
+      time.after(label);
+    }
     time.dateTime = message.created_at;
     time.title = settingsUI.formatDate(message.created_at);
     if (interactionID) el.querySelector(".reply-button").remove();
@@ -864,7 +870,8 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("member-rail").setAttribute("aria-label", direct ? "助理详情" : "房间详情");
     $("member-sidebar").setAttribute("aria-label", direct ? "助理详情" : "房间成员");
     $("policy-empty").textContent = `可以在${direct ? "私信" : "房间"}中告诉 Agent 今后应如何处理。`;
-    const recipient = roomsUI.selectedEntry()?.collaboration ? "发给负责人：输入消息" : `发送给 ${name || (direct ? "个人助理" : "会话")}`;
+    const recipient = state.draft.planTasks ? "描述要拆分的任务，或指明参考方案"
+      : roomsUI.selectedEntry()?.collaboration ? "发给负责人：输入消息" : `发送给 ${name || (direct ? "个人助理" : "会话")}`;
     $("message-input").placeholder = recipient;
     $("message-input-label").textContent = recipient;
     $("rename-room").title = `修改${type}名称`;
@@ -878,6 +885,11 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("restart-discussion").title = direct ? "重新开始私信，清空消息并重置助理会话" : "重新开始房间讨论";
     $("toggle-add").hidden = state.managed || direct;
     if (direct) $("add-form").hidden = true;
+  }
+
+  function draftBlocked(text) {
+    // A planning request needs visible user text as its source, even with images.
+    return (!text.trim() && (state.draft.planTasks || !state.draft.attachments?.length)) || !!attachmentsUI.blockReason();
   }
 
   function composerState() {
@@ -894,9 +906,13 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("message-input").disabled = !state.info || roomsUI.failedDirect();
     $("message-input").readOnly = !!state.draft.pending || discussionBusy();
     mentionPicker.refresh();
-    const emptyDraft = !$("message-input").value.trim() && !state.draft.attachments?.length;
+    const planning = $("plan-tasks");
+    planning.hidden = !canPlanTasks(state, roomsUI);
+    planning.disabled = !state.info || !!state.draft.pending || discussionBusy();
+    planning.setAttribute("aria-pressed", String(!!state.draft.planTasks));
+    planning.title = state.draft.planTasks ? "取消规划任务" : "仅本条消息，新建任务草稿";
     $("send").disabled = !!state.authenticationUnavailable || !state.connected || state.draft.sending || discussionBusy() ||
-      !state.draft.pending && (emptyDraft || !!attachmentsUI.blockReason());
+      !state.draft.pending && draftBlocked($("message-input").value);
     $("cancel-reply").disabled=!!state.draft.pending;
     $("discard-send").hidden = !state.draft.pending || state.draft.sending;
     $("restart-discussion").disabled = !!state.authenticationUnavailable || !state.connected || workspaceUI.workspaceBusy() || roomsUI.managementBusy() || state.draft.restartStarting || state.restart?.status === "running" || !!state.draft.pending || state.draft.sending;
@@ -1073,23 +1089,32 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       }
     });
 
+    $("plan-tasks").addEventListener("click", () => {
+      if ($("plan-tasks").hidden || $("plan-tasks").disabled) return;
+      composerActions.close();
+      state.draft.planTasks = !state.draft.planTasks;
+      saveDraft();
+      composerState();
+      $("message-input").focus();
+    });
+
     $("compose").addEventListener("submit", async (event) => {
       event.preventDefault();
       if (composing || state.draft.sending || discussionBusy() || !state.connected) return;
       const text = $("message-input").value;
-      if (!state.draft.pending && ((!text.trim() && !state.draft.attachments?.length) || attachmentsUI.blockReason())) return;
+      if (!state.draft.pending && draftBlocked(text)) return;
       if (!state.draft.pending && new TextEncoder().encode(text).length > 16384) {
         notice("send-error", "消息过长，请控制在 16 KiB 内。"); return;
       }
       const info = state.info, operator = state.operator, draft = state.draft, version = runtime.viewVersion;
-      draft.pending ||= { text, attachments:(draft.attachments || []).map(({id}) => ({id})), mentions:mentionPicker.boundMentions(), client_message_id: randomUUID(), reply_to: draft.replyTo, info:{...info}, operator };
+      draft.pending ||= { text, plan_tasks:draft.planTasks === true, attachments:(draft.attachments || []).map(({id}) => ({id})), mentions:mentionPicker.boundMentions(), client_message_id: randomUUID(), reply_to: draft.replyTo, info:{...info}, operator };
       saveDraft(); draft.sending = true;
       composerState(); notice("send-error", "");
       try {
         const pending = draft.pending;
         const receipt = await rpc("/v1/send", { text: pending.text, client_message_id: pending.client_message_id,
-          reply_to: pending.reply_to, ...(pending.attachments?.length ? {attachments:pending.attachments} : {}), mentions:pending.mentions || [], caller: { kind: "human", id: pending.operator } }, pending.info);
-        draft.pending = null; attachmentsUI.clear(draft); draft.text = ""; draft.mentions=[]; draft.replyTo = 0; draft.replyLabel = ""; draft.replyAuthor = "";
+          ...(pending.plan_tasks === true ? {plan_tasks:true} : {}), reply_to: pending.reply_to, ...(pending.attachments?.length ? {attachments:pending.attachments} : {}), mentions:pending.mentions || [], caller: { kind: "human", id: pending.operator } }, pending.info);
+        draft.pending = null; draft.planTasks = false; attachmentsUI.clear(draft); draft.text = ""; draft.mentions=[]; draft.replyTo = 0; draft.replyLabel = ""; draft.replyAuthor = "";
         drafts.save(info, operator, draft);
         if (state.draft === draft) showDraft();
         if (currentView(version)) {

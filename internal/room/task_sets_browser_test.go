@@ -133,7 +133,6 @@ func TestTaskPlanFeedbackBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	managedPost(t, m, svc, "新建导出计划")
 	req, err := json.Marshal(taskSetRequest{ServiceInfo: svc.info, Caller: caller})
 	if err != nil {
 		t.Fatal(err)

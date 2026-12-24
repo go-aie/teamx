@@ -39,7 +39,7 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 			if plan.ID != "" && plan.Space == m.collaborationSpaceID() && plan.AgentID == req.Caller.ID && plan.MembershipID == req.Caller.MembershipID {
 				return req, collaborationLaunchNeedsInput(req, "repository_url", missingPlanRepository), nil
 			}
-			return req, collaborationLaunchNeedsInput(req, "task_set", "用户指定平台任务时请传原链接 task_url。新建任务默认用 collaboration tasks create 保存内置草稿，已有草稿请复用。原私信中已有草稿请用已确认的 repository_url。本机 DSH 可自动关联本轮唯一启动请求。其他情况见 collaboration launch --help。"), nil
+			return req, collaborationLaunchNeedsInput(req, "task_set", "用户指定平台任务时请传原链接 task_url。已有内置草稿请复用，在原私信传已确认的 repository_url。仅在用户要求新建内置计划时用 collaboration tasks create。本机 DSH 可自动关联本轮唯一启动请求。其他情况见 collaboration launch --help。"), nil
 		}
 		return req, collaborationLaunchNeedsInput(req, "task_url", "请提供要协作的 Epic 或任务链接。"), nil
 	}

@@ -117,10 +117,46 @@ const {execFileSync}=require("node:child_process");
         assert.equal(res.status,status,body);
         return JSON.parse(body);
       };
+      await page.locator("#room-menu-label").click();
+      await page.locator("#conversation-open-tasks").click();
+      await dialog.getByText(/规划任务/).waitFor();
+      await click("关闭任务");
+      const planButton=page.getByRole("button",{name:"规划任务",exact:true}),input=page.locator("#message-input");
+      const toolbar=async pressed=>{
+        assert.equal(await planButton.getAttribute("aria-pressed"),String(pressed));
+        assert.equal(await planButton.locator(".compose-plan-close").isVisible(),pressed);
+        assert.ok(await page.locator(".compose-footer").evaluate(bar=>{
+          const items=["compose-more","plan-tasks","workspace-trigger","send"].map(id=>bar.querySelector("#"+id).getBoundingClientRect());
+          return bar.scrollWidth<=bar.clientWidth+1 && items.every((r,i)=>
+            r.width>0 && (!i || items[i-1].right<=r.left) && Math.abs(r.y+r.height/2-items[0].y-items[0].height/2)<1);
+        }));
+      };
+      await toolbar(false);
+      await input.fill("新建导出计划");
+      await planButton.press("Enter");
+      await toolbar(true);
+      await planButton.click();
+      assert.equal(await input.inputValue(),"新建导出计划");
+      await page.setViewportSize({width:360,height:700});
+      await toolbar(false);
+      await planButton.click();
+      await toolbar(true);
+      assert.ok(await input.evaluate(n=>document.activeElement===n));
+      const posts=[];
+      page.on("request",r=>{if(r.url().endsWith("/v1/send"))posts.push(r.postDataJSON());});
+      await page.locator("#send").click();
+      const pending=page.getByText("尚未收到任务草稿",{exact:true});
+      await pending.waitFor();
+      assert.equal(posts[0].plan_tasks,true);
+      assert.equal(posts[0].text,"新建导出计划");
+      await toolbar(false);
+      await page.setViewportSize({width:1280,height:800});
       const plan=await request({action:"create",source_seq:1,operation_id:"export",
         task_plan:{title:"导出计划",tasks:[{key:"api",title:"生成表格",body:"输出 CSV"}]}});
       await draft.waitFor();
+      await pending.waitFor({state:"detached"});
       await send("补充讨论。".repeat(450));
+      assert.equal(posts[1].plan_tasks,undefined);
       await send("请把输出格式改为 TSV 并保存");
       const visible=el=>el.evaluate(n=>{
         const r=n.getBoundingClientRect(),t=document.querySelector("#timeline").getBoundingClientRect();

@@ -106,6 +106,12 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 			return nil, ErrIdentity
 		}
 	}
+	if action == "launch" {
+		if err := message.checkLaunchSource(); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	if builtinLaunch && req.OperationID == "" {
 		req.OperationID = collaborationDerivedID("builtin", req.RoomInstance, fmt.Sprint(req.Input.SourceSeq))
 	}

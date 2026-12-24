@@ -27,7 +27,7 @@ Lost response: retain the original ID/body/revision. outcome=attempt_saved means
 `
 
 const collaborationTaskSources = `For an existing platform task preserve its original task_url or root. Never create a built-in draft for that link, derive a repository_url from it or switch sources on failure.
-New tasks default to a built-in draft. See collaboration tasks --help for creation, questions and revisions.
+For built-in plans see collaboration tasks --help.
 For an existing built-in plan in the original private conversation use the startup request's source_seq and confirmed repository_url. Example:
 {"source_seq":8,"repository_url":"https://code.example/team/project","target_branch":"main"}
 ` + builtinTaskLaunchRules

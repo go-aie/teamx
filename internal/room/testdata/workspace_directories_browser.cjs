@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
     page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[],applies=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('response',async r=>{if(r.url().includes('/workspace/directories') && r.status()!==200)console.error('DIRECTORY RESPONSE',r.url(),await r.text());});
-    page.on('request',r=>{if(new URL(r.url()).pathname==='/v1/workspace/apply')applies.push(r.postDataJSON());});
+    page.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname.endsWith('/v1/workspace/apply'))applies.push(r.postDataJSON());});
     page.setDefaultTimeout(15000);
     await page.goto(endpoint);
     await page.waitForFunction(()=>!document.querySelector('#message-input').disabled);
@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
       await page.locator('#agent-tab-profile').click();
       await page.locator('#member-directory-summary').waitFor({state:'visible'});
       assert.equal(await page.locator('#activity-title').innerText(),(await page.locator('#agent-name-summary').innerText())+' · 设置');
-      assert.equal(await page.locator('#member-directory button').count(),0);
+      assert.deepEqual(await page.locator('#member-directory button').evaluateAll(buttons=>buttons.map(b=>b.id)),['member-directory-copy']);
     };
     const closeSettings=async()=>{
       if(await page.locator('#activity-dialog').isVisible()) {
@@ -102,6 +102,15 @@ const assert = require('node:assert/strict');
       await page.reload();
       await page.waitForFunction(()=>!document.querySelector('#message-input').disabled);
       if(viewport.width<=640)await page.locator('#room-list .room-choice').first().click();
+      if(viewport.width===320){
+        await page.locator('#plan-tasks').click();
+        await page.waitForFunction(path=>document.querySelector('#workspace-trigger').title.endsWith(path),fixture.child);
+        assert.ok(await page.locator('.compose-footer').evaluate(bar=>{
+          const label=bar.querySelector('#workspace-label');
+          return label.clientWidth>0 && label.scrollWidth>label.clientWidth && bar.scrollWidth<=bar.clientWidth+1;
+        }));
+        await page.locator('#plan-tasks').click();
+      }
       if(await page.locator('#conversation-open-details').getAttribute('aria-expanded')!=='true')await toggleConversationDetails(page);
       await inspect();
       await captureMember(`${viewport.width}x${viewport.height}`);

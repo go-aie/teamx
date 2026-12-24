@@ -20,12 +20,13 @@ const taskMaterialHelp = `Collaboration Lead and Worker: material [--path assets
 `
 const taskDraftHelp = `Source Agent: use the human request sequence and a stable ID.
 teamx collaboration tasks create --source-seq 1 --id export-draft` + taskDraftExample
-const taskLocalDraftHelp = `Original private conversation. TeamX binds the current request. For analysis or questions, answer with send without creating a draft. Create makes a separate plan. For requested changes use open --edit, then save.
+const taskLocalDraftHelp = `New plan for the current request. For revisions use open --edit, then save.
 teamx collaboration tasks create` + taskDraftExample
 const taskDraftExample = ` --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV.","acceptance":"Preserve column order."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
 JSON
-Create only for a new plan. List each task once with its requested key, depends_on and acceptance criteria. The receipt confirms the private card. No further lookup or repost is needed.
+List each task once. Preserve source keys and acceptance criteria. Put all direct prerequisites in depends_on (A → B means B lists A). Omit for independent tasks.
+The receipt confirms the private card. No lookup or repost needed.
 `
 const taskReadHelp = `Original private conversation only. Use the follow-up message sequence.
   open --source-seq SEQ`

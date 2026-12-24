@@ -178,6 +178,7 @@ func TestScopedHelpDoesNotAccessServiceOrCredentials(t *testing.T) {
 	}
 	for _, tc := range []struct{ path, want, absent string }{
 		{"tasks", "create --input", "--source-seq"},
+		{"tasks create", `"depends_on"`, "--source-seq"},
 		{"tasks open", "open --edit", "--source-seq"},
 		{"tasks save", "--source-seq SEQ", "save --source-seq"},
 		{"launch", "launch --input -", `"source_seq":8,"repository_url"`},

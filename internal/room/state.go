@@ -61,6 +61,7 @@ type RoomMessage struct {
 	Author             Author             `json:"author"`
 	Text               string             `json:"text"`
 	Source             *IntegrationSource `json:"source,omitempty"`
+	PlanTasks          bool               `json:"plan_tasks,omitempty"`
 	ReplyTo            uint64             `json:"reply_to,omitempty"`
 	CreatedAt          time.Time          `json:"created_at"`
 }
@@ -166,6 +167,9 @@ func (s RoomSnapshot) validate() error {
 	bytes := 0
 	textOnly := s.hasRemoteMember()
 	for i, m := range s.Messages {
+		if m.PlanTasks && (textOnly || s.Version == collaborationRoomVersion || !validHumanEvidence(m)) {
+			return fmt.Errorf("message %d: invalid draft request", i+1)
+		}
 		if textOnly && len(m.Attachments) != 0 {
 			return fmt.Errorf("message %d: remote members require text-only input", i+1)
 		}

@@ -75,6 +75,7 @@ type apiRequest struct {
 	BrowserRetrySeq    uint64                        `json:"browser_retry_seq,omitempty"`
 	ClientMessageID    string                        `json:"client_message_id,omitempty"`
 	Text               string                        `json:"text,omitempty"`
+	PlanTasks          bool                          `json:"plan_tasks,omitempty"`
 	ReplyTo            uint64                        `json:"reply_to,omitempty"`
 	Mode               ReadMode                      `json:"mode,omitempty"`
 	Latest             int                           `json:"latest,omitempty"`
@@ -1130,7 +1131,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/send":
 		if req.BrowserRetrySeq != 0 {
-			if req.Caller.Kind != "human" || req.ClientMessageID != "" || req.Text != "" || req.ReplyTo != 0 || len(req.Attachments)+len(req.Mentions) != 0 {
+			if req.Caller.Kind != "human" || req.ClientMessageID != "" || req.Text != "" || req.ReplyTo != 0 || req.PlanTasks || len(req.Attachments)+len(req.Mentions) != 0 {
 				err = ErrRequest
 				break
 			}
@@ -1142,7 +1143,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		result, err = s.postMessage(r.Context(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
-			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: len(req.Mentions) == 0,
+			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, PlanTasks: req.PlanTasks, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: len(req.Mentions) == 0,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller), browserReplySeq: s.browserReplySeq(req.Caller)})
 		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {
 			// Public receipt is already committed. Delivery retries from maintenance.

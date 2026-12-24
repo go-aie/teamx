@@ -39,6 +39,7 @@ an account or action is ready; a general introduction needs no tool inventory.
   failure or lost responses. The source association returns to that existing
   collaboration after refresh. Use
   `"$TEAMX_CLI" collaboration launch --help` for the single normal startup entry.
+  The composer’s 规划任务 button requests a new built-in draft for that message only.
   For questions about an existing built-in draft use collaboration tasks open
   in the original private conversation. Only for requested revisions on unrestricted local DSH,
   open --edit, change the returned copy and use its save command.

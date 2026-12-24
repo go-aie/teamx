@@ -431,6 +431,7 @@ type agentRoomMessage struct {
 	AgentName       string                `json:"agent_name,omitempty"`
 	Text            string                `json:"text"`
 	Source          *agentRoomSource      `json:"source,omitempty"`
+	PlanTasks       bool                  `json:"plan_tasks,omitempty"`
 	ReplyTo         uint64                `json:"reply_to,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
 }
@@ -446,7 +447,7 @@ func projectRoomMessage(m RoomMessage) agentRoomMessage {
 				return at.AgentName
 			}
 			return at.ID
-		}), Source: projectRoomSource(m.Source), ReplyTo: m.ReplyTo, CreatedAt: m.CreatedAt}
+		}), Source: projectRoomSource(m.Source), ReplyTo: m.ReplyTo, PlanTasks: m.PlanTasks, CreatedAt: m.CreatedAt}
 }
 
 type agentRoomReadPage struct {

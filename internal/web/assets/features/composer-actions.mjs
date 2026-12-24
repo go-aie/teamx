@@ -1,5 +1,9 @@
 import { compactViewport } from "../client.mjs";
 
+export function canPlanTasks(state, roomsUI) {
+  return state.managed && !roomsUI.selectedEntry()?.collaboration && !roomsUI.remoteConversation?.();
+}
+
 // One action surface: an anchored desktop menu or an expanded mobile composer.
 export function createComposerActions({ env, runtime, nearBottom, scrollToBottom }) {
   const { document, window } = env, { $, state } = runtime;

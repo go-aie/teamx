@@ -225,6 +225,10 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if err != nil {
 		return err
 	}
+	if msg.PlanTasks && (msg.Caller.Kind != "human" || !validText(msg.Text) || r.bindTaskPlan == nil ||
+		r.state.Version == collaborationRoomVersion || r.state.hasRemoteMember()) {
+		return invalidField("plan_tasks", "未发送。请在支持任务草稿的普通会话中填写规划要求。")
+	}
 	if len(msg.Attachments) > 0 && r.state.hasRemoteMember() {
 		return ErrRequest
 	}
@@ -280,7 +284,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 			if msg.ReplyTo == 0 && m.AuthorMembershipID == msg.Caller.MembershipID && r.state.planReplyTarget(m.ReplyTo, msg.Caller) {
 				msg.ReplyTo = m.ReplyTo
 			}
-			if !m.ordinary() || m.Text != msg.Text || m.ReplyTo != msg.ReplyTo || !attachmentIDsEqual(m.Attachments, msg.Attachments) || (msg.FollowupNotice || msg.DurablePublication) || !msg.inferMentions && !slices.Equal(m.Mentions, msg.Mentions) {
+			if !m.ordinary() || m.Text != msg.Text || m.PlanTasks != msg.PlanTasks || m.ReplyTo != msg.ReplyTo || !attachmentIDsEqual(m.Attachments, msg.Attachments) || (msg.FollowupNotice || msg.DurablePublication) || !msg.inferMentions && !slices.Equal(m.Mentions, msg.Mentions) {
 				return ErrConflict
 			}
 			reply.Complete(PostReceipt{RoomIdentity: r.state.RoomIdentity, Seq: m.Seq, ClientMessageID: m.ClientMessageID}, nil)
@@ -346,7 +350,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	next.LatestSeq++
 	next.Messages = append(next.Messages, RoomMessage{
 		Seq: next.LatestSeq, ClientMessageID: msg.ClientMessageID, Author: msg.Caller.Author,
-		Text: msg.Text, ReplyTo: msg.ReplyTo, CreatedAt: r.now().UTC(), AuthorMembershipID: msg.Caller.MembershipID,
+		Text: msg.Text, ReplyTo: msg.ReplyTo, PlanTasks: msg.PlanTasks, CreatedAt: r.now().UTC(), AuthorMembershipID: msg.Caller.MembershipID,
 		// Match the omitempty representation used by the immutable Room log.
 		Mentions:        append([]MessageMention(nil), msg.Mentions...),
 		WorkspaceRootID: msg.WorkspaceRootID,

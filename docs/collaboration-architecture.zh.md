@@ -34,7 +34,7 @@ flowchart TD
 
 [Room 任务入口](../internal/room/collaboration_tasks.go)在预览时核对 Space、来源会话和原用户，执行时按已绑定的协作 Room 读取冻结版本。内置任务无需平台账号，Runner 与代码服务共用任务事实，执行责任由内置任务库维护。仓库和 Review 分别解析账号，Workspace 与成员工具使用仓库绑定。[Scion 独立代码适配器](../internal/app/builtinplatforms/scion/code_independent.go)要求仓库与 Review 同库、同账号且世代一致。它检查分支保护和实际主体权限，阻止合入自动关闭 Issue，不为内置任务申请平台任务责任。未装配独立代码能力时仍可管理任务集。
 
-原会话通过 `collaboration tasks create` 保存草稿。私信发送时在 Room 私有记录中绑定当时的成员、计划和版本。原成员用 `collaboration tasks open` 查看本轮绑定的概览、原文或附件。
+原会话通过 `collaboration tasks create` 保存草稿。「规划任务」只给当条消息标记 `plan_tasks`。Room 在本轮输入中提示新建草稿，跳过已有计划的绑定并拒绝以该消息启动协作。普通消息按上下文理解，私信发送时在 Room 私有记录中绑定当时的成员、计划和版本。原成员用 `collaboration tasks open` 查看本轮绑定的概览、原文或附件。
 
 在原私信中，本机 DSH 本轮只有一条有效人类消息时，[Room](../internal/room/task_plan_request.go)自动为建稿、读取、改稿保存和恢复操作定位当前请求。只看本轮输入范围，排队的新消息不会改变目标。向唯一绑定计划的请求发送普通答复时，`send` 自动关联原消息。显式回复目标优先，按相同消息 ID 重试沿用原关联。
 
