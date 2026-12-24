@@ -95,7 +95,7 @@ type dshComponent interface {
 
 type dshBackend struct {
 	plans              *planCopies
-	nativePage         bool
+	runner             RunnerConfig
 	execution          agent.ExecutionFactory
 	executionResources *executionResources
 	environment        []string
@@ -125,8 +125,40 @@ type dshBackend struct {
 	open func(context.Context, dsh.Options) (dshComponent, error)
 }
 
+// Assignment is a property of the exact membership, not the execution host.
+// A managed worker retains its input transport but no platform guidance.
+func (b *dshBackend) bindAssignment(id MemberIdentity) {
+	if b.inputService == nil {
+		return
+	}
+	if run := b.inputService.collaborationWorker(id); run != nil && run.ManagedCommit() {
+		b.managedAssignment = run.AssignmentID()
+		b.plans, b.platformGuidance, b.platformIdentities = nil, nil, nil
+	}
+}
+
+// Codex has two supported roles. Only a private member uses room-text/v1.
+// Check the actual device factory as well as the frozen selection before Open.
+func (b dshBackend) checkCodexSession(id MemberIdentity) error {
+	f := b.profile.remote
+	if f != nil && (b.access == nil || f.access != b.access) {
+		return ErrIdentity
+	}
+	if b.managedAssignment != "" {
+		// A remote worker takes its device from the Assignment, never the DM.
+		if b.runner.Device != "" || b.memberRemote() || f == nil && !personalCodex(b.access) {
+			return ErrIdentity
+		}
+		return nil
+	}
+	if !b.isDirect || b.inputService == nil || !b.matchesRemoteMember(id) {
+		return ErrIdentity
+	}
+	return nil
+}
+
 func (b dshBackend) mcpService() *service {
-	if b.nativePage {
+	if b.runtimeBinding().input == inputRoomPage {
 		return nil
 	}
 	if b.inputService != nil {
@@ -148,7 +180,7 @@ func (b dshBackend) CheckRun() error {
 	if b.memberRemote() {
 		return nil
 	}
-	if b.nativePage {
+	if b.runner.Kind == "codex" {
 		_, err := b.selectedFactory().InspectRuntime(context.Background(), agent.Launch{})
 		return err
 	}
@@ -221,20 +253,11 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 		release()
 		return nil, err
 	}
-	if b.inputService != nil {
-		if run := b.inputService.collaborationWorker(opts.MemberIdentity); run != nil && run.ManagedCommit() {
-			b.managedAssignment = run.AssignmentID()
-		}
-	}
-	if b.nativePage {
-		allowed := personalCodex(b.access)
-		if remote := b.profile.remote; remote != nil {
-			// Runtime inspection rechecks the live grant before opening the component.
-			allowed = b.access != nil && remote.access == b.access
-		}
-		if !allowed || b.memberRemote() && (!b.isDirect || b.inputService == nil || b.managedAssignment != "" || b.profile.remote.member != opts.MemberIdentity) || !b.memberRemote() && b.managedAssignment == "" {
+	b.bindAssignment(opts.MemberIdentity)
+	if b.runner.Kind == "codex" {
+		if err := b.checkCodexSession(opts.MemberIdentity); err != nil {
 			release()
-			return nil, ErrIdentity
+			return nil, err
 		}
 	}
 	s := &dshSession{backend: b, opts: opts, releaseResources: release}
@@ -260,12 +283,14 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 	return s, dshFailure(err)
 }
 
-// Materialize the effective member instructions for the live backend.
-func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) (dsh.Options, error) {
-	p := b.profile
-	toolEnv := make(map[string]string, len(p.ToolEnv)+8)
-	for key, value := range p.ToolEnv {
-		toolEnv[key] = value
+// Validate the same Room identity for all hosts. Only a CLI consumer gets
+// the bindings. A remote assistant receives no CLI environment.
+func (b dshBackend) sessionToolEnv(opts SessionOptions, lead bool) (map[string]string, error) {
+	toolEnv := make(map[string]string, len(b.profile.ToolEnv)+8)
+	if b.runner.Kind != "codex" {
+		for key, value := range b.profile.ToolEnv {
+			toolEnv[key] = value
+		}
 	}
 	// CLIEnv includes inherited credentials and DSH settings. Pass only the
 	// six Room identity bindings; dsh owns inheritance and reserved filtering.
@@ -283,25 +308,18 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	}
 	if bindings != 6 || toolEnv["TEAMX_ROOM_ID"] != opts.RoomID || toolEnv["TEAMX_ROOM_INSTANCE"] != opts.RoomInstance ||
 		toolEnv["TEAMX_AGENT_ID"] != opts.AgentID || toolEnv["TEAMX_MEMBERSHIP_ID"] != opts.MembershipID {
-		return dsh.Options{}, errors.Join(errBackendPaused, ErrIdentity)
+		return nil, errors.Join(errBackendPaused, ErrIdentity)
+	}
+	if b.runtimeBinding().tools == toolsRoomText {
+		return nil, nil
+	}
+	if b.managedAssignment != "" {
+		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
 	}
 	toolEnv["TEAMX_CLI"] = opts.CLIPath
 	if b.inputService != nil {
 		toolEnv["TEAMX_INPUT_CONTRACT"] = inputstream.Contract
 	}
-	operator := b.ownerUserID
-	if b.access != nil {
-		operator = b.access.space.OwnerUserID
-	}
-	guide := dshAgentGuide
-	if b.inputService != nil {
-		guide = unifiedAgentGuide()
-	}
-	conversation := "group (shared with Room members)"
-	if b.isDirect {
-		conversation = "direct (one-to-one with the human operator)"
-	}
-	lead := b.collaborationLead != (MemberIdentity{}) && b.collaborationLead == opts.MemberIdentity
 	// Local CLI discovery only. The service checks every request independently.
 	switch {
 	case lead || b.managedAssignment != "":
@@ -313,29 +331,46 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	default:
 		toolEnv["TEAMX_TASK_HELP"] = "create"
 	}
-	backendGuide := strings.TrimSpace(dshBackendGuide)
-	if b.memberRemote() {
-		guide, backendGuide, toolEnv = remoteMemberGuide, "", nil
-	} else if b.nativePage {
-		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
-		guide = codexGuide
-		backendGuide = ""
-	} else if b.managedAssignment != "" {
-		toolEnv["TEAMX_ASSIGNMENT_ID"] = b.managedAssignment
-		guide = managedWorkerGuide
-		backendGuide = "Use the assigned working directory. Your collaboration CLI is bound to this assignment."
-	} else if lead {
-		backendGuide = "Coordinate Room members through TeamX collaboration message. End the turn while waiting for delivery or human input. TeamX will wake you when action is needed."
+	return toolEnv, nil
+}
+
+func (b dshBackend) sessionGuides(lead bool) (string, string) {
+	r := b.runtimeBinding()
+	switch {
+	case r.tools == toolsRoomText:
+		return remoteMemberGuide, ""
+	case r.backend == "codex":
+		return codexGuide, ""
+	case r.tools == toolsCollaboration:
+		return managedWorkerGuide, "Use the assigned working directory. Your collaboration CLI is bound to this assignment."
+	}
+	guide := dshAgentGuide
+	if b.inputService != nil {
+		guide = unifiedAgentGuide()
+	}
+	if lead {
+		return guide, "Coordinate Room members through TeamX collaboration message. End the turn while waiting for delivery or human input. TeamX will wake you when action is needed."
+	}
+	return guide, strings.TrimSpace(dshBackendGuide)
+}
+
+// Frozen per generation. Dynamic policy, capabilities and pending work are
+// supplied separately by prepareTurn.
+func (b dshBackend) sessionInstructions(opts SessionOptions, ref sessionReference, operator string, lead bool) string {
+	guide, backendGuide := b.sessionGuides(lead)
+	conversation := "group (shared with Room members)"
+	if b.isDirect {
+		conversation = "direct (one-to-one with the human operator)"
 	}
 	instructions := strings.Join([]string{
 		strings.TrimSpace(guide),
 		backendGuide,
 		fmt.Sprintf("## Session identity\n\nYou are member %q in Room %q (instance %q, membership %q).\nCurrent conversation: %s.\nThe human operator is %q; their mention syntax is %q.",
 			opts.AgentID, opts.RoomID, opts.RoomInstance, opts.MembershipID, conversation, operator, "@"+operator),
-		"## Member role\n\n" + strings.TrimSpace(p.Instructions),
+		"## Member role\n\n" + strings.TrimSpace(b.profile.Instructions),
 	}, "\n\n")
-	if b.inputService != nil && !b.nativePage {
-		if b.inboxMCP != nil {
+	if input := b.runtimeBinding().input; b.inputService != nil && input != inputRoomPage {
+		if input == inputMCP {
 			instructions += "\nInput transport: HTTP MCP. Use discovered inbox_list/read; formal input CLI is disabled. Use discovered history_list/history_read MCP for retained context. Business CLI remains available."
 		} else {
 			instructions += "\nInput transport: CLI. Use \"$TEAMX_CLI\" inbox list [--limit N | --cursor REF], or inbox read --stream REF [--limit N]. Execute one inbox read per shell tool call and wait for its result before continuing. Use discovered history_list/history_read MCP for retained context. Business CLI remains available."
@@ -350,15 +385,39 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		instructions += "\n\nSession context: explicitly rotated; private context has been reset."
 	}
 
-	space := ""
-	if b.access != nil {
-		space = b.access.space.SpaceID
+	return instructions
+}
+
+func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) (dsh.Options, error) {
+	lead := b.collaborationLead != (MemberIdentity{}) && b.collaborationLead == opts.MemberIdentity
+	toolEnv, err := b.sessionToolEnv(opts, lead)
+	if err != nil {
+		return dsh.Options{}, err
 	}
-	component := dsh.Options{Execution: b.execution, ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory}, BinaryPath: p.BinaryPath, BinaryArgs: p.BinaryArgs, Artifact: p.Artifact, Workspace: p.Workspace,
-		StateDir: filepath.Join(filepath.Dir(opts.StatePath), ref.Directory), Instructions: instructions, Model: p.Model.Clone(), Environment: b.environment, ToolEnv: toolEnv, Limits: dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout}}
-	component.DisableSubagents = lead || b.managedAssignment != ""
-	component.InputBridge = b.inputService != nil && !b.nativePage
-	component.ResumeFrozenInstructions = b.recover
+	operator, space := b.ownerUserID, ""
+	if b.access != nil {
+		operator, space = b.access.space.OwnerUserID, b.access.space.SpaceID
+	}
+	instructions := b.sessionInstructions(opts, ref, operator, lead)
+	p := b.profile
+	component := dsh.Options{
+		ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory},
+		StateDir:         filepath.Join(filepath.Dir(opts.StatePath), ref.Directory),
+		Instructions:     instructions, ToolEnv: toolEnv,
+		Limits:                   dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout},
+		DisableSubagents:         lead || b.managedAssignment != "",
+		InputBridge:              b.inputService != nil && b.runtimeBinding().input != inputRoomPage,
+		ResumeFrozenInstructions: b.recover,
+	}
+	// The proxy keeps its checkpoint directory and server-side execution
+	// binding. Only workers need the host checkout for the assigned task.
+	if !b.memberRemote() {
+		component.BinaryPath, component.Workspace = p.BinaryPath, p.Workspace
+	}
+	if b.runner.Kind != "codex" {
+		component.Execution, component.Environment = b.execution, b.environment
+		component.BinaryArgs, component.Artifact, component.Model = p.BinaryArgs, p.Artifact, p.Model.Clone()
+	}
 	if b.store.observe != nil {
 		component.ObserveActivity = func() { b.store.changed("activity", opts.MemberIdentity) }
 	}
@@ -366,7 +425,6 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		component.MCPServers = append([]dsh.MCPHTTPServer{mcpHTTPConfiguration(toolEnv["TEAMX_ENDPOINT"], "")}, component.MCPServers...)
 	}
 	if b.model != nil {
-		var err error
 		component.Credential, err = b.credentials.get(b.model.CredentialRef)
 		if err != nil {
 			return dsh.Options{}, err

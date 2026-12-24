@@ -25,6 +25,48 @@ func savedFactory(dir string) agent.Factory {
 
 var defaultBackendFactory = dshfactory.NewFactory()
 
+// A value view of the assembled profile. Read it after bindAssignment for
+// the generation's tools. Neither the binding nor a device report grants access.
+type memberRuntimeBinding struct {
+	backend, model string
+	device, host   string
+	input, tools   string
+}
+
+const (
+	inputCLI           = "cli"
+	inputMCP           = "mcp"
+	inputRoomPage      = "room-page"
+	toolsBusiness      = "business-cli"
+	toolsCollaboration = "collaboration"
+)
+
+func (b dshBackend) runtimeBinding() memberRuntimeBinding {
+	r := memberRuntimeBinding{
+		backend: b.runner.Kind, model: b.profile.Model.ModelID,
+		device: b.runner.Device, host: b.runner.Host, input: inputCLI,
+	}
+	// Remote workers get their target from the prepared Assignment. The
+	// Runner only carries a device for direct conversations.
+	if f := b.profile.remote; f != nil {
+		r.device, r.host = f.device, f.host
+	}
+	if r.backend == "codex" {
+		r.input = inputRoomPage
+	} else if b.inboxMCP != nil {
+		r.input = inputMCP
+	}
+	switch {
+	case b.managedAssignment != "":
+		r.tools = toolsCollaboration
+	case r.backend != "codex":
+		r.tools = toolsBusiness
+	case b.memberRemote():
+		r.tools = toolsRoomText
+	}
+	return r
+}
+
 // Both execution and closed-session adapters start from this same selection.
 func newSessionBackend(store *Store) dshBackend {
 	return dshBackend{store: store, factory: defaultBackendFactory}

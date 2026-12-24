@@ -180,9 +180,17 @@ func TestMemberSessionCapacityWait(t *testing.T) {
 		!strings.Contains(waiting.Notice.Message, "1/1") {
 		t.Fatal("capacity wait changed admission", waiting, state, err)
 	}
+	if state := schedulerState(t, f.h, f.h.scheduler); len(state.Holders)+len(state.Queue) != 0 {
+		t.Fatal("Session wait retained Room permission", state)
+	}
+	roomCall[PostReceipt](t, f.h, f.h.post(humanCaller, "revision", "use this newer request"))
+	f.h.idle(t)
 	release()
 	first := f.attempt(t)
-	readInputStream(t, first.input, "request", roomStreamRef(f.id), 20, true)
+	page := readInputStream(t, first.input, "request", roomStreamRef(f.id), 20, true)
+	if len(page.Entries) != 2 || f.h.list(t).Members[0].UnreadCount != 0 {
+		t.Fatal("admission did not refresh the unread snapshot", page)
+	}
 	f.finish <- &dsh.StopError{Reason: "max_tokens"}
 	f.settled(t, 1)
 	// A retained Session at the limit needs no second lease.

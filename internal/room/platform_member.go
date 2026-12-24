@@ -228,7 +228,11 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		return op, ErrRequest
 	}
 	m.mu.Lock()
-	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
+	eligible := canBindTools
+	if kind == "notifications" {
+		eligible = canReceiveNotifications
+	}
+	if err := m.checkMemberAccessLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, toolNormalAccess, eligible); err != nil {
 		m.mu.Unlock()
 		return op, err
 	}

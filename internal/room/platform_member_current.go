@@ -141,7 +141,7 @@ func (m *roomManager) configureCurrentPlatformMemberNotifications(ctx context.Co
 	req.OperationID = platformMemberToggleID(req)
 	m.mu.Lock()
 	// The caller must still own this live membership even for historical receipts.
-	if err := m.checkToolMemberLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
+	if err := m.checkMemberAccessLocked(ctx, toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, toolNormalAccess, canReceiveNotifications); err != nil {
 		m.mu.Unlock()
 		return op, err
 	}

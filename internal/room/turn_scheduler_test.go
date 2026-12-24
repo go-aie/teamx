@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +121,65 @@ func TestRoomTurnsFreshFairAndSilent(t *testing.T) {
 		if after := inspectMember(t, h.ctx, targets[i], ids[i]); after.Active || after.Status == "waiting" {
 			t.Fatal("duplicate notification created a turn", after)
 		}
+	}
+}
+
+// A replacement for the per-turn device gate, without enabling remote
+// members in ordinary Rooms. The Room scheduler and actors are real.
+type limitedTurnBackend struct {
+	*controlledBackend
+	available atomic.Bool
+}
+
+func (b *limitedTurnBackend) reserveTurn(MemberIdentity) (func(), error) {
+	if !b.available.CompareAndSwap(true, false) {
+		return nil, errRemoteFull
+	}
+	return func() { b.available.Store(true) }, nil
+}
+
+func TestRoomTurnsDeviceWait(t *testing.T) {
+	for _, mode := range []schedulingMode{schedulingSerial, schedulingParallel} {
+		t.Run(string(mode), func(t *testing.T) {
+			h, targets, ids, local := scheduledMembers(t, mode, 1)
+			id := h.memberID("B", "generation-B")
+			b := &limitedTurnBackend{controlledBackend: newControlledBackend()}
+			var clock atomic.Int64
+			target, err := h.spawn(&MemberAgent{Options: SessionOptions{MemberIdentity: id}, Store: h.store, Room: h.addr,
+				Backend: b, now: func() time.Time { return time.Unix(clock.Load(), 0) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			roomCall[MemberInfo](t, h, AddMember{MemberIdentity: id, Target: target, Runner: RunnerConfig{Kind: "dsh", Profile: "fixture-ignore"}})
+			roomCall[PostReceipt](t, h, h.post(humanCaller, "first", "draft"))
+			h.idle(t)
+			runSerialMember(t, h, target, id)
+			waiting := waitMember(t, h.ctx, target, id, func(s MemberStatus) bool { return s.Notice != nil && s.Notice.Code == "device_wait" })
+			if state := schedulerState(t, h, h.scheduler); len(state.Holders)+len(state.Queue) != 0 || waiting.TurnBudget.Used != 0 ||
+				waiting.Agent.Turn != nil || b.opens.Load() != 0 || h.list(t).Members[1].UnreadCount != 1 {
+				t.Fatal("device wait retained permission or consumed input", state, waiting)
+			}
+			roomCall[PostReceipt](t, h, h.post(humanCaller, "newer", "revision"))
+			h.idle(t)
+			runSerialMember(t, h, targets[0], ids[0])
+			awaitTurn(t, h, local[0])
+			if mode == schedulingSerial {
+				local[0].finish <- nil
+			}
+			b.available.Store(true)
+			clock.Add(2)
+			if input := awaitTurn(t, h, b.controlledBackend); input.LatestSeq != 3 || input.UnreadCount != 2 {
+				t.Fatal("retry did not see latest input", input)
+			}
+			if mode == schedulingParallel {
+				local[0].finish <- nil
+			}
+			b.finish <- nil
+			done := waitMember(t, h.ctx, target, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 1 })
+			if !b.available.Load() || done.TurnBudget.Used != 1 || done.Error != "" || b.opens.Load() != 1 {
+				t.Fatal("retry lost slot or budget", done)
+			}
+		})
 	}
 }
 

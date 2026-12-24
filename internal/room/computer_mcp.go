@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/computer"
 	"github.com/go-aie/teamx/internal/computer/browser"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 const computerAgentGuide = `
@@ -68,7 +69,7 @@ func (x *computerMembers) catalog(cap computerCapability) (computer.Contract, er
 	return catalog, nil
 }
 
-var computerReservedTools = map[string]bool{"inbox_list": true, "inbox_read": true, "history_list": true, "history_read": true, "computer_status": true, "computer_files_list": true, "computer_file_export": true, "computer_file_import": true}
+var computerReservedTools = map[string]bool{"inbox_list": true, "inbox_read": true, membertools.HistoryList: true, membertools.HistoryRead: true, "computer_status": true, "computer_files_list": true, "computer_file_export": true, "computer_file_import": true}
 
 func computerPublicDefinition(t computer.Tool) json.RawMessage {
 	if t.Name == t.NativeName {

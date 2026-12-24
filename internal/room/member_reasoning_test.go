@@ -41,7 +41,7 @@ func TestMemberReasoningPersistsAndPreservesExistingSession(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	opts := adapterOptions(store, id)
-	backend := dshBackend{store: store, models: m.config.models, credentials: m.config.models.Credentials, model: &original, profile: original.Profile,
+	backend := dshBackend{store: store, runner: saved.Members[0].Runner, models: m.config.models, credentials: m.config.models.Credentials, model: &original, profile: original.Profile,
 		open: func(context.Context, dsh.Options) (dshComponent, error) {
 			t.Fatal("configuration launched DSH")
 			return nil, nil
@@ -64,6 +64,9 @@ func TestMemberReasoningPersistsAndPreservesExistingSession(t *testing.T) {
 	ref, _, err := host.backend.reference(opts)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r := host.backend.runtimeBinding(); r.backend != "dsh" || r.device != "" || r.model != launch.Model.ModelID || r.input != inputCLI || r.tools != toolsBusiness {
+		t.Fatal("wrong local session binding", r)
 	}
 	frozenPath := filepath.Join(filepath.Dir(opts.StatePath), ref.Directory+".model.json")
 	frozenBefore, err := os.ReadFile(frozenPath)

@@ -21,6 +21,9 @@ import (
 func (b dshBackend) sessionModel(opts SessionOptions, ref sessionReference) (dshBackend, bool, error) {
 	frozen, err := b.restoreModelSnapshot(opts, ref)
 	if err == nil {
+		if b.runner.Kind == "codex" {
+			return b, false, ErrIdentity
+		}
 		return frozen, true, nil
 	}
 	if ref.ManagedModel || !errors.Is(err, os.ErrNotExist) {
@@ -131,7 +134,7 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 	if b.model != nil {
 		rootID = b.model.WorkspaceRootID
 	}
-	if rootID == "" && trustedWorkspace {
+	if rootID == "" && trustedWorkspace && componentOpts.Workspace != "" {
 		canonical, canonicalErr := filepath.EvalSymlinks(componentOpts.Workspace)
 		if canonicalErr == nil && filepath.IsAbs(canonical) && (b.model == nil && !b.recover || canonical == componentOpts.Workspace) {
 			rootID = workspaceRootID(opts.RoomIdentity, opts.MembershipID, canonical)
@@ -208,6 +211,25 @@ func (h *sessionHost) Opened(artifact *agent.Artifact) error {
 	return nil
 }
 
+// Source eligibility and the Assignment handoff are independent of how a
+// page is delivered. A continuation still needs current worker admission.
+func (b dshBackend) checkTurnInput(ctx context.Context, input UnreadChanged) error {
+	if b.runner.Kind == "codex" && (b.inputService == nil || input.Inbox != nil) {
+		return ErrIdentity
+	}
+	if b.managedAssignment == "" {
+		return nil
+	}
+	run := b.inputService.collaborationWorker(input.MemberIdentity)
+	if run == nil || run.AssignmentID() != b.managedAssignment || run.CheckWorkerAdmission(ctx) != nil {
+		return ErrIdentity
+	}
+	if handoff := run.Snapshot().HandoffSeq; handoff == 0 || input.LatestSeq < handoff {
+		return errors.New("waiting for formal Assignment handoff")
+	}
+	return nil
+}
+
 func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capabilities agent.TurnCapabilities) (prepared *agent.PreparedTurn, err error) {
 	if s.backend.checkWorkspace != nil {
 		if err := s.backend.checkWorkspace(); err != nil {
@@ -251,7 +273,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if s.policyToken != policy.PolicyToken {
 		supplied = policy
 	}
-	if s.backend.memberRemote() {
+	runtime := s.backend.runtimeBinding()
+	roomText := runtime.tools == toolsRoomText
+	if roomText {
 		supplied = policy.Effective
 	}
 	body, err := json.Marshal(supplied)
@@ -302,7 +326,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 		if s.backend.memberRemote() {
 			s.input.executionContext = ctx
-			s.input.roomHistoryOnly = true
+			s.input.roomHistoryOnly = roomText
 		}
 		c, e := s.input.catalog(ctx)
 		if e != nil {
@@ -329,9 +353,9 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			return nil, dshFailure(e)
 		}
 		notification = "Input directory (JSON):\n" + string(b)
-		if s.backend.memberRemote() {
+		if roomText {
 			notification = "Reply channel for this private conversation: only send(text) reaches the human. Use it once for your answer, even for a short reply. If asked to stay silent, do not send."
-		} else if s.backend.nativePage {
+		} else if runtime.input == inputRoomPage {
 			notification = ""
 		}
 	}
@@ -339,7 +363,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if err != nil {
 		return nil, dshFailure(err)
 	}
-	if svc := s.backend.inputService; svc != nil && workContext == nil && !s.backend.memberRemote() {
+	if svc := s.backend.inputService; svc != nil && workContext == nil && runtime.tools == toolsBusiness {
 		work, e := svc.supplyCalendar(ctx, s.opts.MemberIdentity, policy.CurrentTurn)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -351,7 +375,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	}
 	capabilityDigest := ""
 	labels := map[string]string{}
-	if !s.backend.memberRemote() && s.backend.managedAssignment == "" && s.backend.platformGuidance != nil {
+	if s.backend.platformGuidance != nil {
 		views := s.backend.platformGuidance()
 		for _, v := range views {
 			labels[v.Provider] = v.Label
@@ -363,7 +387,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 	}
 	identityDigest := ""
-	if !s.backend.memberRemote() && s.backend.managedAssignment == "" && s.backend.platformIdentities != nil {
+	if s.backend.platformIdentities != nil {
 		identities, e := s.backend.platformIdentities(ctx, s.opts.MemberIdentity)
 		if e != nil {
 			return nil, dshFailure(e)
@@ -406,7 +430,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if !materialPromptFits(prompt) {
 		return nil, dshFailure(errors.New("DSH material prompt exceeds text/frame budget"))
 	}
-	if workContext != nil && s.backend.memberRemote() {
+	if workContext != nil && roomText {
 		if workContext.Request != "" {
 			prompt[0].Text += "\nContinue only the confirmed request. For missing context use history_read with cursor " + workContext.Request + ". Never repeat a published reply."
 		}
@@ -438,20 +462,13 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if err := ctx.Err(); err != nil {
 		return nil, dshFailure(err)
 	}
+	if err := s.backend.checkTurnInput(ctx, input); err != nil {
+		return nil, err
+	}
 	var page *agent.RoomPage
-	if s.backend.nativePage {
-		if s.input == nil || input.Inbox != nil {
+	if runtime.input == inputRoomPage {
+		if s.input == nil {
 			return nil, ErrIdentity
-		}
-		if !s.backend.memberRemote() {
-			run := s.backend.inputService.collaborationWorker(input.MemberIdentity)
-			if run == nil || run.AssignmentID() != s.backend.managedAssignment || run.CheckWorkerAdmission(ctx) != nil {
-				return nil, ErrIdentity
-			}
-			handoff := run.Snapshot().HandoffSeq
-			if handoff == 0 || input.LatestSeq < handoff {
-				return nil, errors.New("waiting for formal Assignment handoff")
-			}
 		}
 		if input.UnreadCount > 0 {
 			page = s.input.workerPage()

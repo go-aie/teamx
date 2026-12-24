@@ -1,5 +1,7 @@
 # 远程 Codex 作为 TeamX 正式成员
 
+> **历史方案，已由[《TeamX Agent 架构解耦与多运行时接入方案》](AGENT-BACKEND-MEMBER-INTERACTION-PLAN.zh.md)取代。** 后续开发、验收和进度统一按新方案的 A 系列维护。本文保留原始设计、技术决策和 R0–R2 验收记录，文中的后续阶段仅供追溯。
+
 **2026-12-23 · [R2 新建文本私信试用与设备接入](implementation/remote-codex-member-r2.zh.md)。** 个人部署跨机网页对话、历史和文本取消已复验。个人版和 Linux 多用户版现已统一设备接入，多用户私信尚未进行真实 Linux 部署验收。待同一 Mac 自然重启后[复验私信 C 的本地命令取消](implementation/remote-codex-member-r2.zh.md#私信-c-的重启后复验)。日常服务未升级。R0 的两项非阻塞补验见 [R0c.10](#r0c10--长会话跨机与最终验收)。
 
 已完成 [R0a 真实链路验收](implementation/remote-codex-member-r0a.zh.md)、[R0b 本机原型与对照](implementation/remote-codex-member-r0b.zh.md)、[R0c 同后端对照](implementation/remote-codex-member-r0c.zh.md)、[R0c.4 本机候选复测](implementation/remote-codex-member-r0c4.zh.md)、[R0c.5 组合路径验证](implementation/remote-codex-member-r0c5.zh.md)、[R0c.6 正式适配器整合](implementation/remote-codex-member-r0c6.zh.md) 和 [R0c.7 跨轮复用的退出验证](implementation/remote-codex-member-r0c7.zh.md)。普通构建包含优化实现，新入口要求启用私有设备管理和统一输入。R0c.7 起以提交 `821df79a` 为代码基线。此前各轮实测所用版本见各自报告。原型仅用于隔离验收，不变更日常运行环境。

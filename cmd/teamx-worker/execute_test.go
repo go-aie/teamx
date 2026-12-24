@@ -14,9 +14,43 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
 )
+
+func TestMemberToolReply(t *testing.T) {
+	const args = `{"text":"reply","reply_to":1}`
+	for _, tc := range []struct {
+		reply link.Reply
+		err   error
+	}{
+		{link.Reply{Output: "published"}, nil},
+		{link.Reply{Failure: "not sent"}, nil},
+		{link.Reply{Failure: link.PublicationUnknown}, nil},
+		{link.Reply{}, io.ErrUnexpectedEOF},
+	} {
+		calls := 0
+		turn := deviceTurn{send: func(_ context.Context, e link.Event) (link.Reply, error) {
+			calls++
+			if e.Kind != "cli" || e.Call != "native" || len(e.Args) != 1 || e.Args[0] != "send" || e.Input != args {
+				t.Fatal("changed member event", e)
+			}
+			return tc.reply, tc.err
+		}}
+		got, err := turn.memberTool(t.Context(), "native", "send", args)
+		if calls != 1 || got != tc.reply.Output {
+			t.Fatal(calls, got)
+		}
+		if tc.err != nil || tc.reply.Failure == link.PublicationUnknown {
+			if !errors.Is(err, codex.ErrMemberChannel) {
+				t.Fatal("uncertain send must stop work", err)
+			}
+		} else if (err != nil) != (tc.reply.Failure != "") || err != nil && err.Error() != tc.reply.Failure {
+			t.Fatal("unexpected tool failure", err)
+		}
+	}
+}
 
 func TestDeviceCheckAndUpload(t *testing.T) {
 	root := t.TempDir()

@@ -285,7 +285,7 @@ func TestIdleSessionExclusions(t *testing.T) {
 		"action":   func(m *MemberAgent, _ *dshSession) { m.inputStatus = &unifiedInputStatus{Blocked: "unknown_action"} },
 		"lead":     func(_ *MemberAgent, s *dshSession) { s.backend.collaborationLead.AgentID = "lead" },
 		"worker":   func(_ *MemberAgent, s *dshSession) { s.backend.managedAssignment = "work" },
-		"codex":    func(_ *MemberAgent, s *dshSession) { s.backend.nativePage = true },
+		"codex":    func(_ *MemberAgent, s *dshSession) { s.backend.runner.Kind = "codex" },
 		"computer": func(_ *MemberAgent, s *dshSession) { s.computerCapability.Enabled = true },
 	} {
 		candidate := &dshSession{backend: s.backend}

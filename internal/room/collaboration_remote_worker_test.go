@@ -491,7 +491,8 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := MemberIdentity{RoomIdentity: in.Source, AgentID: "assistant", MembershipID: rand.Text()}
-	backend := dshBackend{profile: dshProfile{remote: m.remoteMemberFactory(memberRunner(device, p.Status().Hello.Host), member)}}
+	runner := memberRunner(device, p.Status().Hello.Host)
+	backend := dshBackend{runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, member)}}
 	release, err := backend.reserveTurn(member)
 	if err != nil {
 		t.Fatal("last slot", err)
@@ -641,6 +642,10 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	stopA := connectControlled(t, ts, workers[a], keys[a], scope, 1)
 	stopB := connectControlled(t, ts, workers[b], keys[b], scope, 2)
 	stopC := connectControlled(t, ts, workers[unselected], keys[unselected], scope, 4)
+	dm := roomManager{config: serviceConfig{access: m.config.access, unifiedInputs: true}, workers: m.workers, defaultRuntime: m.defaultRuntime}
+	if _, err := dm.selectMemberDevice(b); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
+		t.Fatal("expected repository restriction on private conversation", err)
+	}
 	config := launchRemotePair(t, m, in, card, workers[b], workers[a])
 	if config.Collaboration.allowsDevice(unselected) {
 		t.Fatal("unselected device authorized")
@@ -710,7 +715,14 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 		t.Fatal("restore roster", err)
 	}
 	for _, r := range []collaborationMemberRecord{first, second} {
-		profile := active.dshProfiles[r.Member.Runner.Profile]
+		runner := r.Member.Runner
+		profile := active.dshProfiles[runner.Profile]
+		backend := dshBackend{runner: runner, profile: profile, managedAssignment: r.ID}
+		binding := backend.runtimeBinding()
+		if runner.Device != "" || binding.device != r.Device || binding.host != config.Collaboration.deviceHosts()[r.Device] ||
+			binding.backend != "codex" || binding.model != codex.Model || binding.tools != toolsCollaboration || binding.input != inputRoomPage {
+			t.Fatal("assignment lost its frozen target or tools", binding)
+		}
 		if profile.BinaryPath != "" || profile.remote == nil || profile.remote.device != r.Device || profile.remote.proxy != workers[r.Device] || profile.remote.ready() != (r.Device == b) {
 			t.Fatal("wrong execution binding", r.Device)
 		}
@@ -1073,6 +1085,25 @@ func TestRemoteSettledPauseSharesSlotAcrossRooms(t *testing.T) {
 	m.workers = workers
 	b.LocalSettled = true
 	save(b)
+	// A single worker would now fit. Continuing two on this device must
+	// leave both paused, without even a partial transient reservation.
+	j, err := m.loadCollaborationJournal(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := a
+	peer.Assignment.ID, peer.Assignment.Task.NativeID = rand.Text(), "302"
+	peer.Assignment.Worker.AgentID, peer.Assignment.Worker.MembershipID = rand.Text(), rand.Text()
+	j.Assignments = append(j.Assignments, collaborationMemberRecord{Assignment: peer.Assignment, Device: device})
+	j.Revision++
+	if err := m.saveCollaborationJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	save(peer)
+	checkRejected(errRemoteFull)
+	if m.remoteAvailable(device, 1) != 1 {
+		t.Fatal("batch retained partial reservation")
+	}
 	release, err := resume(a, a.Assignment.ID)
 	if err != nil {
 		t.Fatal(err)

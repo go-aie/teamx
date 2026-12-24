@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -48,6 +48,7 @@ var legacyRuntime = map[string]runtimeID{
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
+	tools          []membertools.Definition
 	tool           MemberTool
 	inject, reuse  bool
 	request        string // Optional digest for a minimal member exit receipt.
@@ -489,17 +490,27 @@ func (w *worker) serve(ctx context.Context, env []string, fn func(*server, int) 
 }
 
 func sendTool() object {
-	return object{"type": "function", "name": "send", "description": "Publish one Room message after host confirmation.", "inputSchema": object{"type": "object", "properties": object{"text": object{"type": "string"}}, "required": []string{"text"}, "additionalProperties": false}}
+	return object{"type": "function", "name": membertools.Send, "description": membertools.SendDescription, "inputSchema": object{"type": "object", "properties": object{"text": object{"type": "string"}}, "required": []string{"text"}, "additionalProperties": false}}
 }
 
 func (w *worker) attach(s *server, profile string) (thread, error) {
 	if w.tool != nil {
-		send := sendTool()
-		send["inputSchema"].(object)["properties"].(object)["reply_to"] = object{"type": "integer", "minimum": 1}
-		return w.attachTools(s, profile, []object{send,
-			{"type": "function", "name": "history_list", "description": "List visible Room history without consuming input. Continue with cursor only.", "inputSchema": inputstream.ListSchema()},
-			{"type": "function", "name": "history_read", "description": "Read visible Room history without consuming it. Start with stream_ref and optional limit. Continue toward older entries with cursor only.", "inputSchema": inputstream.HistoryReadSchema()},
-		})
+		if len(w.tools) == 0 {
+			return thread{}, errors.New("missing member tools")
+		}
+		tools := make([]object, 0, len(w.tools))
+		titles := make(map[string]string, len(w.tools))
+		for _, d := range w.tools {
+			if d.Name == "" || d.Name == "collaboration" || d.Title == "" || titles[d.Name] != "" {
+				return thread{}, errors.New("invalid or duplicate member tool")
+			}
+			titles[d.Name] = d.Title
+			tools = append(tools, object{"type": "function", "name": d.Name, "description": d.Description, "inputSchema": json.RawMessage(d.Schema)})
+		}
+		// Resumed threads keep their native registration. Enforce the same
+		// host-selected set on callbacks even when no tools go over the wire.
+		s.memberTitles = titles
+		return w.attachTools(s, profile, tools)
 	}
 	if w.send != nil {
 		return w.attachTools(s, profile, []object{sendTool()})

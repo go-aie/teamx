@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 var ErrUnsettled = errors.New("original worker process settlement unknown")
@@ -349,7 +350,7 @@ func (e Event) ValidMemberEvent() bool {
 	case "page", "proof":
 		return len(e.Call) == 26 && len(e.Body) <= 4<<20
 	case "cli":
-		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (e.Args[0] == "send" || e.Args[0] == "history_list" || e.Args[0] == "history_read")
+		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && membertools.AllowsRoomTextV1(e.Args[0])
 	}
 	return false
 }

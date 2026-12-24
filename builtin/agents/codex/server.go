@@ -12,19 +12,21 @@ import (
 	"strconv"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 type object = map[string]any
 type server struct {
-	memberTool  MemberTool
-	loginDigest [sha256.Size]byte
-	observeTurn func(packet, string, string)
-	publish     func(context.Context, string, string) (string, error)
-	activity    *turnActivity
-	in          io.Writer
-	lines       *bufio.Scanner
-	seq         int
-	lastMethod  string
+	memberTitles map[string]string
+	memberTool   MemberTool
+	loginDigest  [sha256.Size]byte
+	observeTurn  func(packet, string, string)
+	publish      func(context.Context, string, string) (string, error)
+	activity     *turnActivity
+	in           io.Writer
+	lines        *bufio.Scanner
+	seq          int
+	lastMethod   string
 }
 type packet struct {
 	ID                    json.RawMessage
@@ -191,12 +193,8 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 			var e error
 			switch {
 			case s.memberTool != nil && cli == nil:
-				switch q.Tool {
-				case "send":
-					title = "发送消息"
-				case "history_list", "history_read":
-					title = "查询历史"
-				default:
+				title = s.memberTitles[q.Tool]
+				if title == "" {
 					return turn, r, errors.New("unauthorized member tool")
 				}
 				if len(q.Arguments) > 128<<10 || len(q.CallID) > 256 {
@@ -207,7 +205,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				if errors.Is(e, ErrMemberChannel) {
 					return turn, r, e
 				}
-			case s.publish != nil && cli == nil && q.Tool == "send":
+			case s.publish != nil && cli == nil && q.Tool == membertools.Send:
 				var args map[string]string
 				if json.Unmarshal(q.Arguments, &args) != nil {
 					return turn, r, errors.New("invalid send arguments")
@@ -216,7 +214,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				if len(args) != 1 || len(body) == 0 || len(body) > 16<<10 {
 					return turn, r, errors.New("invalid send request")
 				}
-				title = "发送消息"
+				title = membertools.SendTitle
 				s.activity.tool(q.CallID, title, "in_progress", "")
 				text, e = s.publish(ctx, q.CallID, body)
 			case !member && cli != nil && q.Tool == "collaboration":

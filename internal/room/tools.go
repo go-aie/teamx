@@ -169,6 +169,10 @@ func (m *roomManager) checkActionLedgerReaderLocked(ctx context.Context, req too
 }
 
 func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req toolsRequest, access toolMemberAccess) error {
+	return m.checkMemberAccessLocked(ctx, req, access, canUseTools)
+}
+
+func (m *roomManager) checkMemberAccessLocked(ctx context.Context, req toolsRequest, access toolMemberAccess, eligible func(MemberState) bool) error {
 	if m.closing {
 		return ErrClosing
 	}
@@ -212,7 +216,7 @@ func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req to
 		return err
 	}
 	members, err := m.toolRosterLocked(ctx, req.RoomIdentity)
-	if err != nil || !platformMemberExists(members, req.Caller.ID, req.Caller.MembershipID) {
+	if err != nil || !memberEligible(members, req.Caller.ID, req.Caller.MembershipID, eligible) {
 		return ErrIdentity
 	}
 	return nil
@@ -374,7 +378,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 	}
 	if req.Enabled {
 		members, err := m.toolRosterLocked(ctx, req.RoomIdentity)
-		if err != nil || !platformMemberExists(members, b.AgentID, b.MembershipID) {
+		if err != nil || !memberEligible(members, b.AgentID, b.MembershipID, canBindTools) {
 			return f, nil, ErrIdentity
 		}
 		d, err := m.toolDefinition(b.Tool)

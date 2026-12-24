@@ -16,6 +16,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -52,31 +53,32 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	}
 	return &remoteFactory{access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
-func (f remoteFactory) ready() bool { return f.readyVersion() != "" }
-func (f remoteFactory) readyVersion() string {
-	if f.proxy == nil || f.access == nil {
-		return ""
+func (f remoteFactory) ready() bool { return f.proxy != nil && f.accepts(f.proxy.Status()) }
+
+// Use one live report for both target validation and the caller's version
+// or capacity check. The next operation must obtain a fresh report.
+func (f remoteFactory) accepts(s server.Status) bool {
+	if f.access == nil || s.Device != f.device || s.Hello.Host != f.host ||
+		s.Scope.Account != f.access.space.OwnerUserID || s.Scope.Space != f.access.space.SpaceID || !readyRemote(s) {
+		return false
 	}
-	s := f.proxy.Status()
-	_, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space)
-	if err != nil || s.Scope.Account != f.access.space.OwnerUserID || !readyRemote(s) || s.Device != f.device || s.Hello.Host != f.host || s.Scope.Space != f.access.space.SpaceID {
-		return ""
+	if _, err := f.access.authorizeSpace(f.access.subject(), s.Scope.Space); err != nil {
+		return false
 	}
 	if f.member != (MemberIdentity{}) {
-		if !s.Hello.ExecutionScope().Members {
-			return ""
-		}
-	} else if !s.Hello.Scope.AllowsRepository(f.repo) {
-		return ""
+		return s.Hello.ExecutionScope().Members
 	}
-	return s.Report.Version
+	return s.Hello.Scope.AllowsRepository(f.repo)
 }
 func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agent.RuntimeIdentity, error) {
-	version := f.readyVersion()
-	if version == "" {
+	if f.proxy == nil {
 		return agent.RuntimeIdentity{}, link.ErrAuthorization
 	}
-	return agent.RuntimeIdentity{Version: version}, ctx.Err()
+	s := f.proxy.Status()
+	if !f.accepts(s) {
+		return agent.RuntimeIdentity{}, link.ErrAuthorization
+	}
+	return agent.RuntimeIdentity{Version: s.Report.Version}, ctx.Err()
 }
 func readRemote(dir string) (remoteSession, error) {
 	var v remoteSession

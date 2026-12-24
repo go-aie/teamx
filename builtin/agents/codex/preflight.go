@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 const PreflightPhaseTimeout = 35 * time.Second
@@ -164,8 +166,8 @@ type MemberTool func(ctx context.Context, call, name, arguments string) (string,
 
 var ErrMemberChannel = errors.New("member tool channel interrupted; check the original operation")
 
-func (r CheckedRuntime) RoomMemberFactory(request string, tool MemberTool) agent.Factory {
+func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.Definition, tool MemberTool) agent.Factory {
 	f := r.MemberFactory(nil).(factory)
-	f.request, f.tool = request, tool
+	f.request, f.tools, f.tool = request, slices.Clone(tools), tool
 	return f
 }

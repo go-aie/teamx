@@ -159,6 +159,10 @@ func TestTurnSchedulerFIFOAndExactRelease(t *testing.T) {
 	}
 	requests[0].ID = 2
 	schedulerCall(t, h, scheduler, requests[0])
+	// A retry after yielding for capacity joins behind existing applicants.
+	if s := schedulerState(t, h, scheduler); s.Holder != b || len(s.Queue) != 2 || s.Queue[0] != c || s.Queue[1] != (TurnGranted{a.MemberIdentity, 2}) {
+		t.Fatal("retry bypassed an earlier request", s)
+	}
 	schedulerCall(t, h, scheduler, CancelTurnRequest{c})
 	schedulerCall(t, h, scheduler, requests[2]) // canceled request stays retired
 	schedulerCall(t, h, scheduler, ReleaseTurn{b})

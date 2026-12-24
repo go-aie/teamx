@@ -47,12 +47,31 @@ func TestWorkerRejectsEmptyPageBeforeHandoff(t *testing.T) {
 func TestCodexBoundCLI(t *testing.T) {
 	dir := t.TempDir()
 	m, svc, req, _ := submissionRoomFixture(t, 5, dir)
+	run := svc.collaborationExecution(req.AssignmentID)
+	for _, kind := range []string{"dsh", "codex"} {
+		b := svc.memberBackend(RunnerConfig{Kind: kind, Profile: "worker"})
+		b.bindAssignment(run.Worker())
+		if b.managedAssignment != req.AssignmentID || b.platformGuidance != nil || b.platformIdentities != nil {
+			t.Fatal("managed worker lost role restrictions", kind)
+		}
+		if r := b.runtimeBinding(); r.backend != kind || r.device != "" || r.tools != toolsCollaboration || (r.input == inputRoomPage) != (kind == "codex") {
+			t.Fatal("wrong managed worker binding", r)
+		}
+		input := UnreadChanged{MemberIdentity: run.Worker(), LatestSeq: run.Snapshot().HandoffSeq}
+		if err := b.checkTurnInput(t.Context(), input); err != nil {
+			t.Fatal("formal handoff rejected", kind, err)
+		}
+		input.LatestSeq--
+		if err := b.checkTurnInput(t.Context(), input); err == nil {
+			t.Fatal("worker admitted before handoff", kind)
+		}
+	}
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	env["TEAMX_ASSIGNMENT_ID"] = req.AssignmentID
 	cli := workerCLI(agent.Launch{Workspace: dir, ToolEnv: env, ExecutionToken: env["TEAMX_EXECUTION_TOKEN"]})
 	called := 0
 	check := func(args []string) (string, int, error) { called++; return "PASS", 0, nil }
-	for _, args := range [][]string{{"merge"}, {"status", "-endpoint=http://invalid"}, {"status", "--assignment", "another"}, {"message", "-input", "file"}} {
+	for _, args := range [][]string{{"send"}, {"tools", "list"}, {"merge"}, {"status", "-endpoint=http://invalid"}, {"status", "--assignment", "another"}, {"message", "-input", "file"}} {
 		if _, err := cli(t.Context(), args, "", check); err == nil {
 			t.Fatal("override allowed", args)
 		}
@@ -63,6 +82,33 @@ func TestCodexBoundCLI(t *testing.T) {
 	text, err := cli(t.Context(), []string{"status", "--check", "--", "./verify"}, "", check)
 	if err != nil || called != 1 || !strings.Contains(text, "checked_digest=") {
 		t.Fatal(text, err, called)
+	}
+}
+
+func TestCodexWorkerSessionTools(t *testing.T) {
+	store := &Store{dir: t.TempDir()}
+	id := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "room", RoomInstance: "instance"}, AgentID: "worker", MembershipID: "membership"}
+	runner := RunnerConfig{Kind: "codex", Profile: "worker"}
+	access := &serverAccess{}
+	for _, remote := range []*remoteFactory{nil, {access: access, device: "device", repo: "repo"}} {
+		svc := service{store: store, unifiedInputs: true, access: access, environment: []string{"DSH_SECRET=private"},
+			dshProfiles: map[string]dshProfile{runner.Profile: {Instructions: codexWorkerInstructions, remote: remote}}}
+		b := svc.memberBackend(runner)
+		if b.checkCodexSession(id) == nil {
+			t.Fatal("worker factory admitted an ordinary member")
+		}
+		b.managedAssignment = "assigned"
+		if err := b.checkCodexSession(id); err != nil {
+			t.Fatal("assigned worker rejected", err)
+		}
+		opts, err := b.componentOptions(adapterOptions(store, id), sessionReference{Directory: "session.json.dsh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.ToolEnv["TEAMX_ASSIGNMENT_ID"] != "assigned" || !opts.DisableSubagents || !strings.Contains(opts.Instructions, codexGuide) ||
+			strings.Contains(opts.Instructions, "Input transport:") || opts.Environment != nil || opts.InputBridge || len(opts.MCPServers) != 0 {
+			t.Fatal("worker lost assignment or gained ordinary tools")
+		}
 	}
 }
 

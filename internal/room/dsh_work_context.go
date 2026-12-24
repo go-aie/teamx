@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 // Work context replaces the generic Session preview for this attempt. Only
@@ -91,11 +92,11 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 	for i, stream := range streams {
 		w.MaterialCount += len(stream.locations)
 		if stream.provider == "room" {
-			w.Request = r.cursor("history_read", i, 0)
+			w.Request = r.cursor(membertools.HistoryRead, i, 0)
 		}
 		if i < 10 {
 			row := stream.summary
-			row.ReadCursor, row.MaterialCount = r.cursor("history_read", i, 0), len(stream.locations)
+			row.ReadCursor, row.MaterialCount = r.cursor(membertools.HistoryRead, i, 0), len(stream.locations)
 			if row.ReadCursor == "" {
 				return nil, ErrCapacity
 			}

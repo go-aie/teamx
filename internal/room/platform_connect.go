@@ -283,7 +283,11 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.checkToolMemberLocked(r.Context(), toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}); err != nil {
+	eligible := canConnectPlatform
+	if action == "skill" || action == "list" {
+		eligible = canUseTools
+	}
+	if err := m.checkMemberAccessLocked(r.Context(), toolsRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, toolNormalAccess, eligible); err != nil {
 		writeAPIError(w, err)
 		return
 	}

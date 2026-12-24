@@ -130,9 +130,10 @@ func (s *service) configureSharedMembers(ctx context.Context, version uint64, me
 	if err != nil {
 		return sharedInboxView{}, err
 	}
+	roster := memberStates(list)
 	desired := map[string]MemberIdentity{}
 	for _, id := range members {
-		if id.RoomIdentity != s.info.RoomIdentity || !platformMemberExists(memberStates(list), id.AgentID, id.MembershipID) {
+		if id.RoomIdentity != s.info.RoomIdentity || !memberEligible(roster, id.AgentID, id.MembershipID, canReceiveNotifications) {
 			return sharedInboxView{}, ErrIdentity
 		}
 		if _, ok := desired[id.MembershipID]; ok {

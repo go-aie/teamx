@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 // One bounded, immutable set of exact locations for the current execution.
@@ -30,7 +31,7 @@ type historyRecovery struct {
 
 func (r *historyRecovery) cursor(tool string, stream, offset int) string {
 	var b [9]byte
-	if tool == "history_read" {
+	if tool == membertools.HistoryRead {
 		b[0] = 1
 	}
 	binary.BigEndian.PutUint32(b[1:5], uint32(stream+1))
@@ -64,12 +65,12 @@ func (r *historyRecovery) query(cursor, tool string, now time.Time) (*historyQue
 	index, offset := int(binary.BigEndian.Uint32(b[1:5]))-1, int(binary.BigEndian.Uint32(b[5:9]))
 	streams := r.streams
 	limit := r.limit
-	if tool == "history_list" {
+	if tool == membertools.HistoryList {
 		if b[0] != 0 || index != -1 || offset > len(streams) {
 			return nil, 0
 		}
 		limit = min(10, limit)
-	} else if tool == "history_read" {
+	} else if tool == membertools.HistoryRead {
 		if b[0] != 1 || index < 0 || index >= len(streams) || offset > len(streams[index].locations) {
 			return nil, 0
 		}
@@ -114,7 +115,7 @@ func (s *inputSession) continuationHistoryCursor(ctx context.Context, limit int)
 	}
 	h := p.history
 	if r := h.recovery; r != nil && r.workID == v.WorkID {
-		return r.cursor("history_list", -1, 0), nil
+		return r.cursor(membertools.HistoryList, -1, 0), nil
 	}
 	byRef := map[string]int{}
 	streams := []historyStream{}
@@ -160,7 +161,7 @@ func (s *inputSession) continuationHistoryCursor(ctx context.Context, limit int)
 		return "", err
 	}
 	h.recovery = &historyRecovery{nonce: nonce, workID: v.WorkID, revision: v.Revision, streams: streams, limit: limit}
-	return h.recovery.cursor("history_list", -1, 0), nil
+	return h.recovery.cursor(membertools.HistoryList, -1, 0), nil
 }
 
 func (h *historyQueries) keepQuery(q *historyQuery, now time.Time) {

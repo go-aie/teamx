@@ -29,11 +29,7 @@ func (m *roomManager) toolRosterLocked(ctx context.Context, owner RoomIdentity) 
 		if err != nil {
 			return nil, err
 		}
-		members := make([]MemberState, 0, len(list.Members))
-		for _, v := range list.Members {
-			members = append(members, v.MemberState)
-		}
-		return members, nil
+		return memberStates(list), nil
 	}
 	snapshot, err := readPublishedRoom(m.roomDir(owner.RoomID), owner)
 	if err != nil {
@@ -42,15 +38,23 @@ func (m *roomManager) toolRosterLocked(ctx context.Context, owner RoomIdentity) 
 	return snapshot.Members, nil
 }
 
-// Only members with platform access can be targets of a tool or subscription.
-func platformMemberExists(members []MemberState, agent, membership string) bool {
+// Resolve the exact membership before applying the caller's rule. The roster
+// is the current Room's snapshot, never a cached grant for another operation.
+func memberEligible(members []MemberState, agent, membership string, eligible func(MemberState) bool) bool {
 	for _, v := range members {
-		if v.AgentID == agent && v.MembershipID == membership && v.Runner.Device == "" {
-			return true
+		if v.AgentID == agent && v.MembershipID == membership {
+			return eligible(v)
 		}
 	}
 	return false
 }
+
+// room-text/v1 admits none of these uses. A tool grant does not imply that
+// the member can create a login or receive notifications.
+func canBindTools(v MemberState) bool            { return v.Runner.Device == "" }
+func canUseTools(v MemberState) bool             { return v.Runner.Device == "" }
+func canConnectPlatform(v MemberState) bool      { return v.Runner.Device == "" }
+func canReceiveNotifications(v MemberState) bool { return v.Runner.Device == "" }
 
 // Requires manager.mu. Cancellation only signals; callers join outside the gate.
 func (m *roomManager) cancelPlatformCallsLocked(match func(*platformCall) bool) []<-chan struct{} {

@@ -97,7 +97,7 @@ func (m *MemberAgent) idleDSH() *dshSession {
 		return nil
 	}
 	b := s.backend
-	if b.executionResources == nil || b.access == nil || b.nativePage || b.profile.remote != nil ||
+	if b.executionResources == nil || b.access == nil || b.runner.Kind == "codex" || b.profile.remote != nil ||
 		b.managedAssignment != "" || b.collaborationLead != (MemberIdentity{}) ||
 		b.inputService == nil || b.inputService.collaborationRun != nil || s.computerCapability.Enabled || b.model != nil && b.model.Legacy {
 		return nil

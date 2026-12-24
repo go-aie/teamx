@@ -390,7 +390,7 @@ func codeEntryRealHub(t *testing.T, builtin, derived bool) {
 				b.environment = append(b.environment, workerProfile.Model.APIKeyEnv+"="+os.Getenv(workerProfile.Model.APIKeyEnv))
 				b.turnTimeout = 3 * time.Minute
 			}
-			if codex && b.nativePage {
+			if codex && b.runner.Kind == "codex" {
 				b.open = nil
 				b.turnTimeout = 3 * time.Minute
 			}

@@ -14,8 +14,13 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
+	"github.com/go-aie/teamx/internal/agent/dsh"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
+	"github.com/go-aie/teamx/internal/membertools"
+	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 type remoteDM struct {
@@ -103,6 +108,204 @@ func (d remoteDM) check(t *testing.T, start time.Time, user PostReceipt, want st
 		}
 	}
 }
+
+// Keep the old wire request and disk record independent of current encoders.
+// This generation confirmed its page but has no device exit receipt yet.
+func TestRemoteMemberV1PendingSession(t *testing.T) {
+	data, err := os.ReadFile("testdata/remote-member-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct {
+		Hello  link.Hello
+		Job    link.Job
+		Remote json.RawMessage
+	}
+	if err := json.Unmarshal(data, &old); err != nil {
+		t.Fatal(err)
+	}
+	h, job := old.Hello, old.Job
+	if !server.ValidHello(h) || !h.ExecutionScope().AllowsJob(job) {
+		t.Fatal("old member handshake or job rejected")
+	}
+	id := job.Binding.MemberIdentity
+	store := &Store{dir: t.TempDir()}
+	opts := adapterOptions(store, id)
+	dir := filepath.Join(filepath.Dir(opts.StatePath), job.Binding.Generation)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "remote.json"), old.Remote, 0600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := readRemote(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Operation != job.ID || v.Request != link.Digest(job) {
+		t.Fatalf("pending operation or request changed: %s %s", job.ID, link.Digest(job))
+	}
+	if v.Page == nil || !v.Page.Confirmed || v.Page.Call != job.Call || v.Page.Body != link.Fingerprint("original page") {
+		t.Fatal("lost confirmed page proof")
+	}
+	runner := memberRunner(v.Device, h.Host)
+	f := &remoteFactory{member: id, device: runner.Device, host: runner.Host}
+	svc := service{
+		store: store, isDirect: true, unifiedInputs: true, access: workerTestAccess(store.dir, h.Scope),
+		environment: []string{"DSH_SECRET=private"}, models: &modelExecution{},
+		modelTargets: map[string]modelSessionSnapshot{runner.Profile: {CredentialRef: "local", Profile: dshProfile{Model: dsh.ModelConfig{ModelID: "local", ReasoningEffort: "high"}}}},
+		dshProfiles:  map[string]dshProfile{runner.Profile: {Instructions: remoteAssistantRole, remote: f, Workspace: "/private/host"}},
+	}
+	f.access = svc.access
+	backend := svc.memberBackend(runner)
+	if err := backend.checkCodexSession(id); err != nil {
+		t.Fatal("original binding rejected", err)
+	}
+	other := id
+	other.MembershipID = "replacement"
+	if backend.checkCodexSession(other) == nil || svc.memberBackend(memberRunner(v.Device, "other-host")).checkCodexSession(id) == nil {
+		t.Fatal("member factory admitted a different membership or device host")
+	}
+	launch, err := backend.componentOptions(opts, sessionReference{Directory: job.Binding.Generation})
+	if err != nil || launch.Instructions != job.Instructions {
+		t.Fatal("frozen member instructions changed", err)
+	}
+	if backend.model != nil || backend.models != nil || launch.Model.ModelID != "" || launch.Model.ReasoningEffort != "" {
+		t.Fatal("remote session inherited the DSH model or reasoning override")
+	}
+	if launch.Workspace != "" || launch.Credential != nil || launch.Environment != nil || launch.ToolEnv != nil || launch.InputBridge || len(launch.MCPServers) != 0 || backend.prepare != nil || backend.recoveryContext != nil || backend.plans != nil {
+		t.Fatal("remote member inherited local tools, credentials or materials")
+	}
+	if err := backend.checkTurnInput(t.Context(), UnreadChanged{MemberIdentity: id, Inbox: &agent.InboxInput{Through: 1}}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("room-text member accepted Inbox", err)
+	}
+	if err := backend.selectedFactory().CheckResumeConfig(launchOptions(launch)); !errors.Is(err, codex.ErrPending) {
+		t.Fatal("expected compatible session awaiting original exit", err)
+	}
+	delete(svc.dshProfiles, runner.Profile)
+	if err := svc.memberBackend(runner).CheckRun(); err == nil {
+		t.Fatal("missing device factory allowed execution")
+	}
+}
+
+func TestRemoteMemberHistoryResultLimit(t *testing.T) {
+	h, s := newUnifiedReaderFixture(t, historyRoom(9, strings.Repeat("x", 15<<10)), 10*time.Second)
+	s.roomHistoryOnly = true
+	ref := roomStreamRef(s.storage.id)
+	_, body := historyRead(t, s, "local", ref, 9)
+	if len(body) <= 128<<10 {
+		t.Fatalf("expected a full local page, got %d bytes", len(body))
+	}
+	turn := remoteTurn{remoteComponent: &remoteComponent{}, confirmed: true}
+	turn.input = func() *inputSession { return s }
+	if _, err := turn.memberCall(h.ctx, link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"submit_delivery"}, Input: "{}"}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("ordinary member submitted a delivery", err)
+	}
+	read := func(limit int) (link.Reply, error) {
+		return turn.memberCall(h.ctx, link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"history_read"},
+			Input: fmt.Sprintf(`{"stream_ref":%q,"limit":%d}`, ref, limit)})
+	}
+	if reply, err := read(9); err == nil || !strings.Contains(err.Error(), "fewer entries") || reply.Output != "" {
+		t.Fatal("oversized history must not return partial success", err)
+	}
+	reply, err := read(1)
+	var page historyBody
+	if err != nil || json.Unmarshal([]byte(reply.Output), &page) != nil || len(page.Entries) != 1 || page.Next == "" {
+		t.Fatal("smaller request lost history continuation", err)
+	}
+}
+
+func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
+	var card collaborationStartup
+	card.SourceAuthor.ID = humanCaller.ID
+	p := controlledRemote(t, card, 1)
+	status := p.Status()
+	root := t.TempDir()
+	defaults := testTeamDefinition(t).Runtime
+	m := directTestManager(t, root, defaults)
+	a := workerTestAccess(t.TempDir(), status.Scope)
+	m.config.access, m.config.unifiedInputs = a, true
+	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{status.Device: p}}
+	m.config.executionResources = newExecutionResources(executionResourceLimits{Sessions: 1})
+	freeSession, err := m.config.executionResources.acquireSession("other", "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer freeSession()
+
+	peer := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "peer", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "other"}
+	runner := memberRunner(status.Device, status.Hello.Host)
+	backend := dshBackend{runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, peer)}}
+	freeDevice, err := backend.reserveTurn(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel := directSelection("capacity")
+	sel.MemberDevice = status.Device
+	room, err := m.create(sel)
+	if err != nil {
+		t.Fatal("full device blocked creation", err)
+	}
+	svc := openRoomOK(t, m, room, "open")
+	member := svc.dshProfiles[runner.Profile].remote.member
+	b := svc.memberBackend(runner)
+	if r := b.runtimeBinding(); r.backend != "codex" || r.device != runner.Device || r.host != runner.Host ||
+		r.model != codex.Model || r.tools != link.MemberTools || r.input != inputRoomPage {
+		t.Fatal("wrong assistant binding", r)
+	}
+	b.runner.Host = "different"
+	if _, err := b.reserveTurn(member); !errors.Is(err, ErrIdentity) {
+		t.Fatal("wrong Host reached capacity check", err)
+	}
+	d := remoteDM{m, svc, p, member}
+	d.post(t, "draft")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	wait := func(code string, used int) {
+		t.Helper()
+		v := waitMember(t, ctx, svc.target(member.MembershipID), member, func(s MemberStatus) bool { return s.Notice != nil && s.Notice.Code == code })
+		state, err := svc.store.loadScheduling(member)
+		if err != nil || state.Used != 0 || v.Active || v.Agent.Turn != nil || v.WorkContinuation != nil {
+			t.Fatal("wait consumed an attempt", v, state, err)
+		}
+		m.mu.Lock()
+		usage := m.remoteUsage()
+		m.mu.Unlock()
+		if usage == nil || usage[runner.Device] != used {
+			t.Fatal("wrong device occupancy", usage)
+		}
+	}
+	wait("device_wait", 1)
+	list, err := svc.members(ctx)
+	if err != nil || len(list.Members) != 1 || list.Members[0].Remote == nil || list.Members[0].Remote.Issue != "等待设备名额" {
+		t.Fatal("missing device capacity reason", list, err)
+	}
+	d.post(t, "newer")
+	freeDevice()
+	wait("session_capacity", 0)
+	if _, err := svc.control(ctx, apiRequest{Caller: humanCaller, AgentID: member.AgentID, MembershipID: member.MembershipID}, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	freeSession()
+	if err := m.close(); err != nil {
+		t.Fatal(err)
+	}
+	// Reopen without a device listener. Browsing must neither reselect the
+	// target nor undo the pause that superseded the capacity wait.
+	restarted := directTestManager(t, root, defaults)
+	restarted.config.access, restarted.config.unifiedInputs = a, true
+	svc = openRoomOK(t, restarted, room, "reopen")
+	list, err = svc.members(ctx)
+	if err != nil || len(list.Members) != 1 {
+		t.Fatal(list, err)
+	}
+	item := list.Members[0]
+	if item.Runner != runner || item.Remote == nil || item.Remote.Issue == "" || item.UnreadCount != 2 ||
+		item.Execution == nil || !item.Execution.Paused || item.Execution.Agent.Turn != nil {
+		t.Fatal("offline reopen lost binding, input or pause", item)
+	}
+}
+
 func TestRemoteMemberConversation(t *testing.T) {
 	var d remoteDM
 	paged := make(chan struct{}, 1)
@@ -116,10 +319,21 @@ func TestRemoteMemberConversation(t *testing.T) {
 		if j.Member == "" || j.Assignment != "" || j.SourceDigest != "" || strings.Contains(j.Instructions, "TEAMX_") || !strings.Contains(j.Instructions, "history_read") {
 			return fail("mixed job")
 		}
+		if len(j.Prompt) != 1 || !strings.Contains(j.Prompt[0].Text, "only send(text) reaches the human. Use it once for your answer, even for a short reply. If asked to stay silent, do not send.") {
+			return fail("wrong private conversation context")
+		}
+		for _, forbidden := range []string{"Input directory", "TEAMX_", "policy_token", "Current integration capabilities", "Verified platform accounts", "Pending Calendar work"} {
+			if strings.Contains(j.Prompt[0].Text, forbidden) {
+				return fail("unexpected private conversation context", forbidden)
+			}
+		}
+		handled := make(map[string]bool)
 		tool := func(call, name, input string) link.Reply {
 			v, e := send(ctx, link.Event{Kind: "cli", Call: call, Args: []string{name}, Input: input})
 			if e != nil {
 				t.Error(e)
+			} else if v.Failure == "" {
+				handled[name] = true
 			}
 			return v
 		}
@@ -175,6 +389,9 @@ func TestRemoteMemberConversation(t *testing.T) {
 		if tool("forged", "send", `{"text":"x","room":"other"}`).Failure == "" {
 			return fail("forged send")
 		}
+		if tool("oversize", "send", `{"text":"`+strings.Repeat("x", (16<<10)+1)+`"}`).Failure == "" {
+			return fail("oversize send")
+		}
 		before, err := d.svc.store.LoadRoom()
 		if err != nil || before.Members[0].ReadThrough != before.LatestSeq {
 			return fail("cursor", err)
@@ -183,6 +400,12 @@ func TestRemoteMemberConversation(t *testing.T) {
 		receipt := tool("reply", "send", input)
 		if receipt.Output == "" || tool("reply", "send", input) != receipt || tool("reply", "send", `{"text":"changed"}`).Failure == "" {
 			return fail("unstable publication", receipt)
+		}
+		for _, def := range membertools.RoomTextV1() {
+			if !handled[def.Name] {
+				return fail("missing successful Room handler", def.Name)
+			}
+			delete(handled, def.Name)
 		}
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
@@ -193,6 +416,7 @@ func TestRemoteMemberConversation(t *testing.T) {
 		t.Cleanup(stop)
 	})
 	close(initialized)
+	d.checkPlatformDenied(t)
 	if err := d.proxy.SetPaused(true, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +518,45 @@ func TestRemoteMemberConversation(t *testing.T) {
 	}
 }
 
+func (d remoteDM) checkPlatformDenied(t *testing.T) {
+	t.Helper()
+	d.m.mu.Lock()
+	defer d.m.mu.Unlock()
+	req := toolsRequest{ServiceInfo: d.svc.info, Caller: agentCallerIdentity(d.id)}
+	// A controlled read can pass the same live admission without changing
+	// production discovery, connection, binding or notification rules.
+	read := func(v MemberState) bool { return v.Runner.Device == d.proxy.Status().Device }
+	if err := d.m.checkMemberAccessLocked(t.Context(), req, toolDiscoveryRead, read); err != nil {
+		t.Fatal("controlled read", err)
+	}
+	for _, field := range []string{"agent", "membership"} {
+		stale := req
+		if field == "agent" {
+			stale.Caller.ID = "other"
+		} else {
+			stale.Caller.MembershipID = "other"
+		}
+		if err := d.m.checkMemberAccessLocked(t.Context(), stale, toolDiscoveryRead, read); !errors.Is(err, ErrIdentity) {
+			t.Fatal("read accepted wrong", field, err)
+		}
+	}
+	if err := d.m.checkMemberAccessLocked(t.Context(), req, toolNormalAccess, canConnectPlatform); !errors.Is(err, ErrIdentity) {
+		t.Fatal("remote login", err)
+	}
+	if err := d.m.checkToolMemberAdmissionLocked(t.Context(), req, toolDiscoveryRead); !errors.Is(err, ErrIdentity) {
+		t.Fatal("remote tool discovery", err)
+	}
+	binding := tool.Binding{AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, Tool: "gitlab"}
+	change := toolBindingChange{ServiceEpoch: d.m.epoch, RoomIdentity: d.id.RoomIdentity, Caller: humanCaller, Binding: binding, Enabled: true, ExpectedBindingRevision: new(uint64)}
+	if _, _, err := d.m.changeToolBindingLocked(t.Context(), change); !errors.Is(err, ErrIdentity) {
+		t.Fatal("remote tool binding", err)
+	}
+	target := notification.Target{Mode: "inbox", AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}
+	if err := d.m.checkNotificationTargetLocked(t.Context(), d.id.RoomIdentity, target); !errors.Is(err, ErrIdentity) {
+		t.Fatal("remote subscription", err)
+	}
+}
+
 // Simulate losing the proof response before the native work gate opened.
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
@@ -352,6 +615,9 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 	resumeRemoteWork(t, d, 10*time.Second)
 	d.check(t, time.Now(), q, "resumed", 6*time.Second)
 	j := <-last
+	if len(j.Prompt) != 1 || !strings.Contains(j.Prompt[0].Text, "Never repeat a published reply.") {
+		t.Fatal("missing private continuation guidance")
+	}
 	// Reconstruct the disk image at the crash boundary after Room commit and finish.
 	root := t.TempDir()
 	dir := filepath.Join(root, "agents", d.id.MembershipID, j.Binding.Generation)

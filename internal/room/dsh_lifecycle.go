@@ -214,7 +214,7 @@ func (b dshBackend) settledOpenFailure(opts SessionOptions, err error) bool {
 func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	backend := newSessionBackend(s.store)
 	backend.executionResources = s.executionResources
-	backend.execution = s.execution
+	backend.runner = runner
 	if s.humanRead != nil {
 		backend.ownerUserID = s.humanRead.operator
 	}
@@ -245,47 +245,51 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	if extra {
 		backend.profile = config.dshProfiles[runner.Profile]
 	}
+	if s.unifiedInputs {
+		backend.inputService = s
+	}
+
 	if runner.Kind == "codex" {
-		backend.nativePage = true
 		if remote := backend.profile.remote; remote != nil {
 			f := *remote
-			f.worker = s.collaborationWorker
+			if !backend.memberRemote() {
+				f.worker = s.collaborationWorker
+			}
 			backend.factory = f
 		} else if runner.Device != "" {
+			// A missing device binding must never select a local runtime.
 			backend.factory = remoteFactory{}
 		} else {
 			backend.factory = localCodexFactory()
 		}
-		if s.unifiedInputs {
-			backend.inputService = s
+	} else {
+		backend.execution, backend.environment = s.execution, s.environment
+		if s.inboxMode != "cli" && s.access != nil {
+			backend.inboxMCP = s
 		}
-		return backend
+		if s.models != nil {
+			backend.models, backend.credentials = s.models, s.models.Credentials
+			targets := s.modelTargets
+			if extra {
+				targets = config.modelTargets
+			}
+			if target, ok := targets[runner.Profile]; ok {
+				backend.model = &target
+			}
+		}
 	}
-	if s.isDirect && !s.hostTools.restricted {
-		backend.plans = &s.planCopies
-	}
-	backend.environment = s.environment
-	backend.prepare, backend.recoveryContext = s.prepareRoomMaterials, s.prepareDSHRecoveryContext
-	backend.platformIdentities = s.platformIdentities
-	backend.platformGuidance = s.platformGuidance
 
-	if s.unifiedInputs {
-		backend.prepare = nil
-		backend.inputService = s
-	}
-	if s.inboxMode != "cli" && s.access != nil {
-		backend.inboxMCP = s
-	}
-	if s.models != nil {
-		backend.models = s.models
-		backend.credentials = s.models.Credentials
-		targets := s.modelTargets
-		if extra {
-			targets = config.modelTargets
+	// Only the business CLI currently supports plans, local materials and
+	// platform context. Bind the exact worker role when opening the generation.
+	if backend.runtimeBinding().tools == toolsBusiness {
+		if s.isDirect && !s.hostTools.restricted {
+			backend.plans = &s.planCopies
 		}
-		if target, ok := targets[runner.Profile]; ok {
-			backend.model = &target
+		if !s.unifiedInputs {
+			backend.prepare = s.prepareRoomMaterials
 		}
+		backend.recoveryContext = s.prepareDSHRecoveryContext
+		backend.platformIdentities, backend.platformGuidance = s.platformIdentities, s.platformGuidance
 	}
 	return backend
 }
@@ -355,17 +359,13 @@ func (b dshBackend) computerCatalogChanged(ctx context.Context, opts SessionOpti
 
 func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfig, agent AgentSnapshot, rotationReady bool) (backendRecovery, error) {
 	b := s.memberBackend(runner)
-	if b.nativePage {
-		if run := s.collaborationWorker(opts.MemberIdentity); run != nil {
-			b.managedAssignment = run.AssignmentID()
-		}
-	}
+	b.bindAssignment(opts.MemberIdentity)
 	ref, exists, err := b.reference(opts)
 	result := backendRecovery{reference: ref}
 	if err != nil {
 		return result, err
 	}
-	if b.nativePage && b.profile.remote == nil && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
+	if runner.Kind == "codex" && b.profile.remote == nil && (!personalCodex(b.access) || b.profile.BinaryPath == "" || os.Getenv("TEAMX_INTERNAL_WORKER") != "codex") {
 		result.blocked = "Codex worker unavailable on this installation"
 		return result, nil
 	}

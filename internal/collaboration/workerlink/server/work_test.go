@@ -568,6 +568,11 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	if event(cached) != 200 || event(cached) != 200 || calls.Load() != 1 {
 		t.Fatal("receipt")
 	}
+	changed := cached
+	changed.Input = `{"limit":1}`
+	if event(changed) != 409 || calls.Load() != 1 {
+		t.Fatal("reused event ID with different arguments")
+	}
 	valid.Store(false)
 	if event(cached) == 200 || calls.Load() != 1 {
 		t.Fatal("cached body released after withdrawal")

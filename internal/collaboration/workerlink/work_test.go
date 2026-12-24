@@ -9,12 +9,34 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
 
 	"github.com/go-aie/teamx/agent"
 )
+
+func TestMemberToolEvent(t *testing.T) {
+	limit := strings.Repeat("x", 128<<10)
+	for _, tc := range []struct {
+		args        []string
+		call, input string
+		valid       bool
+	}{
+		{[]string{"history_read"}, "call", limit, true},
+		{[]string{"send"}, "call", limit + "x", false},
+		{[]string{"send"}, "", "{}", false},
+		{[]string{"send", "history_list"}, "call", "{}", false},
+		{[]string{"collaboration"}, "call", "{}", false},
+		{[]string{"example"}, "call", "{}", false},
+	} {
+		e := Event{Kind: "cli", Args: tc.args, Call: tc.call, Input: tc.input}
+		if e.ValidMemberEvent() != tc.valid {
+			t.Fatal(tc.args, tc.call, len(tc.input))
+		}
+	}
+}
 
 func TestDeviceRejectsDuplicateAndExcessTurns(t *testing.T) {
 	jobs := make(activeJobs)

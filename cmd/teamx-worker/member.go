@@ -10,24 +10,27 @@ import (
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
 func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) agent.Factory {
-	return v.RoomMemberFactory(request, func(ctx context.Context, call, name, args string) (string, error) {
-		event := link.Event{Kind: "cli", Call: call, Args: []string{name}, Input: args}
-		if !event.ValidMemberEvent() {
-			return "", link.ErrProtocol
-		}
-		reply, err := t.send(ctx, event)
-		if err != nil || reply.Failure == link.PublicationUnknown {
-			return "", codex.ErrMemberChannel
-		}
-		if reply.Failure != "" {
-			return "", errors.New(reply.Failure)
-		}
-		return reply.Output, nil
-	})
+	return v.RoomMemberFactory(request, membertools.RoomTextV1(), t.memberTool)
+}
+
+func (t deviceTurn) memberTool(ctx context.Context, call, name, args string) (string, error) {
+	event := link.Event{Kind: "cli", Call: call, Args: []string{name}, Input: args}
+	if !event.ValidMemberEvent() {
+		return "", link.ErrProtocol
+	}
+	reply, err := t.send(ctx, event)
+	if err != nil || reply.Failure == link.PublicationUnknown {
+		return "", codex.ErrMemberChannel
+	}
+	if reply.Failure != "" {
+		return "", errors.New(reply.Failure)
+	}
+	return reply.Output, nil
 }
 
 // Bind the out-of-band observation to the exact local receipt and directory.

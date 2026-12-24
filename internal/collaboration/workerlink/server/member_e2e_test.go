@@ -85,11 +85,13 @@ func TestMemberLastSlot(t *testing.T) {
 // Proxy releases its reply. Cancellation must not erase a committed send.
 func TestMemberReplyAuthorization(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind string
-		revoke     bool
+		name, kind, tool string
+		revoke           bool
 	}{
-		{"revoke page", "page", true}, {"revoke proof", "proof", true},
-		{"cancel proof", "proof", false}, {"cancel after publish", "cli", false},
+		{"revoke page", "page", "", true}, {"revoke proof", "proof", "", true},
+		{"revoke history", "cli", "history_read", true}, {"revoke after publish", "cli", "send", true},
+		{"cancel proof", "proof", "", false}, {"cancel after publish", "cli", "send", false},
+		{"cancel history", "cli", "history_read", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := tc.kind
@@ -103,16 +105,17 @@ func TestMemberReplyAuthorization(t *testing.T) {
 				calls++
 				if !tc.revoke {
 					cancel()
-					if kind == "cli" {
-						return link.Reply{Output: "published"}, nil
-					}
-					return link.Reply{}, nil
-				}
-				if err := p.Revoke(); err != nil {
+				} else if err := p.Revoke(); err != nil {
 					t.Fatal(err)
 				}
 				if kind == "page" {
 					return link.Reply{Page: &agent.PageContent{Body: "private"}}, nil
+				}
+				if tc.tool == "send" {
+					return link.Reply{Output: "published"}, nil
+				}
+				if kind == "cli" {
+					return link.Reply{Output: "private"}, nil
 				}
 				return link.Reply{}, nil
 			}
@@ -125,7 +128,7 @@ func TestMemberReplyAuthorization(t *testing.T) {
 				event.Body = "private"
 			}
 			if kind == "cli" {
-				event.Args = []string{"send"}
+				event.Args = []string{tc.tool}
 				event.Input = "private"
 			}
 			request := func(e link.Event) *httptest.ResponseRecorder {
@@ -145,7 +148,7 @@ func TestMemberReplyAuthorization(t *testing.T) {
 				if !tc.revoke {
 					var reply link.Reply
 					want := link.Reply{Failure: context.Canceled.Error()}
-					if kind == "cli" {
+					if tc.tool == "send" {
 						want = link.Reply{Output: "published"}
 					}
 					if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &reply) != nil || reply != want {

@@ -2,16 +2,19 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 func TestReceiptRequiresExactNativeRecord(t *testing.T) {
@@ -150,6 +153,53 @@ func TestWorkerActivity(t *testing.T) {
 	}
 }
 
+// Compare the actual thread/start payload with the pre-refactor declaration.
+// A resumed thread retains the tools registered at creation.
+func TestMemberToolsRoomTextV1(t *testing.T) {
+	want, err := os.ReadFile("testdata/room-text-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(`{"id":1,"result":{"account":{"type":"chatgpt"}}}`))}
+	defs := membertools.RoomTextV1()
+	f := CheckedRuntime{}.RoomMemberFactory("request", defs, func(context.Context, string, string, string) (string, error) {
+		return "", errProof
+	})
+	defs[0].Name = "changed"
+	if membertools.AllowsRoomTextV1("changed") || membertools.RoomTextV1()[0].Name != "send" {
+		t.Fatal("mutating one registration changed the protocol")
+	}
+	w := worker{factory: f.(factory)}
+	// Only account/read needs a response to capture the next request.
+	_, _ = w.attach(&s, "receive")
+	var req struct {
+		Method string
+		Params struct{ DynamicTools json.RawMessage }
+	}
+	_, start, _ := bytes.Cut(out.Bytes(), []byte("\n"))
+	if err := json.Unmarshal(start, &req); err != nil || req.Method != "thread/start" {
+		t.Fatal("missing thread/start", err, out.String())
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, want); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(req.Params.DynamicTools, compact.Bytes()) {
+		t.Fatalf("room-text/v1 registration changed: %s", req.Params.DynamicTools)
+	}
+	// A conflicting declaration must fail before any native request.
+	for _, name := range []string{"history_read", "collaboration", ""} {
+		defs[0].Name = name
+		bad := CheckedRuntime{}.RoomMemberFactory("request", defs, w.tool)
+		invalid := worker{factory: bad.(factory)}
+		out.Reset()
+		if _, err := invalid.attach(&s, "receive"); err == nil || out.Len() != 0 {
+			t.Fatalf("accepted invalid registration %q", name)
+		}
+	}
+}
+
 func TestMemberToolAdmission(t *testing.T) {
 	const input = `{"id":1,"result":{"turn":{"id":"t"}}}
 {"id":2,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","arguments":{"text":"消息"}}}
@@ -186,6 +236,100 @@ func TestMemberToolAdmission(t *testing.T) {
 		if called != tc.allowed || (err == nil) != tc.allowed {
 			t.Fatal(tc, called, err)
 		}
+	}
+}
+
+func TestMemberToolCallbacks(t *testing.T) {
+	// The native thread retains its registration on resume. Neither the request
+	// nor a global list of known tools may select the activity title.
+	const attach = `{"id":1,"result":{"account":{"type":"chatgpt"}}}
+{"id":2,"result":{"thread":{"id":"thread"},"model":"` + Model + `","modelProvider":"openai","cwd":".","approvalPolicy":"never","activePermissionProfile":{"id":"worker"},"sandbox":{"type":"workspaceWrite","networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}}}
+{"id":3,"result":{}}
+{"id":4,"result":{"data":[{"name":"apps"},{"name":"plugins"},{"name":"hooks"},{"name":"remote_plugin"}]}}
+{"id":5,"result":{"turn":{"id":"t"}}}
+`
+	const request = `{"id":6,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","title":"private","arguments":{"text":"消息","reply_to":1}}}
+`
+	const done = `{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}`
+	replacement := []membertools.Definition{{Name: "example", Description: "Test tool", Schema: `{"type":"object"}`, Title: "测试"}}
+	for _, tc := range []struct {
+		name, tool, title string
+		resume            bool
+	}{
+		{"send", "send", "发送消息", false},
+		{"list", "history_list", "查询历史", true},
+		{"read", "history_read", "查询历史", true},
+		{"replacement", "example", "测试", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defs := membertools.RoomTextV1()
+			if tc.tool == "example" {
+				defs = replacement
+			}
+			calls := 0
+			f := CheckedRuntime{}.RoomMemberFactory("request", defs, func(_ context.Context, call, name, args string) (string, error) {
+				calls++
+				if call != "c" || name != tc.tool || args != `{"text":"消息","reply_to":1}` {
+					t.Fatal("changed native request", call, name, args)
+				}
+				return "ok", nil
+			})
+			w := worker{factory: f.(factory)}
+			w.v.Workspace = "."
+			if tc.resume {
+				w.v.Thread = "thread"
+			}
+			var out strings.Builder
+			s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(attach + strings.Replace(request, "send", tc.tool, 1) + done)), activity: new(turnActivity)}
+			th, err := w.attach(&s, "worker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), `"dynamicTools"`) == tc.resume || !tc.resume && !strings.Contains(out.String(), `"name":"`+tc.tool+`"`) {
+				t.Fatal("unexpected registration", out.String())
+			}
+			s.memberTool = w.tool
+			_, _, err = s.run(t.Context(), th.ID, "worker", "page", "body", nil)
+			events := s.activity.snapshot().Events
+			if err != nil || calls != 1 || !strings.Contains(out.String(), `"success":true`) || len(events) != 1 || events[0].Tool.Title != tc.title || events[0].Tool.Status != "completed" {
+				t.Fatal(err, calls, events, out.String())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, profile, input string
+		calls                int
+	}{
+		{"unregistered", "worker", strings.Replace(request, "send", "example", 1), 0},
+		{"not selected", "worker", strings.Replace(request, "send", "history_list", 1), 0},
+		{"assignment", "worker", strings.Replace(request, "send", "collaboration", 1), 0},
+		{"receive", "receive", request, 0},
+		{"thread", "worker", strings.Replace(request, `"thread"`, `"other"`, 1), 0},
+		{"turn", "worker", strings.Replace(request, `"t"`, `"old"`, 1), 0},
+		{"missing call", "worker", strings.Replace(request, `"c"`, `""`, 1), 0},
+		{"long call", "worker", strings.Replace(request, `"c"`, `"`+strings.Repeat("x", 257)+`"`, 1), 0},
+		{"large arguments", "worker", strings.Replace(request, "消息", strings.Repeat("x", 128<<10), 1), 0},
+		{"duplicate call", "worker", request + strings.Replace(request, `"id":6`, `"id":7`, 1), 1},
+		{"lost reply", "worker", request, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			calls := 0
+			s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(`{"id":1,"result":{"turn":{"id":"t"}}}` + "\n" + tc.input + done)), memberTitles: map[string]string{"send": "发送消息"}}
+			s.lines.Buffer(nil, 256<<10)
+			s.memberTool = func(context.Context, string, string, string) (string, error) {
+				calls++
+				if tc.name == "lost reply" {
+					return "", ErrMemberChannel
+				}
+				return "ok", nil
+			}
+			_, _, err := s.run(t.Context(), "thread", tc.profile, "page", "body", nil)
+			if err == nil || calls != tc.calls || s.lines.Err() != nil || tc.name == "lost reply" && (!errors.Is(err, ErrMemberChannel) || strings.Contains(out.String(), `"result"`)) {
+				t.Fatal(err, calls, out.String())
+			}
+		})
 	}
 }
 

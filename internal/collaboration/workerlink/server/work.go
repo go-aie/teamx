@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 func capability(h link.Hello) bool {
@@ -370,7 +371,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		}
 		// Canceled input must not enable work. Keep completed tool receipts
 		// intact so a committed publication can still be reconciled.
-		if op.ctx.Err() != nil && (e.Kind != "cli" || len(e.Args) != 1 || e.Args[0] != "send") {
+		if op.ctx.Err() != nil && (e.Kind != "cli" || len(e.Args) != 1 || e.Args[0] != membertools.Send) {
 			reply = link.Reply{Failure: context.Canceled.Error()}
 		}
 	}
