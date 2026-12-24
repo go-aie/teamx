@@ -685,6 +685,9 @@ func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
 				}
 				return ""
 			})
+			if action == "submit_delivery" && (err == nil || !strings.Contains(err.Error(), "new submission ID")) {
+				t.Fatal(err)
+			}
 			if !errors.Is(err, ErrRequest) || !strings.Contains(err.Error(), "--id STABLE_ID") {
 				t.Fatal(err)
 			}

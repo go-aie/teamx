@@ -119,6 +119,8 @@ func (s *Store) SavedEdit(o Owner, base DraftSummary, seq uint64) (*EditReceipt,
 	return &r, nil
 }
 
+var ErrAcceptanceHeading = fmt.Errorf("README.md 中的「## 计划级验收标准」不会写入计划验收字段，请将验收内容放在「%s」下", AcceptanceHeading)
+
 var ErrDeletion = errors.New("删除清单与缺失的文件不符")
 
 // SaveDraft accepts only a complete, parsed package. Every missing original
@@ -158,6 +160,9 @@ func (s *Store) SaveDraft(o Owner, base DraftSummary, seq uint64, p *Package, de
 	before, err := s.version(v, base.Version)
 	if err != nil {
 		return EditReceipt{}, err
+	}
+	if !replay && !bytes.Equal(p.Files["README.md"], before.Files["README.md"]) && p.hasPlanAcceptanceHeading() && !before.hasPlanAcceptanceHeading() {
+		return EditReceipt{}, ErrAcceptanceHeading
 	}
 	r := editReceipt(v.ID, e.Version, before, p, sum)
 	deleted = slices.Clone(deleted)

@@ -46,13 +46,8 @@ func (m *roomManager) resolveCollaborationLaunchInput(ctx context.Context, req c
 	if !validText(in.Root.Provider) || !validText(in.Root.Instance) || !validText(in.Root.Scope) || !validText(in.Root.NativeID) {
 		return req, nil, invalidField("root", "provide the original task_url or a complete TaskRef")
 	}
-	if req.IntegrationID != "" {
-		task := in.Root
-		task.NativeID = req.IntegrationID
-		if in.Integration != (taskapi.TaskRef{}) && in.Integration != task {
-			return req, nil, invalidField("integration_id", "集成任务编号与指定任务不匹配。")
-		}
-		in.Integration = task
+	if err := req.resolveIntegrationID(); err != nil {
+		return req, nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -274,4 +269,17 @@ func (m *roomManager) resolveCollaborationLaunchIntegration(ctx context.Context,
 	}
 	req.Input.Integration = defaultCollaborationIntegration(tasks)
 	return req, err
+}
+
+func (req *collaborationConversationRequest) resolveIntegrationID() error {
+	in := &req.Input
+	if req.IntegrationID != "" {
+		task := in.Root
+		task.NativeID = req.IntegrationID
+		if in.Integration != (taskapi.TaskRef{}) && in.Integration != task {
+			return invalidField("integration_id", "集成任务编号与指定任务不匹配。")
+		}
+		in.Integration = task
+	}
+	return nil
 }

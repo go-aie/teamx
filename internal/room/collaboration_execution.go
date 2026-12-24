@@ -17,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/codetiming"
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -143,7 +144,7 @@ func (s collaborationPrivateClaims) Save(ctx context.Context, ref taskapi.ClaimR
 // preparation and physical process/HTTP settlement. Only this retained owner
 // may finish its accepted cleanup while the manager is closing.
 type collaborationTaskBinding struct {
-	local      taskapi.TaskFacts
+	local      *localtasks.Facts
 	m          *roomManager
 	definition collaboration.Definition
 	account    registry.Account
@@ -186,7 +187,7 @@ func (m *roomManager) collaborationAccountCall(ctx context.Context, owner RoomId
 }
 func (b *collaborationTaskBinding) ReadScope(ctx context.Context, s taskapi.Scope) (v taskapi.Observation, e error) {
 	if b.local != nil {
-		return b.local.ReadScope(ctx, s)
+		return frozenBuiltinScope(ctx, b.local, b.definition, s)
 	}
 	e = b.call(ctx, func(ctx context.Context, a platforms.SelectionAccess) error {
 		f, x := b.source.Facts(a, b.definition.Root)
@@ -737,9 +738,15 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	case "submit_delivery":
 		if req.Caller.Kind != "agent" || req.Submission == nil {
 			e = ErrIdentity
-		} else {
-			e = runner.SubmitDelivery(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Submission)
+			break
 		}
+		task := snapshot.Assignment.Task
+		if task.Provider == "builtin" && task.NativeID == localtasks.IntegrationID && !slices.ContainsFunc(snapshot.DeliverySubmissions, func(s collaboration.DeliverySubmission) bool { return s.ID == req.OperationID }) {
+			if e = svc.store.checkIntegrationAnswers(snapshot.Assignment.Worker, snapshot.Assignment.ID); e != nil {
+				break
+			}
+		}
+		e = runner.SubmitDelivery(use, req.OperationID, MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}, req.ExpectedRevision, *req.Submission)
 	case "publish":
 		if req.Caller.Kind != "agent" || req.Publish == nil && req.PublishCommit == nil {
 			e = ErrIdentity
@@ -814,7 +821,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 	case "acceptance":
 		if req.Acceptance == nil {
 			e = ErrRequest
-		} else {
+		} else if e = svc.store.checkIntegrationAcceptance(snapshot, runner.Lead(), req); e == nil {
 			e = runner.AcceptReport(use, req.OperationID, by, req.ExpectedRevision, *req.Acceptance, req.AcceptanceReference)
 		}
 	case "request_changes":
@@ -1130,7 +1137,15 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 				return receipt.Seq, err
 			},
 			DeliveryReady: func(ctx context.Context, v collaboration.Execution) error {
-				return svc.collaborationDeliveryReady(ctx, d, v)
+				var tasks []taskapi.Task
+				if binding.local != nil && v.Assignment.Task.NativeID == localtasks.IntegrationID {
+					scope, err := binding.ReadScope(ctx, taskapi.Scope{Root: d.Root, Limit: collaboration.MaxTasks})
+					if err != nil {
+						return err
+					}
+					tasks = scope.Tasks
+				}
+				return svc.collaborationDeliveryReady(ctx, d, v, tasks)
 			},
 			Attention: func(ctx context.Context, v collaboration.Execution) error {
 				return svc.collaborationExecutionAttention(ctx, d, v)
@@ -1187,7 +1202,7 @@ func (s *service) collaborationAssignmentReady(ctx context.Context, v collaborat
 	return receipt.Seq, err
 }
 
-func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboration.Definition, v collaboration.Execution) error {
+func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboration.Definition, v collaboration.Execution, tasks []taskapi.Task) error {
 	mode, _ := d.EffectiveCodeMergeMode(v.Assignment.Task)
 	if mode == collaboration.SubtaskMergeAuto {
 		return nil // The dispatcher owns normal automatic delivery, never Lead input.
@@ -1199,7 +1214,7 @@ func (s *service) collaborationDeliveryReady(ctx context.Context, d collaboratio
 		if n == nil || n.Owner != "lead" || n.Action != "verify_delivery" || v.Phase != "delivery_ready" || n.OperationID != "" {
 			return nil
 		}
-		summary = reviewedInputSummary(v, collaboration.ProgressNext{Owner: n.Owner, Action: n.Action, AssignmentID: v.Assignment.ID, CodeReferences: n.References()}, nil, nil)
+		summary = reviewedInputSummary(v, collaboration.ProgressNext{Owner: n.Owner, Action: n.Action, AssignmentID: v.Assignment.ID, CodeReferences: n.References()}, nil, nil, tasks)
 	}
 	_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{reuseReviewedSummary: reviewed, RoomIdentity: v.Assignment.Worker.RoomIdentity, Event: RoomEvent{ID: collaborationDerivedID("delivery", v.DeliveryID, v.Assignment.ID), Kind: "delivery_ready", OperationID: v.DeliveryID, ResultVersion: 1, ResultRef: "assignment:" + v.Assignment.ID, Targets: []string{d.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}, Summary: summary, CreatedAt: v.DeliveryAt})
 	return err

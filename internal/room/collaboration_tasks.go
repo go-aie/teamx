@@ -86,7 +86,8 @@ func (m *roomManager) collaborationTasksLocked(id RoomIdentity, d collaboration.
 		if err != nil {
 			return nil, err
 		}
-		b.local = m.taskSets.Facts(v, id)
+		local := m.taskSets.Facts(v, id).WithIntegration(d.Integration, collaboration.MaxTasks)
+		b.local = &local
 		return b, nil
 	}
 	source, ok := m.platformCatalog.TaskSource(d.Root.Provider)
@@ -221,4 +222,46 @@ func (m *roomManager) taskRepository(space, link string) (codeapi.Bindings, erro
 		return bindings, invalidField("repository_url", "当前连接不支持该仓库的独立代码协作。任务集仍可单独管理。")
 	}
 	return bindings, nil
+}
+
+// Resolve only after the source author and immutable publication have been
+// checked. Platform tasks keep their native graph and selection rules.
+func (m *roomManager) previewCodeTasks(ctx context.Context, in collaborationSelection, human Caller, epoch string) (taskapi.Observation, taskapi.TaskRef, error) {
+	o, err := m.previewTasks(ctx, in, human, epoch)
+	if err != nil || in.Root.Provider != "builtin" {
+		return o, in.Integration, err
+	}
+	o, final, err := localtasks.CodeScope(o, in.Integration, collaboration.MaxTasks)
+	if err != nil {
+		return o, final, invalidField("task_set", err.Error()+"。未启动，请核对计划规模和依赖后重新准备。")
+	}
+	if in.Integration != (taskapi.TaskRef{}) && final != in.Integration {
+		return o, final, ErrConflict
+	}
+	return o, final, nil
+}
+
+// The publication owns the edges. The saved definition must still name
+// exactly its execution scope, even when reopening a Room after a restart.
+func frozenBuiltinScope(ctx context.Context, f taskapi.TaskFacts, d collaboration.Definition, q taskapi.Scope) (taskapi.Observation, error) {
+	if q.Root != d.Root || q.Limit < 0 {
+		return taskapi.Observation{}, taskapi.ErrInvalid
+	}
+	o, err := f.ReadScope(ctx, taskapi.Scope{Root: q.Root, Limit: collaboration.MaxTasks})
+	if err != nil {
+		return taskapi.Observation{}, err
+	}
+	if o.Truncated || len(o.Tasks) != len(d.Tasks) {
+		return taskapi.Observation{}, taskapi.ErrConflict
+	}
+	for i, t := range o.Tasks {
+		if t.Ref != d.Tasks[i] {
+			return taskapi.Observation{}, taskapi.ErrConflict
+		}
+	}
+	if q.Limit > 0 && len(o.Tasks) > q.Limit {
+		o.Tasks = o.Tasks[:q.Limit]
+		o.Truncated = true
+	}
+	return o, nil
 }

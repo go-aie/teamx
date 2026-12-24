@@ -34,7 +34,11 @@ func (s DeliverySubmission) report() DeliverySubmissionInput {
 		in.Commit = s.Managed.Result
 		in.SupersedesDeliveryID = s.supersedes()
 		if len(in.Changes) == 0 && len(s.Managed.Changes.Files) == 0 {
-			in.Changes = []string{"Supplemental verification of unchanged content"}
+			if s.Managed.State == "prepared" {
+				in.Changes = []string{"Verified integrated changes at the prepared version"}
+			} else {
+				in.Changes = []string{"Supplemental verification of unchanged content"}
+			}
 		}
 		in.AuthorChecks = slices.Clone(in.AuthorChecks)
 		for i := range in.AuthorChecks {
@@ -132,7 +136,7 @@ func validateDelta(in DeliverySubmissionInput, delta codeapi.Changes) error {
 }
 
 func scopeMismatch() error {
-	return rejected(taskapi.ErrInvalid, "delivery_paths", "paths", "No submission saved. Read status and include every changed relative file path exactly once. Resolve unrelated changes before testing. Use an empty list only for supplemental verification or retrying a definitively rejected publication of the same managed commit.", "")
+	return rejected(taskapi.ErrInvalid, "delivery_paths", "paths", "No submission saved. Read status and include every changed relative file path exactly once. Resolve unrelated changes before testing. Use an empty list for verification of an unchanged automatic integration, supplemental verification or retrying a definitively rejected publication of the same managed commit.", "")
 }
 
 func (e Execution) pendingCommit() bool {

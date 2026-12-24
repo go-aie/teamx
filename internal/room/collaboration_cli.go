@@ -86,7 +86,11 @@ func collaborationCLI(ctx context.Context, args []string, stdin io.Reader, out, 
 		return ErrRequest
 	}
 	switch action {
-	case "prepare-lead", "launch", "checkpoint", "submit_delivery", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
+	case "submit_delivery":
+		if *id == "" {
+			return invalidField("id", "No request sent. Use --id STABLE_ID. "+deliveryIDRule)
+		}
+	case "prepare-lead", "launch", "checkpoint", "publish", "review", "merge", "delivery", "acceptance", "request_changes", "start", "finish", "stop", "pause", "continue", "reconcile", "constraints":
 		if *id == "" && !(action == "launch" && !provided["assignment"] && env("TEAMX_TASK_HELP") == "edit") {
 			return fmt.Errorf("collaboration %s requires --id STABLE_ID; reuse the same ID and payload on retry: %w", action, ErrRequest)
 		}

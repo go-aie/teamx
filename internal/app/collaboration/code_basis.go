@@ -28,12 +28,18 @@ func automaticTask(d Definition, e Execution) bool {
 	return err == nil && mode == SubtaskMergeAuto
 }
 
+// AutomaticUnverifiedHint also describes the current next step in Room status.
+const AutomaticUnverifiedHint = "Every delivery.unverified entry blocks automatic handoff, even after Lead resolution. For request_changes kind=verification, ask the author to put verified evidence in author_checks and only out-of-scope reminders in notes. Keep unresolved task requirements in unverified. Ask the user for missing decisions before repeating verification. Use kind=rework for code changes."
+
 func validateAuthorChecks(d taskapi.Delivery, requirePassed bool) error {
 	if len(d.AuthorChecks) > 64 {
 		return taskapi.ErrInvalid
 	}
 	passed := false
 	for i, c := range d.AuthorChecks {
+		if d.Commit == "" && c.Commit != "" {
+			return rejected(taskapi.ErrInvalid, "author_checks_invalid", fmt.Sprintf("author_checks[%d].commit", i), "Omit commit from managed author checks, including supplemental verification. TeamX binds checks to the exact version using checked_digest.", "")
+		}
 		if c.Commit != d.Commit || !boundedText(c.Description, 4096) || !slices.Contains([]string{"passed", "failed", "pending"}, c.Result) {
 			return rejected(taskapi.ErrInvalid, "author_checks_invalid", "delivery.author_checks", "Report actual checks and evidence on the exact delivered commit; author identity comes from the worker.", "")
 		}
@@ -42,11 +48,14 @@ func validateAuthorChecks(d taskapi.Delivery, requirePassed bool) error {
 		}
 		passed = passed || c.Required && c.Result == "passed"
 		if requirePassed && (c.Result == "failed" || c.Required && c.Result != "passed") {
-			return rejected(codeapi.ErrConflict, "author_checks_incomplete", "delivery.author_checks", "Required author checks must pass and no failed check may be ignored. Use formal request_changes on this delivery for supplemental verification or rework.", "")
+			return rejected(codeapi.ErrConflict, "author_checks_incomplete", fmt.Sprintf("delivery.author_checks[%d].result", i), "Required author checks must pass and no failed check may be ignored. Use request_changes for supplemental verification or rework.", "")
 		}
 	}
-	if requirePassed && (!passed || len(d.Unverified) != 0) {
-		return rejected(codeapi.ErrConflict, "author_checks_incomplete", "delivery.author_checks", "Automatic handoff needs at least one required passed author check and no unverified items. Preserve the delivery and use formal request_changes to supplement it.", "")
+	if requirePassed && !passed {
+		return rejected(codeapi.ErrConflict, "author_checks_incomplete", "delivery.author_checks", "Automatic handoff needs at least one required passed author check with evidence. Use request_changes to supplement the report.", "")
+	}
+	if requirePassed && len(d.Unverified) != 0 {
+		return rejected(codeapi.ErrConflict, "author_checks_incomplete", "delivery.unverified", AutomaticUnverifiedHint, "")
 	}
 	return nil
 }

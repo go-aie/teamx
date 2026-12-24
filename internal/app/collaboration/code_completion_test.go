@@ -227,7 +227,7 @@ func TestCodeResultMissingResolutionDiagnostic(t *testing.T) {
 func TestCodeResultAcceptanceRejectsWrongOrFailedEvidence(t *testing.T) {
 	h, _, a := completionFixture(t)
 	good := resultAcceptance(t, h)
-	for _, kind := range []string{"author-commit", "wrong-result", "wrong-merge", "wrong-snapshot", "self", "pending", "failed", "missing-independent", "unverified"} {
+	for _, kind := range []string{"author-commit", "wrong-result", "wrong-merge", "wrong-snapshot", "self", "pending", "failed", "missing-independent", "optional-only", "unverified"} {
 		t.Run(kind, func(t *testing.T) {
 			b, _ := json.Marshal(good)
 			var in AcceptanceInput
@@ -250,11 +250,18 @@ func TestCodeResultAcceptanceRejectsWrongOrFailedEvidence(t *testing.T) {
 				in.Checks[0].Result = "failed"
 			case "missing-independent":
 				in.Checks[0].Source = "author_report"
+			case "optional-only":
+				in.Checks[0].Required = false
 			case "unverified":
 				in.Resolutions = []AcceptanceResolution{{Index: 0, Original: "invented"}}
 			}
 			if err := h.r.Accept(t.Context(), "bad-"+kind, by, h.r.Snapshot().Revision, in); err == nil {
 				t.Fatal("bad result accepted")
+			} else if kind == "optional-only" {
+				var d *Diagnostic
+				if !errors.As(err, &d) || d.Field != "acceptance.checks[0].required" || d.Outcome != "not_applied" || !strings.Contains(d.Hint, "required=true") {
+					t.Fatal("missing required flag misdiagnosed", err)
+				}
 			}
 		})
 	}

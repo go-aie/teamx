@@ -362,7 +362,7 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 		t.Fatal("lost receipt")
 	}
 	var view planOverview
-	if got := open(true, seq); json.Unmarshal(got, &view) != nil || view.Title != "导出" || len(view.Tasks) != 2 || len(view.Tasks[1].DependsOn) != 1 || view.Directory != "" || bytes.Contains(got, []byte("secret")) {
+	if got := open(true, seq); json.Unmarshal(got, &view) != nil || view.Title != "导出" || len(view.Tasks) != 2 || len(view.Tasks[1].DependsOn) != 1 || view.Directory != "" || view.AcceptanceHeading != "" || bytes.Contains(got, []byte("secret")) {
 		t.Fatal(string(got))
 	}
 	if got := open(true, later, "--task", "api"); !bytes.Contains(got, []byte("secret-two")) || !bytes.Contains(got, []byte("send --reply-to "+later+" ")) {
@@ -434,7 +434,7 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	}
 	copyPath := func() string {
 		var v planOverview
-		if got := open(true, "", "--edit"); json.Unmarshal(got, &v) != nil || v.Directory == "" || v.Title != "导出" || strings.Contains(v.Guidance, "--source-seq") {
+		if got := open(true, "", "--edit"); json.Unmarshal(got, &v) != nil || v.Directory == "" || v.AcceptanceHeading != "## 验收标准" || v.Title != "导出" || strings.Contains(v.Guidance, "--source-seq") {
 			t.Fatal(string(got))
 		}
 		return v.Directory
@@ -534,6 +534,17 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	if err := os.Remove(filepath.Join(w.Directory, "other")); err != nil {
 		t.Fatal(err)
 	}
+	// An unrecognized plan heading would leave the integration criteria
+	// empty even though the raw text reached the README.
+	readme, err := os.ReadFile(filepath.Join(w.Directory, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("README.md", string(readme)+"\n\n## 计划级验收标准\nkeep this")
+	if got := string(call(false, "save", editTwo)); !strings.Contains(got, "## 验收标准") || !strings.Contains(got, "未保存") {
+		t.Fatal("missing repair instructions", got)
+	}
+	write("README.md", string(readme))
 	// A wrong explicit sequence must not fall back to the active copy.
 	if got := string(call(false, "save", "999999")); !strings.Contains(got, "identity: source_seq") ||
 		!strings.Contains(got, "outcome=not_applied") || !strings.Contains(got, "open --edit") || strings.Contains(got, second) {
@@ -569,6 +580,9 @@ func TestDirectTaskPlanOpen(t *testing.T) {
 	endTurn = svc.planCopies.begin(t.Context(), number(same)-1, number(same))
 	open(true, "", "--edit")
 	unchanged := call(true, "save", "")
+	if msg := string(open(false, same, "--edit")); !strings.Contains(msg, "已结清") || !strings.Contains(msg, "新的改稿请求") {
+		t.Fatal("reopening a settled copy", msg)
+	}
 	endTurn()
 	if !bytes.Contains(unchanged, []byte(`"status":"unchanged"`)) || !bytes.Contains(unchanged, []byte("未发布新版本")) ||
 		!bytes.Equal(unchanged, call(true, "save", same)) {
@@ -830,6 +844,27 @@ func TestTaskPlanTurnDefaults(t *testing.T) {
 	var needs collaborationLaunchView
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &needs) != nil || needs.Status != "needs_input" || len(needs.Missing) != 1 || needs.Missing[0] != "repository_url" || !strings.Contains(needs.NextAction, "send") || needs.Effects.Dispatch != "not_started" {
 		t.Fatal("bound plan missing repository", w.Code, w.Body.String())
+	}
+	// Neither an Agent reply nor a missing message may fall back to the
+	// unique human request. Both must give the same recovery instructions.
+	var denial string
+	for _, seq := range []uint64{5, 99} {
+		wrong := launch
+		wrong.OperationID = "plan-export-launch-1"
+		wrong.Input.SourceSeq = seq
+		w := managerHTTP(m, path, wrong)
+		var failure apiError
+		if w.Code != http.StatusForbidden || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Code != "identity" || failure.Field != "source_seq" || failure.Outcome != "not_applied" {
+			t.Fatal("wrong startup source", w.Code, w.Body.String())
+		}
+		got := failure.cliError().Error()
+		if !strings.Contains(got, "省略 source_seq") || strings.Contains(got, "snapshot identity mismatch") || denial != "" && denial != got {
+			t.Fatal(got)
+		}
+		if _, err := os.Stat(m.collaborationStartupPath(wrong.OperationID)); !os.IsNotExist(err) {
+			t.Fatal("unexpected startup after source rejection", err)
+		}
+		denial = got
 	}
 	start := managerHTTP(m, path, launch)
 	var card collaborationStartup

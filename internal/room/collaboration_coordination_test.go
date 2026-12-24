@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 )
 
 func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
@@ -84,6 +87,37 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkBlocked := func(reason string) {
+		t.Helper()
+		var d *requestDiagnostic
+		err := svc.store.checkIntegrationAnswers(saved.Worker, assignment)
+		if !errors.As(err, &d) || d.Reason != reason || d.Outcome != "not_applied" || !strings.Contains(d.Message, q.Ref) {
+			t.Fatal("integration question", reason, err)
+		}
+	}
+	checkBlocked("answer_pending")
+	lead := config.Collaboration.Definition.Lead
+	e := collaboration.Execution{Assignment: collaboration.Assignment{ID: assignment, Worker: saved.Worker}}
+	e.Assignment.Task.Provider, e.Assignment.Task.NativeID = "builtin", localtasks.IntegrationID
+	verdict := collaborationExecutionRequest{Caller: agentCallerIdentity(lead), OperationID: "new", Acceptance: &collaboration.AcceptanceInput{}}
+	for _, decision := range []string{"ready_for_review", "accepted", "changes_requested", "needs_verification"} {
+		verdict.Acceptance.Decision = decision
+		err := svc.store.checkIntegrationAcceptance(e, lead, verdict)
+		if decision == "accepted" || decision == "ready_for_review" {
+			var d *requestDiagnostic
+			if !errors.As(err, &d) || d.Reason != "answer_pending" || d.Outcome != "not_applied" || !strings.Contains(d.Hint, q.Ref) {
+				t.Fatal(decision, err)
+			}
+		} else if err != nil {
+			t.Fatal(decision, err)
+		}
+	}
+	verdict.Acceptance.Decision = "accepted"
+	e.Acceptances = []collaboration.Acceptance{{ID: verdict.OperationID}}
+	if err := svc.store.checkIntegrationAcceptance(e, lead, verdict); err != nil {
+		t.Fatal("original receipt must reach runner", err)
+	}
+	e.Acceptances = nil
 	// Worker public send remains forbidden even with the old notice flag.
 	if _, err = svc.room.Call[PostReceipt](t.Context(), PostMessage{RoomIdentity: room.RoomIdentity, Caller: agentCallerIdentity(saved.Worker), ClientMessageID: "forged-question", Text: "arbitrary public text", FollowupNotice: true}); !errors.Is(err, ErrIdentity) {
 		t.Fatal("public send bypass", err)
@@ -173,6 +207,13 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("human answer missing")
+	}
+	checkBlocked("answer_unread")
+	if err := svc.store.checkIntegrationAcceptance(e, lead, verdict); err != nil {
+		t.Fatal("answered question still blocks review", err)
+	}
+	if err := after.checkQuestionAnswers([]followupQuestion{answered}, after.LatestSeq); err != nil {
+		t.Fatal("read answer still blocks delivery", err)
 	}
 	// This answer is a question record, never a platform instruction/grant.
 	svc.store.mu.Lock()

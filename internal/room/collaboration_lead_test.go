@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
@@ -275,6 +277,17 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 	read, err := m.coordinateCollaboration(t.Context(), publish, "question_read")
 	if err != nil || read.(followupQuestion).Ref != req.QuestionRef {
 		t.Fatal("unpublished Lead question compact read", read, err)
+	}
+	e := collaboration.Execution{Assignment: run.Assignment}
+	e.Assignment.Task.Provider, e.Assignment.Task.NativeID = "builtin", localtasks.IntegrationID
+	verdict := collaborationExecutionRequest{Caller: publish.Caller, Acceptance: &collaboration.AcceptanceInput{Decision: "accepted"}}
+	var diagnostic *requestDiagnostic
+	if err := svc.store.checkIntegrationAcceptance(e, lead, verdict); !errors.As(err, &diagnostic) || diagnostic.Reason != "answer_pending" {
+		t.Fatal("unpublished Lead question", err)
+	}
+	e.Assignment.ID = "another-assignment"
+	if err := svc.store.checkIntegrationAcceptance(e, lead, verdict); err != nil {
+		t.Fatal("unrelated question", err)
 	}
 	pub, err := m.coordinateCollaboration(t.Context(), publish, "publish_question")
 	if err != nil {

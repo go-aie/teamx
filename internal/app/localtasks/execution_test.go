@@ -2,9 +2,11 @@ package localtasks
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +122,11 @@ func TestCancelledDependency(t *testing.T) {
 }
 
 func TestAuthorityRecovery(t *testing.T) {
+	for _, id := range []string{"a", IntegrationID} {
+		t.Run(id, func(t *testing.T) { authorityRecovery(t, id) })
+	}
+}
+func authorityRecovery(t *testing.T, id string) {
 	ctx := t.Context()
 	s, v, h := executionStore(t)
 	if err := s.Reserve(v, "launch"); err != nil {
@@ -136,7 +143,29 @@ func TestAuthorityRecovery(t *testing.T) {
 	if _, err := s.Authority(v, ref, h, review, target).Acquire(ctx, taskapi.AcquireRequest{Task: ref, RequestID: "blocked"}); err == nil {
 		t.Fatal("claimed blocked task")
 	}
-	ref.NativeID = "a"
+	ref.NativeID = id
+	facts := func() Facts { return s.Facts(v, h.Worker.RoomIdentity).WithIntegration(ref, 256) }
+	authority := func(u Holder) taskapi.Authority { return facts().Authority(ref, u, review, target) }
+	if id == IntegrationID {
+		q := taskapi.AcquireRequest{Task: ref, RequestID: "unavailable"}
+		if _, err := authority(h).Acquire(ctx, q); !errors.Is(err, taskapi.ErrConflict) {
+			t.Fatal(err)
+		}
+		st, p, err := s.pinned(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Results = map[string]Result{}
+		for _, task := range p.Tasks {
+			st.Results[task.ID] = Result{State: Completed, At: time.Now().UTC()}
+		}
+		if err := s.saveRun(&st, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Authority(v, ref, h, review, target).Acquire(ctx, q); !errors.Is(err, taskapi.ErrInvalid) {
+			t.Fatal("unfrozen", err)
+		}
+	}
 	type attempt struct {
 		holder  Holder
 		request taskapi.AcquireRequest
@@ -149,7 +178,7 @@ func TestAuthorityRecovery(t *testing.T) {
 		u.Assignment = name
 		go func() {
 			q := taskapi.AcquireRequest{Task: ref, RequestID: taskapi.RequestID(name)}
-			o, err := s.Authority(v, ref, u, review, target).Acquire(ctx, q)
+			o, err := authority(u).Acquire(ctx, q)
 			results <- attempt{u, q, o, err}
 		}()
 	}
@@ -162,7 +191,7 @@ func TestAuthorityRecovery(t *testing.T) {
 	}
 	h = win.holder
 	s = NewStore(filepath.Dir(s.root), persistence.NewWriter(persistence.DefaultOperations()))
-	auth := s.Authority(v, ref, h, review, target)
+	auth := authority(h)
 	inspect := taskapi.InspectRequest{Task: ref, AcquireRequestID: win.request.RequestID}
 	o, err := auth.Observe(ctx, inspect)
 	if err != nil || o.ClaimRef != win.grant.ClaimRef || !o.Allows(taskapi.EditCode, time.Now()) || o.Allows(taskapi.EditCode, o.ValidUntil) || o.Maintenance.Kind != taskapi.ObserveAuthority || !o.Maintenance.DueAt.Before(o.ValidUntil) {
@@ -170,7 +199,7 @@ func TestAuthorityRecovery(t *testing.T) {
 	}
 	wrong := h
 	wrong.Worker.MembershipID = "new"
-	if _, err := s.Authority(v, ref, wrong, review, target).Observe(ctx, inspect); err == nil {
+	if _, err := authority(wrong).Observe(ctx, inspect); err == nil {
 		t.Fatal("wrong tenure")
 	}
 	before, _ := s.Get(v.Owner, v.ID)
@@ -207,6 +236,11 @@ func TestAuthorityRecovery(t *testing.T) {
 	candidate := codeapi.ReviewSnapshot{Review: codeapi.ReviewRef{Provider: review.Provider, Instance: review.Instance, Scope: review.Scope, Repository: repo, NativeID: "1"}, State: codeapi.ReviewOpen, Head: version("author"), Target: codeapi.BranchHead{Branch: target, Version: version("base")}, Token: "one", ObservedAt: time.Now().UTC()}
 	enter := taskapi.AuthorityTransition{Task: ref, ClaimRef: next.ClaimRef, Action: taskapi.EnterReview, Review: &candidate, RequestID: "enter"}
 	if grant, err := auth.Transition(ctx, enter); err != nil || !grant.Allows(taskapi.MergeReview, time.Now()) || grant.Fact.Handoff != nil {
+		t.Fatal(grant, err)
+	}
+	s = NewStore(filepath.Dir(s.root), persistence.NewWriter(persistence.DefaultOperations()))
+	auth = authority(h)
+	if grant, err := auth.InspectTransition(ctx, enter); err != nil || !grant.Allows(taskapi.MergeReview, time.Now()) {
 		t.Fatal(grant, err)
 	}
 	resume := enter
@@ -246,7 +280,7 @@ func TestAuthorityRecovery(t *testing.T) {
 		return errors.New("lost replace response")
 	}
 	s = NewStore(filepath.Dir(s.root), persistence.NewWriter(ops))
-	auth = s.Authority(v, ref, h, review, target)
+	auth = authority(h)
 	if _, err := auth.Complete(ctx, complete); !errors.Is(err, taskapi.ErrOutcomeUnknown) {
 		t.Fatal(err)
 	}
@@ -254,7 +288,7 @@ func TestAuthorityRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = NewStore(filepath.Dir(s.root), persistence.NewWriter(persistence.DefaultOperations()))
-	auth = s.Authority(v, ref, h, review, target)
+	auth = authority(h)
 	if got, err := auth.InspectCompletion(ctx, complete); err != nil || got.Fact.State != taskapi.Completed {
 		t.Fatal(got, err)
 	}
@@ -263,7 +297,59 @@ func TestAuthorityRecovery(t *testing.T) {
 		t.Fatal("changed result")
 	}
 	final, err := s.Get(v.Owner, v.ID)
-	if err != nil || final.Digest != v.Digest || final.Version != v.Version || !slices.Equal(final.Ready, []string{"b", "c"}) {
+	if err != nil || final.Digest != v.Digest || final.Version != v.Version {
 		t.Fatal(final, err)
+	}
+	if id == IntegrationID {
+		if _, err := auth.Acquire(ctx, taskapi.AcquireRequest{Task: ref, RequestID: "after"}); !errors.Is(err, taskapi.ErrConflict) || final.Done != 3 || len(final.Results) != 3 || len(final.Ready) != 0 {
+			t.Fatal(final, err)
+		}
+	} else if !slices.Equal(final.Ready, []string{"b", "c"}) {
+		t.Fatal(final, err)
+	}
+}
+
+func TestCodeScopeLimits(t *testing.T) {
+	root := (Version{Owner: testOwner(), ID: "plan"}).Root()
+	for _, tc := range []struct {
+		tasks, ends int
+		failure     string
+	}{
+		{1, 1, ""}, {255, 1, ""}, {254, 32, ""}, {33, 33, "33 个终点"}, {255, 2, "257 项"},
+	} {
+		o := taskapi.Observation{Root: root, Tasks: []taskapi.Task{{Ref: root, Kind: "epic"}}}
+		// One chain plus independent tasks gives exactly ends terminals.
+		for i := range tc.tasks {
+			item := Task{ID: fmt.Sprintf("t%03d", i)}
+			if i > 0 && i <= tc.tasks-tc.ends {
+				item.DependsOn = []string{o.Tasks[i].Ref.NativeID}
+			}
+			o.Tasks = append(o.Tasks, snapshot{}.fact(root, item))
+		}
+		scope, final, err := CodeScope(o, taskapi.TaskRef{}, 256)
+		if tc.failure != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.failure) || len(scope.Tasks) != 0 {
+				t.Fatal(tc, scope, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(tc, err)
+		}
+		if tc.ends == 1 {
+			if len(scope.Tasks) != len(o.Tasks) || final != o.Tasks[tc.tasks].Ref {
+				t.Fatal(tc, final)
+			}
+			continue
+		}
+		last := scope.Tasks[len(scope.Tasks)-1]
+		if len(scope.Tasks) != 256 || last.Ref != final || final.NativeID != IntegrationID || len(last.Relations) != tc.ends {
+			t.Fatal(tc, last)
+		}
+		for i, r := range last.Relations {
+			if r.Target == nil || *r.Target != o.Tasks[len(o.Tasks)-tc.ends+i].Ref {
+				t.Fatal(tc, i, r)
+			}
+		}
 	}
 }

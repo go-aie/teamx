@@ -3,6 +3,7 @@ package collaboration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"time"
@@ -30,16 +31,23 @@ func validateResultAcceptance(a AcceptanceInput, e Execution, by string) error {
 	}
 	if a.Decision == "accepted" {
 		independent := false
-		for _, c := range a.Checks {
+		optional := -1
+		for i, c := range a.Checks {
 			if c.Source == "independent_execution" {
 				if c.Executor != by {
 					return taskapi.ErrPermissionDenied
 				}
 				independent = independent || c.Required && c.Result == "passed"
+				if !c.Required && c.Result == "passed" && optional < 0 {
+					optional = i
+				}
 			}
 		}
 		if !independent {
-			return rejected(codeapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "Independently run required checks on the exact merge result and name the authenticated verifier. Author-version reports cannot verify this result.", "")
+			if optional >= 0 {
+				return rejected(codeapi.ErrConflict, ReasonAcceptanceChecks, fmt.Sprintf("acceptance.checks[%d].required", optional), "The verifier matches. No passed independent check is marked required. Set required=true only for a mandatory check actually run on this merge result, or perform the missing verification.", "")
+			}
+			return rejected(codeapi.ErrConflict, ReasonAcceptanceChecks, "acceptance.checks", "Verify this exact merge result and report at least one passed independent_execution check with required=true. Author-version reports cannot verify this result.", "")
 		}
 	}
 	return nil

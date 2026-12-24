@@ -69,9 +69,27 @@ func (e Execution) publicationPending() bool {
 	}
 	return false
 }
+func (r *Runner) preparedIntegration() bool {
+	return r.host.Code != nil && r.host.Code.PreparedIntegration && r.assignment.Task == r.definition.Integration && r.ManagedCommit()
+}
+
+// Supplemental verification retains the original source, even on restart.
+func (e Execution) preparedFrom(id string) string {
+	for _, s := range e.DeliverySubmissions {
+		if s.PublicationID == id && s.Managed != nil && s.Managed.State == "prepared" && e.CodePreparation != nil {
+			return e.CodePreparation.Request.RequestID
+		}
+	}
+	return ""
+}
+
 func (r *Runner) publicationMatches(p CodePublication) bool {
 	c := r.host.Code
 	prep := r.record.CodePreparation
+	from := r.record.preparedFrom(p.Request.RequestID)
+	if from != "" && (!r.preparedIntegration() || prep.Request.Base != p.Request.ExpectedHead) || p.Receipt != nil && p.Receipt.PreparedFrom != from {
+		return false
+	}
 	return r.preparationMatches(prep) && prep.Receipt != nil && p.Assignment == r.assignment && p.Bindings == c.Bindings && p.BindingID == c.BindingID && p.Request.Directory == c.Directory && p.Request.Branch == prep.Request.Branch && p.Request.ExpectedHead.Repository == c.Bindings.Repository.Repository && codeText(p.Request.ExpectedHead.ID)
 }
 
@@ -132,13 +150,15 @@ func (r *Runner) Publish(ctx context.Context, id string, worker identity.MemberI
 }
 
 // Caller owns mu. Intent persistence precedes native invocation. Once an intent
-// exists, every recovery is InspectPublication, including after a failed save.
+// exists, recovery only inspects. A prepared source has no native publish
+// operation, so its proof always comes from reading the prepared branch.
 func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automatic bool) error {
 	if r.preparationDone != nil || !r.publicationMatches(r.record.CodePublications[index]) {
 		r.mu.Unlock()
 		return codeapi.ErrConflict
 	}
 	p := r.record.CodePublications[index]
+	from := r.record.preparedFrom(p.Request.RequestID)
 	control := r.record.ControlRevision
 	use, cancel := context.WithTimeout(ctx, 45*time.Second)
 	stop := context.AfterFunc(r.ctx, cancel)
@@ -177,7 +197,19 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 		}
 	}
 	if err == nil {
-		if automatic && p.State == "published" {
+		if from != "" {
+			stage = "publication_inspect"
+			var branch codeapi.BranchObservation
+			branch, err = r.host.Code.Repository.ReadBranch(use, p.Request.Branch)
+			if err == nil && (branch.Head.Branch != p.Request.Branch || branch.Head.Version != p.Request.ExpectedHead || !freshCode(branch.ObservedAt)) {
+				err = codeapi.ErrConflict
+			}
+			if err != nil && !inspect {
+				err = errors.Join(codeapi.ErrNotApplied, err)
+			} else if err == nil {
+				receipt = codeapi.Publication{PreparedFrom: from, RequestID: p.Request.RequestID, Head: branch.Head, ObservedAt: branch.ObservedAt}
+			}
+		} else if automatic && p.State == "published" {
 			receipt = *p.Receipt
 		} else if inspect {
 			receipt, err = r.host.Code.Repository.InspectPublication(use, p.Request)
@@ -186,7 +218,7 @@ func (r *Runner) publicationIO(ctx context.Context, index int, inspect, automati
 			receipt, err = r.host.Code.Repository.Publish(use, p.Request)
 		}
 	}
-	if err == nil && (receipt.RequestID != p.Request.RequestID || receipt.Head.Branch != p.Request.Branch || receipt.Head.Version != p.Request.ExpectedHead || !codeText(receipt.Head.Version.ID) || !(automatic && p.State == "published") && !freshCode(receipt.ObservedAt)) {
+	if err == nil && (receipt.PreparedFrom != from || receipt.RequestID != p.Request.RequestID || receipt.Head.Branch != p.Request.Branch || receipt.Head.Version != p.Request.ExpectedHead || !codeText(receipt.Head.Version.ID) || !(automatic && p.State == "published") && !freshCode(receipt.ObservedAt)) {
 		err = codeapi.ErrConflict
 	}
 	if err == nil && p.Receipt != nil && p.Receipt.Head != receipt.Head {

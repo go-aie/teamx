@@ -255,6 +255,18 @@ recheck:
 	if !codeText(id) || r.record.idUsed(id) || r.record.TechnicalID != "" || (r.record.Phase != "delivery_ready" && r.record.Phase != "awaiting_review") || len(r.record.Acceptances) >= 64 {
 		return codeapi.ErrConflict
 	}
+	// A new positive verdict cannot repair the author's automatic handoff
+	// basis. Preserve historical receipts above and allow technical blockers.
+	if (a.Decision == "ready_for_review" || a.Decision == "accepted") && automaticTask(r.definition, r.record) && r.record.Delivery != nil && a.DeliveryID == r.record.DeliveryID {
+		if err := validateAuthorChecks(*r.record.Delivery, true); err != nil {
+			var d *Diagnostic
+			if errors.As(err, &d) {
+				d.OperationID = id
+				d.Hint = "No acceptance saved. " + d.Hint + " Set automatic_delivery_id equal to delivery_id without acceptance_id or question_ref."
+			}
+			return err
+		}
+	}
 	if err = validateCodeAcceptance(a, r.record, by); err != nil {
 		var d *Diagnostic
 		if errors.As(err, &d) {

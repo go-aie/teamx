@@ -446,7 +446,7 @@ func (m *roomManager) createCollaborationRoom(ctx context.Context, req collabora
 		return roomSummary{}, err
 	}
 	m.mu.Unlock()
-	observation, err := m.previewTasks(ctx, req.collaborationSelection, req.Caller, req.ServiceEpoch)
+	observation, _, err := m.previewCodeTasks(ctx, req.collaborationSelection, req.Caller, req.ServiceEpoch)
 	if err != nil {
 		return roomSummary{}, err
 	}

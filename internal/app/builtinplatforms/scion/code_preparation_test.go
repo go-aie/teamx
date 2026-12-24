@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,5 +231,25 @@ func TestScionPreparationReadFailure(t *testing.T) {
 	a.run = func(context.Context, string, ...string) ([]byte, error) { return nil, taskapi.ErrPermissionDenied }
 	if err := a.read(t.Context(), "", nil, "branch", "ls"); !errors.Is(err, taskapi.ErrPermissionDenied) || errors.Is(err, codeapi.ErrUnavailable) {
 		t.Fatal(err)
+	}
+}
+
+func TestScionPreparationDependencyLimit(t *testing.T) {
+	f := nativePreparationFixture(t)
+	for i := 1; i <= 32; i++ {
+		v := f.q.Base
+		v.ID = fmt.Sprintf("c1%064x", i)
+		f.q.Required = append(f.q.Required, v)
+	}
+	if _, err := f.a.Prepare(t.Context(), f.q); !errors.Is(err, codeapi.ErrInvalid) || f.writes != 0 {
+		t.Fatal("oversized preparation", err, f.writes)
+	}
+	if _, err := f.a.Contains(t.Context(), codeapi.ContainmentRequest{Version: f.q.Base, Required: f.q.Required}); !errors.Is(err, codeapi.ErrInvalid) {
+		t.Fatal("oversized proof", err)
+	}
+	f.q.Required = f.q.Required[1:]
+	p, err := f.a.Prepare(t.Context(), f.q)
+	if err != nil || !slices.Equal(p.Required, f.q.Required) || f.writes != 1 {
+		t.Fatal("full preparation", err, f.writes)
 	}
 }

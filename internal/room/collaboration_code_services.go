@@ -178,7 +178,7 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 		if selected.Task == tasks.definition.Integration {
 			target = p.Target
 		}
-		authority = m.taskSets.Authority(v, selected.Task, localtasks.Holder{Assignment: selected.ID, Worker: selected.Worker}, b.Review, target)
+		authority = tasks.local.Authority(selected.Task, localtasks.Holder{Assignment: selected.ID, Worker: selected.Worker}, b.Review, target)
 	} else if tasks.account.PlatformID != b.Task.Access.PlatformID || tasks.account.PlatformVersion != b.Task.Access.PlatformVersion || tasks.account.Identity.Provider != b.Task.Provider || tasks.account.Identity.Instance != b.Task.Instance {
 		return nil, ErrConflict
 	}
@@ -244,7 +244,8 @@ func (m *roomManager) assembleCollaborationCode(ctx context.Context, c managedRo
 		return nil, ErrConflict
 	}
 	return &collaboration.CodeServices{Directory: resolveMemberWorkspace(m.roomDir(c.RoomID), *c.Workspace, selected.Member).Directory, BindingID: bindingID,
-		ReadExecutions: readExecutions, Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: authority,
+		PreparedIntegration: tasks.local != nil && selected.Task == tasks.definition.Integration && selected.Task.NativeID == localtasks.IntegrationID,
+		ReadExecutions:      readExecutions, Dependencies: dependencies, Bindings: b, Facts: tasks, Authority: authority,
 		Repository: repository, Reviews: &collaborationCodeReviews{tasks: tasks, account: reviewAccount, bindings: b, assignment: selected.ID, source: reviews},
 		Closure: closure, MergeCommit: reviews.MergeCommit, Merges: &m.codeMerges, ManagedWrites: true}, nil
 }

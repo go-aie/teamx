@@ -102,14 +102,30 @@ func validateSubmission(in DeliverySubmissionInput) error {
 	} else if !boundedText(in.Commit, 256) || strings.TrimSpace(in.Commit) != in.Commit || in.Commit == "HEAD" || in.Paths != nil || in.Message != "" || in.CheckedDigest != "" {
 		return taskapi.ErrInvalid
 	}
-	if !boundedList(in.Changes, 256, in.Commit != "" || len(in.Paths) > 0) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
+	if !boundedList(in.Changes, 256, in.Commit != "" || len(in.Paths) > 0) || !boundedList(in.Unverified, 64, false) || !boundedList(in.Notes, 64, false) || in.SupersedesDeliveryID != "" && !codeText(in.SupersedesDeliveryID) {
 		return taskapi.ErrInvalid
+	}
+	if !boundedText(in.Review.Title, 512) || !boundedText(in.Review.Body, 16384) {
+		return rejected(taskapi.ErrInvalid, "review_text_invalid", "review", "Every submission, including supplemental verification, requires a nonblank title (up to 512 bytes) and body (up to 16384 bytes). Use pr.title and pr.body in the CLI.", "")
 	}
 	if !boundedList(in.VerificationRefs, 64, true) {
 		return rejected(taskapi.ErrInvalid, "verification_refs_invalid", "delivery.verification_refs", "Include 1 to 64 nonblank verification_refs of at most 4096 bytes each, even when author_checks includes evidence.", "")
 	}
 	return validateAuthorChecks(taskapi.Delivery{Commit: in.Commit, AuthorChecks: in.AuthorChecks}, false)
 }
+
+// A prepared source has no worker commit. Its initial report must carry
+// checks of the exact clean content before any review can be requested.
+func (in DeliverySubmissionInput) preparedChecks() error {
+	if len(in.Unverified) != 0 {
+		return rejected(taskapi.ErrInvalid, "author_checks_incomplete", "delivery.unverified", "No submission saved. Resolve every unverified integration requirement before submitting. For a missing user decision, use collaboration question --help, save the question and end the turn. Read the directed answer, apply it and verify the result. Do not move requirements to notes or the PR description.", "")
+	}
+	if err := validateAuthorChecks(taskapi.Delivery{AuthorChecks: in.AuthorChecks}, true); err != nil {
+		return rejected(taskapi.ErrInvalid, "author_checks_incomplete", "author_checks", "No submission saved. Verify the unchanged integration with status --check. Include checked_digest and at least one required passed check with evidence. Resolve failed or incomplete checks and unverified items before submitting.", "")
+	}
+	return nil
+}
+
 func (e Execution) submissionView(s DeliverySubmission) DeliverySubmissionView {
 	v := DeliverySubmissionView{DeliverySubmission: s, State: "processing", Owner: "service", OperationID: s.PublicationID}
 	if m := s.Managed; m != nil && m.Result == "" {
@@ -306,6 +322,15 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 	for _, s := range r.record.DeliverySubmissions {
 		if s.ID == id {
 			if s.Author != worker || s.Revision != revision || !reflect.DeepEqual(s.Input, input) {
+				// Only an admitted revision of the current delivery can use
+				// a new ID. A lost response still belongs to its saved intent.
+				if s.Author == worker && id == r.record.DeliveryID && r.record.TechnicalID != "" &&
+					r.record.Revision == revision && r.record.Error == "" && !r.record.HasActiveDeliverySubmission() {
+					if err := r.technicalSafety(id); err != nil {
+						return err
+					}
+					return rejected(codeapi.ErrConflict, "delivery_id_reused", "operation_id", "This ID belongs to the earlier delivery. No revision saved. For the admitted request_changes use a new submit_delivery --id distinct from both the delivery and request IDs. Keep the original ID, body and revision for exact retries only.", id)
+				}
 				return codeapi.ErrConflict
 			}
 			if r.record.Error == "execution_persistence_unavailable" {
@@ -328,6 +353,9 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 	}
 	if err := r.technicalSafety(id); err != nil {
 		return err
+	}
+	if id != "" && id == r.record.TechnicalID {
+		return rejected(codeapi.ErrConflict, "technical_request_id_reused", "operation_id", "This ID identifies the original request_changes. No submission was saved. Keep the request and use a distinct submit_delivery --id for the response.", id)
 	}
 	if !codeText(id) || r.record.idUsed(id) || !r.active() || !r.record.codingPhaseAllowed() || !r.codeAllowed() || r.record.LocalSettled || r.record.FinishID != "" || r.record.publicationPending() || r.record.reviewPending() || r.record.codeTransitionPending() || r.preparationDone != nil || !r.preparationMatches(r.record.CodePreparation) || r.record.CodePreparation.Receipt == nil {
 		return codeapi.ErrConflict
@@ -365,7 +393,13 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 			return codeapi.ErrConflict
 		}
 		if len(delta.Files) == 0 {
-			if !r.record.rejectedPublicationHead(r.record.DeliverySubmissions, s) {
+			s.Managed.State, s.Managed.Result = "committed", delta.Parent
+			if r.preparedIntegration() && supersedes == "" && delta.Parent == r.record.CodePreparation.Request.Base.ID {
+				if err := input.preparedChecks(); err != nil {
+					return err
+				}
+				s.Managed.State = "prepared"
+			} else if !r.record.rejectedPublicationHead(r.record.DeliverySubmissions, s) {
 				if r.record.Delivery == nil || r.record.TechnicalRequests[len(r.record.TechnicalRequests)-1].Kind != "verification" || delta.Parent != r.record.Delivery.Commit {
 					return scopeMismatch()
 				}
@@ -373,7 +407,6 @@ func (r *Runner) submitDelivery(id string, worker identity.MemberIdentity, revis
 				reusePublication = true
 				s.PublicationID = r.record.Delivery.PublicationID
 			}
-			s.Managed.State, s.Managed.Result = "committed", delta.Parent
 		}
 	}
 	if s.PublicationID == id || s.ReviewRequestID == id || !reusePublication && r.record.idUsed(s.PublicationID) || r.record.idUsed(s.ReviewRequestID) {
@@ -519,6 +552,10 @@ func (e Execution) validateSubmissions() error {
 				if m.Result != "" || len(m.Changes.Files) == 0 {
 					return taskapi.ErrInvalid
 				}
+			case "prepared":
+				if s.supersedes() != "" || s.TechnicalID != "" || len(m.Changes.Files) != 0 || e.CodePreparation == nil || m.Result != e.CodePreparation.Request.Base.ID || m.Result != parent || s.Input.preparedChecks() != nil {
+					return taskapi.ErrInvalid
+				}
 			case "committed":
 				if !codeText(m.Result) || (m.Result == parent) != (len(m.Changes.Files) == 0) {
 					return taskapi.ErrInvalid
@@ -528,7 +565,7 @@ func (e Execution) validateSubmissions() error {
 				return taskapi.ErrInvalid
 			}
 		}
-		reuse := s.Managed != nil && len(s.Managed.Changes.Files) == 0 && !e.rejectedPublicationHead(e.DeliverySubmissions[:i], s)
+		reuse := s.Managed != nil && s.Managed.State != "prepared" && len(s.Managed.Changes.Files) == 0 && !e.rejectedPublicationHead(e.DeliverySubmissions[:i], s)
 		if reuse {
 			found := false
 			for _, d := range e.deliveryVersions() {
@@ -572,6 +609,9 @@ func (e Execution) validateSubmissions() error {
 				continue
 			}
 			publications++
+			if p.Receipt != nil && p.Receipt.PreparedFrom != e.preparedFrom(s.PublicationID) {
+				return taskapi.ErrInvalid
+			}
 			if p.Assignment != e.Assignment || s.report().Commit == "" || p.Request.ExpectedHead.ID != s.report().Commit || !reuse && p.Revision < s.Revision || reuse && (p.State != "published" || p.Receipt == nil) {
 				return taskapi.ErrInvalid
 			}
@@ -582,6 +622,9 @@ func (e Execution) validateSubmissions() error {
 				continue
 			}
 			reviews++
+			if r.Request.Publication.PreparedFrom != e.preparedFrom(s.PublicationID) {
+				return taskapi.ErrInvalid
+			}
 			if publications != 1 || r.Assignment != e.Assignment || r.Input != (ReviewInput{PublicationID: s.PublicationID, Title: s.Input.Review.Title, Body: s.Input.Review.Body}) || r.Request.Publication.RequestID != s.PublicationID || r.Request.Publication.Head.Version.ID != s.report().Commit || r.Request.Title != s.Input.Review.Title || r.Request.Body != s.Input.Review.Body || r.Revision < s.Revision {
 				return taskapi.ErrInvalid
 			}

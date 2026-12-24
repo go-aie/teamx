@@ -16,6 +16,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const (
+	acceptanceTitle   = "验收标准"
+	AcceptanceHeading = "## " + acceptanceTitle
+)
+
 func parseMarkdown(name string, files map[string][]byte) (Task, error) {
 	t := Task{File: name}
 	raw := files[name]
@@ -174,7 +179,7 @@ func (t *Task) sections(doc ast.Node, src []byte) error {
 		if h.Level == 2 {
 			title = strings.TrimSpace(string(h.Lines().Value(src)))
 		}
-		if title != "设计说明" && title != "验收标准" {
+		if title != "设计说明" && title != acceptanceTitle {
 			if dest != &t.Body {
 				*dest = strings.TrimSpace(string(src[start:begin]))
 				dest = &t.Body
@@ -202,6 +207,23 @@ func (t *Task) sections(doc ast.Node, src []byte) error {
 	t.DesignDoc = strings.TrimSpace(t.DesignDoc)
 	t.Acceptance = strings.TrimSpace(t.Acceptance)
 	return nil
+}
+
+// Flag a misplaced plan criterion only on new edits. Reinterpreting old
+// headings during Parse would change already frozen execution inputs.
+func (p *Package) hasPlanAcceptanceHeading() bool {
+	const title = "计划级验收标准"
+	if !strings.Contains(p.Body, title) {
+		return false
+	}
+	src := []byte(p.Body)
+	doc := goldmark.DefaultParser().Parse(text.NewReader(src))
+	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
+		if h, ok := n.(*ast.Heading); ok && h.Level == 2 && strings.TrimSpace(string(h.Lines().Value(src))) == title {
+			return true
+		}
+	}
+	return false
 }
 
 func checkImage(name string, dst []byte, files map[string][]byte) error {

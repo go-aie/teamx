@@ -229,8 +229,15 @@ func agentExecutionView(v collaboration.ExecutionView, action, operation string)
 		return response
 	}
 	d, s := v.DeliveryVersions[0], v.DeliverySubmissions[0]
-	if s.Managed != nil || d.ID != v.DeliveryID || s.State != "delivered" || s.Failure != nil || keepOperation(s.OperationID) ||
+	if d.ID != v.DeliveryID || s.State != "delivered" || s.Failure != nil || keepOperation(s.OperationID) ||
 		!s.MatchesDeliveryVersion(d) || !reflect.DeepEqual(d.Delivery, *v.Delivery) {
+		return response
+	}
+	if s.Managed != nil {
+		// The original input predates commit binding. Show the bound checks
+		// on the delivery and keep the original input available via --detail.
+		response.DeliverySubmissions[0].Input.AuthorChecks = nil
+		response.History = detail
 		return response
 	}
 	// Shadow only the repeated bodies. Keep the version and submission

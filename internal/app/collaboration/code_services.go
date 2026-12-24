@@ -26,6 +26,8 @@ type CodeServices struct {
 	Merges        *MergeCoordinator // Shared application owner; never allocated per Runner.
 	ManagedWrites bool              // Trusted host assembly; formal launch has its own gate.
 
+	PreparedIntegration bool // Host permits verification of the unchanged final preparation.
+
 	ReadExecutions func(context.Context) ([]Execution, error) // Journal order, including archived responsibilities.
 }
 

@@ -232,7 +232,7 @@ func TestCollaborationReviewedDeliveryReplay(t *testing.T) {
 	d, e := reviewedDeliverySnapshot(t, session.storage.id)
 	send := func() {
 		t.Helper()
-		if err := svc.collaborationDeliveryReady(h.ctx, d, e); err != nil {
+		if err := svc.collaborationDeliveryReady(h.ctx, d, e, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -250,7 +250,7 @@ func TestCollaborationReviewedDeliveryReplay(t *testing.T) {
 	send()
 	wrong := d
 	wrong.Lead.MembershipID = "replacement"
-	if err := svc.collaborationDeliveryReady(h.ctx, wrong, e); !errors.Is(err, ErrConflict) {
+	if err := svc.collaborationDeliveryReady(h.ctx, wrong, e, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
 	// A replacement delivery must not retarget an unread notification.
@@ -281,19 +281,30 @@ func TestCollaborationReviewedInputEvidenceBoundaries(t *testing.T) {
 	}}
 	n := collaboration.ProgressNext{Owner: "lead", Action: "verify_delivery", AssignmentID: "task", CodeReferences: collaboration.CodeReferences{DeliveryID: "d", ReviewRequestID: "review"}}
 	h := &collaboration.HandoffEvidence{AcceptanceID: "ready", Reason: "target_input_changed", Recheck: []int{0}, Pending: []int{1}}
-	text := reviewedInputSummary(e, n, h, nil)
+	text := reviewedInputSummary(e, n, h, nil, nil)
 	if strings.Contains(text, "private") || !strings.Contains(text, "recheck=[0] pending_unverified=[1] reason=target_input_changed") || !strings.Contains(text, "manual/executor-in-status") || strings.Contains(text, "without rerunning") {
 		t.Fatal(text)
+	}
+	e.Assignment.Task = taskapi.TaskRef{Provider: "builtin", NativeID: "/integration"}
+	tasks := []taskapi.Task{{Ref: taskapi.TaskRef{NativeID: "component"}, Acceptance: "component default"}, {Ref: e.Assignment.Task, Acceptance: "发布标签由用户书面决定"}}
+	text = reviewedInputSummary(e, n, h, nil, tasks)
+	if !strings.Contains(text, tasks[1].Acceptance) || strings.Contains(text, tasks[0].Acceptance) {
+		t.Fatal(text)
+	}
+	tasks[1].Acceptance = strings.Repeat("要求", maxTextBytes)
+	text = reviewedInputSummary(e, n, nil, nil, tasks)
+	if !strings.Contains(text, "tasks material") || !strings.Contains(text, "blocks both ready_for_review and accepted") || strings.Contains(text, "要求") || len(text) > maxTextBytes {
+		t.Fatal("incomplete frozen criteria", len(text))
 	}
 	n.Action = "verify_merge_result"
 	n.CodeReferences = collaboration.CodeReferences{DeliveryID: "d", MergeRequestID: "original"}
 	e.CodeMerges = []collaboration.CodeMerge{{Input: collaboration.MergeInput{DeliveryID: "d"}, Request: codeapi.MergeRequest{RequestID: "original"}, State: codeapi.MergeApplied, Receipt: &codeapi.MergeResult{RequestID: "other", State: codeapi.MergeApplied, Result: &codeapi.VersionRef{ID: "unrelated"}}}}
-	text = reviewedInputSummary(e, n, nil, nil)
+	text = reviewedInputSummary(e, n, nil, nil, nil)
 	if strings.Contains(text, "unrelated") || !strings.Contains(text, "Read missing evidence in collaboration status --assignment task") {
 		t.Fatal(text)
 	}
 	n.Action = "report_result"
-	text = reviewedInputSummary(e, n, nil, nil)
+	text = reviewedInputSummary(e, n, nil, nil, nil)
 	if !strings.Contains(text, "in overview before reporting") || !strings.Contains(text, "accepted independent merge_result checks for the same commit and unchanged verification conditions") || strings.Contains(text, "unrelated") {
 		t.Fatal(text)
 	}

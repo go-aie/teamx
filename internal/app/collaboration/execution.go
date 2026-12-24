@@ -280,6 +280,11 @@ func newRunner(d Definition, e Execution, f taskapi.TaskFacts, c taskapi.TaskCla
 	if d.Validate() != nil || e.ValidateFormat() != nil || e.validateCodePolicyFormat(d) != nil || e.StartID == "" || e.Assignment.Phase != "prepared" || e.Assignment.Worker.RoomIdentity != d.Lead.RoomIdentity || !slices.Contains(d.Tasks, e.Assignment.Task) || f == nil || (!code && (c == nil || v == nil || len(e.DeliverySubmissions) != 0 || e.CodePreparation != nil || len(e.CodePublications) != 0 || len(e.CodeReviews) != 0 || len(e.CodeMerges) != 0 || len(e.CodeTransitions) != 0 || e.CodeReviewObservation != nil || e.Authority != nil || e.CodeCompletion != nil || e.FinalAuthorization != nil)) || (code && (h.Code == nil || h.Code.Bindings != d.CodePolicy.Bindings || h.Code.Authority == nil || h.Code.Repository == nil)) || h.Save == nil || h.Handoff == nil || h.Start == nil || h.Settle == nil {
 		return nil, taskapi.ErrInvalid
 	}
+	for _, s := range e.DeliverySubmissions {
+		if s.Managed != nil && s.Managed.State == "prepared" && (!h.Code.PreparedIntegration || e.Assignment.Task != d.Integration) {
+			return nil, codeapi.ErrConflict
+		}
+	}
 	if e.ControlRevision == 0 {
 		e.ControlRevision = 1
 	}

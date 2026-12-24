@@ -1,4 +1,4 @@
-import {codeBlockerLabel} from "../collaboration-presentation.mjs";
+import {codeBlockerLabel,isIntegrationStep,sameTask} from "../collaboration-presentation.mjs";
 
 // A business-specific card on the shared conversation timeline. It confirms
 // human intent; the existing backend launch owns all execution and recovery.
@@ -34,9 +34,9 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const mode=field('交付方式',node('select'));
  for(const [value,label] of [['code','代码开发：Review 与合入'],['task_branch','仅发布任务分支'],['non_code','非代码任务']]){const o=node('option',label);o.value=value;mode.append(o);}
  const target=field('目标分支',node('input'),'最终目标分支');target.type='text';target.maxLength=256;
- const integration=field('集成验证',node('select'),'最终集成和验证任务');
+ const options=initial.data||initial,builtin=options.selection.root.provider==='builtin';
+ const integration=builtin?null:field('集成验证',node('select'),'最终集成和验证任务');
  const backend=field('执行者',node('select'),'任务执行者');
- const options=initial.data||initial;
  const publication=options.selection.code_policy?.publication;
  if(publication){
   const download=node('button','下载确认版本');
@@ -135,7 +135,8 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   environment.textContent=remote()?'名额跨 Room 共享 · 仅文本 · 沙箱禁网。未交付修改仅保存在原设备。'
    :usingCodex()?'仅文本 · 沙箱禁网 · 无第三方 MCP、插件或额外可写目录。工作时可只读访问系统 Command Line Tools 的 Python 框架。启动前通过一次只读模型请求检查登录和线程恢复。':'';
   flow.textContent=code?'':mode.value==='task_branch'?'发布任务分支并核验交付，不合入目标分支。':'按任务要求调查、分析并交付结果，不强制创建 Review 或合入。';
-  mergeHint.textContent=op.schema===1?'旧启动卡片保留 Lead 评审后合入 Epic':!mergeMode?'合入方式不可用':mergeMode==='auto'?'子任务完成后自动合入 Epic':'Lead 评审通过后合入 Epic';
+  const branchLabel=builtin?'协作分支':'Epic';
+  mergeHint.textContent=op.schema===1?'旧启动卡片保留 Lead 评审后合入 Epic':!mergeMode?'合入方式不可用':mergeMode==='auto'?`子任务完成后自动合入 ${branchLabel}`:`Lead 评审通过后合入 ${branchLabel}`;
   const branch=target.value.trim(),destination=branch||'目标分支';
   const granted=op.selection.code_policy?.authorization?.merge_final;
   finalHint.textContent=finalInputs[1].checked
@@ -185,9 +186,11 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
      taskScope.append(item);
     }
    }
-   integration.replaceChildren();const empty=node('option','请选择最终集成和验证任务');empty.value='';integration.append(empty);
-   for(const t of op.tasks||[]){if(t.kind==='epic')continue;const o=node('option',`#${t.ref.native_id} ${t.title}`);o.value=t.ref.native_id;integration.append(o);}
-   integration.value=op.selection.integration?.native_id||'';
+   if(integration){
+    integration.replaceChildren();const empty=node('option','请选择最终集成和验证任务');empty.value='';integration.append(empty);
+    for(const t of op.tasks||[]){if(t.kind==='epic')continue;const o=node('option',`#${t.ref.native_id} ${t.title}`);o.value=t.ref.native_id;integration.append(o);}
+    integration.value=op.selection.integration?.native_id||'';
+   }
   }
   const waiting=op.status==='waiting',busy=scope.busy(op.operation_id),terminal=['completed','cancelled'].includes(op.status);
   if(terminal)scope.clearError(op.operation_id);
@@ -195,14 +198,20 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   const root=(op.tasks||[]).find(t=>t.ref.native_id===op.selection.root.native_id);
   const repo=op.selection.code_policy?.bindings?.repository_binding?.repository;
   summary.textContent=publication?`内置任务 · ${root?.title||op.selection.root.scope} · v${publication.version} · ${publication.digest.slice(0,12)}\n仓库 ${repo.instance}/${repo.repository_id}`:`${op.selection.root.scope} · #${op.selection.root.native_id}${root?' · '+root.title:''}`;
+  const final=builtin&&op.tasks?.find(t=>sameTask(t.ref,op.selection.integration));
+  if(builtin){
+   const tasks=(op.tasks||[]).filter(t=>!sameTask(t.ref,op.selection.root)&&!isIntegrationStep(t.ref));
+   const plan=isIntegrationStep(final?.ref)?'各项完成后，TeamX 将汇集成果并做最终验证。':final?`由「${final.title}」负责最终验证。`:waiting?'旧卡缺少最终任务，请取消后重新准备。':'';
+   summary.textContent+=`\n共 ${tasks.length} 项任务。${plan}`;
+  }
   if(!publication&&op.account_binding){
    summary.textContent+='\n'+[op.selection.root.instance,op.account_name,`纳入 ${op.tasks.length} 项（含根任务）`].filter(Boolean).join(' · ');
   }
-  for(const control of [mode,target,integration,backend])control.disabled=!waiting||busy;
+  for(const control of [mode,target,integration,backend].filter(Boolean))control.disabled=!waiting||busy;
   for(const input of finalInputs)input.disabled=!waiting||busy||op.schema!==2||!!op.initial.code_policy&&!publication;
   if(op.initial.code_policy){mode.disabled=true;target.disabled=true;}
   settings.hidden=terminal;start.hidden=terminal;cancel.hidden=!waiting;open.hidden=!op.launch?.room;
-  start.disabled=busy||scope.observationFailed();cancel.disabled=busy;start.textContent=busy?(remote()?'正在核对远程设备与协作环境…':usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';
+  start.disabled=busy||scope.observationFailed()||builtin&&waiting&&!final;cancel.disabled=busy;start.textContent=busy?(remote()?'正在核对远程设备与协作环境…':usingCodex()?'正在核对本机 Codex 与协作环境…':'正在核对并启动…'):waiting?'开始协作':'核对并继续原启动';
   feedback.textContent=scope.error(op.operation_id)||'';describe();
  }
  async function submit(cancelling){
@@ -210,10 +219,10 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   if(!cancelling&&remote()&&(!selectedDevices().length||selectedDevices().some(d=>!d.online||d.paused)||selectedMergeMode()!=='lead_review')){feedback.textContent='请确认至少一台在线且未暂停的设备和 Lead 评审后合入。';settings.open=true;return;}
   if(!cancelling && mode.value==='code' && !selectedMergeMode()){feedback.textContent='子任务合入方式不可用，请刷新后核对原启动卡片。';return;}
   if(!cancelling && mode.value==='code' && finalInputs[1].checked && !target.value.trim()){feedback.textContent='自动合入需要明确最终目标分支。';settings.open=true;target.focus();return;}
-  if(!cancelling && (!integration.value||!parallel.reportValidity())){feedback.textContent='请选择集成验证任务，并核对并发上限。';settings.open=true;return;}
+  if(!cancelling && (integration&&!integration.value||!parallel.reportValidity())){feedback.textContent=integration?'请选择集成验证任务，并核对并发上限。':'请核对并发上限。';settings.open=true;return;}
   const generation=scope.generation(),id=op.operation_id;
-  const selected=(op.tasks||[]).find(t=>t.ref.native_id===integration.value);
-  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model||hasRemote?{worker_backend:backend.value}:{}),...(remote()?{devices:selectedDevices().map(d=>d.id)}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),integration:selected?.ref,max_parallel_workers:Number(parallel.value)}:{})};
+  const selected=integration?(op.tasks||[]).find(t=>t.ref.native_id===integration.value):null;
+  const payload={...actions.identity(op),service_epoch:state.catalog.service_epoch,version:op.version,...(!cancelling?{...(op.codex_model||hasRemote?{worker_backend:backend.value}:{}),...(remote()?{devices:selectedDevices().map(d=>d.id)}:{}),delivery_mode:mode.value,target_branch:mode.value==='code'?target.value.trim():'',...(mode.value==='code'&&op.schema===2?{subtask_merge_mode:selectedMergeMode(),merge_final:finalInputs[1].checked}:{}),...(selected?{integration:selected.ref}:{}),max_parallel_workers:Number(parallel.value)}:{})};
   scope.begin(id);
   try {
    const receipt=await request('/v1/collaboration/startup-'+(cancelling?'cancel':'confirm'),payload,undefined,usingCodex()?95000:55000);

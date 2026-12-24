@@ -293,10 +293,18 @@ func checkCollaborationReminder(state RoomSnapshot, msg PostMessage, now time.Ti
 	return nil
 }
 
+type pickerIntegration struct {
+	Stage   string   `json:"stage"`
+	Owner   string   `json:"owner"`
+	Action  string   `json:"action"`
+	Reasons []string `json:"reasons,omitempty"`
+}
+
 type collaborationPickerSummary struct {
-	Attention string `json:"attention,omitempty"`
-	Total     int    `json:"total,omitempty"`
-	Completed int    `json:"completed,omitempty"`
+	Integration *pickerIntegration `json:"integration,omitempty"`
+	Attention   string             `json:"attention,omitempty"`
+	Total       int                `json:"total,omitempty"`
+	Completed   int                `json:"completed,omitempty"`
 }
 
 // Read saved progress only for a visible collaboration picker row. Keep full
@@ -321,9 +329,6 @@ func (m *roomManager) collaborationAttentionSummary(req collaborationUIRequest) 
 	}
 	in.Now = time.Now().UTC()
 	progress := collaboration.ProjectProgress(in)
-	if progress.Freshness.Complete && !progress.Freshness.Stale && progress.Unclassified == 0 {
-		result.Total, result.Completed = progress.Total, progress.Counts["completed"]
-	}
 	if progress.PendingAnswers > 0 {
 		result.Attention = "answer"
 	}
@@ -334,6 +339,15 @@ func (m *roomManager) collaborationAttentionSummary(req collaborationUIRequest) 
 				break
 			}
 		}
+	}
+	if progress.Freshness.Complete && !progress.Freshness.Stale && progress.Unclassified == 0 {
+		if step := countPlanTasks(facts.Scope, &progress); step != nil {
+			result.Integration = &pickerIntegration{Stage: step.Stage, Owner: step.Next.Owner, Action: step.Next.Action}
+			for _, reason := range step.Reasons {
+				result.Integration.Reasons = append(result.Integration.Reasons, reason.Code)
+			}
+		}
+		result.Total, result.Completed = progress.Total, progress.Counts["completed"]
 	}
 	return result, nil
 }

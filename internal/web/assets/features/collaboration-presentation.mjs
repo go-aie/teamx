@@ -4,6 +4,9 @@ import { renderAvatar } from '../avatars.mjs';
 import {createListIcon,createTopologyIcon,createStateIcon,updateStateIcon} from '../icons.mjs';
 
 export const taskKey = ref => JSON.stringify([ref?.provider, ref?.instance, ref?.scope, ref?.native_id]);
+export const isIntegrationStep = ref => ref?.provider==='builtin' && ref.native_id==='/integration';
+export const taskNumber = ref => isIntegrationStep(ref)?'最终集成':`#${ref.native_id}`;
+export const taskHeading = (ref,title) => isIntegrationStep(ref)?(title||'最终集成与验证'):`#${ref.native_id}\u00a0${title||`任务 #${ref.native_id}`}`;
 export const sameTask = (a,b) => !!a && !!b && taskKey(a) === taskKey(b);
 export function taskWorker(p, assignments = [], members = []) {
  if (!['preparing','executing','submitting_delivery','reworking','supplemental_verification'].includes(p?.stage)) return null;
@@ -234,13 +237,24 @@ export function matchesFilter(p,filter,{operator,operations=[]}={}) {
  const attention=p?.next?.owner==='operator' || p?.reasons?.some(r=>r.impact==='needs_attention'||r.impact==='blocks_acceptance') || p?.stage==='unknown';
  return filter==='attention' ? !!(pending||attention||operations.some(o=>o.assignment_id===p?.assignment_id&&o.needs_human&&o.human_id===operator)) : !!attention;
 }
-export function summaryLabel(progress) {
+export function integrationLabel(step,complete) {
+ if(step.stage==='completed')return complete?'协作已完成':'集成结果待核对';
+ const label=stageLabel(step);
+ if(step.reasons?.some(r=>r.code==='execution_error')&&label===stageLabels[step.stage]&&['executing','needs_check','unknown'].includes(step.stage))return '集成执行失败，待核对';
+ if(label===stageLabels.executing)return '正在集成验证';
+ if(label===stageLabels.waiting_dependencies)return '待集成验证';
+ return '最终集成 · '+label;
+}
+export function summaryLabel(progress,canComplete=true) {
  if(!progress)return '任务状态待同步';
  const counts=progress.counts||{},cancelled=progress.cancelled?[`已取消 ${progress.cancelled}`]:[];
- if(progress.tasks?.some(p=>p.code)) {
+ const step=progress.tasks?.find(p=>isIntegrationStep(p.task_ref));
+ if(step||progress.tasks?.some(p=>p.code)) {
+  const complete=canComplete&&progress.freshness.complete&&!progress.freshness.stale&&!progress.unclassified&&progress.total>0&&counts.completed===progress.total;
+  const headline=step?[`任务 ${counts.completed||0}/${progress.total}`,integrationLabel(step,complete)]:[`已完成 ${counts.completed||0}/${progress.total}`];
   const labels=new Map();
-  for(const p of progress.tasks)if(!p.container&&p.native&&!['completed','cancelled'].includes(p.stage)) {const label=stageLabel(p);labels.set(label,(labels.get(label)||0)+1);}
-  return [`已完成 ${counts.completed||0}/${progress.total}`,...[...labels].map(([label,n])=>`${label} ${n}`),...cancelled,...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
+  for(const p of progress.tasks)if(p!==step&&!p.container&&p.native&&!['completed','cancelled'].includes(p.stage)) {const label=stageLabel(p);labels.set(label,(labels.get(label)||0)+1);}
+  return [...headline,...[...labels].map(([label,n])=>`${label} ${n}`),...cancelled,...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
  }
  return [`已完成 ${counts.completed||0}/${progress.total}`,...Object.entries(counts).filter(([stage,n])=>n&&stage!=='completed').map(([stage,n])=>`${stageLabels[stage]||'状态待核实'} ${n}`),...cancelled,...(!progress.freshness.complete||progress.unclassified?['范围待同步']:[])].join(' · ');
 }

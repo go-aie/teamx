@@ -558,6 +558,43 @@ func TestScionBranchReadBudget(t *testing.T) {
 	}
 }
 
+func TestPreparedReviewDiff(t *testing.T) {
+	for _, mode := range []string{"empty", "mismatch", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeReviewFixture(t)
+			f.q.Publication.PreparedFrom = "original-preparation"
+			f.a.managed = &scionManagedReviews{r: f.a, operations: codeOperationMemory{}}
+			// Stop at the next gate. Only a matching nonempty diff may reach it.
+			reached := false
+			f.a.managed.access.Execute = func(context.Context, ...string) ([]byte, error) {
+				reached = true
+				return nil, taskapi.ErrPermissionDenied
+			}
+			f.a.execute = func(ctx context.Context, args ...string) ([]byte, error) {
+				if args[3] != "diff" {
+					return f.run(ctx, args...)
+				}
+				from := "c1" + strings.Repeat("a", 64)
+				if !reflect.DeepEqual(args[3:], []string{"diff", from, f.head, "--name-only"}) {
+					t.Fatal(args)
+				}
+				d := scionDelta{Schema: "scion.cli.diff/v1", From: from, To: f.head, Files: []scionDeltaFile{}}
+				if mode != "empty" {
+					d.Files = append(d.Files, scionDeltaFile{Path: "real", Status: "A"})
+				}
+				if mode == "mismatch" {
+					d.From = f.head
+				}
+				return json.Marshal(d)
+			}
+			_, err := f.a.Create(t.Context(), f.q)
+			if !errors.Is(err, codeapi.ErrNotApplied) || f.writes != 0 || reached != (mode == "changed") || mode == "empty" && !strings.Contains(err.Error(), "no_target_diff") {
+				t.Fatal(err, reached)
+			}
+		})
+	}
+}
+
 func TestIndependentReviewIntent(t *testing.T) {
 	f := newNativeReviewFixture(t)
 	store := codeOperationMemory{}

@@ -161,12 +161,17 @@ func TestScionPublicationWorkspaceTimeout(t *testing.T) {
 }
 
 func TestScionCodePublicationPrewritePreservesCopy(t *testing.T) {
-	for _, mode := range []string{"dirty", "wrong-head", "short-id", "branch-as-version", "tag-as-version", "wrong-branch", "wrong-repository", "sparse", "conflict", "metadata-symlink"} {
+	for _, mode := range []string{"dirty", "prepared-head", "wrong-head", "short-id", "branch-as-version", "tag-as-version", "wrong-branch", "wrong-repository", "sparse", "conflict", "metadata-symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			n := nativePublicationFixture(t)
 			switch mode {
 			case "dirty":
 				n.dirty = true
+			case "prepared-head":
+				n.pending = false
+				n.local = n.base
+				n.q.ExpectedHead.ID = n.base
+				n.state()
 			case "wrong-head":
 				n.q.ExpectedHead.ID = n.base
 			case "short-id":

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -30,6 +31,9 @@ func (g *commitGit) Changes(_ context.Context, q codeapi.PrepareRequest) (codeap
 		d.Files = []codeapi.FileChange{{Path: "one.txt", Kind: "M"}}
 	}
 	data, err := os.ReadFile(filepath.Join(q.Directory, "one.txt"))
+	if os.IsNotExist(err) && len(d.Files) == 0 {
+		err = nil
+	}
 	d.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	return d, err
 }
@@ -66,7 +70,7 @@ func (f *publicationScopeFault) ReadScope(ctx context.Context, scope taskapi.Sco
 }
 
 func TestCodeSubmissionManagedCommit(t *testing.T) {
-	for _, scenario := range []string{"drift", "lost-save", "pending-before-write", "verification", "rework", "scope-transient", "scope-unavailable"} {
+	for _, scenario := range []string{"prepared", "drift", "lost-save", "pending-before-write", "verification", "rework", "scope-transient", "scope-unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, v, repo := reviewFixture(t)
 			g := &commitGit{reviewGit: repo}
@@ -99,6 +103,57 @@ func TestCodeSubmissionManagedCommit(t *testing.T) {
 				}
 				in.Review.Title, in.Review.Body = "One", "Checked one"
 				return in
+			}
+			if scenario == "prepared" {
+				in := input()
+				in.Changes = nil
+				rev := r.Snapshot().Revision
+				if err := r.SubmitDelivery(t.Context(), "ordinary", r.Worker(), rev, in); err == nil {
+					t.Fatal("ordinary first delivery without changes")
+				}
+				r.host.Code.PreparedIntegration = true
+				missing := in
+				missing.AuthorChecks = nil
+				if err := r.SubmitDelivery(t.Context(), "missing", r.Worker(), rev, missing); err == nil {
+					t.Fatal("missing checks")
+				}
+				pending := in
+				pending.Unverified = []string{"Waiting for the release label"}
+				var diagnostic *Diagnostic
+				err := r.SubmitDelivery(t.Context(), "pending", r.Worker(), rev, pending)
+				if !errors.As(err, &diagnostic) || diagnostic.Field != "delivery.unverified" || diagnostic.Outcome != "not_applied" || !strings.Contains(diagnostic.Hint, "collaboration question") || len(r.Snapshot().DeliverySubmissions) != 0 {
+					t.Fatal("unresolved prepared integration", err)
+				}
+				submitFixture(t, h, "delivery", in)
+				advanceSubmission(t, h)
+				e := r.Snapshot()
+				if e.CodePublications[0].Receipt.PreparedFrom != e.CodePreparation.Request.RequestID {
+					t.Fatal("lost preparation")
+				}
+				ordinary := r.host
+				services := *r.host.Code
+				services.PreparedIntegration = false
+				ordinary.Code = &services
+				if _, err := newRunner(r.definition, e, r.facts, nil, nil, ordinary); !errors.Is(err, codeapi.ErrConflict) {
+					t.Fatal("prepared candidate without frozen permission", err)
+				}
+				v.lost = true
+				if err := r.AdvanceCode(t.Context()); err == nil || v.creates.Load() != 1 {
+					t.Fatal("lost review", err)
+				}
+				restartSubmission(t, h)
+				if err := h.r.Recover(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.r.Control(t.Context(), "resume", "continue", 0); err != nil {
+					t.Fatal(err)
+				}
+				advanceSubmission(t, h)
+				e = h.r.Snapshot()
+				if e.Delivery == nil || e.Delivery.Commit != g.base || g.writes != 0 || g.published.Load() != 0 || v.creates.Load() != 1 || v.inspects.Load() == 0 {
+					t.Fatal(e.View())
+				}
+				return
 			}
 			write("one")
 			if scenario == "verification" {
@@ -245,6 +300,27 @@ func TestCodeSubmissionManagedCommit(t *testing.T) {
 
 			next.Changes = []string{}
 			want := 1
+			if scenario == "verification" {
+				rev := r.Snapshot().Revision
+				var diagnostic *Diagnostic
+				err := r.SubmitDelivery(t.Context(), "technical", r.Worker(), rev, next)
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != "technical_request_id_reused" || diagnostic.Outcome != "not_applied" {
+					t.Fatal("technical request reused as submission", err)
+				}
+				err = r.SubmitDelivery(t.Context(), e.DeliveryID, r.Worker(), rev, next)
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != "delivery_id_reused" || diagnostic.Outcome != "not_applied" || diagnostic.OperationID != e.DeliveryID || r.Snapshot().Revision != rev {
+					t.Fatal("earlier delivery reused as revision", err)
+				}
+				if err := r.SubmitDelivery(t.Context(), s.ID, r.Worker(), s.Revision, s.Input); err != nil {
+					t.Fatal("earlier delivery replay", err)
+				}
+				missing := next
+				missing.Review.Title, missing.Review.Body = "", ""
+				err = r.SubmitDelivery(t.Context(), "replacement", r.Worker(), rev, missing)
+				if !errors.As(err, &diagnostic) || diagnostic.Reason != "review_text_invalid" || diagnostic.Outcome != "not_applied" || r.Snapshot().Revision != rev {
+					t.Fatal("missing review text", err)
+				}
+			}
 			if scenario == "rework" {
 				if err := r.SubmitDelivery(t.Context(), "noop", r.Worker(), r.Snapshot().Revision, next); err == nil {
 					t.Fatal("empty rework")

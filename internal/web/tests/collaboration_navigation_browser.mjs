@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {resolve,extname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {collaborationNavigationFixture} from './collaboration_navigation_fixture.mjs';
-import {checkCollaborationStates} from './collaboration_state_browser_checks.mjs';
+import {checkCollaborationStates,checkBuiltinIntegration} from './collaboration_state_browser_checks.mjs';
 
 const {chromium}=createRequire(new URL('../../../packaging/verifier/package.json',import.meta.url))('playwright');
 const assets=fileURLToPath(new URL('../assets/',import.meta.url)),output=resolve(process.argv[2]||'.local/acceptance/collaboration-navigation');
@@ -244,7 +244,9 @@ try {
     await page.locator('#collaboration-list-view').click();
     await page.locator('#collaboration-task-2').click({position:{x:20,y:20}});
     console.log(`${name}: recovery, details, overflow and original-assignment continuation passed`);
+    await page.locator('#collaboration-detail').waitFor({state:'visible'});
     await checkCollaborationStates({page,api,refresh,name,output,width});
+    await checkBuiltinIntegration({page,api,refresh,name,output});
     await context.close();
   }
   assert.deepEqual(errors,[]);

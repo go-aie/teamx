@@ -1,5 +1,5 @@
 import {dependencyGraph,layoutGraph} from './collaboration-graph.mjs';
-import {taskDescription,taskRefLabel,matchesFilter,taskVisual,createStageBadge,updateStageBadge,taskWorker,createTaskWorkerLabel} from './collaboration-presentation.mjs';
+import {taskHeading,taskDescription,taskRefLabel,matchesFilter,taskVisual,createStageBadge,updateStageBadge,taskWorker,createTaskWorkerLabel} from './collaboration-presentation.mjs';
 import {createCanvasToolIcon} from '../icons.mjs';
 
 export function createTopology({document,window,onSelect,onOpenWorker,nodeID,prefix='collaboration',describe=taskDescription,helpText,onClear}) {
@@ -57,7 +57,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID,pre
    b.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.width}px`;
    const {open,name,meta,notes}=b.card;
    open.setAttribute('aria-pressed',String(selected===n.key));
-   const fullTitle=`#${n.task.ref.native_id}\u00a0${n.task.title||`任务 #${n.task.ref.native_id}`}`;name.textContent=fullTitle;name.title=fullTitle;
+   const fullTitle=taskHeading(n.task.ref,n.task.title);name.textContent=fullTitle;name.title=fullTitle;
    const description=describe(n.progress,n.incoming),{label:stage,summary}=description;
    updateStageBadge(meta.firstChild,n.progress,description);
    const worker=taskWorker(n.progress,assignments,members),workerSignature=JSON.stringify([worker?.agentID,worker?.member?.membership_id,worker?.name,worker?.label,connected]);

@@ -114,7 +114,7 @@ func (e Execution) reviewCheckID() string {
 	case "saved":
 		p := e.currentCodePublication()
 		if p == nil || p.Failure != nil || p.Request.RequestID != v.Input.PublicationID || p.Receipt.RequestID != v.Request.Publication.RequestID ||
-			p.Receipt.Head != v.Request.Publication.Head || p.BindingID != v.BindingID || p.Bindings != v.Bindings || p.Assignment != e.Assignment ||
+			p.Receipt.PreparedFrom != v.Request.Publication.PreparedFrom || p.Receipt.Head != v.Request.Publication.Head || p.BindingID != v.BindingID || p.Bindings != v.Bindings || p.Assignment != e.Assignment ||
 			!e.canCheckSubmission() || e.Error != "code_execution_requires_reconciliation" || v.Failure.Stage != "authority_observe" ||
 			v.Assignment != e.Assignment || v.Snapshot == nil || !v.matchesSnapshot(*v.Snapshot) {
 			return ""
@@ -171,7 +171,7 @@ func (r *Runner) reviewMatches(v CodeReview) bool {
 		return false
 	}
 	for _, p := range r.record.CodePublications {
-		if p.Request.RequestID == v.Input.PublicationID && p.State == "published" && p.Receipt != nil && r.publicationMatches(p) && p.Receipt.RequestID == v.Request.Publication.RequestID && p.Receipt.Head == v.Request.Publication.Head {
+		if p.Request.RequestID == v.Input.PublicationID && p.State == "published" && p.Receipt != nil && r.publicationMatches(p) && p.Receipt.RequestID == v.Request.Publication.RequestID && p.Receipt.PreparedFrom == v.Request.Publication.PreparedFrom && p.Receipt.Head == v.Request.Publication.Head {
 			return true
 		}
 	}

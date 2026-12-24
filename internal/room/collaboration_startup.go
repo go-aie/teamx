@@ -343,6 +343,7 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return nil, ErrIdentity
 	}
 	var preview collaborationPreviewView
+	selection := in
 	if in.Root.Provider == "builtin" {
 		if in.CodePolicy == nil || in.CodePolicy.Authorization.MergeFinal {
 			return nil, ErrIdentity
@@ -350,16 +351,18 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		if _, err := collaborationCodePreflight(in, human.ID); err != nil {
 			return nil, err
 		}
-		o, e := m.previewTasks(ctx, in, human, epoch)
+		if in.Integration.NativeID == localtasks.IntegrationID {
+			return nil, invalidField("integration", "请省略集成任务，由 TeamX 根据计划确定。未启动。")
+		}
+		o, final, e := m.previewCodeTasks(ctx, in, human, epoch)
 		if e != nil {
 			return nil, e
 		}
-		for _, t := range o.Tasks {
-			v := m.collaborationTaskProjection(t)
-			// The card links to the immutable package instead of copying its contents.
-			v.Body, v.Acceptance, v.DesignDoc = "", "", ""
-			preview.Tasks = append(preview.Tasks, v)
+		if e = collaboration.CheckCodeIntegration(in.Root, final, o); e != nil {
+			return nil, invalidField("integration", e.Error()+"。未启动，请省略集成任务由 TeamX 集成，或按实际需要修订依赖。")
 		}
+		selection.Integration = final
+		preview.Tasks = m.builtinStartupTasks(o)
 	} else {
 		value, err := m.collaborationPreview(ctx, collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: req.RoomIdentity, ServiceEpoch: epoch, Caller: human}, PlatformID: in.PlatformID, PlatformVersion: in.PlatformVersion, Root: in.Root})
 		if err != nil {
@@ -367,7 +370,6 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		}
 		preview = value.(collaborationPreviewView)
 	}
-	selection := in
 	selection.ConfirmStart = false
 	if selection.Integration == (taskapi.TaskRef{}) {
 		selection.Integration = defaultCollaborationIntegration(preview.Tasks)
@@ -429,6 +431,9 @@ func (m *roomManager) prepareCollaborationStartup(ctx context.Context, req colla
 		return old, e
 	}
 	if err := m.checkCollaborationLaunchIntent(collaborationCreateRequest{CreateID: req.OperationID, Caller: human, collaborationSelection: in}); err != nil {
+		return nil, err
+	}
+	if err := m.checkBuiltinStartup(selection, s.ID, human, req.RoomIdentity); err != nil {
 		return nil, err
 	}
 	if err := m.saveCollaborationStartupLocked(s); err != nil {
@@ -588,6 +593,10 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 			return nil, ErrRequest
 		}
 		selection.TargetBranch = req.TargetBranch
+		if selection.Root.Provider == "builtin" && (selection.Integration == (taskapi.TaskRef{}) || req.Integration != (taskapi.TaskRef{}) && req.Integration != selection.Integration) {
+			m.mu.Unlock()
+			return nil, conflictReason("integration", "集成范围与启动卡不一致，未启动。", "请核对原卡，旧卡缺少最终任务时请取消后重新准备。")
+		}
 		if req.Integration != (taskapi.TaskRef{}) {
 			selection.Integration = req.Integration
 		}
@@ -659,16 +668,8 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 	if err != nil {
 		return nil, err
 	}
-	if resolved.Root.Provider == "builtin" {
-		v, e := builtinVersion(resolved.Root, resolved.CodePolicy)
-		if e != nil || v.Owner.Human != req.Caller.ID || v.Owner.RoomIdentity != req.RoomIdentity || v.Owner.Space != m.collaborationSpaceID() || m.taskSets == nil {
-			return nil, ErrIdentity
-		}
-		if e = m.taskSets.CheckReservation(v, s.ID); errors.Is(e, localtasks.ErrConflict) {
-			return nil, conflictReason("task_set", "任务集版本或执行状态已变化。", "请重新查看正文、附件和任务状态，再准备启动卡。")
-		} else if e != nil {
-			return nil, e
-		}
+	if err := m.checkBuiltinStartup(resolved, s.ID, req.Caller, req.RoomIdentity); err != nil {
+		return nil, err
 	}
 	// Only a human confirmation can grant the newly resolved target. Existing
 	// policies (including accepted retries) already own their authorization.
@@ -705,6 +706,9 @@ func (m *roomManager) controlCollaborationStartup(ctx context.Context, req colla
 				return nil, err
 			}
 		}
+	}
+	if resolved.Root.Provider == "builtin" && s.Status == "waiting" && blocked == nil && !reflect.DeepEqual(s.Tasks, m.builtinStartupTasks(observation)) {
+		return nil, conflictReason("task_set", "执行范围与启动卡不一致，未启动。", "请取消旧卡并重新准备。")
 	}
 	var updated []collaborationTaskView
 	var change string
@@ -834,4 +838,33 @@ func startupScopeChange(before, after []collaborationTaskView) string {
 		}
 	}
 	return strings.Join(changes, "、")
+}
+
+func (m *roomManager) builtinStartupTasks(o taskapi.Observation) []collaborationTaskView {
+	var tasks []collaborationTaskView
+	for _, t := range o.Tasks {
+		v := m.collaborationTaskProjection(t)
+		// The card links to the immutable package instead of copying its contents.
+		v.Body, v.Acceptance, v.DesignDoc = "", "", ""
+		tasks = append(tasks, v)
+	}
+
+	return tasks
+}
+
+// The version may have changed during repository preflight. Check again
+// before publishing the card and before accepting it, without reserving.
+func (m *roomManager) checkBuiltinStartup(resolved collaborationSelection, id string, human Caller, source RoomIdentity) error {
+	if resolved.Root.Provider == "builtin" {
+		v, e := builtinVersion(resolved.Root, resolved.CodePolicy)
+		if e != nil || v.Owner.Human != human.ID || v.Owner.RoomIdentity != source || v.Owner.Space != m.collaborationSpaceID() || m.taskSets == nil {
+			return ErrIdentity
+		}
+		if e = m.taskSets.CheckReservation(v, id); errors.Is(e, localtasks.ErrConflict) {
+			return conflictReason("task_set", "任务集版本或执行状态已变化。", "请重新查看正文、附件和任务状态，再准备启动卡。")
+		} else if e != nil {
+			return e
+		}
+	}
+	return nil
 }

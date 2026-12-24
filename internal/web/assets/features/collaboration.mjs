@@ -10,7 +10,7 @@ import {renderCollaborationViewer} from './collaboration-viewer.mjs';
 import { agentName, compactAgentName } from "../agent-names.mjs";
 import { markdownHTML } from "../markdown.mjs";
 import { createMoreIcon } from "../icons.mjs";
-import { taskKey, sameTask, withWorkerWait, recoveryCheck, stageLabel, runtimeLabel, reasonLabel, taskListSummary, codeHandlerLabel, taskVisual, taskWorker, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
+import { taskKey, taskNumber, sameTask, withWorkerWait, recoveryCheck, stageLabel, runtimeLabel, reasonLabel, taskListSummary, codeHandlerLabel, taskVisual, taskWorker, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
 
 // One inspector over managed operations. Pending writes retain their original
 // identities and payloads; navigation never changes a saved recipient.
@@ -46,7 +46,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  const taskDOM=ref=>'collaboration-task-'+((view.progress?.tasks||view.tasks||[]).filter(t=>(t.task_ref||t.ref).native_id===ref.native_id).length===1?ref.native_id:encodeURIComponent(taskKey(ref)));
  const currentAssignment=t=>view?.assignments.find(a=>sameTask(a.task,t.ref)&&a.id===progress(t)?.assignment_id);
  const title=t=>t?.title||`任务 #${t?.ref.native_id||'未知'}`;
- const workerLabel=a=>a?`${view.presets.find(p=>p.id===a.preset)?.name||a.preset} · #${a.task.native_id} · 执行 ${view.assignments.filter(v=>sameTask(v.task,a.task)).findIndex(v=>v.id===a.id)+1}`:'尚未安排';
+ const workerLabel=a=>a?`${view.presets.find(p=>p.id===a.preset)?.name||a.preset} · ${taskNumber(a.task)} · 执行 ${view.assignments.filter(v=>sameTask(v.task,a.task)).findIndex(v=>v.id===a.id)+1}`:'尚未安排';
  const recipientLabel=id=>id===view?.scope.lead.membership_id?'负责人':workerLabel(view?.assignments.find(a=>a.worker.membership_id===id));
  const authorLabel=author=>author.kind==='agent'?(author.id===view?.scope.lead.agent_id?'负责人':workerLabel(view?.assignments.find(a=>a.worker.agent_id===author.id))):author.id;
  const terminal=e=>['completed','released','rejected'].includes(e?.phase);
@@ -78,9 +78,12 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
  function renderSummary(){
   const p=view.progress;
   const root=view.tasks?.find(t=>sameTask(t.ref,view.scope.root));
+  const integration=tasks().find(t=>sameTask(t.ref,view.scope.integration)),a=integration&&currentAssignment(integration),e=execution(a);
+  const sourceStale=view.stale||p?.freshness.stale||!p?.freshness.complete||!state.catalogConnected||!state.connected;
+  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&p.total>0&&p.counts.completed===p.total&&progress(integration)?.stage==='completed'&&e?.delivery;
   renderTaskOverview(document,{heading:$('collaboration-task-title'),goal:$('collaboration-goal'),
    summary:$('collaboration-summary'),observation:$('collaboration-freshness'),warning:$('collaboration-source-warning')},
-   {title:root?.title||room()?.name,body:root?.kind==='epic'?root.body:'',progress:p,
+   {title:root?.title||room()?.name,body:root?.kind==='epic'?root.body:'',progress:p,canComplete:!!success,
     disconnected:!state.connected||!state.catalogConnected,stale:view.stale,observedAt:view.observed_at});
   $('collaboration-occupancy').textContent=p?`占用执行名额 ${p.occupied}/${view.max_parallel_workers} · 模型回合运行 ${p.running}${p.runtime_complete?'':'（部分状态未知）'}`:'执行名额与回合状态待同步';
   const count=p?.pending_answers||0,queued=(p?.tasks||[]).filter(t=>t.stage==='merge_pending'&&t.next?.owner==='operator'&&t.next?.action==='reconcile').length;
@@ -88,10 +91,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const items=Math.max(0,(p?.operator_items||0)-queued)+additional;
   if(attentionCount!==count+items){attentionCount=count+items;conversationToolsUI.render?.();}
   const capability=$('collaboration-code-availability');capability.textContent=view.code_workflow?.missing?.length?'完整代码评审与合入暂不可启动：'+view.code_workflow.missing.map(codeBlockerLabel).join('；')+'。当前所选来源的能力说明不替代启动核对。':'';capability.hidden=!capability.textContent;
-  const integration=tasks().find(t=>sameTask(t.ref,view.scope.integration)),a=integration&&currentAssignment(integration),e=execution(a);
   const policy=$('collaboration-code-policy');policy.hidden=!view.scope.code_policy;policy.textContent=codePolicySummary(view.scope.code_policy,progress(integration)?.code?.final_authorization).join('\n');
-  const sourceStale=view.stale||!p?.freshness.complete||!state.catalogConnected||!state.connected;
-  const success=!sourceStale&&!view.control.pending&&view.status==='prepared'&&p.total>0&&p.counts.completed===p.total&&progress(integration)?.stage==='completed'&&e?.delivery;
   const result=progress(integration)?.code?.merges?.find(m=>m.state==='merged'&&m.receipt?.result)?.receipt.result.id;
   $('collaboration-final').textContent=success&&view.scope.code_policy?`任务及最终目标交付已完成 · ${view.scope.code_policy.target.name} · ${result||'准确结果见原回执'}\n结果核验：见具名负责人报告。任务来源完成与本地结清已由服务确认；不含部署。`:success?`任务与集成交付已完成 · ${e.delivery.branch} · ${e.delivery.commit}\n验证记录：${e.delivery.verification_refs?.join('；')||'见原记录'}\n原交付未验项：${e.delivery.unverified?.join('；')||'执行者未列出'}；处理结论见验收记录。\n操作范围：${view.scope.operation_scope.join('、')}。目标分支合入／部署未执行。`:`整体尚未完成${sourceStale?' · 来源待同步':' · 以任务阶段与集成交付为准'}`;
   $('collaboration-delivery-open').hidden=!success;

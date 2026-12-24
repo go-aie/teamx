@@ -19,11 +19,15 @@ import (
 // Authority is constructed by the trusted execution host, never from client
 // completion data. Bind the code destination as well as the worker tenure.
 func (s *Store) Authority(v Version, task taskapi.TaskRef, h Holder, review codeapi.ReviewBinding, target codeapi.BranchRef) taskapi.Authority {
-	return &authority{facts{s, v, h.Worker.RoomIdentity}, task, h, review, target}
+	return s.Facts(v, h.Worker.RoomIdentity).Authority(task, h, review, target)
+}
+
+func (f Facts) Authority(task taskapi.TaskRef, h Holder, review codeapi.ReviewBinding, target codeapi.BranchRef) taskapi.Authority {
+	return &authority{f, task, h, review, target}
 }
 
 type authority struct {
-	facts
+	Facts
 	task   taskapi.TaskRef
 	holder Holder
 	review codeapi.ReviewBinding
@@ -130,7 +134,7 @@ func (a *authority) apply(ctx context.Context, task taskapi.TaskRef, op operatio
 	root := a.version.Root()
 	root.NativeID = task.NativeID
 	w, r := a.holder.Worker, a.review
-	if task != a.task || task != root || a.holder.Assignment == "" ||
+	if w.RoomIdentity != a.room || task != a.task || task != root || a.holder.Assignment == "" ||
 		w.RoomID == "" || w.RoomInstance == "" || w.AgentID == "" || w.MembershipID == "" ||
 		r.Access.SpaceID != a.version.Owner.Space || r.Provider == "" || r.Instance == "" || r.Scope == "" ||
 		r.Repository.Provider == "" || r.Repository.Instance == "" || r.Repository.RepositoryID == "" ||
@@ -155,7 +159,8 @@ func (a *authority) apply(ctx context.Context, task taskapi.TaskRef, op operatio
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if !slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.ID == task.NativeID }) {
+	derived := task.NativeID == IntegrationID && task == a.integration
+	if !derived && !slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.ID == task.NativeID }) {
 		return zero, taskapi.ErrInvalid
 	}
 	id := task.NativeID
@@ -183,7 +188,7 @@ func (a *authority) apply(ctx context.Context, task taskapi.TaskRef, op operatio
 	}
 	entry := receipt{Task: id, Action: op.action, Digest: digest, Claim: string(op.claim)}
 	if op.action == "acquire" {
-		if !slices.Contains(v.Ready, id) {
+		if derived && !st.integrationReady(v) || !derived && !slices.Contains(v.Ready, id) {
 			return zero, taskapi.ErrConflict
 		}
 		entry.Generation = st.Revision + 1
@@ -261,10 +266,12 @@ func (st *snapshot) change(id string, h holding, op operation) error {
 			return taskapi.ErrConflict
 		}
 		if op.action == "complete" {
-			if st.Results == nil {
-				st.Results = map[string]Result{}
+			if id != IntegrationID {
+				if st.Results == nil {
+					st.Results = map[string]Result{}
+				}
+				st.Results[id] = Result{State: Completed, At: time.Now().UTC()}
 			}
-			st.Results[id] = Result{State: Completed, At: time.Now().UTC()}
 			delete(st.Run.Active, id)
 		} else {
 			h.Candidate = nil

@@ -93,6 +93,8 @@ func (m *roomManager) saveTaskPlan(r *http.Request, svc *service, q taskSetReque
 	switch {
 	case errors.Is(err, localtasks.ErrDenied):
 		return nil, ErrIdentity
+	case errors.Is(err, localtasks.ErrAcceptanceHeading):
+		return repair(err)
 	case errors.Is(err, localtasks.ErrDeletion):
 		return repair(fmt.Errorf("%w。仅对用户明确要求移除的原文件逐个传 --delete，否则请保留原文件", err))
 	case errors.Is(err, localtasks.ErrConflict):

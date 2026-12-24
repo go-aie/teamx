@@ -243,6 +243,51 @@ func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
 		t.Fatal("wrong source message")
 		return collaborationStartupRequest{}
 	}
+	confirm := func(id string, v3 *localtasks.Package, start collaborationStartupRequest) {
+		t.Helper()
+		other := start
+		other.Caller.ID = "other"
+		if _, err := m.controlCollaborationStartup(t.Context(), other, "startup-confirm"); !errors.Is(err, ErrIdentity) {
+			t.Fatal("expected author check", err)
+		}
+		if _, err := m.controlCollaborationStartup(t.Context(), start, "startup-confirm"); err != nil {
+			t.Fatal(err)
+		}
+		confirmed = true
+		view, err := m.taskSets.Get(owner, id)
+		if err != nil || view.Room == nil || view.Version != 3 {
+			t.Fatal("not bound", err)
+		}
+		q := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: *view.Room, ServiceEpoch: m.epoch}, Caller: humanCaller}
+		waitDispatch(t, m, q, func(j collaborationJournal) bool { return len(j.Assignments) > 0 })
+		progress, err := m.readCollaborationProgress(t.Context(), *view.Room)
+		if err != nil || progress.Scope == nil || progress.Scope.Root.Scope != id || progress.Scope.CodePolicy.Publication.Digest != view.Digest {
+			t.Fatal("wrong progress", err)
+		}
+		var tasks []string
+		for _, task := range progress.Tasks {
+			if task.Kind != "epic" {
+				tasks = append(tasks, task.Ref.NativeID)
+			}
+		}
+		slices.Sort(tasks)
+		var want []string
+		for _, task := range v3.Tasks {
+			want = append(want, task.ID)
+		}
+		if progress.Scope.Integration.NativeID == localtasks.IntegrationID {
+			want = append(want, localtasks.IntegrationID)
+		}
+		slices.Sort(want)
+		t.Logf("v3 dispatch tasks=%v final=%s", tasks, progress.Scope.Integration.NativeID)
+		if natural == nil && (!slices.Equal(tasks, []string{"api", "verify"}) || progress.Scope.Integration.NativeID != "verify") {
+			t.Fatal("expected api followed by verify", tasks)
+		}
+		if !slices.Equal(tasks, want) {
+			t.Fatal("missing progress", tasks)
+		}
+		checkExecution()
+	}
 	if natural != nil {
 		discuss := func(prompt string) {
 			t.Helper()
@@ -325,7 +370,7 @@ func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
 		if _, err := m.controlCollaborationStartup(t.Context(), cancel, "startup-cancel"); err != nil {
 			t.Fatal(err)
 		}
-		revision("继续调整，把兼容性检查加到验收标准里", v2, 3)
+		v3 := revision("继续调整，把兼容性检查加到验收标准里", v2, 3)
 		if _, err := m.controlCollaborationStartup(t.Context(), cancel, "startup-confirm"); err != nil {
 			t.Fatal(err)
 		}
@@ -333,6 +378,8 @@ func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
 			t.Fatal("cancelled card reused")
 		}
 		checkExecution()
+		start := requestStartup(id, 3, "按调整后的计划开始协作，仓库 "+repo+"，目标分支 main。")
+		confirm(id, v3, start)
 		return
 	}
 	first, _ := turn("请在本会话新建内置任务计划《导出报表》，只建稿。请按以下 ID 和内容建立两项任务。\n- api 实现 CSV 导出，api 的验收标准原文为「空结果保留表头」。\n- verify 联调，依赖 api。")
@@ -399,35 +446,7 @@ func runTaskPlanRealDSH(t *testing.T, natural *naturalPlanCase) {
 		t.Fatal("expected conflict on old version", err)
 	}
 	start := launch(3, "请按修改后的《导出报表》v3 启动代码协作")
-	other := start
-	other.Caller.ID = "other"
-	if _, err := m.controlCollaborationStartup(t.Context(), other, "startup-confirm"); !errors.Is(err, ErrIdentity) {
-		t.Fatal("expected author check", err)
-	}
-	if _, err := m.controlCollaborationStartup(t.Context(), start, "startup-confirm"); err != nil {
-		t.Fatal(err)
-	}
-	confirmed = true
-	view, err := m.taskSets.Get(owner, id)
-	if err != nil || view.Room == nil || view.Version != 3 {
-		t.Fatal("not bound", err)
-	}
-	q := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: *view.Room, ServiceEpoch: m.epoch}, Caller: humanCaller}
-	waitDispatch(t, m, q, func(j collaborationJournal) bool { return len(j.Assignments) > 0 })
-	progress, err := m.readCollaborationProgress(t.Context(), *view.Room)
-	if err != nil || progress.Scope == nil || progress.Scope.Root.Scope != id || progress.Scope.CodePolicy.Publication.Digest != view.Digest {
-		t.Fatal("wrong progress", err)
-	}
-	var tasks []string
-	for _, task := range progress.Tasks {
-		if task.Kind != "epic" {
-			tasks = append(tasks, task.Ref.NativeID)
-		}
-	}
-	slices.Sort(tasks)
-	if !slices.Equal(tasks, []string{"api", "verify"}) {
-		t.Fatal("missing progress", tasks)
-	}
+	confirm(id, v3, start)
 	if !maps.EqualFunc(v1.Files, read(id, 1).Files, bytes.Equal) || !maps.EqualFunc(v2.Files, read(id, 2).Files, bytes.Equal) {
 		t.Fatal("history changed")
 	}

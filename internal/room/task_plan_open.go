@@ -20,14 +20,15 @@ type planItem struct {
 }
 
 type planOverview struct {
-	Source    string     `json:"source"`
-	Title     string     `json:"title"`
-	Version   uint64     `json:"version"`
-	Tasks     []planItem `json:"tasks"`
-	Assets    []string   `json:"assets,omitempty"`
-	Directory string     `json:"edit_directory,omitempty"`
-	Unsaved   []uint64   `json:"unsaved_requests,omitempty"`
-	Guidance  string     `json:"next_action"`
+	Source            string     `json:"source"`
+	Title             string     `json:"title"`
+	Version           uint64     `json:"version"`
+	Tasks             []planItem `json:"tasks"`
+	Assets            []string   `json:"assets,omitempty"`
+	Directory         string     `json:"edit_directory,omitempty"`
+	AcceptanceHeading string     `json:"acceptance_heading,omitempty"`
+	Unsaved           []uint64   `json:"unsaved_requests,omitempty"`
+	Guidance          string     `json:"next_action"`
 }
 
 func (m *roomManager) handleTaskPlan(r *http.Request, q taskSetRequest) (any, error) {
@@ -233,7 +234,7 @@ func (t planTarget) open(store *localtasks.Store, c *planCopies, q taskSetReques
 			return nil, err
 		}
 		if receipt != nil {
-			return nil, invalidField("edit", "本次改稿已结清，请用 tasks save 核对回执。")
+			return nil, invalidField("edit", "本次改稿已结清，不能再编辑或恢复该副本。用 tasks save 核对回执。如漏改，请告知用户并等新的改稿请求。")
 		}
 		files := p.Files
 		if recovered != nil {
@@ -250,11 +251,12 @@ func (t planTarget) open(store *localtasks.Store, c *planCopies, q taskSetReques
 			overview.Unsaved = slices.DeleteFunc(overview.Unsaved, func(seq uint64) bool { return seq == q.Recover })
 		}
 		overview.Directory = dir
+		overview.AcceptanceHeading = localtasks.AcceptanceHeading
 		save := "collaboration tasks save"
 		if !single {
 			save += fmt.Sprintf(" --source-seq %d", msg.Seq)
 		}
-		overview.Guidance = "仅在 edit_directory 用绝对路径编辑，勿改项目。局部改稿只改指定任务和必要依赖。依赖写在任务文件顶部 YAML 中，如 depends_on: [api]，正文不生效。未要求同步总览时保留 README.md、流程图和附件原样。正式保存用 " + save + "，默认返回 JSON。明确删除的文件逐个加 --delete 包内路径。"
+		overview.Guidance = "仅在 edit_directory 用绝对路径编辑，勿改项目。局部改稿保留未要求变更的原文。计划级验收标准写在 README.md 的 " + localtasks.AcceptanceHeading + " 下。依赖写在任务文件顶部 YAML 中，如 depends_on: [api]，正文不生效。未要求同步总览时保留 README.md、流程图和附件原样。保存会结清副本，即使内容未变。需要修改时，先完成编辑，确认成功后再单独执行 " + save + "。明确删除的文件逐个加 --delete 包内路径。"
 	}
 	return overview, nil
 }

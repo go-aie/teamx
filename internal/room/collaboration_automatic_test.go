@@ -242,7 +242,7 @@ func codeRoomWorkflow(t *testing.T, mode collaboration.SubtaskMergeMode, submiss
 			return err
 		},
 		DeliveryReady: func(ctx context.Context, e collaboration.Execution) error {
-			return svc.collaborationDeliveryReady(ctx, d, e)
+			return svc.collaborationDeliveryReady(ctx, d, e, nil)
 		},
 		Attention: func(ctx context.Context, e collaboration.Execution) error {
 			return svc.collaborationExecutionAttention(ctx, d, e)
@@ -438,7 +438,7 @@ func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
 		t.Fatal("final preparation must not wake Lead before delivery or duplicate worker input", premature, count, workerInputs)
 	}
 	for range 2 {
-		if err := svc.collaborationDeliveryReady(t.Context(), final, e); err != nil {
+		if err := svc.collaborationDeliveryReady(t.Context(), final, e, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

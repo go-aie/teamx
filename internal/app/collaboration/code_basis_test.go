@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
@@ -31,6 +32,7 @@ func TestValidateAuthorChecks(t *testing.T) {
 		}, false, false},
 		{"unverified", func(d *taskapi.Delivery) { d.Unverified = []string{"actual missing requirement"} }, false, true},
 		{"wrong-commit", func(d *taskapi.Delivery) { d.AuthorChecks[0].Commit = "other" }, true, false},
+		{"managed-commit", func(d *taskapi.Delivery) { d.Commit = "" }, true, false},
 		{"no-evidence", func(d *taskapi.Delivery) { d.AuthorChecks[0].Evidence = nil }, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,6 +58,9 @@ func TestValidateAuthorChecks(t *testing.T) {
 				var diagnostic *Diagnostic
 				if !errors.Is(err, cause) || !errors.As(err, &diagnostic) || diagnostic.Reason != reason {
 					t.Fatal(requirePassed, err)
+				}
+				if d.Commit == "" && (diagnostic.Field != "author_checks[0].commit" || !strings.Contains(diagnostic.Hint, "Omit commit")) {
+					t.Fatal(diagnostic)
 				}
 			}
 		})

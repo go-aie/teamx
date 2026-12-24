@@ -130,8 +130,13 @@ func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
 	help, ok := collaborationHelpText("submit_delivery")
 	_, example, _ := strings.Cut(help, "--input - <<'JSON'\n")
 	body, _, closed := strings.Cut(example, "\nJSON\n")
-	if !closed || !json.Valid([]byte(body)) {
-		t.Fatal("missing executable stdin example")
+	managed, err := normalizePRField([]byte(body), "pr", "review")
+	if !closed || err != nil {
+		t.Fatal("missing executable stdin example", err)
+	}
+	var report collaboration.DeliverySubmissionInput
+	if err := decodeCodeInput(managed, &report); err != nil || report.Unverified == nil || report.Notes == nil {
+		t.Fatal("managed example must distinguish unresolved requirements from out-of-scope notes", err)
 	}
 	for _, text := range []string{"outside the working copy", "--revision", "End the worker turn", "supersedes_delivery_id", "unknown", `"pr":{"title"`, "state=processing"} {
 		if !ok || !strings.Contains(strings.ToLower(help), strings.ToLower(text)) {

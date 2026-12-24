@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 )
 
 // Rebuild missing inputs from the same saved facts used for human notices.
@@ -36,7 +38,7 @@ func (s *service) syncReviewedInputs(ctx context.Context, in collaboration.Progr
 		}
 		// Initial delivery and its repair must use the identical original receipt.
 		if n.Action == "verify_delivery" && e.Phase == "delivery_ready" && n.OperationID == "" {
-			result = errors.Join(result, s.collaborationDeliveryReady(ctx, in.Definition, e))
+			result = errors.Join(result, s.collaborationDeliveryReady(ctx, in.Definition, e, in.Scope.Tasks))
 			continue
 		}
 		var input, previous string
@@ -80,7 +82,7 @@ func (s *service) syncReviewedInputs(ctx context.Context, in collaboration.Progr
 		}
 		id := collaborationDerivedID("review", key, p.AssignmentID)
 		event := RoomEvent{ID: id, Kind: "attention_required", OperationID: id, ResultVersion: 1, ResultRef: "assignment:" + p.AssignmentID, Targets: []string{in.Definition.Lead.MembershipID}, Actor: Author{Kind: "system", ID: "collaboration"}}
-		_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{reuseReviewedSummary: true, RoomIdentity: in.Definition.Lead.RoomIdentity, Event: event, Summary: reviewedInputSummary(e, n, handoff, p.Reasons), CreatedAt: e.DeliveryAt})
+		_, err := callRoomWrite[PostReceipt](ctx, s.room, AppendRoomEvent{reuseReviewedSummary: true, RoomIdentity: in.Definition.Lead.RoomIdentity, Event: event, Summary: reviewedInputSummary(e, n, handoff, p.Reasons, in.Scope.Tasks), CreatedAt: e.DeliveryAt})
 		result = errors.Join(result, err)
 	}
 	return result
@@ -96,9 +98,9 @@ func priorAuthorVerdict(e collaboration.Execution) string {
 	return ""
 }
 
-// Use only public references. Free-form evidence, unverified text, executor
-// descriptions and native snapshots stay behind Assignment access checks.
-func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNext, h *collaboration.HandoffEvidence, reasons []collaboration.ProgressReason) string {
+// Use public references and the frozen plan shared with the Lead. Author
+// evidence and native snapshots stay behind Assignment access checks.
+func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNext, h *collaboration.HandoffEvidence, reasons []collaboration.ProgressReason, tasks []taskapi.Task) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Assignment %s · %s/%s delivery_id=%q", n.AssignmentID, n.Owner, n.Action, n.DeliveryID)
 	if n.OperationID != "" {
@@ -161,6 +163,21 @@ func reviewedInputSummary(e collaboration.Execution, n collaboration.ProgressNex
 		b.WriteString(" Read missing evidence in collaboration status --assignment " + n.AssignmentID + " before acting.")
 	} else {
 		b.WriteString(" Snapshot only. If stale, changed or incomplete, read collaboration status --assignment " + n.AssignmentID + ".")
+	}
+	// The derived task carries the frozen plan criteria. Never quote a prefix
+	// that could drop a qualification or a required human decision.
+	ref := e.Assignment.Task
+	if ref.Provider == "builtin" && ref.NativeID == localtasks.IntegrationID && (n.Action == "verify_delivery" || n.Action == "verify_merge_result") {
+		if n.Action == "verify_delivery" {
+			b.WriteString(" " + integrationDecisionRule)
+		}
+		const label = "\nFrozen plan acceptance:\n"
+		for _, task := range tasks {
+			if task.Ref == ref && task.Acceptance != "" && b.Len()+len(label)+len(task.Acceptance) <= maxTextBytes {
+				return b.String() + label + task.Acceptance
+			}
+		}
+		b.WriteString(" Read the full frozen plan with collaboration tasks material before deciding.")
 	}
 	return b.String()
 }

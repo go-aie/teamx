@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -18,6 +19,32 @@ type collaborationProgressView struct {
 	Progress   collaboration.Progress  `json:"progress"`
 	ObservedAt time.Time               `json:"observed_at"`
 	Stale      bool                    `json:"stale"`
+}
+
+// Human views count plan tasks while retaining the integration step and its
+// evidence in the execution graph. Apply only after projecting operations on
+// the full scope, never to the Lead's progress or dispatch inputs.
+func countPlanTasks(d *collaboration.Definition, p *collaboration.Progress) *collaboration.TaskProgress {
+	if d == nil || d.Root.Provider != "builtin" || d.Integration.NativeID != localtasks.IntegrationID {
+		return nil
+	}
+	for i := range p.Tasks {
+		step := &p.Tasks[i]
+		if step.Task != d.Integration || step.Container || step.Native == nil {
+			continue
+		}
+		if step.Stage == "cancelled" {
+			p.Cancelled--
+		} else {
+			p.Total--
+			p.Counts[step.Stage]--
+			if p.Counts[step.Stage] == 0 {
+				delete(p.Counts, step.Stage)
+			}
+		}
+		return step
+	}
+	return nil
 }
 
 func (m *roomManager) collaborationProjection(req collaborationUIRequest) (collaborationUIView, error) {
@@ -38,6 +65,7 @@ func (m *roomManager) collaborationProjection(req collaborationUIRequest) (colla
 	v.collaborationView, v.Tasks, v.ObservedAt, v.Stale = facts.collaborationView, facts.Tasks, facts.ObservedAt, facts.Stale
 	v.Progress = &facts.Progress
 	v.Operations = m.collaborationOperationViews(facts.collaborationView, facts.Progress, v.Control)
+	countPlanTasks(facts.Scope, v.Progress)
 	if facts.Scope != nil {
 		for i := range v.Operations {
 			if v.Operations[i].WriteAvailable {
@@ -382,6 +410,7 @@ func (m *roomManager) conversationTasks(ctx context.Context, req collaborationUI
 		v.Tasks[i].Checkpoint = nil
 		v.Tasks[i].Handoff = nil
 	}
+	countPlanTasks(f.Scope, &f.Progress)
 	v.Freshness = f.Progress.Freshness
 	v.Total, v.Cancelled = f.Progress.Total, f.Progress.Cancelled
 	v.Counts, v.Unclassified = f.Progress.Counts, f.Progress.Unclassified

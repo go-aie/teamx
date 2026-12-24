@@ -45,10 +45,13 @@ type PublishRequest struct {
 	ExpectedHead VersionRef
 }
 
+// Publication identifies a verified remote review source. PreparedFrom names
+// the original preparation when no publish operation was needed.
 type Publication struct {
-	RequestID  string     `json:"request_id"`
-	Head       BranchHead `json:"head"`
-	ObservedAt time.Time  `json:"observed_at"`
+	PreparedFrom string     `json:"prepared_from,omitempty"`
+	RequestID    string     `json:"request_id"`
+	Head         BranchHead `json:"head"`
+	ObservedAt   time.Time  `json:"observed_at"`
 }
 
 type VersionObservation struct {

@@ -25,7 +25,7 @@ teamx collaboration tasks create` + taskDraftExample
 const taskDraftExample = ` --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV.","acceptance":"Preserve column order."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
 JSON
-Create only for a new plan. Keep acceptance criteria with their tasks. The receipt confirms the private card. No further lookup or repost is needed.
+Create only for a new plan. List each task once with its requested key, depends_on and acceptance criteria. The receipt confirms the private card. No further lookup or repost is needed.
 `
 const taskReadHelp = `Original private conversation only. Use the follow-up message sequence.
   open --source-seq SEQ`
@@ -36,7 +36,7 @@ Open reads the plan bound at send time. For questions read with --task KEY or --
 const taskEditHelp = `  open --edit
 Only for requested revisions. Edit the returned copy with native tools. Keep unrelated files intact.
   save [--delete PATH ...]
-Use the save command returned by open this turn. Remove and list each explicitly requested deletion. Questions and trial edits never authorize save. TeamX shows the result under the revision request. No separate send is needed for that result. Retry the same input in this turn only.
+Once all edits succeed, run the save command returned by open this turn. An unchanged save also closes the copy. Remove and list each explicitly requested deletion. Questions and trial edits never authorize save. TeamX shows the result under the revision request. Answer subsequent questions with send. Retry the same input in this turn only.
 `
 const taskMoreHelp = `For earlier receipts, recovery, multiple requests or several drafts from one request see tasks save --help.
 `

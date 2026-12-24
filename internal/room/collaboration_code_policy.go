@@ -96,7 +96,11 @@ func (m *roomManager) inspectCollaborationCodeScope(ctx context.Context, input c
 	err = codeapi.ErrUnsupported
 	local := task.Provider == "builtin" && p.Version == collaboration.IndependentPolicyVersion
 	if m.collaborationProviderAvailable(p.Bindings.Repository.Repository.Provider) && (local || ok && checkAccess(task.Access)) {
-		o, err = m.previewTasks(ctx, input, human, epoch)
+		o, input.Integration, err = m.previewCodeTasks(ctx, input, human, epoch)
+		var diagnostic *requestDiagnostic
+		if local && errors.As(err, &diagnostic) {
+			return initial, o, err
+		}
 		if err == nil && (o.Root != input.Root || o.Truncated || o.ObservedAt.IsZero() || len(o.Tasks) == 0 || len(o.Tasks) > collaboration.MaxTasks) {
 			err = taskapi.ErrInvalidResponse
 		}

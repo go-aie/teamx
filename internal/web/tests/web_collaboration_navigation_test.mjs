@@ -335,6 +335,9 @@ test('conversation directory joins only exact bindings, keeps repeated roots and
   assert.equal(rows[1].text,'派发已开启');
   assert.equal(relatedStatus('dispatch_enabled',{total:2,attention:'answer'}).text,'待你答复');
   assert.equal(relatedStatus('dispatch_enabled',{total:2}).text,'已完成 0/2 项任务');
+  const final={total:2,completed:2,integration:{stage:'executing'}};
+  assert.equal(relatedStatus('dispatch_enabled',final).text,'任务 2/2 · 正在集成验证');
+  assert.equal(relatedStatus('dispatch_enabled',{...final,attention:'final_authorization'}).text,'任务 2/2 · 等待你授权');
   const ref={...root,native_id:'2'},foreign={...ref,scope:'elsewhere'};
   const data=executionGraph({root,tasks:[{ref:foreign,title:'foreign'}],progress:[{task_ref:ref},{task_ref:foreign}]},
     {tasks:[{id:'2',title:'local'}]});

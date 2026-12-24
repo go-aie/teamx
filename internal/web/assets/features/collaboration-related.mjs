@@ -1,3 +1,4 @@
+import {integrationLabel} from "./collaboration-presentation.mjs";
 export const roomIdentity=({room_id,room_instance})=>({room_id,room_instance});
 export const sameRoom=(a,b)=>!!a?.room_id && !!a.room_instance && a.room_id===b?.room_id && a.room_instance===b.room_instance;
 
@@ -40,10 +41,15 @@ export function readCollaboration(request,state,room,action,data={}) {
 }
 
 const statuses={pending:"控制结果待确认",ended:"已结束",paused:"已暂停",dispatch_paused:"派发已暂停",dispatch_enabled:"派发已开启",dispatch_disabled:"尚未启用派发"};
-export function relatedStatus(status,{attention,total,completed=0}={}) {
+export function relatedStatus(status,{attention,total,completed=0,integration}={}) {
   const label={answer:"待你答复",final_authorization:"等待你授权",native_approval:"等待平台批准",operator_reconcile:"待你核对"}[attention];
   // A positive total proves completeness. The server omits a zero completed count.
   const progress=total>0&&status==="dispatch_enabled"?"已完成 "+completed+"/"+total+" 项任务":"";
+  if(integration&&total>0){
+    const step={...integration,code:true,next:integration,reasons:integration.reasons?.map(code=>({code}))};
+    const state=label||(progress||integration.stage==="completed"?integrationLabel(step,total===completed):statuses[status]);
+    return {status:label?"attention":status,text:`任务 ${completed}/${total} · ${state}`};
+  }
   return {status:label?"attention":status||"",text:label||progress||statuses[status]||"状态待同步"};
 }
 

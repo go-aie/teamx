@@ -1,6 +1,7 @@
 package room
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -196,7 +197,11 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 			if err != nil {
 				return serviceConfig{}, err
 			}
-			if _, err = m.taskSets.BoundPackage(v, id); err != nil {
+			scope, err := frozenBuiltinScope(context.Background(), m.taskSets.Facts(v, id).WithIntegration(d.Integration, collaboration.MaxTasks), d, taskapi.Scope{Root: d.Root})
+			if err != nil {
+				return serviceConfig{}, err
+			}
+			if err = collaboration.CheckCodeIntegration(d.Root, d.Integration, scope); err != nil {
 				return serviceConfig{}, err
 			}
 		} else if _, ok := m.platformCatalog.TaskSource(d.Root.Provider); !ok {

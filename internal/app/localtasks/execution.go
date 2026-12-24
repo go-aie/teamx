@@ -145,18 +145,26 @@ func (s *Store) saveRun(st *snapshot, settling bool) error {
 	return s.save(*st, limit)
 }
 
-type facts struct {
-	store   *Store
-	version Version
-	room    identity.RoomIdentity
+type Facts struct {
+	integration taskapi.TaskRef
+	limit       int
+	store       *Store
+	version     Version
+	room        identity.RoomIdentity
 }
 
 // A zero Room is for source preview only. Execution reads require exact binding.
-func (s *Store) Facts(v Version, room identity.RoomIdentity) taskapi.TaskFacts {
-	return facts{s, v, room}
+func (s *Store) Facts(v Version, room identity.RoomIdentity) Facts {
+	return Facts{store: s, version: v, room: room}
 }
 
-func (f facts) read() (snapshot, *Package, View, error) {
+// WithIntegration binds execution reads and grants to the trusted Room definition.
+func (f Facts) WithIntegration(final taskapi.TaskRef, limit int) Facts {
+	f.integration, f.limit = final, limit
+	return f
+}
+
+func (f Facts) read() (snapshot, *Package, View, error) {
 	if f.room != (identity.RoomIdentity{}) {
 		if err := f.store.writer.Check(true); err != nil {
 			return snapshot{}, nil, View{}, err
@@ -173,15 +181,15 @@ func (f facts) read() (snapshot, *Package, View, error) {
 	return st, p, view, err
 }
 
-func (f facts) ReadScope(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
+func (f Facts) ReadScope(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
 	return f.observe(ctx, q, false)
 }
 
-func (f facts) Ready(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
+func (f Facts) Ready(ctx context.Context, q taskapi.Scope) (taskapi.Observation, error) {
 	return f.observe(ctx, q, true)
 }
 
-func (f facts) observe(ctx context.Context, q taskapi.Scope, ready bool) (taskapi.Observation, error) {
+func (f Facts) observe(ctx context.Context, q taskapi.Scope, ready bool) (taskapi.Observation, error) {
 	f.store.mu.RLock()
 	defer f.store.mu.RUnlock()
 	var o taskapi.Observation
@@ -196,16 +204,32 @@ func (f facts) observe(ctx context.Context, q taskapi.Scope, ready bool) (taskap
 		return o, err
 	}
 	o.Root = q.Root
-	if !ready {
+	// When the integration is ready all original tasks are complete. Until
+	// then Ready can keep using the package's ordinary ready list.
+	derived := f.integration.NativeID == IntegrationID && f.room.RoomInstance != "" && (!ready || st.integrationReady(v))
+	if !ready || derived {
 		o.Tasks = append(o.Tasks, taskapi.Task{Ref: q.Root, Kind: "epic", Title: p.Title, Body: p.Body, Acceptance: p.Acceptance, DesignDoc: p.DesignDoc, State: taskapi.Open})
 	}
 	for _, t := range p.Tasks {
-		if ready {
+		if ready && !derived {
 			if _, ok := slices.BinarySearch(v.Ready, t.ID); !ok {
 				continue
 			}
 		}
 		o.Tasks = append(o.Tasks, st.fact(q.Root, t))
+	}
+	if derived {
+		var final taskapi.TaskRef
+		o, final, err = CodeScope(o, f.integration, f.limit)
+		if err != nil || final != f.integration {
+			return taskapi.Observation{}, taskapi.ErrConflict
+		}
+		t := &o.Tasks[len(o.Tasks)-1]
+		t.State = st.state(IntegrationID)
+		_, t.Claimed = st.Run.Active[IntegrationID]
+		if ready {
+			o.Tasks = []taskapi.Task{*t}
+		}
 	}
 	if q.Limit > 0 && len(o.Tasks) > q.Limit {
 		o.Tasks = o.Tasks[:q.Limit]
@@ -215,7 +239,18 @@ func (f facts) observe(ctx context.Context, q taskapi.Scope, ready bool) (taskap
 	return o, nil
 }
 
+func (st snapshot) integrationReady(v View) bool {
+	return v.Done == v.Count && len(st.Run.Active) == 0 && st.state(IntegrationID) == taskapi.Open
+}
+
 func (st snapshot) state(id string) taskapi.State {
+	if id == IntegrationID && st.Run != nil {
+		for _, r := range st.Run.Receipts {
+			if r.Task == id && r.Action == "complete" {
+				return taskapi.Completed
+			}
+		}
+	}
 	switch st.Results[id].State {
 	case Completed:
 		return taskapi.Completed
@@ -247,6 +282,6 @@ func (s *Store) BoundPackage(v Version, room identity.RoomIdentity) (*Package, e
 	if room.RoomInstance == "" {
 		return nil, ErrDenied
 	}
-	_, p, _, err := (facts{s, v, room}).read()
+	_, p, _, err := s.Facts(v, room).read()
 	return p, err
 }

@@ -255,7 +255,9 @@ func TestDraftEditSettlement(t *testing.T) {
 		return nil
 	}
 	store := NewStore(root, persistence.NewWriter(ops))
-	original, err := draft("api", "unused").Package()
+	initial := draft("api", "unused")
+	initial.Body = "旧稿\n\n## 计划级验收标准\n历史原文"
+	original, err := initial.Package()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +269,13 @@ func TestDraftEditSettlement(t *testing.T) {
 	if r, err := store.SaveDraft(owner, base, 2, original, nil); err != nil || r.Status != "unchanged" || r.Version != 1 || store.Drafts(owner)[0] != base {
 		t.Fatal(r, err)
 	}
-	changed, err := draft("api").Package()
+	if historical, err := store.Read(owner, base.ID, 1); err != nil || historical.Acceptance != "" || historical.Body != initial.Body {
+		t.Fatal("old heading changed meaning", err)
+	}
+	revision := draft("api")
+	revision.Body = "示例\n\n```md\n## 计划级验收标准\n```"
+	revision.Acceptance = "原文"
+	changed, err := revision.Package()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,7 @@
+{
+  "natural-1-v3": {"api": [], "cache": ["api", "scale"], "frontend": [], "scale": [], "scope": [], "security": ["cache"], "test": ["cache"]},
+  "natural-2-v3": {"async-task": [], "define-scope": [], "export-cache": ["export-core", "permission-audit"], "export-core": [], "frontend": ["sync-endpoint", "async-task"], "permission-audit": [], "sync-endpoint": [], "test-verify": ["export-cache", "frontend"]},
+  "natural-3-v3": {"align": [], "api": ["design"], "async": ["api"], "cache": ["api", "async", "mask"], "design": ["align"], "generator": ["design"], "mask": ["design"], "perf": ["api", "generator", "cache"], "release": ["perf", "test"], "test": ["api", "generator", "cache"]},
+  "natural-confirm-v3": {"api": [], "async": ["api"], "cache": ["api", "async", "observability"], "format": [], "frontend": [], "observability": [], "release": [], "scope": []},
+  "natural-extra-v3": {"api": [], "async": [], "audit": [], "csvformat": [], "frontend": [], "test": ["async"]}
+}

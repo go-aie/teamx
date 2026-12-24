@@ -347,6 +347,17 @@ func readyForReview(d collaboration.Definition, e collaboration.Execution) colla
 	return collaboration.Acceptance{ID: "ready", AcceptanceInput: a, Epoch: e.AcceptanceEpoch, Reviewer: reviewer, Verifier: &d.Lead}
 }
 
+func TestAutomaticUnverifiedGuidance(t *testing.T) {
+	d, e := reviewedRoomSnapshot(t)
+	d.CodePolicy.SubtaskMergeMode = collaboration.SubtaskMergeAuto
+	e.Acceptances = nil
+	e.Delivery.Unverified = []string{"cross-component agreement"}
+	g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)
+	if g == nil || g.Owner != "lead" || g.Action != "request_changes" || !strings.Contains(g.Hint, "delivery.unverified") || !strings.Contains(g.Hint, "kind=verification") || !strings.Contains(g.Hint, "author_checks") || !strings.Contains(g.Hint, "notes") {
+		t.Fatal(g)
+	}
+}
+
 func TestCollaborationReviewedSnapshot(t *testing.T) {
 	svc, d, e := liveReviewedRoomSnapshot(t)
 	n := e.CodeReviewNext(d, time.Now())

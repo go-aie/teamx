@@ -233,8 +233,10 @@ test('built-in card names the frozen package and independent repository, with hu
  op.initial.code_policy=op.selection.code_policy=policy;
  op.selection.root={provider:'builtin',instance:'space',scope:'set',native_id:'/set'};
  op.tasks[0].ref=op.selection.root;
+ op.tasks[1].ref=op.selection.integration={...op.selection.root,native_id:'final'};
  const h=await harness(async(path,body)=>{calls.push({path,body});return {...op,status:'completed',version:2};},op);
  const summary=h.element.children.find(n=>n.tag==='p').textContent;
+ assert.match(summary,/共 1 项任务。由「Final」负责最终验证/);
  assert.match(summary,/内置任务.*Epic.*v4.*bbbbbbbbbbbb/);
  assert.match(summary,/https:\/\/code.example\/team\/code/);
  assert.ok(h.settings.children.some(n=>n.textContent==='下载确认版本'));

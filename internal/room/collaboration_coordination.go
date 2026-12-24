@@ -307,6 +307,11 @@ func (s *Store) linkSavedQuestion(id MemberIdentity, obj, unit, ref string, seq 
 	}
 	return ErrIdentity
 }
+
+func (q followupQuestion) answerMessageID(answer followupAnswer) string {
+	return fmt.Sprintf("%s-answer-%d", q.Ref, answer.Message.Seq)
+}
+
 func (s *service) syncCollaborationAnswers(ctx context.Context, worker, lead MemberIdentity) error {
 	s.store.mu.Lock()
 	units, err := s.store.followupUnitsLocked(worker, "")
@@ -400,7 +405,7 @@ func (s *service) syncCollaborationAnswers(ctx context.Context, worker, lead Mem
 			for _, answer := range q.Answers {
 				targets := []string{worker.MembershipID, lead.MembershipID}
 				targets = slices.Compact(targets)
-				_, e = callRoomWrite[PostReceipt](ctx, s.room, AppendDirectedMessage{RoomIdentity: worker.RoomIdentity, Caller: Caller{Author: answer.Message.Author}, ClientMessageID: fmt.Sprintf("%s-answer-%d", q.Ref, answer.Message.Seq), Text: answer.Message.Text, Directed: RoomDirected{Targets: targets, Category: "human_update", SourceRef: q.Ref, ArtifactRefs: []string{fmt.Sprintf("room:%d", answer.Message.Seq)}}})
+				_, e = callRoomWrite[PostReceipt](ctx, s.room, AppendDirectedMessage{RoomIdentity: worker.RoomIdentity, Caller: Caller{Author: answer.Message.Author}, ClientMessageID: q.answerMessageID(answer), Text: answer.Message.Text, Directed: RoomDirected{Targets: targets, Category: "human_update", SourceRef: q.Ref, ArtifactRefs: []string{fmt.Sprintf("room:%d", answer.Message.Seq)}}})
 				if e != nil {
 					return e
 				}

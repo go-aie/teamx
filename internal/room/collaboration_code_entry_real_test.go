@@ -43,6 +43,7 @@ import (
 
 type entryWorkerStats struct {
 	turns, steps, failures, truncated atomic.Int32
+	diagnostics                       atomic.Int64
 }
 type entryWorkerFactory struct {
 	agent.Factory
@@ -78,6 +79,7 @@ func (s *entryWorkerSession) RunPrompt(ctx context.Context, blocks []agent.Conte
 			continue
 		}
 		s.stats.steps.Add(1)
+		s.stats.diagnostics.Add(int64(len(tool.Input) + len(tool.Output)))
 		if tool.Status == "failed" {
 			s.stats.failures.Add(1)
 		}
@@ -88,12 +90,13 @@ func (s *entryWorkerSession) RunPrompt(ctx context.Context, blocks []agent.Conte
 // Real authenticated entry, Account Calls, Workspace, Runner and official
 // Core/Hub. The verifier is deterministic. The optional online path runs a
 // native Worker instead of the fixture author in the isolated repository.
-func TestCodeEntryRetainedClaimRealHub(t *testing.T) { codeEntryRealHub(t, false) }
-func TestCodeEntryBuiltinRealHub(t *testing.T)       { codeEntryRealHub(t, true) }
-func codeEntryRealHub(t *testing.T, builtin bool) {
+func TestCodeEntryRetainedClaimRealHub(t *testing.T)      { codeEntryRealHub(t, false, false) }
+func TestCodeEntryBuiltinRealHub(t *testing.T)            { codeEntryRealHub(t, true, false) }
+func TestCodeEntryBuiltinIntegrationRealHub(t *testing.T) { codeEntryRealHub(t, true, true) }
+func codeEntryRealHub(t *testing.T, builtin, derived bool) {
 	codex := os.Getenv("TEAMX_CODEX_ONLINE") == "1" && os.Getenv("TEAMX_INTERNAL_WORKER") == "codex"
 	modelConfig := os.Getenv("TEAMX_CODE_ENTRY_DSH_CONFIG")
-	diamond := os.Getenv("TEAMX_CODE_ENTRY_DIAMOND") == "1" || modelConfig != ""
+	diamond := derived || os.Getenv("TEAMX_CODE_ENTRY_DIAMOND") == "1" || modelConfig != ""
 	if diamond && codex {
 		t.Fatal("diamond requires two DSH worker slots")
 	}
@@ -248,6 +251,13 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		}
 		plan.Tasks = append(plan.Tasks, item)
 	}
+	if derived {
+		// Retain the expected dispatch order above, but publish only the three
+		// user tasks. The final Worker must verify the already integrated files.
+		plan.Tasks = plan.Tasks[:3]
+		plan.Acceptance = "Each subtask verifies its own file. Only the final integration verifies all three files after rework: proof-first.txt, proof-left.txt and proof-right.txt contain reworked, left and right respectively, each with one newline. No additional files are required."
+		names[3] = localtasks.IntegrationID
+	}
 	m := activationTestManager(t)
 	m.defaultRuntime = m.teams["software-development"].Runtime
 	m.config.environment = append(os.Environ(), "TEAMX_SCION_TLS_CA_FILE="+ca)
@@ -391,7 +401,11 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	}
 	source := managerCreate(t, m, "code-entry-source")
 	sourceService := openRoomOK(t, m, source, "open-code-source")
-	managedPost(t, m, sourceService, "Start isolated code workflow immediately including Epic and final target writes")
+	if derived {
+		managedPost(t, m, sourceService, "Start isolated code collaboration. Wait for my confirmation before merging to the final target.")
+	} else {
+		managedPost(t, m, sourceService, "Start isolated code workflow immediately including Epic and final target writes")
+	}
 	state, err := sourceService.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +465,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			t.Fatal("source draft", err, draft.String())
 		}
 		var view localtasks.Summary
-		if json.Unmarshal(draft.Bytes(), &view) != nil || view.ID == "" || view.Version != 1 || view.Count != len(tasks) {
+		if json.Unmarshal(draft.Bytes(), &view) != nil || view.ID == "" || view.Version != 1 || view.Count != len(plan.Tasks) {
 			t.Fatal("missing source draft")
 		}
 		root = (localtasks.Version{Owner: owner, ID: view.ID}).Root()
@@ -518,7 +532,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		if codex {
 			backend = "codex"
 		}
-		grant := true
+		grant := !derived
 		value, err := m.controlCollaborationStartup(t.Context(), collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: source.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, OperationID: card.ID, Version: card.Version, WorkerBackend: backend, MergeFinal: &grant, DeliveryMode: "code", TargetBranch: target, MaxParallelWorkers: parallel}, "startup-confirm")
 		if err != nil {
 			t.Fatal(err)
@@ -608,6 +622,9 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		return collaboration.ExecutionView{}
 	}
 	var completed []collaboration.Execution
+	var finalStarted time.Time
+	var turns, steps, failures int32
+	var diagnostics int64
 	for index, task := range tasks {
 		if diamond && index == 1 {
 			// Both assignments must start before either can be accepted.
@@ -616,7 +633,12 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		t.Log("checking", names[index])
 		r := waitTask(task)
 		initial := r.Snapshot()
-		if !strings.Contains(initial.HandoffText, plan.Tasks[index].Body) {
+		integration := derived && task.NativeID == localtasks.IntegrationID
+		if integration {
+			if !strings.Contains(initial.HandoffText, plan.Acceptance) {
+				t.Fatal("missing final acceptance")
+			}
+		} else if !strings.Contains(initial.HandoffText, plan.Tasks[index].Body) {
 			t.Fatal("worker handoff changed the approved task", names[index])
 		}
 		directory := initial.CodePreparation.Request.Directory
@@ -671,9 +693,11 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 						t.Fatal("worker execution stopped", e.Phase, e.Error)
 					}
 					if e.DeliveryID != "" && e.DeliveryID != supersedes && len(e.DeliverySubmissions) == round {
-						data, err := os.ReadFile(filepath.Join(directory, file))
-						if err != nil || string(data) != content || len(e.Delivery.AuthorChecks) == 0 || e.Delivery.AuthorChecks[0].Commit != e.Delivery.Commit {
-							t.Fatal("wrong worker delivery", err)
+						if len(e.Delivery.AuthorChecks) == 0 || e.Delivery.AuthorChecks[0].Commit != e.Delivery.Commit {
+							t.Fatal("wrong worker checks")
+						}
+						if !integration {
+							checkFile(directory, index, strings.TrimSuffix(content, "\n"))
 						}
 						return e
 					}
@@ -682,8 +706,10 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 				e := r.Snapshot()
 				t.Fatal("worker delivery pending", e.Phase, e.Error, len(e.DeliverySubmissions))
 			}
-			if err := os.WriteFile(filepath.Join(directory, file), []byte(content), 0600); err != nil {
-				t.Fatal(err)
+			if !integration {
+				if err := os.WriteFile(filepath.Join(directory, file), []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			suffix := strconv.Itoa(index) + "-" + strconv.Itoa(round)
 			var rev struct{ ID string }
@@ -702,12 +728,18 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					got, err := os.ReadFile(filepath.Join(directory, file))
-					if err != nil || string(got) != content {
-						t.Fatal("author content", err)
+					if integration {
+						checkTree(directory)
+						input.Changes = nil
+						input.VerificationRefs = []string{"author checked all three dependency files"}
+					} else {
+						got, err := os.ReadFile(filepath.Join(directory, file))
+						if err != nil || string(got) != content {
+							t.Fatal("author content", err)
+						}
+						input.Paths = []string{file}
+						input.Message = "Isolated author " + suffix
 					}
-					input.Paths = []string{file}
-					input.Message = "Isolated author " + suffix
 					input.CheckedDigest = delta.Digest
 				} else {
 					input.Commit = rev.ID
@@ -775,7 +807,9 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 					word = "reworked"
 				}
 			}
-			checkFile(path, index, word)
+			if !integration {
+				checkFile(path, index, word)
+			}
 			checkTree(path)
 		}
 		accept := func(id, decision string, result bool) {
@@ -819,6 +853,9 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			t.Fatal("service did not finish", action, r.Snapshot().View())
 		}
 		firstDelivery := publishDelivery(1, "")
+		if integration && (len(firstDelivery.CodePublications) != 1 || firstDelivery.CodePublications[0].Receipt.PreparedFrom == "" || firstDelivery.Delivery.Commit != initial.Baseline) {
+			t.Fatal("expected original prepared version without new edits")
+		}
 		accept(fmtID("ready", index), "ready_for_review", false)
 		waitFinish(fmtID("ready", index), taskapi.Submit)
 		if r.Admitted() || r.Snapshot().Authority.Allows(taskapi.EditCode, time.Now()) {
@@ -845,6 +882,31 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 		}
 		accept(fmtID("accepted", index), "accepted", false)
 		e := r.Snapshot()
+		if integration {
+			ui := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity}}
+			v, err := m.refreshCollaborationProjection(t.Context(), ui)
+			if err != nil || v.Progress == nil {
+				t.Fatal("missing human projection", err)
+			}
+			pending := slices.ContainsFunc(v.Progress.Tasks, func(item collaboration.TaskProgress) bool {
+				return item.Task == task && item.Next.Action == "authorize_final_merge"
+			})
+			if v.Progress.Total != len(plan.Tasks) || v.Progress.Counts["completed"] != len(plan.Tasks) || !pending || mergeWrites.Load() != int32(index) {
+				t.Fatal("expected pending authorization", err, v.Progress.Counts)
+			}
+			svc := mustSourceService(t, m, room.RoomIdentity)
+			receipt, err := callRoomWrite[PostReceipt](t.Context(), svc.room, PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: "grant", Text: "我授权本次协作合入 " + target + "。"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			grantReq := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch}, Caller: humanCaller, AssignmentID: e.Assignment.ID, OperationID: "final-authorization", ExpectedRevision: r.Snapshot().Revision, Action: "authorize_final", SourceSeq: receipt.Seq}
+			if w := managerHTTP(m, "/v1/collaboration/control", grantReq); w.Code != 200 {
+				t.Fatal("grant", w.Code, w.Body.String())
+			}
+			if grant := r.Snapshot().FinalAuthorization; grant == nil || grant.SourceSeq != receipt.Seq || grant.Target.Name != target {
+				t.Fatal("wrong final grant")
+			}
+		}
 		operate(r, "merge", fmtID("merge", index), lead, func(q *collaborationExecutionRequest) {
 			q.Merge = &collaboration.MergeInput{DeliveryID: e.DeliveryID, AcceptanceID: fmtID("accepted", index)}
 		})
@@ -862,6 +924,10 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 				}
 			}
 		}
+		if derived && index == 2 {
+			finalStarted = time.Now()
+			turns, steps, failures, diagnostics = stats.turns.Load(), stats.steps.Load(), stats.failures.Load(), stats.diagnostics.Load()
+		}
 		accept(fmtID("result", index), "accepted", true)
 		waitFinish(fmtID("result", index), taskapi.CloseCompleted)
 		e = r.Snapshot()
@@ -874,6 +940,9 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	// Refresh the actual human projection, then reconstruct the service using the
 	// same durable source, claim and completion receipts. No business replay.
 	elapsed := time.Since(started)
+	if derived {
+		t.Logf("from last subtask result verification to settlement elapsed=%s integration turns=%d tools=%d failures=%d diagnostic_bytes=%d", time.Since(finalStarted), stats.turns.Load()-turns, stats.steps.Load()-steps, stats.failures.Load()-failures, stats.diagnostics.Load()-diagnostics)
+	}
 	if modelConfig != "" && (stats.turns.Load() < int32(len(tasks)+1) || stats.steps.Load() == 0 || stats.truncated.Load() != 0) {
 		t.Fatal("incomplete DSH turn evidence", stats.turns.Load(), stats.steps.Load(), stats.truncated.Load())
 	}
@@ -882,7 +951,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 	t.Logf("issue reads=%d claims=%d heartbeats=%d closes=%d", reads, claims.Load(), heartbeats.Load(), closeWrites.Load())
 	projectionReq := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity}}
 	projection, err := m.refreshCollaborationProjection(t.Context(), projectionReq)
-	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != len(tasks) || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
+	if err != nil || projection.Progress == nil || projection.Progress.Counts["completed"] != len(plan.Tasks) || projection.CodeWorkflow == nil || len(projection.CodeWorkflow.Missing) != 0 {
 		t.Fatal("actual UI projection did not confirm final completion", err, projection.Progress)
 	}
 	wantMerges := int32(len(tasks))
@@ -954,7 +1023,7 @@ func codeEntryRealHub(t *testing.T, builtin bool) {
 			t.Fatal("independent target, Issue calls or credential settlement", issueCalls.Load(), minted.Load(), revoked.Load())
 		}
 		view, err := m.taskSets.Get(localtasks.Owner{RoomIdentity: source.RoomIdentity, Human: humanCaller.ID, Space: options.SpaceID}, in.TaskSet)
-		if err != nil || view.Done != len(tasks) {
+		if err != nil || view.Done != len(plan.Tasks) {
 			t.Fatal("built-in completion after restart", err, view.Done)
 		}
 	}

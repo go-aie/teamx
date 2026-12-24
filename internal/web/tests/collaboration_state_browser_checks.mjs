@@ -142,3 +142,43 @@ export async function checkCollaborationStates({page,api,refresh,name,output,wid
   await page.screenshot({path:resolve(output,`${name}-states-attention-list.png`)});
   console.log(`${name}: shared state surfaces, metadata order, dependency arrows, focus/hover, motion and stable positions passed`);
 }
+
+// Simulate the human view after all plan tasks have settled. The integration
+// remains selectable for evidence but never changes the plan denominator.
+export async function checkBuiltinIntegration({page,api,refresh,name,output}) {
+  const ref=native_id=>({provider:'builtin',instance:'space',scope:'plan',native_id});
+  const root=ref('/set'),integration=ref('/integration'),view=api.view;
+  Object.assign(view.scope,{root,integration,code_policy:{version:3,target:{name:'main'},epic:{name:'work'},subtask_merge_mode:'auto'}});
+  view.tasks=[{ref:root,kind:'epic',title:'导出报表'},...['接口','页面'].map(title=>({ref:ref(title),title,state:'completed'})),
+    {ref:integration,title:'最终集成与验证',relations:['接口','页面'].map(id=>({kind:'blocked_by',target:ref(id)}))}];
+  const assignment={...view.assignments[0],task:integration};
+  view.assignments=[assignment];
+  const step={task_ref:integration,assignment_id:assignment.id,native:{},code:{}};
+  view.progress.tasks=[{task_ref:root,container:true,stage:'container'},...view.tasks.slice(1,3).map(t=>({task_ref:t.ref,stage:'completed',native:{},code:{}})),step];
+  view.progress.total=2;view.progress.counts={completed:2};
+  const summary=page.locator('#collaboration-summary');
+  for(const [stage,action,reason,expected] of [
+    ['executing','continue_execution','','正在集成验证'],
+    ['accepted','authorize_final_merge','','最终集成 · 等待原用户授权最终合入'],
+    ['reworking','revise_delivery','','最终集成 · 返工中'],
+    ['needs_check','reconcile','execution_error','集成执行失败，待核对'],
+    ['source_completed_awaiting_settlement','await_settlement','','最终集成 · 来源已完成，待本地结清'],
+    ['completed','none','','协作已完成'],
+  ]){
+    Object.assign(step,{stage,next:{action,owner:reason?'operator':'worker'},reasons:reason?[{code:reason}]:[]});
+    if(stage==='completed'){
+      assignment.phase='archived';
+      view.executions=[{assignment,delivery:{commit:'verified'}}];
+      step.code.merges=[{state:'merged',receipt:{result:{id:'verified'}}}];
+    }
+    await refresh();
+    assert.equal(await summary.textContent(),'任务 2/2 · '+expected);
+    assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.equal(await page.locator('#collaboration-delivery-open').evaluate(el=>!el.hidden),stage==='completed');
+    if(stage==='executing')await page.screenshot({path:resolve(output,name+'-integration.png')});
+  }
+  view.stale=true;
+  await refresh();
+  assert.equal(await summary.textContent(),'任务 2/2 · 集成结果待核对');
+  console.log(name+': built-in integration stages passed');
+}

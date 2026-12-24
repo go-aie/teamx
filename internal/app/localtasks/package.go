@@ -217,7 +217,7 @@ func (item PlanTask) markdown(name string) (File, error) {
 		fmt.Fprintf(&b, "\n## 设计说明\n\n%s\n", item.DesignDoc)
 	}
 	if item.Acceptance != "" {
-		fmt.Fprintf(&b, "\n## 验收标准\n\n%s\n", item.Acceptance)
+		fmt.Fprintf(&b, "\n%s\n\n%s\n", AcceptanceHeading, item.Acceptance)
 	}
 	return File{Name: name, Data: b.Bytes()}, nil
 }

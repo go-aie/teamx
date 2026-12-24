@@ -1,7 +1,7 @@
 import {spaceURL} from '../../space-context.mjs';
 import {collaborationViewURL} from '../../collaboration-links.mjs';
 import {safeReviewURL} from '../collaboration-viewer.mjs';
-import {recoveryCheck,stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
+import {taskNumber,recoveryCheck,stageLabel,reasonLabel,taskListSummary,nextLabel,mergeModeLabel,completionBasisLabel,acceptanceLabel,nativeApproverLabel} from '../collaboration-presentation.mjs';
 
 // Cards project original facts; writes recheck identity, object basis and controls.
 // Actions preserve original intent and refresh facts through the existing owners.
@@ -45,7 +45,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   if(inline) {
    element.setAttribute('aria-label','协作事项入口');
    const links=node('div',undefined,'collaboration-actions'),href=objectURL(op,'assignment');
-   if(href){const a=node('a',`#${op.task_ref.native_id} 查看并处理`,'text-button');a.href=href;a.id=op.operation_id+'-assignment';links.append(a);}
+   if(href){const a=node('a',`${taskNumber(op.task_ref)} 查看并处理`,'text-button');a.href=href;a.id=op.operation_id+'-assignment';links.append(a);}
    const review=reviewURL(op);
    if(review){const a=node('a','打开平台 Review','text-button');a.href=review;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
    element.append(links);return;
@@ -58,7 +58,7 @@ export function createCollaborationOperationCard({env,runtime,scope,actions,time
   const status=checking?'正在自动核对任务状态，暂不可授权':({pending:'待处理',resolved:op.kind==='final_authorization'?'已授权':'已解决',stale:'版本或观察已变化，请核对当前事实',stopped:'已停止',paused:'已暂停'}[op.status]||'状态待核对');
   const heading=node('h3',title);heading.id=op.operation_id+'-heading';heading.tabIndex=-1;
   const review=op.basis?.review,commit=review?.head?.id||p?.delivery?.commit;
-  const facts=[`#${op.task_ref.native_id}`,status];
+  const facts=[taskNumber(op.task_ref),status];
   if(authorization&&review?.review?.native_id)facts.push('PR #'+review.review.native_id);
   if(authorization&&commit)facts.push(/^[a-f0-9]{12,}$/i.test(commit)?commit.slice(0,8):commit);
   element.append(heading,node('p',facts.join(' · '),'muted'));

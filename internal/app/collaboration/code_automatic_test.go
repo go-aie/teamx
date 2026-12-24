@@ -351,6 +351,11 @@ func TestCodeAutomaticAuthorReportAdmission(t *testing.T) {
 	h, a, _, _, d := automaticFixture(t)
 	d.AuthorChecks[0].Result = "failed"
 	deliverAutomatic(t, h, d)
+	err := h.r.Accept(t.Context(), "ready", codeReviewer(h), h.r.Snapshot().Revision, codeAcceptance(h, "ready_for_review"))
+	var diag *Diagnostic
+	if !errors.As(err, &diag) || diag.Field != "delivery.author_checks[0].result" || diag.Outcome != "not_applied" {
+		t.Fatal("failed author check", err)
+	}
 	if err := h.r.SubmitAutomatic(t.Context(), "policy-submit"); err == nil || a.writes.Load() != 0 || len(h.r.Snapshot().Acceptances) != 0 {
 		t.Fatal("invalid report admitted", err)
 	}
@@ -359,6 +364,49 @@ func TestCodeAutomaticAuthorReportAdmission(t *testing.T) {
 	}
 	if h.started.Load() != 2 || !h.r.Admitted() {
 		t.Fatal("formal supplemental verification did not resume original worker")
+	}
+}
+
+func TestCodeAutomaticUnverifiedSupplement(t *testing.T) {
+	h, a, _, _, d := automaticFixture(t)
+	d.Unverified = []string{"Cross-file check deferred to integration"}
+	deliverAutomatic(t, h, d)
+	lead := codeReviewer(h)
+	before := h.r.Snapshot()
+	report := codeAcceptance(h, "ready_for_review")
+	report.Resolutions = []AcceptanceResolution{{Original: d.Unverified[0], Outcome: "out_of_scope", Reason: "Integration owns this check", Evidence: []string{"Task only requires one.txt"}}}
+	for _, decision := range []string{"ready_for_review", "accepted"} {
+		report.Decision = decision
+		err := h.r.AcceptReport(t.Context(), decision, lead, before.Revision, report, nil)
+		var diag *Diagnostic
+		if !errors.As(err, &diag) || diag.Reason != "author_checks_incomplete" || diag.Outcome != "not_applied" || diag.OperationID != decision || diag.Field != "delivery.unverified" || !strings.Contains(diag.Hint, "automatic_delivery_id") {
+			t.Fatal(decision, err)
+		}
+	}
+	if e := h.r.Snapshot(); e.Revision != before.Revision || len(e.Acceptances) != 0 || a.writes.Load() != 0 {
+		t.Fatal("rejected verdict changed the delivery", e.View())
+	}
+
+	blocker := codeAcceptance(h, "needs_verification")
+	if err := h.r.Accept(t.Context(), "blocker", lead, before.Revision, blocker); err != nil {
+		t.Fatal(err)
+	}
+	input := TechnicalInput{DeliveryID: before.DeliveryID, AutomaticDeliveryID: before.DeliveryID, Kind: "verification", Summary: "Keep the integration reminder in notes"}
+	if err := h.r.RequestChanges(t.Context(), "supplement", lead, h.r.Snapshot().Revision, input); err != nil {
+		t.Fatal(err)
+	}
+	d.Notes, d.Unverified = d.Unverified, nil
+	if err := h.r.DeliverReferences(t.Context(), "supplemented", h.r.Worker().AgentID, h.r.Snapshot().Revision, before.DeliveryID, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.r.Accept(t.Context(), "blocker", lead, before.Revision, blocker); err != nil {
+		t.Fatal("original receipt", err)
+	}
+	if e := h.r.Snapshot(); e.Delivery.Commit != before.Delivery.Commit || len(e.DeliveryVersions) != 2 || len(e.DeliveryVersions[0].Delivery.Unverified) != 1 || len(e.Acceptances) != 1 || e.currentAcceptance() != nil {
+		t.Fatal(e.View())
+	}
+	if err := h.r.SubmitAutomatic(t.Context(), "handoff"); err != nil {
+		t.Fatal(err)
 	}
 }
 

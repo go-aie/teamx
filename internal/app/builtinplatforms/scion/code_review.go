@@ -205,6 +205,26 @@ func (a *scionReviews) writePreflight(ctx context.Context, q codeapi.ReviewWrite
 		if tips[q.Publication.Head.Branch.Name] != q.Publication.Head.Version.ID {
 			return native.TaskLease{}, codeapi.ErrConflict
 		}
+		if q.Publication.PreparedFrom != "" {
+			from, to := tips[q.Target.Name], q.Publication.Head.Version.ID
+			if !a.independent() || !scionCodeID(from) {
+				return native.TaskLease{}, codeapi.ErrConflict
+			}
+			empty := &codeapi.OperationError{Failure: codeapi.Failure{Stage: "review_source", Reason: "no_target_diff"}, Cause: codeapi.ErrConflict}
+			if from == to {
+				return native.TaskLease{}, empty
+			}
+			var diff scionDelta
+			if err := a.read(ctx, &diff, "diff", from, to, "--name-only"); err != nil {
+				return native.TaskLease{}, err
+			}
+			if diff.Schema != "scion.cli.diff/v1" || diff.From != from || diff.To != to || diff.Files == nil {
+				return native.TaskLease{}, taskapi.ErrInvalidResponse
+			}
+			if len(diff.Files) == 0 {
+				return native.TaskLease{}, empty
+			}
+		}
 	}
 	if a.independent() {
 		return native.TaskLease{}, checkDestination(ctx, a.managed.access, a.binding, q.Target)

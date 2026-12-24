@@ -2,7 +2,7 @@ import { relatedRooms, roomKey, sameRoom, roomIdentity, readCollaboration, taskD
 import { collaborationViewURL } from "../collaboration-links.mjs";
 import { spaceCacheCurrent, spaceURL } from "../space-context.mjs";
 import { taskFilters, createTaskPanel, renderTaskOverview, renderTaskDetail, prerequisiteLabels, scopedTasks } from "./task-panel.mjs";
-import { taskKey, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
+import { taskKey, isIntegrationStep, taskRefLabel, sameTask, taskWorker } from "./collaboration-presentation.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
 import { sameService } from "../client.mjs";
@@ -514,7 +514,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const progress=view&&{tasks:view.progress,counts:view.counts,total:view.total,cancelled:view.cancelled,
       unclassified:view.unclassified,freshness:view.freshness};
     renderTaskOverview(document,{heading,summary,observation,goal},{title:v?.title||root?.title||room.name,
-      body:root?.body,caption:local,progress,status:view&&relatedStatus(view.control_status).text});
+      body:root?.body,caption:local,progress,canComplete:view?.control_status!=="pending",status:view&&relatedStatus(view.control_status).text});
     overview.append(heading,summary);
     if(observation)overview.append(observation);
     if(goal)overview.append(goal);
@@ -843,7 +843,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
       overview.hidden=true;
       const heading=el("h3"),status=el("div"),member=el("p","","quiet"),reasons=el("p"),next=el("p","","quiet"),material=el("div");
       panel.className="collaboration-page task-detail";material.id="task-set-material";
-      panel.append(heading,bar(el("span",ref.native_id,"quiet"),status,member),reasons,next,material);
+      panel.append(heading,bar(el("span",isIntegrationStep(ref)?"集成步骤":ref.native_id,"quiet"),status,member),reasons,next,material);
       renderTaskDetail(document,{heading,status,member,reasons,next,material},{
         task:{...task,ref},p,worker:taskWorker(p,data.assignments)?.name,delivery:p.delivery,
         prerequisites:prerequisiteLabels(task,data.tasks),prefix:"task-set",

@@ -455,3 +455,37 @@ func TestMergeParentQueries(t *testing.T) {
 	}
 	check(restored, 1)
 }
+
+func TestFinalScopeSize(t *testing.T) {
+	root := taskapi.TaskRef{Provider: "builtin", Instance: "space", Scope: "plan", NativeID: "/set"}
+	o := taskapi.Observation{Root: root, ObservedAt: time.Now(), Tasks: []taskapi.Task{{Ref: root, Kind: "epic"}}}
+	add := func(id string, deps ...taskapi.TaskRef) taskapi.TaskRef {
+		ref := root
+		ref.NativeID = id
+		task := taskapi.Task{Ref: ref, Parent: &root, Kind: "task", State: taskapi.Open}
+		for _, dep := range deps {
+			task.Relations = append(task.Relations, taskapi.Relation{Kind: "blocked_by", Target: &dep, State: taskapi.Open})
+		}
+		o.Tasks = append(o.Tasks, task)
+		return ref
+	}
+	a, b := add("a"), add("b")
+	for i := range 252 {
+		b = add(fmt.Sprint(i), b)
+	}
+	final := add("/integration", a, b)
+	if err := CheckCodeIntegration(root, final, o); err != nil {
+		t.Fatal(err)
+	}
+	o.Tasks = o.Tasks[:255]
+	last := add("last", b)
+	final = add("/integration", a, last)
+	if err := CheckCodeIntegration(root, final, o); !errors.Is(err, taskapi.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	o.Tasks = o.Tasks[:255]
+	last = add("last", a, b)
+	if err := CheckCodeIntegration(root, last, o); err != nil {
+		t.Fatal(err)
+	}
+}

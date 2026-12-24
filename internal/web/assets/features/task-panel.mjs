@@ -1,6 +1,6 @@
 import { createTopology } from "./collaboration-topology.mjs";
 import { bindTaskViews, createTaskRow, createTaskWorkerLabel, matchesFilter,
-  summaryLabel, taskDescription, taskKey, sameTask, taskWorker, taskVisual, createStageBadge, nextLabel, acceptanceLabel, taskRefLabel } from "./collaboration-presentation.mjs";
+  summaryLabel, taskHeading, taskDescription, taskKey, sameTask, taskWorker, taskVisual, createStageBadge, nextLabel, acceptanceLabel, taskRefLabel } from "./collaboration-presentation.mjs";
 
 // The old dialog stored a raw string, the Room stored JSON. Migrate on first
 // open, when the operator and the preferred legacy source are both known.
@@ -36,11 +36,11 @@ export function scopedTasks(tasks,progress) {
 }
 
 export function renderTaskOverview(document,{heading,goal,summary,observation,warning},
-  {title,body,caption,progress,disconnected,stale,observedAt,status,complete=progress?.freshness?.complete}) {
+  {title,body,caption,progress,disconnected,stale,observedAt,status,canComplete=true,complete=progress?.freshness?.complete}) {
   heading.textContent=title;
   heading.title=title;
   if(goal){goal.textContent=body||"";goal.hidden=!body;}
-  const text=progress?.total!=null?summaryLabel(progress):"任务状态待同步";
+  const text=progress?.total!=null?summaryLabel(progress,canComplete&&!disconnected&&!stale):"任务状态待同步";
   const parts=[caption,(!caption||progress)&&text].filter(Boolean).join(" · ").split(" · ");
   summary.replaceChildren(...parts.map((part,i)=>{
     const span=document.createElement("span");
@@ -107,13 +107,13 @@ export function createTaskPanel({document,window,preference,prefix,room=false,fi
       const ref=task.ref,key=taskKey(ref),p=facts.get(key),title=task.title||"任务 #"+ref.native_id;
       if(p?.container||task.kind==="epic"){
         if(data.hideRootHeading&&sameTask(ref,data.root))continue;
-        const heading=document.createElement("h3");heading.textContent="#"+ref.native_id+" "+title;
+        const heading=document.createElement("h3");heading.textContent=ref.provider==="builtin"&&sameTask(ref,data.root)?title:"#"+ref.native_id+" "+title;
         list.append(heading);continue;
       }
       if(!matchesFilter(p,filterName,data))continue;
       const worker=taskWorker(p,data.assignments,data.members),rowID=id(ref);
       const workerName=createTaskWorkerLabel(document,worker,{id:rowID+"-worker",disabled:!data.connected,onOpen:onOpenWorker});
-      const row=createTaskRow(document,{id:rowID,key,selected:topology.selected===key,fullTitle:"#"+ref.native_id+"\u00a0"+title,p,parent:task.parent,
+      const row=createTaskRow(document,{id:rowID,key,selected:topology.selected===key,fullTitle:taskHeading(ref,title),p,parent:task.parent,
         worker,workerName,description:p?.description,onSelect:()=>{topology.select(key);mark(key);onSelect(ref);}});
       list.append(row);visible++;
     }

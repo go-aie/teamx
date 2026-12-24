@@ -255,6 +255,9 @@ func localCollaborationExecutionGuidance(e collaboration.Execution, v collaborat
 		if n.Action == "request_changes" && slices.Contains(n.Reasons, "candidate_changed") {
 			hints[n.Action] = "Fresh source facts show a changed author candidate. Inspect the difference from the saved delivery and use formal request_changes when applicable. Do not merge or reuse the old verdict."
 		}
+		if n.Action == "request_changes" && slices.Contains(n.Reasons, "automatic_basis_invalid") && e.Delivery != nil && len(e.Delivery.Unverified) > 0 {
+			hints[n.Action] = collaboration.AutomaticUnverifiedHint
+		}
 		if n.Action == "verify_delivery" && e.Phase == "delivery_ready" {
 			hints[n.Action] = "Independently verify the exact author candidate against the task and applicable Epic requirements in collaboration overview and resolve every original unverified item before saving a ready_for_review conclusion. Request changes when needed."
 		}

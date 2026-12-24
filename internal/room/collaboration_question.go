@@ -3,8 +3,10 @@ package room
 import (
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/localtasks"
 )
 
 func collaborationQuestionReferenceError(cause error, reason, message string) error {
@@ -33,16 +35,12 @@ func (s *Store) resolveCollaborationQuestion(a collaboration.Assignment, lead Me
 		if candidate == owner { // A repeated identity is not a second match.
 			continue
 		}
-		obj := referenceDigest("ref_", candidate, "assignment", a.ID)
-		u, err := s.loadUnitLocked(candidate, obj, referenceDigest("unit_", obj))
+		u, err := s.assignmentQuestionsLocked(candidate, a.ID)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return MemberIdentity{}, followupUnit{}, err
-		}
-		if u.AssignmentID != a.ID {
-			return MemberIdentity{}, followupUnit{}, ErrIdentity
 		}
 		for _, q := range u.Questions {
 			if q.Ref != ref {
@@ -66,16 +64,12 @@ func (s *Store) resolveCollaborationQuestion(a collaboration.Assignment, lead Me
 func (s *Store) savedCollaborationQuestion(owner MemberIdentity, assignment, text string) (followupUnit, followupQuestion, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	obj := referenceDigest("ref_", owner, "assignment", assignment)
-	u, err := s.loadUnitLocked(owner, obj, referenceDigest("unit_", obj))
+	u, err := s.assignmentQuestionsLocked(owner, assignment)
 	if errors.Is(err, os.ErrNotExist) {
 		return followupUnit{}, followupQuestion{}, false, nil
 	}
 	if err != nil {
 		return u, followupQuestion{}, false, err
-	}
-	if u.AssignmentID != assignment {
-		return u, followupQuestion{}, false, ErrIdentity
 	}
 	ref := questionReference(u, followupQuestion{TargetRef: u.TargetRef, Text: text})
 	for _, q := range u.Questions {
@@ -84,4 +78,93 @@ func (s *Store) savedCollaborationQuestion(owner MemberIdentity, assignment, tex
 		}
 	}
 	return u, followupQuestion{}, false, nil
+}
+
+func (s *Store) assignmentQuestionsLocked(owner MemberIdentity, assignment string) (followupUnit, error) {
+	obj := referenceDigest("ref_", owner, "assignment", assignment)
+	u, err := s.loadUnitLocked(owner, obj, referenceDigest("unit_", obj))
+	if err == nil && u.AssignmentID != assignment {
+		return u, ErrIdentity
+	}
+	return u, err
+}
+
+// A Lead can ask independently of the worker. Check both original owners,
+// including saved questions not yet published. Progress only shows public asks.
+func (s *Store) checkIntegrationAcceptance(e collaboration.Execution, lead MemberIdentity, req collaborationExecutionRequest) error {
+	a := e.Assignment
+	if a.Task.Provider != "builtin" || a.Task.NativeID != localtasks.IntegrationID ||
+		(req.Acceptance.Decision != "ready_for_review" && req.Acceptance.Decision != "accepted") ||
+		slices.ContainsFunc(e.Acceptances, func(v collaboration.Acceptance) bool { return v.ID == req.OperationID }) {
+		return nil // The runner compares original receipts, including conflicting retries.
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, owner := range []MemberIdentity{a.Worker, lead} {
+		u, err := s.assignmentQuestionsLocked(owner, a.ID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, q := range u.Questions {
+			if len(q.Answers) != 0 {
+				continue
+			}
+			hint := "Wait for the user's written answer to " + q.Ref + ", then verify this candidate against the decision. Merge authorization does not answer the question."
+			if q.Seq == 0 {
+				hint = "The Lead must publish the saved original question before the user can answer."
+				if req.Caller.Kind == "agent" {
+					hint = "Use collaboration publish_question --assignment " + a.ID + " with the original question_ref " + q.Ref + " and wait for the user's answer."
+				}
+			}
+			return &requestDiagnostic{cause: ErrConflict, Field: "question_ref", Reason: "answer_pending", Outcome: "not_applied",
+				Message: "No acceptance saved. An integration decision is still pending.", Hint: hint, OperationID: req.OperationID}
+		}
+	}
+	return nil
+}
+
+// A user may answer during the turn that asked the question. Saving or
+// forwarding that reply does not mean the integration worker has read it.
+func (s *Store) checkIntegrationAnswers(worker MemberIdentity, assignment string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, err := s.assignmentQuestionsLocked(worker, assignment)
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(u.Questions) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	state, err := s.loadRoom()
+	if err != nil {
+		return err
+	}
+	for _, member := range state.Members {
+		if member.MembershipID == worker.MembershipID && member.AgentID == worker.AgentID {
+			return state.checkQuestionAnswers(u.Questions, member.ReadThrough)
+		}
+	}
+	return ErrIdentity
+}
+
+func (state RoomSnapshot) checkQuestionAnswers(questions []followupQuestion, through uint64) error {
+	for _, q := range questions {
+		if len(q.Answers) == 0 {
+			return &requestDiagnostic{cause: ErrConflict, Field: "question_ref", Reason: "answer_pending", Outcome: "not_applied",
+				Message: "No delivery saved. Your integration question " + q.Ref + " is awaiting a user answer.",
+				Hint:    "End this turn. Resume from the directed reply and verify the chosen result before submitting."}
+		}
+		for _, answer := range q.Answers {
+			key := directedMessageKey(RoomMessage{Author: answer.Message.Author, ClientMessageID: q.answerMessageID(answer)})
+			if receipt, ok := state.DirectedReceipts[key]; !ok || receipt.Seq > through {
+				return &requestDiagnostic{cause: ErrConflict, Field: "question_ref", Reason: "answer_unread", Outcome: "not_applied",
+					Message: "No delivery saved. The user answered " + q.Ref + " but the directed reply has not been read.",
+					Hint:    "Read the directed reply through the Room input stream when offered, then apply the decision and verify the result before submitting."}
+			}
+		}
+	}
+	return nil
 }

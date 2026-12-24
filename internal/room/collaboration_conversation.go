@@ -88,14 +88,28 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		req.Input.SourceSeq = message.Seq
 	} else {
 		snapshot, readErr = svc.store.LoadRoom()
-		if readErr == nil {
-			message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
+		if readErr != nil {
+			m.mu.Unlock()
+			return nil, ErrIdentity
+		}
+		message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
+		if readErr != nil || !roomVisible(message, req.Caller, true) {
+			m.mu.Unlock()
+			if builtinLaunch {
+				// Never rebind an explicit source or reveal whether it exists.
+				return nil, &requestDiagnostic{
+					cause: ErrIdentity, Field: "source_seq", Outcome: "not_applied",
+					Message: "本次未启动。指定序号无法作为当前可见的用户启动消息。",
+					Hint:    "本轮首次启动且仅有一条用户请求时，本机 DSH 可省略 source_seq 重试 launch。多条请求请指定用户启动消息的序号。核对旧操作请用 launch-status 和原启动 ID 或原消息序号。",
+				}
+			}
+			return nil, ErrIdentity
 		}
 	}
 	if builtinLaunch && req.OperationID == "" {
 		req.OperationID = collaborationDerivedID("builtin", req.RoomInstance, fmt.Sprint(req.Input.SourceSeq))
 	}
-	if readErr != nil || !roomVisible(message, req.Caller, true) || action == "launch" && !safeMembershipID(req.OperationID) {
+	if action == "launch" && !safeMembershipID(req.OperationID) {
 		m.mu.Unlock()
 		return nil, ErrIdentity
 	}
@@ -121,6 +135,11 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 		return old, e
 	}
 	if req.Input.Root.Provider == "builtin" {
+		if action == "plan" {
+			if err := req.resolveIntegrationID(); err != nil {
+				return nil, err
+			}
+		}
 		req.StartImmediately = false
 		req.Input.ConfirmStart = true
 	}

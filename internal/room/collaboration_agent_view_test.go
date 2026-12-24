@@ -244,4 +244,21 @@ func TestCollaborationAgentCurrentDeliveryOnce(t *testing.T) {
 	check("")
 	v.Delivery = nil
 	check("")
+
+	// A managed submission has no commit until TeamX records the delivery.
+	d.Changes = []string{"file"}
+	d.AuthorChecks = []taskapi.AuthorCheck{{Commit: d.Commit, Description: "file", Result: "passed", Required: true, Evidence: []string{"ok"}}}
+	sub.Managed = &collaboration.CommitIntent{Result: d.Commit, Supersedes: version.Supersedes}
+	sub.Input.Commit, sub.Input.SupersedesDeliveryID = "", ""
+	sub.Input.Changes = d.Changes
+	sub.Input.AuthorChecks = []taskapi.AuthorCheck{d.AuthorChecks[0]}
+	sub.Input.AuthorChecks[0].Commit = ""
+	v.Delivery, v.DeliveryVersions[0].Delivery, v.DeliverySubmissions[0] = &d, d, sub
+	body, err := json.Marshal(agentExecutionView(v, "status", ""))
+	var managed collaboration.ExecutionView
+	if err != nil || json.Unmarshal(body, &managed) != nil || len(managed.DeliverySubmissions) != 1 || len(managed.DeliverySubmissions[0].Input.AuthorChecks) != 0 ||
+		!reflect.DeepEqual(managed.Delivery, &d) || !bytes.Contains(body, []byte("--detail")) || len(v.DeliverySubmissions[0].Input.AuthorChecks) != 1 {
+		t.Fatal("managed checks must show the delivered version and preserve original evidence", string(body), err)
+	}
+	check(version.ID)
 }
