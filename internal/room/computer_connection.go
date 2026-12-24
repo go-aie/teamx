@@ -113,7 +113,7 @@ func newComputerController(parent context.Context, startup startupConfig, settin
 	if startup.spaceID != "" {
 		c.owner.ComputerID = computer.Hash(struct{ Installation, Owner, Space string }{installation, owner, startup.spaceID})
 	}
-	if startup.Runtime != nil {
+	if startup.Runtime != nil && !startup.externalOnly() {
 		c.localBinary = startup.Runtime.DSH.BinaryPath
 	}
 	c.docker = computerdocker.New()

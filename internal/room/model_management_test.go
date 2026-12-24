@@ -436,8 +436,18 @@ func TestOnlineModelsRestartPendingTargetAndCommitUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution, err := loadFixtureModelExecution(loaded)
+	execution, err := loadModelExecution(loaded)
 	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := modelExecutionProfiles(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := func(context.Context, dsh.Options) (dsh.RuntimeIdentity, error) {
+		return dsh.RuntimeIdentity{}, os.ErrNotExist
+	}
+	if err := execution.prepareRuntimes(t.Context(), profiles, nil, loaded.executionBinding, missing); err != nil {
 		t.Fatal(err)
 	}
 	loaded.Runtime.ManagedModels = true
@@ -453,6 +463,21 @@ func TestOnlineModelsRestartPendingTargetAndCommitUnknown(t *testing.T) {
 	}
 	if execution.gate(id) != op.ID {
 		t.Fatal("pending member was not frozen on restart")
+	}
+	// A failed launcher inspection must not hide the committed operation
+	// or detach it from the exact member awaiting rotation.
+	response := httptest.NewRecorder()
+	restarted.serveModels(response, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	var view struct {
+		Members    []modelMemberView
+		Operations []modelChangeOperation
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || len(view.Members) != 1 || view.Members[0].MemberIdentity != id ||
+		view.Members[0].OperationID != op.ID || len(view.Operations) != 1 || view.Operations[0].ID != op.ID || !view.Operations[0].Committed {
+		t.Fatal("lost pending operation while DSH was unavailable", view, err)
+	}
+	if err := execution.prepareRuntimes(t.Context(), profiles, nil, loaded.executionBinding, c.inspect); err != nil {
+		t.Fatal(err)
 	}
 	restarted.modelControl.inspect = c.inspect
 	restarted.factory = controlledActivationFactory(nil, nil)

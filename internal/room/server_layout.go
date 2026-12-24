@@ -246,7 +246,7 @@ func registerServerInstallation(layout serverLayout) error {
 }
 
 func pinBundledRuntime(config *startupConfig, layout serverLayout) error {
-	if config.Runtime == nil || layout.Release == "" {
+	if config.Runtime == nil || layout.Release == "" || !config.hasBuiltinModel() {
 		return nil
 	}
 	path := config.Runtime.DSH.BinaryPath
@@ -255,7 +255,9 @@ func pinBundledRuntime(config *startupConfig, layout serverLayout) error {
 	if path != filepath.Join(layout.Root, "current", "bin", "dsh") {
 		return nil
 	}
-	real, err := filepath.EvalSymlinks(filepath.Join(layout.Release, "bin", "dsh"))
+	// A missing launcher blocks DSH execution, not access to historical
+	// Rooms. Still reject dangling links and paths outside this release.
+	real, err := resolveFutureDirectory(filepath.Join(layout.Release, "bin", "dsh"))
 	if err != nil {
 		return fmt.Errorf("bundled DSH: %w", err)
 	}

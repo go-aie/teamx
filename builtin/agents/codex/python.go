@@ -29,9 +29,20 @@ func newSessionConfig() string {
 	return config
 }
 
-// Freeze PATH by the saved digest, including sessions created before discovery.
-func validConfigDigest(digest string) bool {
-	return digest == hashText(config) || runtime.GOOS == "darwin" && digest == hashText(pythonConfig())
+// Keep the saved PATH. Older sessions may differ only by the new boundary
+// that stops Codex from loading project instructions above the workspace.
+func sessionConfigDigest(saved string) string {
+	settings := []string{config}
+	if runtime.GOOS == "darwin" {
+		settings = append(settings, pythonConfig())
+	}
+	for _, current := range settings {
+		digest := hashText(current)
+		if saved == digest || saved == hashText(strings.TrimPrefix(current, "project_root_markers = []\n")) {
+			return digest
+		}
+	}
+	return ""
 }
 
 func (w *worker) usesFrameworkPython() bool {

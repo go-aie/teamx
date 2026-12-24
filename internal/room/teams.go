@@ -282,7 +282,7 @@ func (m *roomManager) prepare(selection roomSelection) (roomIndexEntry, error) {
 		if !ok {
 			return roomIndexEntry{}, fmt.Errorf("%w: agent role unavailable", ErrRequest)
 		}
-		if m.defaultRuntime == nil {
+		if m.defaultRuntime == nil && selection.MemberDevice == "" {
 			return roomIndexEntry{}, fmt.Errorf("%w: direct conversations require runtime in config.toml", ErrRequest)
 		}
 		defaultName, openingMessage, sourceRuntime = role.Name, role.OpeningMessage, m.defaultRuntime
@@ -322,7 +322,8 @@ func (m *roomManager) prepareGroup(selection roomSelection, members []teamMember
 // and frozen configuration. Callers validate the complete initialization before
 // its first durable commit.
 func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultName, openingMessage string, sourceRuntime *teamRuntime, members []teamMember, resources []roomResource, mode schedulingMode, w workspaceConfig) (roomIndexEntry, error) {
-	if sourceRuntime == nil {
+	remoteOnly := selection.remoteOnly()
+	if sourceRuntime == nil && !remoteOnly {
 		return roomIndexEntry{}, fmt.Errorf("%w: runtime is missing in config.toml", ErrRequest)
 	}
 	// Reuse identity allocation and durable initialization, with no runtime lookup.
@@ -339,12 +340,16 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 		name = defaultName
 	}
 	e := newRoomEntry(selection, id, instance, name)
-	runtime := *sourceRuntime
-	runtime.DSH.BinaryArgs = slices.Clone(sourceRuntime.DSH.BinaryArgs)
-	runtime.Model = sourceRuntime.Model.Clone()
+	var runtime *teamRuntime
+	if !remoteOnly {
+		copy := *sourceRuntime
+		copy.DSH.BinaryArgs = slices.Clone(sourceRuntime.DSH.BinaryArgs)
+		copy.Model = sourceRuntime.Model.Clone()
+		runtime = &copy
+	}
 	init := &roomInitialization{Config: managedRoomConfig{Scheduling: mode, PlatformToolsVersion: 1, Version: managedConfigVersion, RoomIdentity: e.RoomIdentity, Name: name, TeamID: selection.TeamID,
 		IsDirect: selection.IsDirect, AgentRoleID: selection.AgentRoleID,
-		Runtime: &runtime, OpeningMessage: openingMessage, SessionMaxTurns: m.maxTurns, Workspace: &w, WorkspaceVersion: 1}, Resources: resources}
+		Runtime: runtime, OpeningMessage: openingMessage, SessionMaxTurns: m.maxTurns, Workspace: &w, WorkspaceVersion: 1}, Resources: resources}
 	if selection.Group != nil && len(selection.Group.Members) != len(members) {
 		return e, ErrIdentity
 	}
@@ -438,6 +443,15 @@ func validSelection(s roomSelection) bool {
 	return s.AgentRoleID == "" && teamIdentifier(s.TeamID)
 }
 
+// Use the frozen selection, never a missing launcher, to determine whether
+// the Room needs a local runtime. Validation also matches every saved Runner.
+func (s roomSelection) remoteOnly() bool {
+	if s.Group == nil {
+		return s.MemberDevice != ""
+	}
+	return len(s.Group.Members) > 0 && !slices.ContainsFunc(s.Group.Members, func(m roomMemberTarget) bool { return m.Device == "" })
+}
+
 // Creation and recovery derive the same profile key from the frozen source.
 // A device is shared capacity. Only the member identifies its Room profile.
 func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) RunnerConfig {
@@ -472,19 +486,23 @@ func managedRunner(c managedRoomConfig, agent string) RunnerConfig {
 	return RunnerConfig{Kind: "dsh", Profile: "team/" + c.TeamID + "/" + agent}
 }
 func openTeamRoomManagerWithCatalog(dir, teamsDir string, maxTurns uint64, defaults *teamRuntime, upgrade *inputUpgradeOptions, catalog *platforms.Catalog) (*roomManager, error) {
-	abs, err := filepath.Abs(teamsDir)
-	if err != nil {
-		return nil, err
-	}
-	teams, err := loadTeams(abs, defaults, catalog)
-	if err != nil {
-		return nil, err
+	var teams map[string]teamDefinition
+	if teamsDir != "" {
+		abs, err := filepath.Abs(teamsDir)
+		if err != nil {
+			return nil, err
+		}
+		teamsDir = abs
+		teams, err = loadTeams(abs, defaults, catalog)
+		if err != nil {
+			return nil, err
+		}
 	}
 	m, err := openRoomManagerWithCatalog(dir, maxTurns, upgrade, catalog)
 	if err != nil {
 		return nil, err
 	}
-	m.teams, m.teamsDir = teams, abs
+	m.teams, m.teamsDir = teams, teamsDir
 	if defaults != nil {
 		runtime := *defaults
 		runtime.DSH.BinaryArgs = slices.Clone(defaults.DSH.BinaryArgs)

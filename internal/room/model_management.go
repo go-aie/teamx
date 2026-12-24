@@ -70,7 +70,7 @@ type modelController struct {
 	dir          string
 }
 
-func newModelController(ctx context.Context, m *roomManager, c startupConfig, probe func(context.Context, dsh.Options) (dsh.ProbeResult, error)) (*modelController, error) {
+func newModelController(ctx context.Context, m *roomManager, c startupConfig, probe builtinModelProbe) (*modelController, error) {
 	service, err := newModelService(c, m.settings, filepath.Dir(c.path))
 	if err != nil {
 		return nil, err

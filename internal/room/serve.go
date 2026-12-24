@@ -37,7 +37,7 @@ type serverOptions struct {
 	create          func(string, string, serviceConfig) (*service, error)
 	listen          func(string, string) (net.Listener, error)
 	ready           func(any) error
-	probe           func(context.Context, dsh.Options) (dsh.ProbeResult, error)
+	probe           builtinModelProbe
 	deployment      *deploymentComposition
 	access          func(startupConfig, string) (*serverAccess, error)     // Internal test seam; production always uses newServerAccess.
 	execution       func(context.Context, *startupConfig, ...string) error // Internal assembly test seam; not a config capability.

@@ -71,6 +71,9 @@ func (e modelEntry) executionDigest() string {
 }
 
 type modelCatalog struct {
+	// An empty catalog normally needs setup. Only a deliberate first-use
+	// choice permits it to serve Rooms without an installed launcher.
+	ExternalOnly  bool         `json:"external_only,omitempty" toml:"external_only,omitempty"`
 	SchemaVersion int          `json:"schema_version" toml:"schema_version"`
 	Version       uint64       `json:"version" toml:"version"`
 	Default       string       `json:"default" toml:"default"`
@@ -97,7 +100,7 @@ func (c modelCatalog) validate() error {
 		}
 		return nil
 	}
-	if c.Version == 0 {
+	if c.ExternalOnly || c.Version == 0 {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}

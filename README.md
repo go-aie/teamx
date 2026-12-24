@@ -32,9 +32,14 @@ curl -fsSL https://github.com/go-aie/teamx/releases/latest/download/install.sh |
 
 已有安装升级到最新稳定版，执行 `teamx service upgrade`（Linux 加 sudo）。它会自动下载校验、创建一致备份并重启；已是目标版本时直接退出。旧版 CLI 的过渡方式及离线升级见[备份与升级](docs/installation.zh.md#备份与升级)。重复运行安装脚本会在下载应用包前提示升级入口。
 
-### 2. 登录并配置模型
+### 2. 登录并选择 Agent
 
-打开安装输出的网址，按提示从服务机器读取管理 token 并登录。在网页填写模型协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」。无需提前 export 密钥；登录和远程访问详见[首次使用与访问](docs/installation.zh.md#首次使用与访问)。
+打开安装输出的网址，按提示从服务机器读取管理 token 并登录。全新个人部署可以选择以下两条路径。
+
+- **配置内置 Agent**　在网页填写模型协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」。
+- **接入外部 Agent**　打开「＋ → 新建私信 → 管理设备」，[配对运行 Codex 的设备](docs/installation.zh.md#安装-teamx-worker)，再选中在线设备创建私信。服务端无需配置模型和 API Key。
+
+登录和远程访问详见[首次使用与访问](docs/installation.zh.md#首次使用与访问)。
 
 ### 3. 开始一次协作
 

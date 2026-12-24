@@ -243,8 +243,7 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	p := controlledRemote(t, card, 1)
 	status := p.Status()
 	root := t.TempDir()
-	defaults := testTeamDefinition(t).Runtime
-	m := directTestManager(t, root, defaults)
+	m := directTestManager(t, root, nil)
 	a := workerTestAccess(t.TempDir(), status.Scope)
 	m.config.access, m.config.unifiedInputs = a, true
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{status.Device: p}}
@@ -267,6 +266,24 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	room, err := m.create(sel)
 	if err != nil {
 		t.Fatal("full device blocked creation", err)
+	}
+	saved, _ := readManagedRoom(t, m, room)
+	if saved.Runtime != nil || saved.Members[0].ModelSelection != nil {
+		t.Fatal("remote DM inherited a local model")
+	}
+	items := assistantChoices(t, m)
+	if len(items) != 1 || items[0].Source == nil {
+		t.Fatal(items)
+	}
+	group := chooseAssistants(t, m, "remote-only", 200, *items[0].Source)
+	cfg, _ := readManagedRoom(t, m, group)
+	if cfg.Runtime != nil {
+		t.Fatal("external group froze a launcher")
+	}
+	config := startupConfig{Models: &modelCatalog{SchemaVersion: 1, Version: 1, ExternalOnly: true}}
+	config.Server.DataDir = &root
+	if err := checkExternalRooms(config); err != nil {
+		t.Fatal(err)
 	}
 	svc := openRoomOK(t, m, room, "open")
 	member := svc.dshProfiles[runner.Profile].remote.member
@@ -314,7 +331,7 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	}
 	// Reopen without a device listener. Browsing must neither reselect the
 	// target nor undo the pause that superseded the capacity wait.
-	restarted := directTestManager(t, root, defaults)
+	restarted := directTestManager(t, root, nil)
 	restarted.config.access, restarted.config.unifiedInputs = a, true
 	svc = openRoomOK(t, restarted, room, "reopen")
 	list, err = svc.members(ctx)

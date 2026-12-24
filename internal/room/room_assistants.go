@@ -84,7 +84,7 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 	id := MemberIdentity{RoomIdentity: e.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	var binding string
 	switch {
-	case m.defaultRuntime == nil:
+	case !v.Remote && m.defaultRuntime == nil:
 		v.Issue = "未配置房间运行环境"
 	case v.Remote:
 		v.Destination = "远程 Codex"

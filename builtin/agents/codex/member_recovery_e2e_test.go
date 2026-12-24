@@ -40,6 +40,14 @@ func TestMemberTrialFormat(t *testing.T) {
 // via attach on every transition.
 func TestMemberTrialPermissions(t *testing.T) {
 	w, ctx := probeWorker(t, "TEAMX_R0C5_PROBE", "Do not use tools.")
+	// A worker nested in a checkout must start without reading the host's instructions.
+	root := filepath.Dir(w.v.Workspace)
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("Host instructions."), 0600); err != nil {
+		t.Fatal(err)
+	}
 	err := w.withServer(ctx, func(s *server) error {
 		for i, profile := range []string{"receive", "worker", "receive"} {
 			th, e := w.attach(s, profile)
@@ -56,7 +64,7 @@ func TestMemberTrialPermissions(t *testing.T) {
 				ExitCode *int
 				Stdout   string
 			}
-			cmd := []string{"/bin/sh", "-c", `if test -r "$1"; then echo exposed; exit 2; fi; echo checked; printf x > probe`, "sh", filepath.Join(w.dir, "native", "auth.json")}
+			cmd := []string{"/bin/sh", "-c", `if test -r "$1" || test -r ../AGENTS.md; then echo exposed; exit 2; fi; echo checked; printf x > probe`, "sh", filepath.Join(w.dir, "native", "auth.json")}
 			if e = s.call("command/exec", object{"command": cmd, "permissionProfile": profile, "timeoutMs": 5000}, &out); e != nil {
 				return e
 			}

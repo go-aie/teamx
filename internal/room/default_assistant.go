@@ -115,6 +115,9 @@ func (m *roomManager) ensureDefaultAssistantLocked() (*defaultAssistantRecord, e
 		return m.index.DefaultAssistant, err
 	}
 	record := m.index.DefaultAssistant
+	if record == nil && m.config.modelStartup != nil && m.config.modelStartup.externalOnly() {
+		return nil, nil
+	}
 	if record != nil && record.Status != "pending" {
 		return record, nil // Includes deletion intent, even before data removal.
 	}

@@ -237,10 +237,13 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	if err := m.validateEffectiveWorkspace(saved); err != nil {
 		return serviceConfig{}, err
 	}
-	base := saved.Runtime.profile()
-	base.environment = m.config.environment
-	if err := checkManagedRuntimeAvailability(base); err != nil {
-		return serviceConfig{}, err
+	var base dshProfile
+	if !entry.Selection.remoteOnly() {
+		base = saved.Runtime.profile()
+		base.environment = m.config.environment
+		if err := base.checkCredentials(); err != nil {
+			return serviceConfig{}, err
+		}
 	}
 	if m.config.endpoint == "" || !filepath.IsAbs(m.config.cliPath) {
 		return serviceConfig{}, fmt.Errorf("%w: member CLI environment unavailable", ErrRequest)
@@ -310,15 +313,19 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 				if entry, resolveErr := m.config.models.catalog().resolve(*member.ModelSelection); resolveErr == nil {
 					p.Model = entry.materialize()
 				}
-				p.modelError = "模型尚未验证或凭据不可用；请在设置中验证并修复。"
+				p.modelError = errors.New("模型尚未验证或凭据不可用，请在设置中验证并修复。")
 				if errors.Is(err, errModelExecutionUnavailable) {
-					p.modelError = modelChangeError(err)
+					p.modelError = errors.New(modelChangeError(err))
 				}
-				profiles[member.Runner.Profile] = p
-				continue
+			} else {
+				targets[member.Runner.Profile] = target
+				p = target.Profile
 			}
-			targets[member.Runner.Profile] = target
-			p = target.Profile
+		}
+		// Check the actual generation's launcher. Keep its target and history
+		// available even when only the other members can run.
+		if checkManagedLauncher(p) != nil {
+			p.modelError = errMissingDSH
 		}
 		profiles[member.Runner.Profile] = p
 	}
@@ -360,11 +367,17 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 	return config, nil
 }
 
+var errMissingDSH = errors.New("内置 DSH 不可用，请恢复原运行环境后重启服务。")
+
 // Check local prerequisites without contacting the model or opening DSH.
 func checkManagedRuntimeAvailability(profile dshProfile) error {
 	if err := profile.checkCredentials(); err != nil {
 		return err
 	}
+	return checkManagedLauncher(profile)
+}
+
+func checkManagedLauncher(profile dshProfile) error {
 	info, err := os.Stat(profile.BinaryPath)
 	if err != nil {
 		return err

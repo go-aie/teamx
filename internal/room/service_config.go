@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/execution/command"
@@ -48,7 +47,7 @@ type serviceConfig struct {
 	agentNames           *agentNameRegistry
 	scheduling           schedulingMode
 	modelStartup         *startupConfig
-	modelProbe           func(context.Context, dsh.Options) (dsh.ProbeResult, error)
+	modelProbe           builtinModelProbe
 	models               *modelExecution
 	modelTargets         map[string]modelSessionSnapshot
 	access               *serverAccess

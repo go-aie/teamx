@@ -355,7 +355,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   function renderAssistantSelection(disabled) {
-    $("room-source").hidden = createDirect || (!pickingAssistants && !hasAssistants());
+    $("room-source").hidden = state.externalOnly || createDirect || (!pickingAssistants && !hasAssistants());
     $("choose-assistants").setAttribute("aria-pressed", String(pickingAssistants));
     $("choose-team").setAttribute("aria-pressed", String(!pickingAssistants));
     $("choose-assistants").disabled = $("choose-team").disabled = disabled;
@@ -399,11 +399,13 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     }));
     $("team").disabled = !template || disabled || !state.teams.length;
     $("new-room-name").disabled = disabled;
-    $("direct-backend").disabled = $("direct-manage").disabled = disabled;
+    $("direct-manage").disabled = disabled;
+    $("direct-backend").disabled = disabled || state.externalOnly;
     $("direct-refresh").setAttribute("aria-busy", String(!!deviceRead));
     $("direct-reads").disabled = $("direct-refresh").disabled = $("direct-device").disabled = disabled || !!deviceRead;
     const valid = createDirect ? state.catalog?.agent_roles?.some(role => role.id === "assistant") : pickingAssistants ? picked.length : team;
-    $("create-room").disabled = disabled || !valid || remote && (!!deviceRead || !deviceHints.has($("direct-device").value));
+    const missingDevice = remote ? !!deviceRead || !deviceHints.has($("direct-device").value) : createDirect && state.externalOnly;
+    $("create-room").disabled = disabled || !valid || !!missingDevice;
     $("create-room").textContent = state.managementSending ? "正在创建…" : pickingAssistants && picked.some(c => c.remote) ? "确认并创建" : "创建并进入";
     $("team-hint").hidden = !!remote || pickingAssistants;
     $("team-hint").textContent = createDirect ? "创建后，在助理详情中启用即可。" : "每个房间独立运行。开场消息会填入草稿，由你发送。";
@@ -529,7 +531,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     renderDefaultAssistant();
     const visibleRooms = catalog.rooms.filter(matchesFilter);
     $("rooms-empty").hidden = visibleRooms.length > 0;
-    $("rooms-empty").textContent = !catalog.rooms.length ? "还没有会话。点击右上角 ＋，新建私信或房间。"
+    $("rooms-empty").textContent = !catalog.rooms.length ? state.externalOnly ? "点击右上角 ＋ 新建私信，在「管理设备」中配对 Codex。" : "还没有会话。点击右上角 ＋，新建私信或房间。"
       : `暂无${filterLabels[conversationFilter]}。点击右上角 ＋ 新建，或切换筛选查看其他会话。`;
     $("new-room").disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending || !!catalog.write_error;
     const now = Date.now();
@@ -617,11 +619,14 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     }
     const operation = state.management;
     const deleting = operation?.kind === "delete";
-    const pending = catalog.busy || state.managementSending;
     let text = state.managementError || catalog.write_error || "";
+    const opening = !text && operation?.kind === "open" &&
+      catalog.rooms.some(room => roomKey(room) === roomKey(operation.payload) && room.runtime_status === "opening");
+    const pending = catalog.busy || state.managementSending || opening;
     if (workspaceUI.workspaceView?.data?.operation?.status === "running") text = `工作目录 · ${workspaceUI.workspaceStages[workspaceUI.workspaceView.data.operation.phase] || "正在应用"}`;
     else if (catalog.busy) text = "共享资源操作进行中…";
     else if (state.managementSending) text = "正在提交会话操作…";
+    else if (opening) text = "正在打开会话…";
     else if (operation && !text) text = operation.room && operation.kind === "create"
       ? "会话已创建，点击进入。" : "操作结果尚未确认，请核对列表后重试。";
     if (deleting) text = "";
@@ -835,14 +840,16 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function openCreate(direct) {
     if ($("new-room").disabled) return;
-    $("direct-backend").value = "dsh";
+    $("direct-backend").value = state.externalOnly ? "codex" : "dsh";
     createDirect = direct; $("create-menu").hidden = true; $("new-room").setAttribute("aria-expanded", "false");
     notice("create-error", ""); $("new-room-name").value = "";
-    pickingAssistants = !direct && hasAssistants();
+    pickingAssistants = !direct && (state.externalOnly || hasAssistants());
     assistantRows = [];
     renderCreateSelection();
     $("create-dialog").showModal();
-    $(direct ? "new-room-name" : pickingAssistants ? "choose-assistants" : "team").focus();
+    const assistantField = state.externalOnly ? "assistant-refresh" : "choose-assistants";
+    $(direct ? "new-room-name" : pickingAssistants ? assistantField : "team").focus();
+    if (remoteSelected()) void loadDirectDevices();
     if (pickingAssistants) void loadAssistants();
   }
 

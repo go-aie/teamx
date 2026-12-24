@@ -368,6 +368,24 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 	}
 }
 
+func TestServiceBackupWithoutBuiltinLauncher(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := serviceRegistration{Home: home, Root: filepath.Join(home, "server")}
+	path := filepath.Join(home, "config.toml")
+	config := "[runtime.dsh]\nbinary_path = './missing-dsh'\n"
+	serviceTestFile(t, path, config, 0600)
+	if _, err := serviceDataRoot(r); err == nil {
+		t.Fatal("ignored missing configured runtime")
+	}
+	serviceTestFile(t, path, config+"[models]\nschema_version = 1\nversion = 1\nexternal_only = true\n", 0600)
+	if data, err := serviceDataRoot(r); err != nil || data != filepath.Join(home, "data") {
+		t.Fatal("backup requires unused DSH", data, err)
+	}
+}
+
 func TestServiceStoppedLocksAndExternalBackupGate(t *testing.T) {
 	r := serviceTestRegistration(t)
 	lock, err := lockBundleHome(r.Home)

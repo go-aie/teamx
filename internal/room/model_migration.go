@@ -251,6 +251,9 @@ func planModelMigration(c startupConfig, catalogs ...*platforms.Catalog) (modelM
 			entry, _ = result.Catalog.resolve(selection)
 		}
 		for i, member := range saved.Members {
+			if member.Runner.Device != "" {
+				continue
+			}
 			id := MemberIdentity{RoomIdentity: saved.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 			path := filepath.Join(root, "agents", member.MembershipID, "session.json")
 			ref, _, err := readSessionReference(path, id)
@@ -305,6 +308,12 @@ func planModelMigration(c startupConfig, catalogs ...*platforms.Catalog) (modelM
 			if saved.RoomIdentity != room.RoomIdentity {
 				return result, ErrIdentity
 			}
+			if room.Selection.remoteOnly() {
+				if err = validateInitialization(room, roomInitialization{Config: saved}, catalogs...); err != nil {
+					return result, err
+				}
+				continue
+			}
 			if err = convert(&saved, root); err != nil {
 				return result, err
 			}
@@ -316,6 +325,12 @@ func planModelMigration(c startupConfig, catalogs ...*platforms.Catalog) (modelM
 			return result, err
 		}
 		if room.Initialization != nil {
+			if room.Selection.remoteOnly() {
+				if err = validateInitialization(room, *room.Initialization, catalogs...); err != nil {
+					return result, err
+				}
+				continue
+			}
 			if err = convert(&index.Rooms[i].Initialization.Config, root); err != nil {
 				return result, err
 			}

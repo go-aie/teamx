@@ -83,6 +83,15 @@ func (c *modelController) viewLocked(op *modelChangeOperation) any {
 }
 func (m *roomManager) serveModels(w http.ResponseWriter, r *http.Request) {
 	if m.modelControl == nil {
+		if c := m.config.modelStartup; c != nil && c.externalOnly() {
+			if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+				// Authenticated service maintenance also reads this projection.
+				_ = writeJSON(w, map[string]any{"service_epoch": m.epoch, "catalog": c.Models, "members": []modelMemberView{}, "operations": []any{}, "entry_states": map[string]any{}})
+				return
+			}
+			writeAPIError(w, invalidField("", "当前仅使用外部 Agent。请在服务端通过 --setup-model 启用内置 Agent。"))
+			return
+		}
 		writeAPIError(w, &requestDiagnostic{cause: ErrRequest, Message: "此实例尚未迁移到托管模型列表；现阶段不开放模型写入。"})
 		return
 	}

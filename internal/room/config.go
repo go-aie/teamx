@@ -65,6 +65,14 @@ type startupConfig struct {
 	} `toml:"deployment"`
 }
 
+func (c startupConfig) externalOnly() bool {
+	return c.Models != nil && c.Models.ExternalOnly
+}
+
+func (c startupConfig) hasBuiltinModel() bool {
+	return c.Models != nil && len(c.Models.Entries) > 0 || c.Runtime != nil && c.Runtime.Model.ModelID != ""
+}
+
 var configEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func defaultStartupConfigPath() (string, error) {
@@ -148,6 +156,9 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 		if err := config.Models.validate(); err != nil {
 			return startupConfig{}, err
 		}
+		if config.externalOnly() && (config.Deployment.Mode == "multi-user" || config.Deployment.Execution.Kind == "srt") {
+			return startupConfig{}, errors.New("external-only setup requires personal native execution")
+		}
 		if config.Runtime != nil && config.Runtime.Model.ModelID != "" {
 			return startupConfig{}, errors.New("models and legacy runtime.model cannot both be active; migration is required")
 		}
@@ -179,8 +190,10 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 		if config.Models != nil {
 			check.Model = (ModelParameters{Protocol: "openai-completions", BaseURL: "https://example.invalid/v1", ModelID: "launcher-check"}).materialize()
 		}
-		if err := validateTeamRuntime(check); validateRuntime && err != nil {
-			return startupConfig{}, fmt.Errorf("config runtime: %w", err)
+		if validateRuntime && !config.externalOnly() {
+			if err := validateTeamRuntime(check); err != nil {
+				return startupConfig{}, fmt.Errorf("config runtime: %w", err)
+			}
 		}
 	}
 	for key, value := range config.Env {

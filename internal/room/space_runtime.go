@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/go-aie/teamx/internal/execution/command"
 )
@@ -201,25 +200,18 @@ func (r *SpaceRuntime) Serve(ctx context.Context, listener net.Listener, ready f
 		return r.factories.setup(ctx, listener, r.startup, r.config.settings, r.config.access, ready, stderr, r.config.modelProbe)
 	}
 	defer func() { r.finishAssembly(); runErr = errors.Join(runErr, r.closeWithTimeout()) }()
-	if r.startup.Models != nil && len(r.startup.Models.Entries) > 0 {
-		models, err := r.factories.models(r.startup)
-		if err != nil {
+	if r.startup.externalOnly() {
+		if r.config.execution != nil || !personalCodex(r.config.access) || r.singleRoom {
+			return errors.New("external-only setup requires personal native execution")
+		}
+		if err := checkExternalRooms(r.startup); err != nil {
 			return err
 		}
-		if r.startup.Runtime == nil {
-			return errors.New("managed model launcher missing")
-		}
-		profiles, err := modelExecutionProfiles(r.startup)
-		if err != nil {
+		r.defaults = nil
+	} else if r.startup.Models != nil && len(r.startup.Models.Entries) > 0 {
+		if err := r.prepareBuiltinModels(ctx); err != nil {
 			return err
 		}
-		if err := models.prepareRuntimes(ctx, profiles, r.startup.execution, r.startup.executionBinding, inspectSelectedRuntime); err != nil {
-			return err
-		}
-		runtime := *r.startup.Runtime
-		runtime.ManagedModels = true
-		runtime.Model = dsh.ModelConfig{}
-		r.startup.Runtime, r.defaults, r.config.models = &runtime, &runtime, models
 	}
 	if r.singleRoom {
 		return r.serveSingle(ctx, listener, ready, stderr)

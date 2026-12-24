@@ -80,6 +80,7 @@ function busy(value) {
   for (const el of $("model-form").elements) el.disabled = value;
   $("model-form").setAttribute("aria-busy", String(value));
   $("reload-model-draft").disabled = value;
+  $("setup-external").disabled = value;
   $("save-model").textContent = value ? "正在提交…" : "验证并开始使用";
 }
 function showSetupForm() {
@@ -94,6 +95,7 @@ function showSetupProgress(phase) {
   if (navigator.onLine === false) phase = "unknown";
   const entering = $("setup-progress").hidden;
   busy(true); clearSetupErrors(); feedback("");
+  $("external-setup").hidden = true;
   $("setup-title").hidden = true;
   $("model").setAttribute("aria-labelledby", "setup-progress-title");
   $("setup-editor").hidden = true; $("setup-progress").hidden = false;
@@ -127,6 +129,7 @@ function reconcileSetup(state) {
   requestID = pending ? operation.operation_id || requestID : undefined;
   saveDraft();
   if (pending) { showSetupProgress(operation.status === "saved" ? "preparing" : "validating"); return false; }
+  $("external-setup").hidden = !state.external_available;
   busy(false); showSetupForm();
   if (operation?.status === "failed") showSetupError(operation);
   else if (operation) { clearSetupErrors(); feedback(operation.message || "正在验证模型，稍后将自动进入对话。"); }
@@ -189,6 +192,7 @@ async function showSession() {
   if (state.migration) {$("model").hidden=true;$("retry-migration").hidden=false;$("retry-migration").disabled=state.migration.running;feedback(`${state.message} 已处理 ${state.migration.completed} / ${state.migration.total}。`);return;}
   $("model").hidden = false;
   document.title = "TeamX · 设置模型";
+  $("setup-title").textContent = state.external_available ? "配置内置 Agent" : "设置模型";
   version = state.version;
   runtimeEpoch = state.runtime_epoch || "";
   const m = state.model || {};
@@ -292,6 +296,21 @@ $("login-form").addEventListener("submit", async event => {
     button.disabled = false; button.textContent = "登录";
     $("login-form").setAttribute("aria-busy", "false");
   }
+});
+$("setup-external").addEventListener("click", async () => {
+  if (submitting || requestID || $("setup-external").disabled) return;
+  ++setupRead; submitting = true; busy(true);
+  $("api-key").value = "";
+  feedback("正在准备设备配对…");
+  try {
+    await request("/v1/setup/external", {caller:{kind:"human",id:operator}, runtime_epoch:runtimeEpoch, expected_version:version});
+    try { storage?.removeItem(draftKey); } catch {}
+    draftReady = false;
+    void poll();
+  } catch (error) {
+    busy(false);
+    feedback(error.message || "暂时无法确认设置结果，请刷新页面核对。", "error");
+  } finally { submitting = false; }
 });
 $("model-form").addEventListener("submit", async event => {
   event.preventDefault();

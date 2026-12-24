@@ -430,6 +430,13 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 		result.resume, result.recovery = false, false
 		result.blocked = errRuntimeInspectionFailed.Error()
 	}
+	// Keep the original generation and scheduling intent readable. A missing
+	// launcher is not evidence that the Session needs automatic replacement.
+	if errors.Is(b.profile.modelError, errMissingDSH) {
+		result.resume, result.recovery = false, false
+		result.blocked = strings.TrimSpace(result.blocked + " " + errMissingDSH.Error())
+		return result, nil
+	}
 	if runtimePreflightDiagnostic(agent) {
 		// A prelaunch identity failure must never choose automatic rotation.
 		result.recovery = false

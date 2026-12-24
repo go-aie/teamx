@@ -77,7 +77,7 @@ func writeServiceInstallResult(r serviceRegistration, status map[string]any, std
 	if r.Platform == "linux" {
 		tokenCommand = "sudo " + tokenCommand
 	}
-	fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 执行以下命令，将输出的管理令牌填入网页登录框：\n   %s\n3. 登录后按页面提示配置模型，即可开始使用。\n", serviceBrowserURL(c), tokenCommand)
+	fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 执行以下命令，将输出的管理令牌填入网页登录框：\n   %s\n3. 登录后按页面提示配置模型或接入外部 Agent。\n", serviceBrowserURL(c), tokenCommand)
 	if r.Platform == "linux" {
 		fmt.Fprintln(stderr, "远程机器可通过 SSH 隧道访问上述地址。")
 	}

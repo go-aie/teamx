@@ -178,7 +178,7 @@ type managedRoomConfig struct {
 	TeamID                      string                `json:"team_id,omitempty"`
 	AgentRoleID                 string                `json:"agent_role_id,omitempty"`
 	IsDirect                    bool                  `json:"is_direct"`
-	Runtime                     *teamRuntime          `json:"runtime"`
+	Runtime                     *teamRuntime          `json:"runtime,omitempty"`
 	Version                     int                   `json:"version"`
 	RoomIdentity
 	Name            string          `json:"name"`
@@ -541,14 +541,16 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		len(c.Members) == 0 || len(c.Members) > maxMembers {
 		return ErrInvalid
 	}
-	if c.Runtime == nil {
+	if c.Runtime == nil && !e.Selection.remoteOnly() {
 		return fmt.Errorf("%w: missing runtime snapshot", ErrInvalid)
 	}
 	if err := validateWorkspaceSnapshot(c, catalogs...); err != nil {
 		return err
 	}
-	if err := validateTeamRuntime(*c.Runtime); err != nil {
-		return err
+	if c.Runtime != nil {
+		if err := validateTeamRuntime(*c.Runtime); err != nil {
+			return err
+		}
 	}
 	snapshot := RoomSnapshot{Version: c.roomVersion(), RoomIdentity: c.RoomIdentity, IsDirect: c.IsDirect, Messages: []RoomMessage{}, Members: []MemberState{}}
 	if isCollaborationConfig(c.Version) {
@@ -593,6 +595,10 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 			member.Runner != runner || c.IsDirect && member.AgentID != c.AgentRoleID {
 			return ErrInvalid
 		}
+		snapshot.Members = append(snapshot.Members, member.MemberState)
+		if runner.Device != "" {
+			continue
+		}
 		keyEnv := c.Runtime.Model.APIKeyEnv
 		if c.Runtime.ManagedModels {
 			keyEnv = "OPENAI_API_KEY"
@@ -605,7 +611,6 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 				return ErrIdentity
 			}
 		}
-		snapshot.Members = append(snapshot.Members, member.MemberState)
 	}
 	if err := snapshot.validate(); err != nil {
 		return err
@@ -877,6 +882,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, workerManagement := m.workerManagementOrigin(r)
 		// Bootstrap remains available with an empty catalog and during switching.
 		_ = json.NewEncoder(w).Encode(struct {
+			ExternalOnly        bool   `json:"external_only,omitempty"`
 			RemoteDirect        bool   `json:"remote_direct,omitempty"`
 			WorkerManagement    bool   `json:"worker_management,omitempty"`
 			Managed             bool   `json:"managed"`
@@ -888,7 +894,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			PlatformGuidance []platforms.GuidanceView `json:"platform_guidance"`
 			Storage          *storagePaths            `json:"storage,omitempty"`
-		}{workerManagement && m.remoteDirectEnabled(), workerManagement, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
+		}{m.config.modelStartup != nil && m.config.modelStartup.externalOnly(), workerManagement && m.remoteDirectEnabled(), workerManagement, true, requestResetID(r), requestSpaceID(r), requestInstallationID(r), m.epoch, requestOperatorDisplayName(r), m.settings.snapshot().settingsView, m.platformGuidanceSnapshot(), m.settings.storagePaths(m.store.dir)})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

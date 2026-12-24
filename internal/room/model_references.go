@@ -183,6 +183,12 @@ func (c *modelController) referencesLocked() ([]memberModelReference, error) {
 		if err := readSnapshot(filepath.Join(c.manager.roomDir(room.RoomID), "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
 			return nil, err
 		}
+		if room.Selection.remoteOnly() {
+			if err := validateInitialization(room, roomInitialization{Config: saved}, c.manager.platformCatalog); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if saved.RoomIdentity != room.RoomIdentity || saved.Runtime == nil || !saved.Runtime.ManagedModels {
 			return nil, ErrIdentity
 		}

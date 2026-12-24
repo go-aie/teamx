@@ -1,12 +1,12 @@
 # Room 运行说明
 
-正式成员由 `MemberAgent` 调度，只支持 DSH Backend。Room 保存共享历史、成员身份与读取进度；成员拥有私有 Session。模型通过同一个 TeamX CLI 读写 Room，普通输出不会自动发言。测试中的观察成员、虚拟 Session 和演示驱动均位于 `*_test.go`，不进入正式二进制。
+正式成员由 `MemberAgent` 调度。内置成员使用 DSH，远程私信和讨论成员可绑定运行 Codex 的设备，纯远程会话无需本地模型。Room 保存共享历史、成员身份与读取进度，每位成员拥有私有 Session。模型通过同一个 TeamX CLI 读写 Room，普通输出不会自动发言。测试中的观察成员、虚拟 Session 和演示驱动均位于 `*_test.go`，不进入正式二进制。
 
 新用户安装、网页首启及常驻维护见[安装与运行](../../docs/installation.zh.md)。本文面向源码开发与配置排查。
 
 ## 从源码运行
 
-需要 Go **1.27+** 和完整 DSH 安装，DSH 的 Node 与依赖须保留，准备方法见[Agent 运行时](../../docs/agent-runtime.zh.md#准备-dsh-与配置)。在仓库根目录执行：
+以下步骤使用内置 Agent，需要 Go **1.27+** 和完整 DSH 安装，DSH 的 Node 与依赖须保留，准备方法见[Agent 运行时](../../docs/agent-runtime.zh.md#准备-dsh-与配置)。在仓库根目录执行：
 
 ```sh
 make build

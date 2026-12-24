@@ -12,13 +12,16 @@ import (
 
 func TestMacSessionPath(t *testing.T) {
 	for _, settings := range []string{config, pythonConfig()} {
-		w := worker{v: state{ConfigDigest: hashText(settings)}}
-		got, _, err := w.appServerSettings(t.Context(), t.TempDir())
-		if err != nil || got != settings || !validConfigDigest(w.v.ConfigDigest) {
-			t.Fatal("saved PATH not preserved", err)
+		previous := strings.TrimPrefix(settings, "project_root_markers = []\n")
+		for _, saved := range []string{settings, previous} {
+			w := worker{v: state{ConfigDigest: sessionConfigDigest(hashText(saved))}}
+			got, _, err := w.appServerSettings(t.Context(), t.TempDir())
+			if err != nil || got != settings || w.v.ConfigDigest != hashText(settings) {
+				t.Fatal("saved PATH not preserved", err)
+			}
 		}
 	}
-	if validConfigDigest(hashText("other")) || !strings.Contains(pythonConfig(), `PATH = "`+pythonBin+`:/usr/bin:/bin"`) {
+	if sessionConfigDigest(hashText("other")) != "" || !strings.Contains(pythonConfig(), `PATH = "`+pythonBin+`:/usr/bin:/bin"`) {
 		t.Fatal("unexpected sandbox configuration")
 	}
 }

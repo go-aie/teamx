@@ -125,9 +125,15 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 	if config.unifiedInputs {
 		upgrade = &inputUpgradeOptions{log: config.inputUpgradeLog}
 	}
+	if r.startup.externalOnly() {
+		teamsDir = "" // Templates require the built-in runtime.
+	}
 	manager, err := r.factories.manager(dir, teamsDir, config.maxTurns, defaults, upgrade, config.platformCatalog)
 	if err != nil {
 		return err
+	}
+	if r.startup.externalOnly() {
+		manager.teamsDir = r.roots.Teams // Keep the directory protected even when templates are disabled.
 	}
 	r.manager = manager
 	if err := ctx.Err(); err != nil {

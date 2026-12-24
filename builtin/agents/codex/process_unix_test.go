@@ -92,6 +92,21 @@ func TestClosedSessionChecks(t *testing.T) {
 	if err = f.CheckResumeConfig(l); err != nil {
 		t.Fatal(err)
 	}
+	// The only supported config upgrade pins the workspace as the project root.
+	old, ok := strings.CutPrefix(config, "project_root_markers = []\n")
+	if !ok {
+		t.Fatal("workspace root is not pinned")
+	}
+	if sessionConfigDigest(hashText(old+"unexpected = true\n")) != "" {
+		t.Fatal("unexpected configuration accepted")
+	}
+	w.v.ConfigDigest = hashText(old)
+	if err = w.save(); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := read(dir); err != nil || saved.ConfigDigest != hashText(config) || saved.Thread != w.v.Thread {
+		t.Fatal("legacy session was not restored", err)
+	}
 	l.ToolEnv["TEAMX_ASSIGNMENT_ID"] = "other"
 	if f.CheckResumeConfig(l) == nil {
 		t.Fatal("resumed for a different assignment")

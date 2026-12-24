@@ -46,7 +46,7 @@ const serviceCLIHelp = `Usage: teamx service COMMAND [OPTIONS]
 通用参数：--server-root DIR；默认从已安装的 teamx 命令发现。
 使用 teamx service COMMAND --help 查看该命令的参数和完整示例。
 macOS 使用已登录普通用户，不加 sudo；Linux 管理命令前加 sudo。
-首次安装使用官方 install.sh，安装完成后在网页配置模型。
+首次安装使用官方 install.sh，安装完成后在网页配置模型或接入外部 Agent。
 `
 
 type referenceCommandHelp struct {

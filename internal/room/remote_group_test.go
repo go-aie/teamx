@@ -81,11 +81,17 @@ func TestRemoteGroupSelection(t *testing.T) {
 	}
 	selection.Group.Members[2].Device = status.Device
 	// Stop immediately after reserving the frozen Room and its member identities.
+	m.defaultRuntime.DSH.BinaryPath = filepath.Join(root, "missing-dsh")
 	e, err := m.prepare(selection)
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := e.Initialization.Config
+	missing := original
+	missing.Runtime = nil
+	if validateInitialization(e, roomInitialization{Config: missing}) == nil {
+		t.Fatal("mixed Room accepted without a DSH runtime")
+	}
 	for _, corrupt := range []func(*managedMember){
 		func(v *managedMember) { v.Runner = original.Members[1].Runner },
 		func(v *managedMember) { v.Runner.MemberReads = true },
@@ -151,6 +157,9 @@ func TestRemoteGroupSelection(t *testing.T) {
 		t.Fatal("shared workspace allowed", err)
 	}
 	svc := openRoomOK(t, m, room, "open")
+	if err := svc.memberBackend(c.Members[0].Runner).CheckRun(); !errors.Is(err, errMissingDSH) {
+		t.Fatal("missing local launcher must leave history readable and block execution", err)
+	}
 	for _, member := range c.Members[1:] {
 		id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 		b := svc.memberBackend(member.Runner)
@@ -161,6 +170,47 @@ func TestRemoteGroupSelection(t *testing.T) {
 			release()
 			t.Fatal("revoked device admitted")
 		}
+	}
+}
+
+func TestRemoteMemberBuiltinModelInventory(t *testing.T) {
+	m, control, config := onlineModelManagerWithEntries(t, "daily")
+	config.Server.DataDir = &m.store.dir
+	var card collaborationStartup
+	card.SourceAuthor.ID = humanCaller.ID
+	p := controlledRemote(t, card, 1)
+	status := p.Status()
+	a := workerTestAccess(t.TempDir(), status.Scope)
+	m.config.access, m.config.unifiedInputs = a, true
+	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{status.Device: p}}
+	sel := directSelection("external")
+	sel.MemberDevice = status.Device
+	remote, err := m.create(sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := readManagedRoom(t, m, remote); saved.Runtime != nil {
+		t.Fatal("external member inherited the builtin model")
+	}
+	local, err := m.create(directSelection("builtin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadModelExecution(config); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := modelExecutionProfiles(config)
+	if err != nil || len(profiles) != 2 {
+		t.Fatal("expected the default and one local launcher", len(profiles), err)
+	}
+	m.mu.Lock()
+	refs, err := control.referencesLocked()
+	m.mu.Unlock()
+	if err != nil || len(refs) != 1 || refs[0].RoomIdentity != local.RoomIdentity {
+		t.Fatal("incorrect local model references", refs, err)
+	}
+	if checkExternalRooms(config) == nil {
+		t.Fatal("existing DSH room accepted without a local runtime")
 	}
 }
 

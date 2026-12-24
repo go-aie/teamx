@@ -32,8 +32,13 @@ func probeWorker(t *testing.T, gate, instructions string) (*worker, context.Cont
 		binary: binary, auth: auth, measure: MeasurePhase,
 		send: func(context.Context, string, string) (string, error) { return "", errProof },
 	}
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
 	l := agent.Launch{
-		Workspace: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "probe"),
+		Workspace: workspace, StateDir: filepath.Join(root, "probe"),
 		ExecutionBinding: agent.ExecutionBinding{MemberIdentity: agent.MemberIdentity{MembershipID: "test"}, Generation: "probe"},
 		Instructions:     instructions,
 	}

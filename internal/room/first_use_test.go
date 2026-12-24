@@ -384,3 +384,89 @@ func TestFirstModelDoesNotImportReservedCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstUseExternalOnlyReleaseSwitchAndBuiltinSetup(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, home := filepath.Join(base, "root"), filepath.Join(base, "home")
+	args := []string{"--home", home, "--server-root", root}
+	for i, name := range []string{"first", "upgrade"} {
+		release := testServerRelease(t, root, name)
+		if err := os.Remove(filepath.Join(release, "bin/dsh")); err != nil {
+			t.Fatal(err)
+		}
+		selectTestRelease(t, root, release)
+		info, stop := startTestServer(t, args, serverOptions{})
+		client := serverTestCLI(t, home, info.Endpoint)
+		if i == 0 {
+			var setup struct {
+				External bool   `json:"external_available"`
+				Epoch    string `json:"runtime_epoch"`
+			}
+			if err := client.request(t.Context(), "/v1/setup", nil, &setup); err != nil || !setup.External {
+				t.Fatal(setup, err)
+			}
+			req := map[string]any{"caller": serverTestCaller(t, home), "runtime_epoch": "stale", "expected_version": 0}
+			var result map[string]any
+			if err := client.request(t.Context(), "/v1/setup/external", req, &result); err == nil {
+				t.Fatal("stale choice accepted")
+			}
+			req["runtime_epoch"] = setup.Epoch
+			req["expected_version"] = 1
+			if err := client.request(t.Context(), "/v1/setup/external", req, &result); err == nil {
+				t.Fatal("stale version accepted")
+			}
+			req["expected_version"] = 0
+			if err := client.request(t.Context(), "/v1/setup/external", req, &result); err != nil || result["status"] != "saved" {
+				t.Fatal(result, err)
+			}
+		} else if info.Status == "setup_required" {
+			t.Fatal("forgot external selection")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var ui map[string]any
+			err := client.request(t.Context(), "/v1/ui", nil, &ui)
+			if err == nil && ui["external_only"] == true && ui["remote_direct"] == true {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("remote management unavailable", ui, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		var models struct {
+			Epoch   string       `json:"service_epoch"`
+			Catalog modelCatalog `json:"catalog"`
+		}
+		if err := client.request(t.Context(), "/v1/models", nil, &models); err != nil || models.Epoch == "" || !models.Catalog.ExternalOnly {
+			t.Fatal("maintenance projection", models, err)
+		}
+		var catalog roomsResponse
+		if err := client.request(t.Context(), "/v1/rooms", nil, &catalog); err != nil || catalog.DefaultAssistant != nil || len(catalog.Rooms) != 0 || len(catalog.Teams) != 0 {
+			t.Fatal(catalog, err)
+		}
+		stop()
+		if _, err := os.Stat(filepath.Join(home, "model-credentials")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("opened DSH credential store", err)
+		}
+	}
+	// An explicit setup can enable the built-in Agent without treating all
+	// business data as a fresh installation.
+	selectTestRelease(t, root, testServerRelease(t, root, "with-dsh"))
+	c := freshAccessConfig(t, home)
+	f, err := newFirstModelSetup(t.Context(), c, newSystemSettings(c), successfulModelProbe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.submit(setupModelInput{RequestID: "enable-builtin", ExpectedVersion: c.Models.Version, ModelParameters: modelTestEntry("daily").ModelParameters, APIKey: "fixture-key"}); err != nil {
+		t.Fatal(err)
+	}
+	f.workers.Wait()
+	c = freshAccessConfig(t, home)
+	if c.externalOnly() || !c.hasBuiltinModel() {
+		t.Fatal(f.operation.Operation)
+	}
+}

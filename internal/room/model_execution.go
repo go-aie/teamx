@@ -93,77 +93,105 @@ func (e *modelExecution) projectValidationLocked(profile dshProfile, receipt mod
 	return receipt, nil
 }
 
-// Local reads only; retained launchers are prepared before their first use.
-func modelExecutionProfiles(c startupConfig) ([]dshProfile, error) {
-	var profiles []dshProfile
-	if c.Runtime != nil {
-		profiles = append(profiles, c.Runtime.profile())
+func (r *SpaceRuntime) prepareBuiltinModels(ctx context.Context) error {
+	models, err := r.factories.models(r.startup)
+	if err != nil {
+		return err
 	}
+	if r.startup.Runtime == nil {
+		return errors.New("managed model launcher missing")
+	}
+	profiles, err := modelExecutionProfiles(r.startup)
+	if err != nil {
+		return err
+	}
+	if err := models.prepareRuntimes(ctx, profiles, r.startup.execution, r.startup.executionBinding, inspectSelectedRuntime); err != nil {
+		return err
+	}
+	runtime := *r.startup.Runtime
+	runtime.ManagedModels = true
+	runtime.Model = dsh.ModelConfig{}
+	r.startup.Runtime, r.defaults, r.config.models = &runtime, &runtime, models
+	return nil
+}
+
+// Local reads only; retained launchers are prepared before their first use.
+func visitRoomRuntimes(c startupConfig, visit func(*teamRuntime) error) error {
 	if c.Server.DataDir == nil {
-		return profiles, nil
+		return nil
 	}
 	var index roomsIndex
 	if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms.json"), &index, maxRoomsFileBytes); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return profiles, nil
+			return nil
 		}
-		return nil, err
+		return err
+	}
+	if c.externalOnly() && index.DefaultAssistant != nil {
+		return errors.New("existing default assistant requires the original DSH configuration")
 	}
 	for _, record := range index.Rooms {
-		if record.Initialization != nil && record.Initialization.Config.Runtime != nil {
-			profiles = append(profiles, record.Initialization.Config.Runtime.profile())
+		var init roomInitialization
+		if record.Initialization != nil {
+			init = *record.Initialization
+		} else if record.Status == "ready" {
+			if !safeMembershipID(record.RoomID) {
+				return ErrIdentity
+			}
+			if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms", record.RoomID, "room-config.json"), &init.Config, maxPrivateFileBytes); err != nil {
+				return err
+			}
+		} else {
 			continue
 		}
-		if record.Status != "ready" {
+		if init.Config.RoomIdentity != record.RoomIdentity {
+			return ErrIdentity
+		}
+		if record.Selection.remoteOnly() {
+			if err := validateInitialization(record, init); err != nil {
+				return err
+			}
 			continue
 		}
-		if !safeMembershipID(record.RoomID) {
-			return nil, ErrIdentity
+		if init.Config.Runtime == nil {
+			return ErrIdentity
 		}
-		var saved managedRoomConfig
-		if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms", record.RoomID, "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
-			return nil, err
+		if err := visit(init.Config.Runtime); err != nil {
+			return err
 		}
-		if saved.RoomIdentity != record.RoomIdentity || saved.Runtime == nil {
-			return nil, ErrIdentity
-		}
-		profiles = append(profiles, saved.Runtime.profile())
 	}
-	return profiles, nil
+	return nil
+}
+
+func checkExternalRooms(c startupConfig) error {
+	return visitRoomRuntimes(c, func(*teamRuntime) error {
+		return errors.New("existing rooms require DSH; restore the original runtime and model configuration")
+	})
+}
+
+func modelExecutionProfiles(c startupConfig) ([]dshProfile, error) {
+	var profiles []dshProfile
+	if c.Runtime != nil && !c.externalOnly() {
+		profiles = append(profiles, c.Runtime.profile())
+	}
+	err := visitRoomRuntimes(c, func(runtime *teamRuntime) error {
+		profiles = append(profiles, runtime.profile())
+		return nil
+	})
+	return profiles, err
 }
 
 func loadModelExecution(c startupConfig) (*modelExecution, error) {
 	if c.Models == nil || len(c.Models.Entries) == 0 {
 		return nil, ErrRequest
 	}
-	if c.Server.DataDir != nil {
-		var index roomsIndex
-		if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms.json"), &index, maxRoomsFileBytes); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+	if err := visitRoomRuntimes(c, func(runtime *teamRuntime) error {
+		if !runtime.ManagedModels {
+			return errors.New("existing rooms require model migration before catalog execution")
 		}
-		for _, room := range index.Rooms {
-			var runtime *teamRuntime
-			if room.Initialization != nil {
-				runtime = room.Initialization.Config.Runtime
-			} else if room.Status == "ready" {
-				var saved managedRoomConfig
-				if !safeMembershipID(room.RoomID) {
-					return nil, ErrIdentity
-				}
-				if err := readSnapshot(filepath.Join(*c.Server.DataDir, "rooms", room.RoomID, "room-config.json"), &saved, maxPrivateFileBytes); err != nil {
-					return nil, err
-				}
-				if saved.RoomIdentity != room.RoomIdentity {
-					return nil, ErrIdentity
-				}
-				runtime = saved.Runtime
-			} else {
-				continue
-			}
-			if runtime == nil || !runtime.ManagedModels {
-				return nil, errors.New("existing rooms require model migration before catalog execution")
-			}
-		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	credentials, err := newModelCredentials(filepath.Dir(c.path))
 	if err != nil {

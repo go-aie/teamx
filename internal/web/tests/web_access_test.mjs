@@ -110,6 +110,23 @@ async function launch(api, saved = new Map(), hash = "") {
 }
 const initial = {setup_required:true,writable:true,version:0,model:{protocol:"openai-completions",model_id:"fixture-model"}};
 
+test("external first use submits only the authenticated choice and waits for readiness", async()=>{
+  const writes=[];
+  const ui=await launch(async(path,body)=>{
+    if(path==="/v1/access/session")return {status:200,data:{operator:"tester",installation_id:"instance"}};
+    if(path==="/v1/setup")return {status:200,data:{...initial,runtime_epoch:"epoch",external_available:true,setup_required:!writes.length}};
+    writes.push({path,body});
+    return {status:200,data:{status:"saved"}};
+  });
+  assert.equal(ui.el("external-setup").hidden,false);
+  ui.el("api-key").value="private-key";
+  await ui.el("setup-external").emit("click");
+  assert.deepEqual(writes,[{path:"/v1/setup/external",body:{caller:{kind:"human",id:"tester"},runtime_epoch:"epoch",expected_version:0}}]);
+  assert.equal(ui.el("api-key").value,"");
+  await ui.tick();
+  assert.deepEqual(ui.navigation,["/"]);
+});
+
 test("accepted first-use validation replaces the form with one summary and follows confirmed stages to the app",async()=>{
   let accept,operation,complete=false;const writes=[];
   const ui=await launch(async(path,body)=>{

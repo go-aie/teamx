@@ -111,7 +111,8 @@ func read(dir string) (state, error) {
 	if !v.validDelivery() {
 		return v, errProof
 	}
-	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || !validConfigDigest(v.ConfigDigest) || v.Binding.Generation != filepath.Base(dir) {
+	v.ConfigDigest = sessionConfigDigest(v.ConfigDigest)
+	if v.Active || (!v.AwaitingPage && v.Thread == "") || !v.runtimeID().valid() || v.Model != Model || v.ConfigDigest == "" || v.Binding.Generation != filepath.Base(dir) {
 		return v, errors.New("Codex session incomplete or execution unsettled; inspect original thread")
 	}
 	return v, nil

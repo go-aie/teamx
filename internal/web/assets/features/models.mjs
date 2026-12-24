@@ -105,6 +105,11 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
   async function readModels({ current = () => true, onFailure = () => {} } = {}) {
     if (!active()) return;
 
+    $("model-new").hidden = !!state.externalOnly;
+    if (state.externalOnly) {
+      feedback("外部 Agent 的模型由设备管理。要启用内置 Agent，请在服务端安装 DSH，然后在原启动命令中加上 --setup-model 启动一次。");
+      return;
+    }
     const generation = ++read, epoch = state.catalog.service_epoch;
     try {
       const next = await request("/v1/models");

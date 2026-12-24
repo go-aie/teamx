@@ -29,6 +29,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 	home := flags.String("home", "", "private configuration, teams and data directory")
 	config := flags.String("config", "", "configuration to diagnose")
 	listen := flags.String("listen", "", "loopback address override (start only)")
+	setupModel := flags.Bool("setup-model", false, "configure or repair the built-in Agent (start only)")
 	nonInteractive := flags.Bool("non-interactive", false, "prepare files and authentication (compatibility flag; init only)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -38,6 +39,9 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 	}
 	if *serverRoot != "" && command != "init" {
 		return fmt.Errorf("--server-root is only supported by init")
+	}
+	if *setupModel && command != "launch" {
+		return fmt.Errorf("--setup-model is only supported by start")
 	}
 	if *listen != "" && command != "launch" {
 		return fmt.Errorf("--listen is only supported by start")
@@ -148,7 +152,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		}
 	}
 	if command == "init" {
-		_, err = fmt.Fprintln(stdout, "基础文件已准备。运行 ./start，在网页中配置模型；访问与安全设置位于设置 → 安全。")
+		_, err = fmt.Fprintln(stdout, "基础文件已准备。运行 ./start，在网页中配置模型或接入外部 Agent。访问与安全设置位于设置 → 安全。")
 		return err
 	}
 	// The service takes the same home lock before reading configuration and
@@ -158,6 +162,9 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 	}
 	lock = nil
 	args = []string{"--home", *home}
+	if *setupModel {
+		args = append(args, "--setup-model")
+	}
 	if *listen != "" {
 		args = append(args, "--listen", *listen)
 	}
@@ -287,9 +294,13 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 		return fmt.Errorf("invalid configuration %s; check TOML syntax", config)
 	}
 	missing := []string{}
-	if c.Models != nil {
+	if c.externalOnly() {
+		if c.Models.validate() != nil || c.hasBuiltinModel() {
+			missing = append(missing, "外部 Agent 设置与模型配置冲突")
+		}
+	} else if c.Models != nil {
 		if c.Models.validate() != nil || len(c.Models.Entries) == 0 {
-			missing = append(missing, "模型：请在网页完成验证并保存")
+			missing = append(missing, "请在网页完成验证并保存模型，或在首次设置时接入外部 Agent")
 		} else {
 			credentials, err := newModelCredentials(filepath.Dir(config))
 			if err != nil {
@@ -335,6 +346,10 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 		loaded, e := loadStartupConfig(config, true)
 		if e != nil {
 			add("configuration validation", config, "invalid", e.Error(), true)
+		} else if loaded.externalOnly() {
+			if err := checkExternalRooms(loaded); err != nil {
+				add("rooms", *loaded.Server.DataDir, "invalid", err.Error(), true)
+			}
 		} else {
 			if loaded.Models != nil && loaded.Runtime != nil {
 				loaded.Runtime.ManagedModels = true
@@ -386,6 +401,10 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 		commands[1].path = configPath(filepath.Dir(config), c.Runtime.DSH.BinaryPath)
 	}
 	for _, tool := range commands {
+		if tool.name == "dsh" && !c.hasBuiltinModel() {
+			add(tool.name, "", "skipped", "未配置内置 Agent，未检查 DSH", false)
+			continue
+		}
 		// Never stat, resolve on PATH, or execute an unselected platform tool.
 		if tool.name != "node" && tool.name != "dsh" && tool.name != "git" &&
 			(e != nil || !slices.Contains(plan.BundledDependencies, tool.name) && !slices.Contains(plan.HostDependencies, tool.name)) {

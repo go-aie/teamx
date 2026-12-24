@@ -8,7 +8,6 @@ import (
 	"net"
 	"runtime"
 
-	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
 )
@@ -32,9 +31,9 @@ type spaceFactories struct {
 	service             func(string, string, serviceConfig) (*service, error)
 	manager             func(string, string, uint64, *teamRuntime, *inputUpgradeOptions, *platforms.Catalog) (*roomManager, error)
 	models              func(startupConfig) (*modelExecution, error)
-	modelController     func(context.Context, *roomManager, startupConfig, func(context.Context, dsh.Options) (dsh.ProbeResult, error)) (*modelController, error)
+	modelController     func(context.Context, *roomManager, startupConfig, builtinModelProbe) (*modelController, error)
 	computer            func(context.Context, startupConfig, *systemSettings, ServiceInfo, string, string, func(MemberIdentity) (bool, error)) (*computerController, error)
-	setup               func(context.Context, net.Listener, startupConfig, *systemSettings, *serverAccess, func(any) error, io.Writer, func(context.Context, dsh.Options) (dsh.ProbeResult, error)) error
+	setup               func(context.Context, net.Listener, startupConfig, *systemSettings, *serverAccess, func(any) error, io.Writer, builtinModelProbe) error
 	migration           func(context.Context, net.Listener, startupConfig, *serverAccess, func(any) error, ...*platforms.Catalog) error
 }
 

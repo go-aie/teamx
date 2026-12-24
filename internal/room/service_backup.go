@@ -64,7 +64,7 @@ func serviceDataRoot(r serviceRegistration) (string, error) {
 			return "", fmt.Errorf("managed backup requires data, templates and credentials inside home: %s", name)
 		}
 	}
-	if c.Runtime != nil && c.Runtime.DSH.BinaryPath != "" {
+	if !c.externalOnly() && c.Runtime != nil && c.Runtime.DSH.BinaryPath != "" {
 		binary, err := filepath.EvalSymlinks(configPath(r.Home, c.Runtime.DSH.BinaryPath))
 		if err != nil {
 			return "", err

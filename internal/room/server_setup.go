@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
@@ -23,7 +24,7 @@ import (
 
 func modelSetupRequired(config startupConfig) bool {
 	if config.Models != nil {
-		return len(config.Models.Entries) == 0
+		return !config.externalOnly() && len(config.Models.Entries) == 0
 	}
 	if requireFreshModelHome(config) == nil {
 		return true
@@ -62,6 +63,10 @@ type savedSetupOperation struct {
 }
 
 type firstModelSetup struct {
+	openBuiltin                           func() (*modelService, error)
+	external                              *configDocument
+	version                               uint64
+	externalSaved                         atomic.Bool // A later document write may reconcile an uncertain commit.
 	spaceID, runtimeEpoch, resetRequestID string
 	blocked                               error
 	mu                                    sync.Mutex
@@ -75,19 +80,85 @@ type firstModelSetup struct {
 	workers                               sync.WaitGroup
 }
 
-func newFirstModelSetup(ctx context.Context, config startupConfig, settings *systemSettings, probe func(context.Context, dsh.Options) (dsh.ProbeResult, error), protected ...[]string) (*firstModelSetup, error) {
-	freshErr := requireFreshModelHome(config)
-	if len(protected) > 0 {
-		freshErr = requireFreshModelHomeKeeping(config, protected[0])
+// Personal first use with no model, source or previous attempt can defer
+// launcher discovery and the entire credential store until a model submission.
+func newFirstUse(ctx context.Context, config startupConfig, settings *systemSettings, access *serverAccess, probe builtinModelProbe, protected ...[]string) (*firstModelSetup, error) {
+	path := filepath.Join(filepath.Dir(config.path), "model-setup.json")
+	_, err := os.Lstat(path)
+	if !personalCodex(access) || config.execution != nil || access.identity.Space.ModelSourceSpaceID != "" ||
+		config.externalOnly() || config.hasBuiltinModel() || config.Runtime != nil && !reflect.DeepEqual(config.Runtime.Model, dsh.ModelConfig{}) ||
+		!errors.Is(err, os.ErrNotExist) || checkFirstModelHome(config, protected...) != nil {
+		return newFirstModelSetup(ctx, config, settings, probe, protected...)
 	}
-	if err := freshErr; err != nil {
+	f := &firstModelSetup{external: settings.configDocument, path: path, saved: make(chan struct{}, 1), ctx: ctx}
+	if config.Models != nil {
+		f.version = config.Models.Version
+	}
+	f.openBuiltin = func() (*modelService, error) {
+		return openSetupModelService(config, settings, probe, protected...)
+	}
+	return f, nil
+}
+
+func (f *firstModelSetup) selectExternal(version uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.external == nil || f.version != version || f.blocked != nil {
+		return ErrConflict
+	}
+	if f.externalSaved.Load() {
+		return nil
+	}
+	if f.operation != nil && f.operation.Operation.Status != "failed" {
+		return ErrBusy
+	}
+	doc := f.external
+	doc.mu.Lock()
+	defer doc.mu.Unlock()
+	return doc.commitLocked(func(source []byte) ([]byte, func(), error) {
+		if f.externalSaved.Load() {
+			return nil, nil, nil
+		}
+		if f.service != nil && f.service.current.Version != version {
+			return nil, nil, ErrConflict
+		}
+		catalog := modelCatalog{SchemaVersion: 1, Version: version + 1, ExternalOnly: true, Entries: []modelEntry{}}
+		next, err := patchModelCatalog(source, catalog)
+		return next, func() {
+			f.externalSaved.Store(true)
+			f.saved <- struct{}{}
+		}, err
+	})
+}
+
+func openSetupModelService(config startupConfig, settings *systemSettings, probe builtinModelProbe, protected ...[]string) (*modelService, error) {
+	s, err := newModelService(config, settings, filepath.Dir(config.path), protected...)
+	if err != nil {
+		return nil, err
+	}
+	if s.launcher.BinaryPath == "" {
+		s.launcher.BinaryPath, err = exec.LookPath("dsh")
+		if err == nil {
+			s.launcher.BinaryPath, _ = filepath.Abs(s.launcher.BinaryPath)
+		}
+	}
+	if probe != nil {
+		s.probe = probe
+	} else if s.launcher.Execution == nil && checkManagedLauncher(dshProfile{BinaryPath: s.launcher.BinaryPath, BinaryArgs: s.launcher.BinaryArgs}) != nil {
+		s.launcher.BinaryPath = ""
+	}
+	s.launcherConfigMissing = config.Runtime == nil || config.Runtime.DSH.BinaryPath == ""
+	return s, nil
+}
+
+func newFirstModelSetup(ctx context.Context, config startupConfig, settings *systemSettings, probe builtinModelProbe, protected ...[]string) (*firstModelSetup, error) {
+	if err := checkFirstModelHome(config, protected...); err != nil {
 		prefill := ModelParameters{}
 		if config.Runtime != nil {
 			prefill = parametersFromLegacyModel(config.Runtime.Model)
 		}
 		return &firstModelSetup{blocked: err, prefill: prefill, saved: make(chan struct{}, 1)}, nil
 	}
-	original := config
 	var prefill ModelParameters
 	var key string
 	legacyEnv := ""
@@ -103,22 +174,12 @@ func newFirstModelSetup(ctx context.Context, config startupConfig, settings *sys
 		runtime.Model = dsh.ModelConfig{}
 		config.Runtime = &runtime
 	}
-	s, err := newModelService(config, settings, filepath.Dir(config.path), protected...)
+	s, err := openSetupModelService(config, settings, probe, protected...)
 	if err != nil {
 		return nil, err
 	}
-	if probe != nil {
-		s.probe = probe
-	}
 	s.legacyKeyEnv = legacyEnv
-	s.removeLegacyModel = original.Runtime != nil
-	if s.launcher.BinaryPath == "" {
-		s.launcher.BinaryPath, err = exec.LookPath("dsh")
-		if err == nil {
-			s.launcher.BinaryPath, _ = filepath.Abs(s.launcher.BinaryPath)
-		}
-	}
-	s.launcherConfigMissing = original.Runtime == nil || original.Runtime.DSH.BinaryPath == ""
+	s.removeLegacyModel = config.Runtime != nil
 	if config.Models != nil && len(config.Models.Entries) > 0 {
 		entry, err := config.Models.resolve(modelSelection{Mode: "default"})
 		if err != nil {
@@ -165,7 +226,7 @@ func (f *firstModelSetup) state() any {
 		copy := f.operation.Operation
 		operation = &copy
 	}
-	version := uint64(0)
+	version := f.version
 	if f.service != nil {
 		version = f.service.snapshot().Version
 	}
@@ -173,6 +234,7 @@ func (f *firstModelSetup) state() any {
 		SpaceID              string          `json:"space_id"`
 		RuntimeEpoch         string          `json:"runtime_epoch"`
 		ResetRequestID       string          `json:"reset_request_id"`
+		ExternalAvailable    bool            `json:"external_available,omitempty"`
 		Writable             bool            `json:"writable"`
 		Message              string          `json:"message,omitempty"`
 		SetupRequired        bool            `json:"setup_required"`
@@ -180,7 +242,7 @@ func (f *firstModelSetup) state() any {
 		Model                ModelParameters `json:"model"`
 		CredentialConfigured bool            `json:"credential_configured"`
 		Operation            *setupOperation `json:"operation,omitempty"`
-	}{f.spaceID, f.runtimeEpoch, f.resetRequestID, f.blocked == nil, setupBlockedMessage(f.blocked), true, version, f.prefill, f.prefillKey != "", operation}
+	}{f.spaceID, f.runtimeEpoch, f.resetRequestID, f.external != nil, f.blocked == nil, setupBlockedMessage(f.blocked), !f.externalSaved.Load(), version, f.prefill, f.prefillKey != "", operation}
 }
 
 func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) {
@@ -188,6 +250,9 @@ func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) 
 	defer f.mu.Unlock()
 	if f.blocked != nil {
 		return setupOperation{}, &requestDiagnostic{cause: ErrRequest, Message: setupBlockedMessage(f.blocked)}
+	}
+	if f.externalSaved.Load() {
+		return setupOperation{}, ErrConflict
 	}
 	if !safeMembershipID(input.RequestID) {
 		return setupOperation{}, ErrRequest
@@ -200,6 +265,13 @@ func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) 
 	}
 	if strings.TrimSpace(input.APIKey) == "" {
 		return setupOperation{}, invalidField("api_key", "请输入 API Key。")
+	}
+	if f.service == nil {
+		service, err := f.openBuiltin()
+		if err != nil {
+			return setupOperation{}, err
+		}
+		f.service = service
 	}
 	if f.service.launcher.BinaryPath == "" {
 		return setupOperation{}, &requestDiagnostic{cause: ErrRequest, Message: "部署机缺少 DSH，请从完整发行目录运行 ./start。"}
@@ -288,7 +360,7 @@ func (f *firstModelSetup) validate(op *savedSetupOperation) {
 }
 
 // No Room manager, platform worker or real business tools exist in setup mode.
-func serveSetupRequired(ctx context.Context, listener net.Listener, config startupConfig, settings *systemSettings, access *serverAccess, ready func(any) error, stderr io.Writer, probe func(context.Context, dsh.Options) (dsh.ProbeResult, error)) (runErr error) {
+func serveSetupRequired(ctx context.Context, listener net.Listener, config startupConfig, settings *systemSettings, access *serverAccess, ready func(any) error, stderr io.Writer, probe builtinModelProbe) (runErr error) {
 	dataDir := *config.Server.DataDir
 	if err := makeDurableDir(dataDir); err != nil {
 		return err
@@ -308,13 +380,15 @@ func serveSetupRequired(ctx context.Context, listener net.Listener, config start
 		}
 		protected = append(protected, paths)
 	}
-	setup, err := newFirstModelSetup(workerCtx, config, settings, probe, protected...)
+	setup, err := newFirstUse(workerCtx, config, settings, access, probe, protected...)
 	if err != nil {
 		return err
 	}
 	setup.spaceID, setup.runtimeEpoch, setup.resetRequestID = access.space.SpaceID, access.space.RuntimeEpoch, access.identity.Space.ResetID()
 	defer func() { stop(); setup.workers.Wait() }()
-	setup.initializeModelDefaults(workerCtx, access)
+	if setup.external == nil {
+		setup.initializeModelDefaults(workerCtx, access)
+	}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		Handler: access.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -324,6 +398,26 @@ func serveSetupRequired(ctx context.Context, listener net.Listener, config start
 			}
 			if r.URL.Path == "/v1/setup" && r.Method == "GET" {
 				_ = writeJSON(w, setup.state())
+				return
+			}
+			if r.URL.Path == "/v1/setup/external" && r.Method == "POST" {
+				var input struct {
+					Caller          Caller `json:"caller"`
+					RuntimeEpoch    string `json:"runtime_epoch"`
+					ExpectedVersion uint64 `json:"expected_version"`
+				}
+				if !decodeToolRequest(w, r, &input) {
+					return
+				}
+				if input.RuntimeEpoch == "" || input.RuntimeEpoch != access.space.RuntimeEpoch {
+					writeAPIError(w, ErrIdentity)
+					return
+				}
+				if err := setup.selectExternal(input.ExpectedVersion); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+				_ = writeJSON(w, map[string]string{"status": "saved"})
 				return
 			}
 			if r.URL.Path == "/v1/setup/model" && r.Method == "POST" {
@@ -362,9 +456,9 @@ func serveSetupRequired(ctx context.Context, listener net.Listener, config start
 		return err
 	}
 	if access != nil && access.disabled {
-		fmt.Fprintf(stderr, "打开 %s/access 配置并验证模型；当前仅本机访问，无需登录。\n", internalAccessEndpoint(listener.Addr().String()))
+		fmt.Fprintf(stderr, "打开 %s/access 完成首次设置。当前仅本机访问，无需登录。\n", internalAccessEndpoint(listener.Addr().String()))
 	} else {
-		fmt.Fprintf(stderr, "打开 %s/access 登录并验证模型。管理 token 文件：%s\n", internalAccessEndpoint(listener.Addr().String()), adminTokenPath(access.config))
+		fmt.Fprintf(stderr, "打开 %s/access 登录并完成首次设置。管理 token 文件：%s\n", internalAccessEndpoint(listener.Addr().String()), adminTokenPath(access.config))
 	}
 	select {
 	case <-ctx.Done():

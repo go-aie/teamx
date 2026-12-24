@@ -16,6 +16,18 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+type builtinModelProbe func(context.Context, dsh.Options) (dsh.ProbeResult, error)
+
+func checkFirstModelHome(c startupConfig, protected ...[]string) error {
+	if c.externalOnly() {
+		return checkExternalRooms(c)
+	}
+	if len(protected) > 0 {
+		return requireFreshModelHomeKeeping(c, protected[0])
+	}
+	return requireFreshModelHome(c)
+}
+
 // Catalog validation and config publication are shared by first use and online management.
 type modelService struct {
 	observe               func()
@@ -27,7 +39,7 @@ type modelService struct {
 	launcher              dsh.Options
 	current               modelCatalog // Protected by document.mu, shared with time-zone writes.
 	probeSlot             chan struct{}
-	probe                 func(context.Context, dsh.Options) (dsh.ProbeResult, error)
+	probe                 builtinModelProbe
 }
 
 func newModelService(config startupConfig, settings *systemSettings, home string, protected ...[]string) (*modelService, error) {
@@ -38,10 +50,7 @@ func newModelService(config startupConfig, settings *systemSettings, home string
 		return nil, ErrIdentity
 	}
 	if config.Server.DataDir != nil && (config.Models == nil || len(config.Models.Entries) == 0) {
-		err := requireFreshModelHome(config)
-		if len(protected) > 0 {
-			err = requireFreshModelHomeKeeping(config, protected[0])
-		}
+		err := checkFirstModelHome(config, protected...)
 		if err != nil {
 			return nil, err
 		}
@@ -166,6 +175,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		}
 	}
 	next := current.clone()
+	next.ExternalOnly = false
 	found := false
 	for i := range next.Entries {
 		if next.Entries[i].ID == entry.ID {

@@ -25,7 +25,7 @@ func memberRunner(device, host string) RunnerConfig {
 	return RunnerConfig{Kind: "codex", Profile: "remote/" + assistantRoleID, Device: device, Host: host}
 }
 func (m *roomManager) remoteDirectEnabled() bool {
-	return m.workers != nil && m.config.access != nil && m.workers.access == m.config.access && m.config.unifiedInputs && m.defaultRuntime != nil
+	return m.workers != nil && m.config.access != nil && m.workers.access == m.config.access && m.config.unifiedInputs
 }
 
 func (m *roomManager) memberDeviceStatus(device string) (server.Status, error) {

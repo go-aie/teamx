@@ -26,7 +26,7 @@ import (
 type dshProfile struct {
 	remote       *remoteFactory
 	environment  []string // ephemeral; never persisted in Room configuration
-	modelError   string
+	modelError   error
 	managedModel bool
 	BinaryPath   string            `json:"binary_path"`
 	BinaryArgs   []string          `json:"binary_args,omitempty"`
@@ -38,8 +38,8 @@ type dshProfile struct {
 }
 
 func (p dshProfile) checkCredentials() error {
-	if p.modelError != "" {
-		return errors.New(p.modelError)
+	if p.modelError != nil {
+		return p.modelError
 	}
 	if !p.managedModel && environmentValue(p.environment, p.Model.APIKeyEnv) == "" {
 		return fmt.Errorf("DSH credential environment %q is empty; export it before starting TeamX or set it in config.toml [env] (serve does not load .env)", p.Model.APIKeyEnv)
@@ -185,6 +185,9 @@ func (b dshBackend) CheckRun() error {
 		return err
 	}
 	if b.model != nil {
+		if b.profile.modelError != nil {
+			return b.profile.modelError
+		}
 		_, err := b.credentials.get(b.model.CredentialRef)
 		return err
 	}

@@ -1,6 +1,6 @@
 # TeamX 安装与运行
 
-桌面和手机通过浏览器使用 TeamX，Agent 在 Server 所在机器执行。若已有 Server，直接打开它的地址并按提示登录，浏览器所在设备无需下载安装。
+桌面和手机通过浏览器使用 TeamX，内置 Agent 在 Server 所在机器执行，外部 Agent 在你授权的设备上执行。若已有 Server，直接打开它的地址并按提示登录，浏览器所在设备无需下载安装。
 
 自行部署只需运行一次安装脚本。脚本下载完整的 standard 包并安装常驻服务，无需另装 Go 或 Node，也不要求提前配置模型或 export Key。安装完成后统一使用 `teamx` 管理，模型在网页设置。
 
@@ -27,7 +27,7 @@ curl -fsSL https://github.com/go-aie/teamx/releases/latest/download/install.sh |
 
 此地址随包含安装脚本的正式 Release 发布；尚无对应 Release 时，使用下文的离线安装或开发快照。不要把开发分支源码当作已经发布的版本。
 
-脚本自动识别系统和原生架构，下载并校验对应 standard 归档，准备独立数据目录，注册并启动系统服务，同时建立稳定的 `teamx` 命令入口。**无需再执行 `init`、`start` 或 `teamx service install`。** 安装完成后按输出打开网页、读取本机管理 token 并登录，再配置模型。
+脚本自动识别系统和原生架构，下载并校验对应 standard 归档，准备独立数据目录，注册并启动系统服务，同时建立稳定的 `teamx` 命令入口。**无需再执行 `init`、`start` 或 `teamx service install`。** 安装完成后按输出打开网页、读取本机管理 token 并登录，再选择内置或外部 Agent。
 
 macOS 使用已登录的普通用户，不在命令前加 sudo；Linux 需要 systemd，脚本按需通过 sudo 获取安装权限，创建或复用专用 `teamx` 普通账号。关闭终端或浏览器不会停止服务。macOS 用户注销、电脑休眠或关机期间不保证执行。
 
@@ -198,13 +198,17 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 ## 首次使用与访问
 
-### 登录并配置模型
+### 登录并选择 Agent
 
 打开安装输出的 Server 地址，默认 `http://127.0.0.1:8088`。管理 token 文件路径由安装输出提示，默认是私有 home 的 `auth/admin-token`；在部署机读取该文件，将内容填入网页登录框。Linux 文件属于专用服务账号，读取时需要 sudo。
 
-缺少可用模型时进入 `setup_required`，设置页可用，Room／平台采集／Agent 尚未启动。网页填写协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」；真实验证通过后才保存并初始化个人助理，失败不发布模型。默认协议为 `openai-completions`，高级设置按上游能力填写。
+全新个人部署使用原生执行时，可以选择「接入外部 Agent」。无需先准备设备或在 Server 填写模型和 API Key。进入「＋ → 新建私信 → 管理设备」，[完成配对](#安装-teamx-worker)并授权成员任务，返回后刷新并选中在线设备。仅使用外部 Agent 时，服务不会启动默认助理或加载团队模板。已有内置模型需要修复、数据待迁移或采用多用户部署时，按原设置页提示处理。
+
+**配置内置 Agent** 时，在网页填写协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」；真实验证通过后才保存并初始化个人助理，失败不发布模型。默认协议为 `openai-completions`，高级设置按上游能力填写。
 
 API Key 保存在服务端私有凭据库，不回显，后续无需 export；已有有效模型不在每次启动时联网重验。在默认「个人助理」私信直接发送需求；团队协作可用左侧「＋ → 新建房间」选择模板。
+
+**后续启用内置 Agent** 时，先确认原发行目录中的 DSH 可用。停止服务后，以原服务账号和同一个 home 启动一次模型设置。前台包使用 `./start --setup-model` 并保留原有启动参数。受管安装使用原发行目录的 `bin/teamx serve --server-root ROOT --home HOME --setup-model`，将 ROOT 和 HOME 换成原安装根目录和私有目录。网页验证通过后，退出前台进程，恢复原启动方式。已有外部私信保留设备绑定。若原本依赖 DSH 的会话提示运行环境不可用，请恢复原发行目录、模型和凭据再重启，保留历史和未决操作。
 
 首次体验可选择「朋友聚餐」，确认开场消息后发送，观察成员讨论并补充需求，无需连接外部平台。会话操作、提及和暂停恢复见[会话使用指南](https://github.com/go-aie/teamx/blob/main/docs/conversations.zh.md)。
 

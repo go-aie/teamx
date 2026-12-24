@@ -968,6 +968,10 @@ test("duplicate clicks and failed opening preserve the current running room", as
   assert.equal(ui.el("message-input").readOnly, false);
   assert.match(ui.el("management-notice").textContent, /尚未确认/);
   api.catalog.busy = false;
+  api.catalog.rooms[1].runtime_status = "opening";
+  await ui.refresh();
+  assert.equal(ui.el("management-notice").textContent, "正在打开会话…");
+  assert.ok(ui.el("retry-management").hidden);
   api.opens.set(activate.open_id, { ...activate, status: "failed", error: "assembly failed" });
   await ui.refresh();
   assert.equal(ui.el("room-name").textContent, "A");
@@ -4309,6 +4313,22 @@ test("room creation confirms the selected destination and refresh never silently
   await ui.el("assistant-refresh").emit("click");
   assert.ok(create.disabled && !list.children[0].children[0].checked);
   assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/create").length,1);
+});
+
+test("external only first use offers pairing before the first device is online",async()=>{
+  const api=server();
+  api.catalog.agent_roles=[{id:"assistant",name:"个人助理"}];
+  api.hook=path=>{
+    if(path==="/v1/ui")return {managed:true,worker_management:true,remote_direct:true,external_only:true};
+    if(path==="/v1/collaboration/workers")return {devices:[]};
+  };
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");await settle();
+  assert.equal(ui.el("direct-backend").value,"codex");
+  assert.ok(ui.el("direct-backend").disabled && ui.el("create-room").disabled);
+  assert.equal(ui.el("direct-remote").hidden,false);
+  assert.equal(ui.el("direct-manage").disabled,false);
+  assert.ok(api.calls.some(c=>c.path==="/v1/collaboration/workers"));
 });
 
 test("remote direct creation keeps only usable selections and refreshes model and capacity separately",async()=>{
