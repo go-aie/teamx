@@ -15,7 +15,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
-	"sync/atomic"
+	"slices"
 	"syscall"
 	"time"
 
@@ -65,18 +65,16 @@ func run(ctx context.Context, args []string) error {
 		if err := tree.Materialize(dir); err != nil {
 			return err
 		}
-		binary, auth := codex.Paths()
-		prefs, err := codex.ReadPreferences()
+		instances, err := loadInstances()
 		if err != nil {
 			return err
 		}
-		checked, err := prefs.Check(ctx, binary, auth, full)
-		if err != nil {
+		if err := doctor(ctx, instances, full); err != nil {
 			return err
 		}
-		fmt.Println(preferenceSummary(prefs))
-		fmt.Printf("Codex %s model=%s local preflight passed（预检线程已核验模型）\n", checked.Version(), prefs.Model)
-		if full {
+		if instances != nil && !slices.ContainsFunc(instances, func(i instance) bool { return !i.Paused }) {
+			fmt.Println("没有启用的实例，未调用模型。")
+		} else if full {
 			fmt.Println("模型调用和线程恢复检查通过。")
 		} else {
 			fmt.Println("未调用模型。如需验证模型访问和线程恢复，请运行 teamx-worker doctor --full。")
@@ -96,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 	var scope workerlink.Scope
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 启动时只采用 CODEX_HOME（默认 ~/.codex）下 config.toml 顶层的 model 和 model_reasoning_effort。修改后重启连接，已有会话保留原选择。预检不调用模型。doctor --full 会调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。已有绑定时不会生成新配对码，授权过期请先在网页续期。重连时沿用原服务地址和私有目录，无需 --pair。")
+		fmt.Fprintln(flags.Output(), "teamx-worker version | doctor [--full] | connect ORIGIN [options]\ndoctor 和 connect 可在 ~/.teamx-worker/config.toml 用 [[agents]] 指定 id、backend = \"codex\"、home、binary、model、model_reasoning_effort 和 paused。agents = [] 仅核对旧回执。缺少文件时只采用 CODEX_HOME（默认 ~/.codex）下 config.toml 顶层的 model 和 model_reasoning_effort。修改后重启连接，已有会话保留原选择。预检不调用模型。doctor --full 会对每个启用的实例调用模型并验证线程恢复，消耗模型额度。\n使用 TeamX 主服务地址，例如 https://teamx.example.com 或同机 http://127.0.0.1:8088。个人版开启局域网访问后，可在可信网络使用面板列出的私有 IP 和端口（HTTP 明文）。\n首次连接或解除绑定后重新配对时，在「设置 → 协作」添加设备，复制带 --pair 的命令。将终端显示的配对码填回原网页并确认绑定。已有绑定时不会生成新配对码，授权过期请先在网页续期。重连时沿用原服务地址和私有目录，无需 --pair。")
 		flags.PrintDefaults()
 	}
 	quiet := flags.Bool("quiet", false, "隐藏日常连接和任务进度，保留必要提示与异常")
@@ -161,12 +159,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	display, flush := terminalProgress(os.Stderr, *quiet)
 	defer flush()
-	var checked atomic.Pointer[codex.CheckedRuntime]
-	var loginChanged func() bool
-	var prefs codex.Preferences
-	var prefErr error
+	var instances []instance
 	if scope.Execution {
-		prefs, prefErr = codex.ReadPreferences()
+		var e error
+		instances, e = loadInstances()
+		if e != nil {
+			return e
+		}
 	}
 	c := workerlink.Connector{Origin: origin, Session: rand.Text(),
 		Client: &http.Client{
@@ -174,57 +173,15 @@ func run(ctx context.Context, args []string) error {
 			Transport:     &http.Transport{TLSClientConfig: config},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		Hello:      hello,
-		NeedsProbe: func() bool { return loginChanged != nil && loginChanged() },
-		Probe: func(ctx context.Context, server workerlink.State) workerlink.Report {
-			r := workerlink.Report{Agent: "codex"}
+		Hello: hello,
+	}
+	if !scope.Execution {
+		c.Probe = func(ctx context.Context, _ workerlink.State) workerlink.Report {
 			binary, auth := codex.Paths()
-			var err error
-			if scope.Execution {
-				loginChanged = codex.LoginChanged(auth)
-				var runtime codex.CheckedRuntime
-				err = prefErr
-				if err == nil {
-					r, err = preferenceReport(server, prefs)
-				}
-				if err == nil {
-					runtime, err = connectPreflight(ctx, binary, auth, func(ctx context.Context, binary, auth string) (codex.CheckedRuntime, error) {
-						return prefs.Check(ctx, binary, auth, false)
-					})
-				}
-				if err == nil {
-					checked.Store(&runtime)
-				} else {
-					checked.Store(nil)
-				}
-				r.Version = runtime.Version()
-			} else {
-				info, e := codex.NewFactory(binary, auth, nil).InspectRuntime(ctx, agent.Launch{})
-				r.Version, err = info.Version, e
-				r.Model = codex.Model
-			}
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				r = workerlink.Report{Agent: "codex"}
-			}
-			switch {
-			case errors.Is(err, codex.ErrNetwork):
-				r.Failure = "network"
-			case errors.Is(err, codex.ErrLogin):
-				r.Failure = "login"
-			case errors.Is(err, codex.ErrRuntimeTimeout), errors.Is(err, codex.ErrRuntime), errors.Is(err, codex.ErrCodeModeHost):
-				r.Failure = "runtime"
-			case err != nil:
-				r.Failure = "preflight"
-			}
-			if !*quiet || r.Failure != "" {
-				if scope.Execution && err == nil {
-					fmt.Println(preferenceSummary(prefs))
-				}
-				fmt.Printf("inspection version=%q model=%q failure=%q\n", r.Version, r.Model, r.Failure)
-			}
-			return r
-		}}
+			info, err := codex.NewFactory(binary, auth, nil).InspectRuntime(ctx, agent.Launch{})
+			return logReport("", workerlink.Report{Agent: "codex", Model: codex.Model, Version: info.Version}, err, *quiet)
+		}
+	}
 	var root string
 	if scope.Execution {
 		account, e := user.Current()
@@ -264,13 +221,14 @@ func run(ctx context.Context, args []string) error {
 			c.Hello.MemberTools = workerlink.MemberTools
 			c.MemberRead = true
 		}
-		c.Execute = scopedExecutor(root, &checked, display, c.Hello.ExecutionScope(), roomMemberFactory)
+		configureInstances(&c, instances, root, display, *quiet)
 		c.OnReceipt = display.receipt
 		c.Recover = func(turn workerlink.Turn) (agent.TurnResult, error) {
+			dir := runtimeRoot(root, turn.Runtime)
 			if turn.Member != "" {
-				return recoverMember(root, turn.Member, turn, "")
+				return recoverMember(dir, turn.Member, turn, "")
 			}
-			r, err := recoverTurn(root, turn.ID, turn.Assignment)
+			r, err := recoverAssignment(dir, turn)
 			if errors.Is(err, workerlink.ErrUnsettled) {
 				display.print(turn.ID, "未找到可补传的完整回执，本轮结果待核对", true)
 			}
@@ -334,17 +292,21 @@ func preferenceReport(server workerlink.State, p codex.Preferences) (workerlink.
 		return r, nil
 	}
 	r.Effort, r.ModelFromFile, r.EffortFromFile = p.Effort, p.ModelFromFile, p.EffortFromFile
+	r.ModelOverride, r.EffortOverride = p.ModelOverride, p.EffortOverride
 	return r, nil
 }
 
 func preferenceSummary(p codex.Preferences) string {
-	source := func(file bool) string {
+	source := func(file, override bool) string {
+		if override {
+			return "Worker 实例配置"
+		}
 		if file {
 			return "config.toml 顶层"
 		}
 		return "TeamX 默认"
 	}
-	return fmt.Sprintf("新会话模型 %s（%s），推理强度配置值 %s（%s）。不合并 Profile 或项目配置。", p.Model, source(p.ModelFromFile), p.Effort, source(p.EffortFromFile))
+	return fmt.Sprintf("新会话模型 %s（%s），推理强度配置值 %s（%s）。不合并 Profile 或项目配置。", p.Model, source(p.ModelFromFile, p.ModelOverride), p.Effort, source(p.EffortFromFile, p.EffortOverride))
 }
 
 // Retry only preflight's disposable thread. A dispatched job must never

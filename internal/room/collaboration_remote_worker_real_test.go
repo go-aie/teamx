@@ -27,13 +27,18 @@ import (
 
 // The native task source and Lead are controlled. The independent Worker,
 // TLS, Codex sessions, input proofs and bound tool calls are real.
-func TestRemoteParallelCodex(t *testing.T) { runParallelCodex(t, os.Getenv("TEAMX_W3D_WORKER"), false) }
-func TestRemoteMultiDeviceCodex(t *testing.T) {
-	runParallelCodex(t, os.Getenv("TEAMX_W3E_WORKER"), true)
+func TestRemoteParallelCodex(t *testing.T) {
+	runParallelCodex(t, os.Getenv("TEAMX_W3D_WORKER"), false, false)
 }
-func runParallelCodex(t *testing.T, binary string, multi bool) {
+func TestRemoteMultiDeviceCodex(t *testing.T) {
+	runParallelCodex(t, os.Getenv("TEAMX_W3E_WORKER"), true, false)
+}
+func TestRemoteMultiRuntimeCodex(t *testing.T) {
+	runParallelCodex(t, os.Getenv("TEAMX_A6B_WORKER"), false, true)
+}
+func runParallelCodex(t *testing.T, binary string, multi, instances bool) {
 	if binary == "" {
-		t.Skip("set the corresponding TEAMX_W3D_WORKER or TEAMX_W3E_WORKER")
+		t.Skip("set the corresponding TEAMX_W3D_WORKER, TEAMX_W3E_WORKER or TEAMX_A6B_WORKER")
 	}
 	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	scope := link.Scope{Execution: true, Account: in.Caller.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
@@ -48,6 +53,9 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 		root := filepath.Join(t.TempDir(), "device")
 		if err = link.PrivateDirectory(root); err != nil {
 			t.Fatal(err)
+		}
+		if instances {
+			writeRuntimeFixture(t, root)
 		}
 		ca := filepath.Join(root, "ca.pem")
 		if err = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0600); err != nil {
@@ -93,13 +101,19 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(2*codex.PreflightPhaseTimeout + 15*time.Second)
-		for !readyRemote(p.Status()) {
+		for !anyReadyRemote(p.Status()) || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
 			if p.Status().Report != nil || time.Now().After(deadline) {
-				t.Fatal("preflight", p.Status().Report)
+				t.Fatal("preflight", p.Status().Report, p.Status().Runtimes)
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		roots[device] = root
+		if instances {
+			for runtime := range p.Status().Runtimes {
+				roots[targetKey(device, runtime)] = filepath.Join(root, "runtime-"+runtime)
+			}
+		} else {
+			roots[device] = root
+		}
 		return p
 	}
 	p := start("2")
@@ -142,7 +156,7 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 		return j.Assignments[len(j.Assignments)-1]
 	}
 	a, b := change("3", ""), change("4", "")
-	if multi != (a.Device != b.Device) {
+	if multi != (a.Device != b.Device) || instances && (a.Runtime != "personal" || b.Runtime != "work") {
 		t.Fatal("incorrect device allocation")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -151,9 +165,9 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	release := make(chan struct{})
 	done := make(chan error, 2)
 	run := func(a collaborationMemberRecord, label string, resume, overlap bool) error {
-		j := link.Job{ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), SourceDigest: link.Digest(link.Manifest{}), Resume: resume, Call: rand.Text(), Instructions: codexGuide, Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
-		if m.workers.get(a.Device).Status().Report.Effort != "" {
-			target := config.Collaboration.DeviceChoices[a.Device].effective()
+		j := link.Job{Runtime: a.Runtime, ID: rand.Text(), Binding: agent.ExecutionBinding{Generation: "test", MemberIdentity: a.Worker}, Assignment: a.ID, Parent: link.Fingerprint(a.ID), SourceDigest: link.Digest(link.Manifest{}), Resume: resume, Call: rand.Text(), Instructions: codexGuide, Prompt: []agent.ContentBlock{{Type: "text", Text: "Call collaboration with args [\"status\"] once. Write only its returned label into result.txt in this workspace. Reply OK."}}}
+		if m.workers.get(a.Device).Status().ForRuntime(a.Runtime).Report.Effort != "" {
+			target := config.Collaboration.DeviceChoices[a.targetKey()].effective()
 			j.Model, j.Effort = target.Model, target.Effort
 		}
 		const body = `{"entries":[{"text":"Acknowledge only."}]}`
@@ -189,7 +203,7 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 			return link.Reply{}, ErrRequest
 		})
 		t.Logf("assignment %.8s turn %.8s %s – %s", a.ID, j.ID, started.Format(time.RFC3339Nano), time.Now().Format(time.RFC3339Nano))
-		dir := filepath.Join(roots[a.Device], link.Fingerprint(a.ID))
+		dir := filepath.Join(roots[a.targetKey()], link.Fingerprint(a.ID))
 		data, e := os.ReadFile(filepath.Join(dir, "workspace", "result.txt"))
 		if err != nil || !called || e != nil || strings.TrimSpace(string(data)) != label {
 			return fmt.Errorf("turn %s proof=%v tool=%v: %w", label, proof, called, errors.Join(err, e, ErrInvalid))
@@ -217,12 +231,12 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	}
 	thread := func(a collaborationMemberRecord) string {
 		var v struct{ Thread, Assignment, Workspace, Model, Effort string }
-		dir := filepath.Join(roots[a.Device], link.Fingerprint(a.ID))
+		dir := filepath.Join(roots[a.targetKey()], link.Fingerprint(a.ID))
 		data, e := os.ReadFile(filepath.Join(dir, "sessions/test/codex.json"))
 		if e != nil || json.Unmarshal(data, &v) != nil || v.Thread == "" || v.Assignment != a.ID || v.Workspace != filepath.Join(dir, "workspace") {
 			t.Fatal("session binding", e)
 		}
-		target := config.Collaboration.DeviceChoices[a.Device].effective()
+		target := config.Collaboration.DeviceChoices[a.targetKey()].effective()
 		if v.Model != target.Model || v.Effort != target.Effort {
 			t.Fatal("wrong frozen configuration", v.Model, v.Effort)
 		}
@@ -235,7 +249,7 @@ func runParallelCodex(t *testing.T, binary string, multi bool) {
 	var auth os.FileInfo
 	processes := map[string]bool{}
 	for _, r := range []collaborationMemberRecord{a, b} {
-		dir := filepath.Join(roots[r.Device], link.Fingerprint(r.ID))
+		dir := filepath.Join(roots[r.targetKey()], link.Fingerprint(r.ID))
 		info, e := os.Stat(filepath.Join(dir, "sessions/test/native/auth.json"))
 		if e != nil || info.Mode().Perm() != 0600 || auth != nil && os.SameFile(auth, info) {
 			t.Fatal("credential isolation", e)

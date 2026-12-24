@@ -247,6 +247,27 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   if(process.env.TEAMX_DM_BROWSER_ARTIFACTS){const fs=require('node:fs/promises'),path=require('node:path');await fs.mkdir(process.env.TEAMX_DM_BROWSER_ARTIFACTS,{recursive:true});await page.screenshot({path:path.join(process.env.TEAMX_DM_BROWSER_ARTIFACTS,'desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(process.env.TEAMX_DM_BROWSER_ARTIFACTS,'mobile.png'),fullPage:true});}
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>window.directMemberListFrames),0);
+  // Project one full device with both a healthy instance and an expired login.
+  const picker=await context.newPage(),device='a'.repeat(64);
+  picker.setDefaultTimeout(6000);
+  await picker.route('**/v1/ui',async route=>{
+   const response=await route.fetch({url:managerURL(route.request().url())});
+   await route.fulfill({response,json:{...await response.json(),remote_direct:true,worker_management:true}});
+  });
+  await picker.route('**/v1/collaboration/workers',route=>route.fulfill({json:{devices:[{
+   ID:device,Host:'mac',Scope:{PerCollaboration:true},TextDM:true,Authorized:true,Online:true,Ready:true,Used:1,Limit:1,
+   Runtimes:[{Runtime:'personal',Failure:'login'},{Runtime:'work',Ready:true,Model:'gpt-6.1-sol',Effort:'high',Choice:{runtime:'work',model:'gpt-6.1-sol',effort:'high'}}]
+  }]}}));
+  await picker.goto(endpoint);
+  await picker.locator('#new-room').click();await picker.getByRole('menuitem',{name:'新建私信',exact:true}).click();
+  await picker.locator('#direct-backend').selectOption('codex');
+  await picker.locator('#direct-device').selectOption(device+'/work');
+  for(const width of [1440,390]){
+   await picker.setViewportSize({width,height:844});
+   assert.match(await picker.locator('#direct-device-hint').innerText(),/work.*OpenAI.*等待名额/);
+   assert.equal(await picker.locator('#direct-device option:disabled').filter({hasText:/personal.*登录失效/}).count(),1);
+   assert.equal(await picker.locator('#create-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  }
   console.log(JSON.stringify({layouts,direct_member_list_frames:0,cold_settings_loading:true}));
   console.log('Chromium passed: unified conversations, protected default and HTTP rejection, manual DM deletion, direct inspector, polling focus/tab, member platform entry, mobile and second tab.');
  } finally {await browser.close();}

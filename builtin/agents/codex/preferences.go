@@ -49,11 +49,28 @@ func (s Selection) config(base string) string {
 type Preferences struct {
 	Selection
 	ModelFromFile, EffortFromFile bool
+	ModelOverride, EffortOverride bool
 	path                          string
 }
 
 func ReadPreferences() (Preferences, error) {
-	p := Preferences{Selection: DefaultSelection(), path: filepath.Join(hostHome(), "config.toml")}
+	return InstancePreferences("", nil, nil)
+}
+
+func InstancePreferences(home string, model, effort *string) (Preferences, error) {
+	if home == "" {
+		home = hostHome()
+	}
+	p := Preferences{Selection: DefaultSelection(), path: filepath.Join(home, "config.toml")}
+	if model != nil {
+		p.Model, p.ModelOverride = *model, true
+	}
+	if effort != nil {
+		p.Effort, p.EffortOverride = *effort, true
+	}
+	if !p.Valid() {
+		return Preferences{}, errors.New("实例 model 或 model_reasoning_effort 无效")
+	}
 	if !filepath.IsAbs(p.path) {
 		return p, errors.New("无法定位 Codex config.toml，请将 CODEX_HOME 设为绝对路径")
 	}
@@ -76,7 +93,7 @@ func ReadPreferences() (Preferences, error) {
 	}
 	for _, field := range []string{"model", "model_reasoning_effort"} {
 		value, set := fields[field]
-		if !set {
+		if !set || field == "model" && model != nil || field == "model_reasoning_effort" && effort != nil {
 			continue
 		}
 		v, _ := value.(string)
@@ -90,7 +107,7 @@ func ReadPreferences() (Preferences, error) {
 		}
 	}
 	// Never send an explicitly routed selection through the private ChatGPT login.
-	if p.ModelFromFile || p.EffortFromFile {
+	if p.ModelFromFile || p.EffortFromFile || p.ModelOverride || p.EffortOverride {
 		profile, _ := fields["profile"].(string)
 		profiles, _ := fields["profiles"].(map[string]any)
 		active, _ := profiles[profile].(map[string]any)

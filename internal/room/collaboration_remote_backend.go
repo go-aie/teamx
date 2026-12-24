@@ -54,7 +54,11 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	if !x.allowsDevice(id) || !m.ownsRemote(x) {
 		return nil
 	}
-	return &remoteFactory{choice: x.DeviceChoices[id], access: m.config.access, proxy: m.workers.get(id), device: id, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
+	device, runtime := splitTarget(id)
+	if runtime != x.DeviceChoices[id].Runtime {
+		return nil
+	}
+	return &remoteFactory{choice: x.DeviceChoices[id], access: m.config.access, proxy: m.workers.get(device), device: device, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
 func (f remoteFactory) memberToolSet() string {
 	if f.memberReads {
@@ -62,12 +66,14 @@ func (f remoteFactory) memberToolSet() string {
 	}
 	return link.MemberTools
 }
-func (f remoteFactory) ready() bool { return f.proxy != nil && f.accepts(f.proxy.Status()) }
+func (f remoteFactory) ready() bool { return f.proxy != nil && f.accepts(f.status()) }
+
+func (f remoteFactory) status() server.Status { return f.proxy.Status().ForRuntime(f.choice.Runtime) }
 
 // Use one live report for both target validation and the caller's version
 // or capacity check. The next operation must obtain a fresh report.
 func (f remoteFactory) accepts(s server.Status) bool {
-	if f.access == nil || s.Device != f.device || s.Hello.Host != f.host ||
+	if s.Runtime != f.choice.Runtime || f.access == nil || s.Device != f.device || s.Hello.Host != f.host ||
 		s.Scope.Account != f.access.space.OwnerUserID || s.Scope.Space != f.access.space.SpaceID || !readyRemote(s) {
 		return false
 	}
@@ -83,7 +89,7 @@ func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agen
 	if f.proxy == nil {
 		return agent.RuntimeIdentity{}, link.ErrAuthorization
 	}
-	s := f.proxy.Status()
+	s := f.status()
 	if !f.accepts(s) {
 		return agent.RuntimeIdentity{}, link.ErrAuthorization
 	}
@@ -98,8 +104,15 @@ func readRemote(dir string) (remoteSession, error) {
 	if !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
 		return v, ErrIdentity
 	}
+	if v.Member != "" || v.Choice.Runtime != "" {
+		if (v.Operation == "") != (v.Request == "") || v.Operation != "" && (len(v.Operation) != 26 || !validWorkerID(v.Request)) {
+			return v, ErrIdentity
+		}
+	} else if v.Request != "" {
+		return v, ErrIdentity
+	}
 	if v.Member != "" {
-		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || (v.Operation == "") != (v.Request == "") || v.Operation != "" && (len(v.Operation) != 26 || !validWorkerID(v.Request)) || v.Page != nil && !v.Page.valid() {
+		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || v.Page != nil && !v.Page.valid() {
 			return v, ErrIdentity
 		}
 		if p := v.Publication; p != nil {
@@ -110,7 +123,7 @@ func readRemote(dir string) (remoteSession, error) {
 			}
 			v.Publication = nil
 		}
-	} else if v.Assignment == "" || v.Publication != nil || v.Host != "" || v.Tools != "" || v.Request != "" || v.Page != nil {
+	} else if v.Assignment == "" || v.Publication != nil || v.Host != "" || v.Tools != "" || v.Page != nil {
 		err = ErrIdentity
 	}
 	return v, err
@@ -132,7 +145,7 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if (v.Member != "") != (runner.Device != "") {
 		return ErrIdentity
 	}
-	if v.Member != "" && (runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
+	if v.Member != "" && (runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
 		return ErrIdentity
 	}
 	if v.Operation == "" {
@@ -158,8 +171,8 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 		return err
 	}
 	for _, a := range j.Assignments {
-		if a.Worker == opts.MemberIdentity && a.ID == v.Assignment && a.Device == v.Device {
-			v.Operation = ""
+		if a.Worker == opts.MemberIdentity && a.ID == v.Assignment && a.Device == v.Device && a.Runtime == v.Choice.Runtime {
+			v.Operation, v.Request = "", ""
 			return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
 		}
 	}
@@ -174,6 +187,9 @@ func (f remoteFactory) CheckResume(dir string) error {
 	return f.checkSettled(v)
 }
 func (f remoteFactory) checkSettled(v remoteSession) error {
+	if f.device != "" && (v.Device != f.device || v.Choice.Runtime != f.choice.Runtime) {
+		return ErrIdentity
+	}
 	if v.Operation != "" && (f.proxy == nil || f.device != v.Device || !v.completed(f.proxy.Status())) {
 		return codex.ErrPending
 	}
@@ -193,7 +209,7 @@ func (f remoteFactory) CheckReset(dir string) error {
 // Only later member rotations may adopt a new device default. The first
 // generation and all assignments remain bound to the confirmed destination.
 func (v remoteSession) matchesChoice(approved remoteChoice) bool {
-	return v.Choice == approved || v.Member != "" && v.Binding.Generation != dshStateDir("session.json")
+	return v.Choice == approved || v.Choice.Runtime == approved.Runtime && v.Member != "" && v.Binding.Generation != dshStateDir("session.json")
 }
 
 func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
@@ -265,7 +281,7 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 		}
 		state.Started, state.Page, state.Choice = saved.Started, saved.Page, saved.Choice
 	} else {
-		s := f.proxy.Status()
+		s := f.status()
 		if !f.accepts(s) {
 			return nil, link.ErrAuthorization
 		}
@@ -310,7 +326,11 @@ func (c *remoteComponent) RunPrompt(ctx context.Context, p []agent.ContentBlock)
 func remoteWorkspaceParent(repo string, q codeapi.PrepareRequest, parent string, job link.Job) string {
 	binding := job.Binding
 	binding.Generation = dshStateDir("session.json")
-	return link.Digest([]any{repo, q.RequestID, q.Base, q.Required, parent, job.Assignment, binding, job.SourceDigest})
+	parts := []any{repo, q.RequestID, q.Base, q.Required, parent, job.Assignment, binding, job.SourceDigest}
+	if job.Runtime != "" {
+		parts = append(parts, job.Runtime)
+	}
+	return link.Digest(parts)
 }
 
 func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
@@ -326,7 +346,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	var base link.Snapshot
 	var applied string
 	var before codeapi.Changes
-	job := link.Job{ToolTiming: true, Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
+	job := link.Job{Runtime: c.state.Choice.Runtime, ToolTiming: true, Resume: c.state.Started, ID: rand.Text(), Assignment: c.state.Assignment, Binding: c.state.Binding, Instructions: c.l.Instructions, Prompt: p}
 	if page != nil {
 		job.Call = page.Call
 	}
@@ -356,7 +376,7 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 			if err := persistence.ReadJSON(c.uploadPath(), &receipt, link.MaxTransfer); err != nil {
 				return link.ErrSource
 			}
-			if receipt.Parent != v.Parent || receipt.Assignment != job.Assignment || receipt.Generation != job.Binding.Generation || receipt.Device != c.device {
+			if receipt.Parent != v.Parent || receipt.Assignment != job.Assignment || receipt.Generation != job.Binding.Generation || receipt.Runtime != job.Runtime || receipt.Device != c.device {
 				return link.ErrSource
 			}
 			applied = link.Digest(base.Files)
@@ -385,8 +405,8 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if c.proxy == nil {
 		return zero, link.ErrAuthorization
 	}
-	s := c.proxy.Status()
-	if !c.accepts(s) {
+	s := c.status()
+	if job.Runtime != c.choice.Runtime || !c.accepts(s) {
 		return zero, link.ErrAuthorization
 	}
 	if !job.Resume && c.state.Choice != reportedChoice(s) {
@@ -399,7 +419,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 		return zero, errors.New("请升级原设备的 TeamX Worker，以核对已有会话的模型和推理强度")
 	}
 	c.state.Operation = job.ID
-	if job.Member != "" {
+	if job.Member != "" || job.Runtime != "" {
 		c.state.Request = link.Digest(job)
 	}
 	if err = c.save(); err != nil {
@@ -459,6 +479,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 // Server stops between apply and admission, compare the entire target before
 // reconstructing the original manifest. Never replay a submission here.
 type uploadReceipt struct {
+	Runtime                                                     string `json:",omitempty"`
 	Device, Assignment, Generation, Parent, Operation, Delivery string
 	Revision                                                    uint64
 	Input                                                       collaboration.DeliverySubmissionInput
@@ -648,7 +669,7 @@ func (t *remoteTurn) apply(ctx context.Context, req *collaborationExecutionReque
 		if e != nil {
 			return e
 		}
-		record := uploadReceipt{Device: t.device, Assignment: t.state.Assignment, Generation: t.state.Binding.Generation, Parent: v.Parent, Operation: t.state.Operation, Delivery: req.OperationID, Revision: req.ExpectedRevision, Input: *in, Undo: undo}
+		record := uploadReceipt{Runtime: t.state.Choice.Runtime, Device: t.device, Assignment: t.state.Assignment, Generation: t.state.Binding.Generation, Parent: v.Parent, Operation: t.state.Operation, Delivery: req.OperationID, Revision: req.ExpectedRevision, Input: *in, Undo: undo}
 		if err := t.writer.Save(t.uploadPath(), record, link.MaxTransfer); err != nil {
 			return err
 		}

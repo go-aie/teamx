@@ -372,7 +372,7 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			if member.ModelSelection != nil || len(member.ToolEnv) != 0 || len(resources) != 0 || !equalWorkspace(w, workspaceConfig{Root: "workspaces"}) {
 				return e, invalidField("members", fmt.Sprintf("成员 %s 仅支持纯文本，不能指定内置模型、工具环境或共享资源。", member.ID))
 			}
-			runner, choice, err := m.selectMemberDevice(device, selection.MemberReads)
+			runner, choice, err := m.selectMemberDevice(device, configured.Runner.Runtime, selection.MemberReads)
 			if err == nil && choice != selection.deviceChoice(i) {
 				return e, conflictReason("member_device", "设备模型或推理强度已变化，未创建会话。", "请刷新后重新确认。")
 			}
@@ -462,10 +462,10 @@ func (s roomSelection) remoteOnly() bool {
 // A device is shared capacity. Only the member identifies its Room profile.
 func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) RunnerConfig {
 	if s.Group != nil {
-		return groupRunner(agentID, s.Group.Members[i].Device, host)
+		return groupRunner(agentID, s.Group.Members[i].Device, host).withRuntime(s.deviceChoice(i).Runtime)
 	}
 	if s.MemberDevice != "" {
-		r := memberRunner(s.MemberDevice, host)
+		r := memberRunner(s.MemberDevice, host).withRuntime(s.MemberChoice.Runtime)
 		r.MemberReads = s.MemberReads
 		return r
 	}

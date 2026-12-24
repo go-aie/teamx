@@ -77,7 +77,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
  const recipients=node('p');recipients.className='collaboration-startup-recipients';
  const selectedDevices=()=> (op.devices||[]).filter(d=>choices.get(d.id)?.input.checked);
  const deviceModel=d=>d.model?`OpenAI ${d.model} · 推理强度配置 ${d.choice?.effort||'low'}`:'';
- const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10);
+ const deviceLabel=d=>(d.name?d.name+' · ':'')+d.host+' · '+d.id.slice(0,10)+(d.runtime?' · Codex · '+d.runtime:'');
  const environment=node('p');settings.append(environment);
  let previousParallel;
  const remote=()=>mode.value==='code'&&backend.value==='remote';
@@ -98,6 +98,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   add.disabled=scope.busy(op.operation_id);
   devices.hidden=!remote();
   const selected=selectedDevices();
+  const hosts=new Map(selected.map(d=>[d.device||d.id,d.max_workers||1]));
   const unavailable=selected.some(d=>!d.online||d.paused);
   const available=op.devices?.some(d=>d.online&&!d.paused&&d.available>0);
   availability.hidden=!remote()||op.status!=='waiting'||(!unavailable&&!!available);
@@ -115,7 +116,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
    input.parentElement.hidden=fixed;
   }
   if(usingCodex()){
-   const limit=remote()?Math.min(31,selected.reduce((n,d)=>n+(d.max_workers||1),0)||1):1;
+   const limit=remote()?Math.min(31,[...hosts.values()].reduce((n,count)=>n+count,0)||1):1;
    const reduced=limit<Number(parallel.max);
    parallel.max=String(limit);
    if(previousParallel===undefined){
@@ -129,7 +130,7 @@ export function createCollaborationStartupCard({env,runtime,actions,scope},initi
   slider.disabled=parallel.disabled=parallel.max==='1'||op.status!=='waiting'||scope.busy(op.operation_id);
   slider.max=maximum.textContent=parallel.max;
   if(parallel.value)slider.value=parallel.value;
-  const executor=remote()?`远程 Codex · ${selected.length} 台设备`:usingCodex()?'本机 Codex':code&&hasRemote?'DSH（可选远程 Codex）':code&&op.codex_model?'DSH（可选本机 Codex）':'DSH';
+  const executor=remote()?`远程 Codex · ${hosts.size} 台设备`:usingCodex()?'本机 Codex':code&&hasRemote?'DSH（可选远程 Codex）':code&&op.codex_model?'DSH（可选本机 Codex）':'DSH';
   overview.textContent=needsDevice?' · 远程 Codex · 待选择执行设备':` · ${executor} · 并发 ${parallel.value||'待填写'}`;
   environment.hidden=!usingCodex();
   recipients.textContent=remote()&&selected.length?'接收设备 · '+selected.map(d=>[deviceLabel(d),deviceModel(d)].filter(Boolean).join(' · ')).join('、'):'';

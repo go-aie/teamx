@@ -93,23 +93,37 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 		if err := writer.Save(filepath.Join(dir, "receipt.json"), r, 4096); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := recoverTurn(root, "different", "author"); !errors.Is(err, link.ErrUnsettled) {
+		if _, err := recoverAssignment(root, link.Turn{ID: "different", Assignment: "author"}); !errors.Is(err, link.ErrUnsettled) {
 			t.Fatal("wrong operation settled")
 		}
-		if _, err := recoverTurn(root, "original", "peer"); !errors.Is(err, link.ErrUnsettled) {
+		if _, err := recoverAssignment(root, link.Turn{ID: "original", Assignment: "peer"}); !errors.Is(err, link.ErrUnsettled) {
 			t.Fatal("wrong assignment settled")
 		}
-		result, err := recoverTurn(root, "original", "author")
+		result, err := recoverAssignment(root, link.Turn{ID: "original", Assignment: "author"})
 		if done && (err != nil || result.Text != "receipt") || !done && !errors.Is(err, link.ErrUnsettled) {
 			t.Fatal(err)
 		}
+	}
+	assignment := link.Turn{Runtime: "work", ID: "original", Assignment: "author", Request: "digest"}
+	if err := writer.Save(filepath.Join(dir, "receipt.json"), receipt{Operation: assignment.ID, Runtime: assignment.Runtime, Request: assignment.Request, Done: true}, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoverAssignment(root, assignment); err != nil {
+		t.Fatal("lost named receipt", err)
+	}
+	assignment.Request = "other"
+	if _, err := recoverAssignment(root, assignment); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("wrong request settled")
+	}
+	if _, err := recoverAssignment(root, link.Turn{ID: assignment.ID, Assignment: assignment.Assignment}); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("legacy turn adopted named receipt")
 	}
 	turn := link.Turn{Member: "author", ID: "original", Request: "request", Generation: "first", Reconcile: true}
 	saved := receipt{Member: turn.Member, Operation: turn.ID, Request: turn.Request, Generation: turn.Generation, Done: true}
 	if err := writer.Save(filepath.Join(dir, "receipt.json"), saved, 4096); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := recoverTurn(root, turn.ID, "author"); !errors.Is(err, link.ErrUnsettled) {
+	if _, err := recoverAssignment(root, link.Turn{ID: turn.ID, Assignment: "author"}); !errors.Is(err, link.ErrUnsettled) {
 		t.Fatal("member settled as assignment")
 	}
 	if _, err := recoverMember(root, "author", turn, ""); err != nil {
@@ -119,6 +133,7 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 		func(v *link.Turn) { v.Generation = "second" },
 		func(v *link.Turn) { v.Request = "changed" },
 		func(v *link.Turn) { v.Member = "another" },
+		func(v *link.Turn) { v.Runtime = "work" },
 	} {
 		other := turn
 		change(&other)
@@ -139,7 +154,7 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 		if err := writer.Save(filepath.Join(dir, "receipt.json"), r, 4096); err != nil {
 			t.Fatal(err)
 		}
-		_, err := recoverTurn(root, "original", "author")
+		_, err := recoverAssignment(root, link.Turn{ID: "original", Assignment: "author"})
 		if err == nil || r.Failure != tc.code || link.TurnFailure(err) != tc.code {
 			t.Fatal(r.Failure, err)
 		}

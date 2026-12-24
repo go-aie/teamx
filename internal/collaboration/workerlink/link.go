@@ -107,6 +107,8 @@ func (h Hello) ValidLimit() bool {
 }
 
 type Report struct {
+	ModelOverride                  bool `json:",omitempty"`
+	EffortOverride                 bool `json:",omitempty"`
 	Agent, Version, Model, Failure string
 	// Effort is present only after the server has advertised model selection.
 	Effort         string `json:",omitempty"`
@@ -119,13 +121,16 @@ type Report struct {
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 type Request struct {
-	MemberRead bool `json:"-"`
-	Session    string
-	Hello      *Hello `json:",omitempty"`
-	Revision   string
-	Report     *Report `json:",omitempty"`
+	RuntimeList bool              `json:"-"`
+	Runtimes    map[string]Report `json:",omitzero"`
+	MemberRead  bool              `json:"-"`
+	Session     string
+	Hello       *Hello `json:",omitempty"`
+	Revision    string
+	Report      *Report `json:",omitempty"`
 }
 type Turn struct {
+	Runtime        string `json:",omitempty"`
 	Member         string `json:",omitempty"`
 	Generation     string `json:",omitempty"`
 	Request        string `json:",omitempty"`
@@ -133,6 +138,7 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
+	RuntimeList      bool   `json:",omitempty"`
 	ModelPreferences bool   `json:",omitempty"`
 	Turns            []Turn `json:",omitempty"`
 	Revision         string
@@ -143,6 +149,8 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	Runtimes             map[string]Runtime
+	OnIncompatible       func()
 	MemberRead           bool
 	OnConnection         func(online bool)
 	OnReceipt            func(Turn, bool)
@@ -178,6 +186,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	if action == "connect" || action == "sync" {
+		req.Header.Set(RuntimeHeader, RuntimeProtocol)
+	}
 	if c.MemberRead && (action == "connect" || action == "sync") && c.Hello.ExecutionScope().Members {
 		req.Header.Set(MemberReadHeader, MemberReadTools)
 	}
@@ -209,8 +220,8 @@ func (c *Connector) call(ctx context.Context, action string, q Request) (State, 
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case 200:
-		data, e := io.ReadAll(io.LimitReader(resp.Body, 16385))
-		if e != nil || len(data) > 16384 || json.Unmarshal(data, &s) != nil || s.Revision == "" {
+		data, e := io.ReadAll(io.LimitReader(resp.Body, (32<<10)+1))
+		if e != nil || len(data) > 32<<10 || json.Unmarshal(data, &s) != nil || s.Revision == "" {
 			return s, errRetry
 		}
 		return s, nil
@@ -289,6 +300,9 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 			online, reported = ok, true
 		}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	var probes runtimeProbes
+	defer func() { cancel(); probes.wg.Wait() }()
 	active := make(activeJobs)
 	defer active.stop()
 	var receipt Request
@@ -299,9 +313,30 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 			if s.CanRecheck && len(active) == 0 && c.NeedsProbe != nil && c.NeedsProbe() {
 				s, err = c.call(ctx, "recheck", Request{Revision: s.Revision})
 			}
-			if err == nil && !s.Recorded {
+			if err == nil && c.Runtimes != nil && s.RuntimeList {
+				if probes.refresh(ctx, c.Runtimes, s) {
+					rev := s.Revision
+					s, err = c.call(ctx, "report", Request{Revision: rev, Runtimes: probes.reports})
+					if err == nil {
+						if s.Revision != rev {
+							continue
+						}
+						probes.dirty = false
+					}
+				}
+			} else if err == nil && !s.Recorded {
 				if receipt.Revision != s.Revision {
-					report, probeErr := c.probe(ctx, s)
+					var report Report
+					var probeErr error
+					if c.Runtimes != nil {
+						// An older server can still reconcile original unnamed requests.
+						report = Report{Agent: "codex", Failure: "preflight"}
+						if c.OnIncompatible != nil {
+							c.OnIncompatible()
+						}
+					} else {
+						report, probeErr = c.probe(ctx, s)
+					}
 					if probeErr != nil {
 						return probeErr
 					}

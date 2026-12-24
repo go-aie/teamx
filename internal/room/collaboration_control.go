@@ -140,10 +140,10 @@ func (m *roomManager) checkCollaborationStart(id RoomIdentity, task taskapi.Task
 			return ErrIdentity
 		}
 		if x := c.Collaboration; x.remote() && selected != nil {
-			if !x.allowsDevice(selected.Device) || v.Initiator != "" && !m.workerOwner(v.Initiator) {
+			if !x.allowsDevice(selected.targetKey()) || v.Initiator != "" && !m.workerOwner(v.Initiator) {
 				return ErrIdentity
 			}
-			f := m.remoteFactoryFor(x, selected.Device)
+			f := m.remoteFactoryFor(x, selected.targetKey())
 			if f == nil || !f.ready() {
 				return errRemoteOffline
 			}

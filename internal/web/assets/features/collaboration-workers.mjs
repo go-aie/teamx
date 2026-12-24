@@ -385,6 +385,12 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     fields.append(node("dt","并发上限"),value,help);
   }
 
+  function runtimeStatus(r) {
+    if (r.Checking) return "正在预检";
+    if (r.Ready) return "已登录";
+    return {paused:"已暂停", login:"登录失效，请恢复原账号", network:"网络异常", runtime:"请检查安装"}[r.Failure] || "预检未通过";
+  }
+
   function deviceFacts(d, mode) {
     const facts = node("div"), fields = node("dl");
     facts.className = "worker-facts";
@@ -397,10 +403,17 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     } else {
       if (d.Name && d.Name!==d.Host) field("运行账号与主机",d.Host || "等待首次连接");
       field("系统",systemLabel(d));
-      const source = fromFile => fromFile ? "config.toml 顶层" : "TeamX 默认";
-      field("新会话模型",d.Model ? d.Model+"（"+source(d.ModelFromFile)+"）" : "待预检");
-      if (d.Effort) field("推理强度配置",d.Effort+"（"+source(d.EffortFromFile)+"）");
-      field("Codex 账号","使用设备上已登录的账号");
+      const source = (file,override) => override ? "Worker 实例配置" : file ? "config.toml 顶层" : "TeamX 默认";
+      for (const r of d.Runtimes || [d]) {
+        if (r.Runtime) {
+          field("Codex 实例",r.Runtime+" · "+runtimeStatus(r));
+          if (!r.Ready) continue;
+        }
+        field("新会话模型",r.Model ? r.Model+"（"+source(r.ModelFromFile,r.ModelOverride)+"）" : "待预检");
+        if (r.Effort) field("推理强度配置",r.Effort+"（"+source(r.EffortFromFile,r.EffortOverride)+"）");
+      }
+      if (d.Runtimes) field("实例配置","在设备的 ~/.teamx-worker/config.toml 中修改或暂停实例，重启 Worker 生效。");
+      else field("Codex 账号","使用设备上已登录的账号");
       if (mode==="details" && !d.Revoked && d.Limit && scope.Execution) concurrencyFields(fields,d);
       else field("并发上限",String(d.Limit || "待核对"));
       if (d.Used>=0) field("已用名额",String(d.Used));
@@ -461,6 +474,9 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       if (!d.Online) {
         const last = d.LastSync.startsWith("0001") ? "暂无在线记录" : "上次在线 "+formatDate(d.LastSync);
         info.append(node("small",d.Authorized ? last+"。若 Worker 已退出，请重新运行连接命令。" : last));
+      } else if (d.Runtimes) {
+        if (!d.Runtimes.length) warning("没有启用实例，仅核对旧回执。");
+        for (const r of d.Runtimes) info.append(node("small",r.Runtime+" · "+runtimeStatus(r)));
       } else if (d.Checking) {
         info.append(node("small","正在检查 Codex，请保持终端运行。"));
       } else if (d.Authorized && d.Failure==="login") {

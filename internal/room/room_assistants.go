@@ -96,11 +96,12 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 			v.Issue = "原设备不可用"
 			break
 		}
+		s = s.ForRuntime(member.Runner.Runtime)
 		name := s.Name
 		if name == "" {
 			name = member.Runner.Host
 		}
-		v.Destination = fmt.Sprintf("%s · %s · Codex · OpenAI", name, s.Device[:8])
+		v.Destination = fmt.Sprintf("%s · %s · Codex · OpenAI", name, targetKey(s.Device[:8], member.Runner.Runtime))
 		if readyRemote(s) {
 			v.choice = reportedChoice(s)
 			target := v.choice.effective()

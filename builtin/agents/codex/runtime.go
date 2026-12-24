@@ -30,12 +30,23 @@ func hostHome() string {
 // Paths resolves host inputs before app-server gets its private HOME and CODEX_HOME.
 // An explicit override must never silently select another installation or account.
 func Paths() (binary, auth string) {
-	home := hostHome()
-	auth = os.Getenv("TEAMX_CODEX_AUTH")
+	return InstancePaths("", "")
+}
+
+// An explicit home is a distinct login source. Never borrow the process
+// login override when its own auth.json is missing.
+func InstancePaths(home, binary string) (string, string) {
+	var auth string
+	if home == "" {
+		home = hostHome()
+		auth = os.Getenv("TEAMX_CODEX_AUTH")
+		if binary == "" {
+			binary = os.Getenv("TEAMX_CODEX_BINARY")
+		}
+	}
 	if auth == "" && filepath.IsAbs(home) {
 		auth = filepath.Join(home, "auth.json")
 	}
-	binary = os.Getenv("TEAMX_CODEX_BINARY")
 	if binary == "" && filepath.IsAbs(home) {
 		current := filepath.Join(home, "packages/app-server-daemon/current/bin/codex")
 		if _, err := os.Stat(current); err == nil {
@@ -55,7 +66,7 @@ func Paths() (binary, auth string) {
 			binary = real
 		}
 	}
-	return
+	return binary, auth
 }
 
 // Resolve the platform package without executing npm, node or the JS launcher.

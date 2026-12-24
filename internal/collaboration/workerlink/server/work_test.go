@@ -679,3 +679,85 @@ func TestMemberReadReceiptLimit(t *testing.T) {
 		t.Fatal("cache budget exceeded")
 	}
 }
+
+func TestRuntimeReconciliation(t *testing.T) {
+	p, c := paired(t)
+	scope := c.Hello.Scope
+	scope.Execution, scope.PerCollaboration, scope.Repository = true, true, ""
+	p.current.Scope = scope
+	id := link.Fingerprint(c.Key)
+	h := link.Hello{Protocol: link.Protocol, MaxWorkers: 2, Scope: scope, Host: "owner@mac", Capability: link.Execute, OS: "darwin", Arch: "arm64", Adapter: "codex/v1", MemberTools: link.MemberTools}
+	connect := func(offer bool) (link.State, int) {
+		return p.handle(t.Context(), id, "connect", link.Request{Session: c.Session, Hello: &h, RuntimeList: offer})
+	}
+	report := func(s link.State, list map[string]link.Report) int {
+		_, code := p.handle(t.Context(), id, "report", link.Request{Session: c.Session, Revision: s.Revision, Runtimes: list})
+		return code
+	}
+	r := link.Report{Agent: "codex", Version: "test", Model: "test", Effort: "low"}
+	list := map[string]link.Report{"a": r, "b": r, "bad": {Agent: "codex", Failure: "login"}, "paused": {Agent: "codex", Failure: "paused"}}
+	if s, code := connect(false); code != 200 || s.RuntimeList || report(s, list) != 400 {
+		t.Fatal("inventory without offer")
+	}
+	c.Session = rand.Text()
+	s, code := connect(true)
+	if code != 200 || !s.RuntimeList || report(s, list) != 200 || p.Status().Capacity != 2 {
+		t.Fatal("inventory", code)
+	}
+	revision := p.Status().Revision
+	job := link.Job{ID: rand.Text(), Assignment: "owner", Model: r.Model, Effort: r.Effort, Binding: agent.ExecutionBinding{Generation: "gen"}}
+	for _, name := range []string{"", "bad", "paused", "missing"} {
+		job.Runtime = name
+		if _, err := p.Run(t.Context(), id, job, nil); !errors.Is(err, link.ErrAuthorization) {
+			t.Fatal("fallback", name, err)
+		}
+	}
+	job.Runtime = "a"
+	done := make(chan error, 1)
+	original := p
+	go func() { _, err := original.Run(t.Context(), id, job, nil); done <- err }()
+	s, code = p.handle(t.Context(), id, "wait", link.Request{Session: c.Session, Revision: revision})
+	if code != 200 || len(s.Turns) != 1 || s.Turns[0].Runtime != "a" || s.Turns[0].Request != link.Digest(job) || !s.Turns[0].ValidOwner(h.ExecutionScope()) {
+		t.Fatal(s)
+	}
+	other := job
+	other.Runtime, other.ID = "b", rand.Text()
+	if _, err := p.Run(t.Context(), id, other, nil); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("owner bypass", err)
+	}
+	event := func(kind, runtime, digest string) int {
+		b, _ := json.Marshal(link.Event{ID: rand.Text(), Operation: job.ID, Runtime: runtime, Kind: kind, Request: digest})
+		req := httptest.NewRequest("POST", "https://worker"+link.Prefix+"operation", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+		req.Header.Set("X-Worker-Session", c.Session)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w.Code
+	}
+	if event("claim", "b", "") != 409 || event("claim", "a", "") != 200 {
+		t.Fatal("claim")
+	}
+	c.Session = rand.Text()
+	h.MaxWorkers = 1
+	if _, code := connect(false); code != 426 {
+		t.Fatal("downgrade", code)
+	}
+	if _, code := connect(true); code != 200 {
+		t.Fatal("replacement", code)
+	}
+	if err := <-done; !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal(err)
+	}
+	var err error
+	p, err = Open(p.path, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, code = connect(true)
+	if code != 200 || len(s.Turns) != 1 || !s.Turns[0].Reconcile || report(s, map[string]link.Report{"b": r}) != 200 || p.Status().Capacity != 0 {
+		t.Fatal("lost exit after restart", s)
+	}
+	if event("finish", "b", link.Digest(job)) != 409 || event("finish", "a", link.Digest(other)) != 409 || event("finish", "a", link.Digest(job)) != 200 || p.Status().Capacity != 1 {
+		t.Fatal("wrong settlement")
+	}
+}

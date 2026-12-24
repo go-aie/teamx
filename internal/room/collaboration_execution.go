@@ -914,7 +914,7 @@ func (m *roomManager) collaborationExecutionOperation(ctx context.Context, req c
 
 func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionRequest, record collaboration.Execution, c managedRoomConfig, selected collaborationMemberRecord, rt *roomRuntime) (*service, *collaboration.Runner, error) {
 	d := c.Collaboration.Definition
-	if x := c.Collaboration; x.remote() && (!m.ownsRemote(x) || record.Initiator != d.CodePolicy.Authorization.HumanID || req.Caller.ID != record.Initiator || !x.allowsDevice(selected.Device)) {
+	if x := c.Collaboration; x.remote() && (!m.ownsRemote(x) || record.Initiator != d.CodePolicy.Authorization.HumanID || req.Caller.ID != record.Initiator || !x.allowsDevice(selected.targetKey())) {
 		return nil, nil, ErrIdentity
 	}
 	m.mu.Lock()

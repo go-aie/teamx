@@ -276,21 +276,26 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       deviceHints.clear();
       readDevices.clear();
       for (const d of bound) {
-        const reason = !d.Authorized ? "授权已失效" :
-          !d.Online ? "离线" : !d.TextDM ? (d.Scope.PerCollaboration ? "需升级 Worker" : "仅限指定仓库") :
-          d.Paused ? "暂停接单" : d.Checking ? "正在预检" : !d.Ready ? "预检未通过" : "";
         const name = deviceName(d);
-        const label = names.indexOf(name) === names.lastIndexOf(name) ? name : name + " · " + d.ID.slice(0, 8);
-        const option = new Option(reason ? label + " · " + reason : label, d.ID);
-        if (reason) {
-          option.disabled = true;
-          unavailable.push(option);
-        } else {
-          available.push(option);
-          if (d.ReadDM) readDevices.add(d.ID);
-          const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
-          const hint = [d.Model, d.Effort && "推理强度配置 " + d.Effort, "在线", status].filter(Boolean).join(" · ");
-          deviceHints.set(d.ID, {hint, choice:d.Choice});
+        const device = names.indexOf(name) === names.lastIndexOf(name) ? name : name + " · " + d.ID.slice(0, 8);
+        for (const r of d.Runtimes || [d]) {
+          const reason = !d.Authorized ? "授权已失效" :
+            !d.Online ? "离线" : !d.TextDM ? (d.Scope.PerCollaboration ? "需升级 Worker" : "仅限指定仓库") :
+            d.Paused ? "暂停接单" : r.Checking ? "正在预检" : r.Failure === "paused" ? "实例已暂停" :
+            r.Failure === "login" ? "登录失效" : !r.Ready ? "预检未通过" : "";
+          const label = r.Runtime ? device + " · Codex · " + r.Runtime : device;
+          const key = r.Runtime ? d.ID + "/" + r.Runtime : d.ID;
+          const option = new Option(reason ? label + " · " + reason : label, key);
+          if (reason) {
+            option.disabled = true;
+            unavailable.push(option);
+          } else {
+            available.push(option);
+            if (d.ReadDM) readDevices.add(key);
+            const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
+            const hint = [r.Runtime && label + " · OpenAI", r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
+            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice});
+          }
         }
       }
       const current = deviceHints.get(previous);
@@ -1124,10 +1129,11 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         payload.is_direct = true;
         payload.agent_role_id = "assistant";
         if (remoteSelected()) {
-          payload.member_device = $("direct-device").value;
-          const choice = deviceHints.get(payload.member_device)?.choice;
+          const key = $("direct-device").value;
+          const {device, choice} = deviceHints.get(key);
+          payload.member_device = device;
           if (choice) payload.member_choice = choice;
-          if ($("direct-reads").checked && readDevices.has(payload.member_device)) payload.member_reads = true;
+          if ($("direct-reads").checked && readDevices.has(key)) payload.member_reads = true;
         }
       } else if (pickingAssistants) {
         payload.assistants = pickedAssistants().map(choice => choice.source);

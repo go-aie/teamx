@@ -118,6 +118,7 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 }
 
 type receipt struct {
+	Runtime            string `json:",omitempty"`
 	Member             string `json:",omitempty"`
 	Operation, Request string
 	Generation         string             `json:",omitempty"`
@@ -141,13 +142,13 @@ func (r receipt) outcome() (agent.TurnResult, error) {
 
 // A server restart can discard the live callback, never the responsibility.
 // Only a saved join receipt may settle an already started operation.
-func recoverTurn(root, id, assignment string) (agent.TurnResult, error) {
-	if assignment != "" {
-		root = filepath.Join(root, link.Fingerprint(assignment))
+func recoverAssignment(root string, t link.Turn) (agent.TurnResult, error) {
+	if t.Assignment != "" {
+		root = filepath.Join(root, link.Fingerprint(t.Assignment))
 	}
 	var r receipt
 	err := persistence.ReadJSON(filepath.Join(root, "receipt.json"), &r, 4<<20)
-	if err != nil || r.Member != "" || r.Operation != id || !r.Done {
+	if err != nil || r.Member != "" || r.Operation != t.ID || r.Runtime != t.Runtime || t.Runtime != "" && r.Request != t.Request || !r.Done {
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
 	return r.outcome()
@@ -203,7 +204,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return result, e
 		}
-		current := receipt{Operation: j.ID, Request: link.Digest(j)}
+		current := receipt{Runtime: j.Runtime, Operation: j.ID, Request: link.Digest(j)}
 		if scope.Members && j.Member != "" {
 			current.Member = j.Member
 		}
@@ -211,7 +212,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 			current.Generation = gen
 			current.Boot = hostboot.Current()
 		}
-		if old.Member != current.Member && old.Operation != "" {
+		if (old.Runtime != current.Runtime || old.Member != current.Member) && old.Operation != "" {
 			return result, link.ErrUnsettled
 		}
 		if old.Operation == j.ID {

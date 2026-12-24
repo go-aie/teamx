@@ -277,6 +277,9 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 					continue
 				}
 				label := d.Host + " · " + d.ID[:min(10, len(d.ID))]
+				if d.Runtime != "" {
+					label += " · " + d.Runtime
+				}
 				target := x.DeviceChoices[d.ID].effective()
 				names = append(names, label+" · "+target.Model+"（推理强度配置 "+target.Effort+"）")
 				if d.Reason != "" {
@@ -313,14 +316,14 @@ func (m *roomManager) collaborationHumanProjection(req collaborationUIRequest, b
 	if len(labels) > 0 {
 		v.AssignmentDevices = map[string]string{}
 		for _, a := range j.Assignments {
-			label := labels[a.Device]
+			label := labels[a.targetKey()]
 			switch a.Phase {
 			case "archived":
 				label += "（已释放名额）"
 			case "retiring":
 				label += "（结清中）"
 			default:
-				label += waiting[a.Device]
+				label += waiting[a.targetKey()]
 				if m.remoteSlotOccupied(req.RoomIdentity, a) {
 					label += "（保留名额）"
 				} else {

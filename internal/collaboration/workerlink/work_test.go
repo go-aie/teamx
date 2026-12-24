@@ -313,3 +313,68 @@ func TestReconcileLostReceipt(t *testing.T) {
 		}
 	})
 }
+
+func TestRuntimeListOnLegacyServer(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	received := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Session, Revision string
+			Hello             *Hello
+			Report            *struct{ Agent, Version, Model, Failure string }
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&q); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		switch r.URL.Path {
+		case Prefix + "connect":
+			if r.Header.Get(RuntimeHeader) != RuntimeProtocol || r.Header.Get(MemberReadHeader) != "" {
+				t.Error("missing independent offer")
+			}
+		case Prefix + "report":
+			if q.Report == nil || q.Report.Failure == "" {
+				t.Error("legacy dispatch enabled")
+			}
+		case Prefix + "wait":
+			stop()
+		}
+		json.NewEncoder(w).Encode(State{Revision: "legacy", Recorded: q.Report != nil})
+	}))
+	defer ts.Close()
+	c := Connector{Client: ts.Client(), Origin: ts.URL, Session: rand.Text(), Runtimes: map[string]Runtime{"work": {}}, OnIncompatible: func() { received = true }}
+	if err := c.Run(ctx); !errors.Is(err, context.Canceled) || !received {
+		t.Fatal(err, received)
+	}
+}
+
+func TestRuntimeProbesAreIndependent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		login := make(chan struct{})
+		good := Report{Agent: "codex", Version: "test", Model: "test", Effort: "low"}
+		instances := map[string]Runtime{
+			"work": {Probe: func(context.Context) Report { return good }},
+			"other": {Probe: func(context.Context) Report {
+				<-login
+				return Report{Agent: "codex", Failure: "login"}
+			}},
+		}
+		var p runtimeProbes
+		p.refresh(t.Context(), instances, State{})
+		synctest.Wait()
+		p.refresh(t.Context(), instances, State{Recorded: true})
+		if p.reports["work"] != good || p.reports["other"].Failure != "checking" {
+			t.Error("slow login blocked healthy instance", p.reports)
+		}
+		close(login)
+		p.wg.Wait()
+		p.refresh(t.Context(), instances, State{Recorded: true})
+		if p.reports["work"] != good || p.reports["other"].Failure != "login" {
+			t.Fatal("lost independent probe result", p.reports)
+		}
+	})
+}

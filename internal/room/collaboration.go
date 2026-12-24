@@ -102,7 +102,8 @@ func validateCollaborationConfig(e roomIndexEntry, c managedRoomConfig) error {
 		}
 	}
 	for id, host := range x.deviceHosts() {
-		if len(id) != 64 || host == "" {
+		device, runtime := splitTarget(id)
+		if !validWorkerID(device) || targetKey(device, runtime) != id || x.DeviceChoices[id].Runtime != runtime || host == "" {
 			return ErrInvalid
 		}
 	}

@@ -211,6 +211,11 @@ func TestRemoteWorkspaceAcrossSessionRotation(t *testing.T) {
 		t.Fatal("session rotation invalidated the original workspace")
 	}
 	other := j
+	other.Runtime = "peer"
+	if remoteWorkspaceParent("repo", q, "head", other) == original {
+		t.Fatal("workspace crossed instances")
+	}
+	other = j
 	other.Binding.MembershipID = "peer"
 	if remoteWorkspaceParent("repo", q, "head", other) == original || remoteWorkspaceParent("repo", q, "new-head", j) == original {
 		t.Fatal("reused another author or commit's workspace")
@@ -347,11 +352,17 @@ func launchRemotePair(t *testing.T, m *roomManager, in collaborationCreateReques
 		if m.workers.devices[id] == nil {
 			m.workers.devices[id] = w
 		}
-		ids = append(ids, id)
+		if list := w.Status().Runtimes; list != nil {
+			for _, name := range slices.Sorted(maps.Keys(list)) {
+				ids = append(ids, targetKey(id, name))
+			}
+		} else {
+			ids = append(ids, id)
+		}
 	}
 	card.Devices = m.offeredDevices(card.Selection.Root)
 	m.mu.Unlock()
-	if len(card.Devices) < len(ids) || !readyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
+	if len(card.Devices) < len(ids) || !anyReadyRemote(p.Status()) || len(ids) == 1 && card.Devices[0].Available != 2 {
 		t.Fatal("device", card.Devices)
 	}
 	q := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", TargetBranch: "main", Integration: card.Selection.Integration, MaxParallelWorkers: 2, WorkerBackend: "remote", Devices: ids, DeviceChoices: deviceChoices(card.Devices), SubtaskMergeMode: collaboration.SubtaskMergeLeadReview}
@@ -376,7 +387,7 @@ func controlledRemote(t *testing.T, card collaborationStartup, limit int) *serve
 	t.Helper()
 	return controlledRemoteScope(t, card, limit, false)
 }
-func controlledRemoteScope(t *testing.T, card collaborationStartup, limit int, members bool) *server.Proxy {
+func controlledRemoteScope(t *testing.T, card collaborationStartup, limit int, members bool, names ...string) *server.Proxy {
 	t.Helper()
 	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", PerCollaboration: true, Members: members}
 	p, err := server.Open(filepath.Join(t.TempDir(), "grant.json"), scope)
@@ -390,7 +401,11 @@ func controlledRemoteScope(t *testing.T, card collaborationStartup, limit int, m
 	}
 	ts := httptest.NewTLSServer(p)
 	t.Cleanup(ts.Close)
-	connectControlled(t, ts, p, key, scope, limit)
+	if names == nil {
+		connectControlled(t, ts, p, key, scope, limit)
+	} else {
+		t.Cleanup(connectNamed(t, ts, p, key, scope, limit, nil, names...))
+	}
 	return p
 }
 func connectControlled(t *testing.T, ts *httptest.Server, p *server.Proxy, key string, scope link.Scope, limit int) func() {
@@ -401,7 +416,11 @@ func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Prox
 	t.Helper()
 	return connectReportedExecutor(t, ts, p, key, session, scope, limit, execute, link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model})
 }
-func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report) func() {
+func connectNamed(t *testing.T, ts *httptest.Server, p *server.Proxy, key string, scope link.Scope, limit int, execute link.Executor, names ...string) func() {
+	t.Helper()
+	return connectReportedExecutor(t, ts, p, key, rand.Text(), scope, limit, execute, link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model, Effort: codex.DefaultEffort}, names...)
+}
+func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report, names ...string) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -411,11 +430,21 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 		c.MemberRead = true
 	}
 	c.Execute = execute
+	if names != nil {
+		c.Runtimes = map[string]link.Runtime{}
+		for _, name := range names {
+			c.Runtimes[name] = link.Runtime{Probe: func(context.Context) link.Report { return report }, Execute: execute}
+		}
+	}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = c.Run(ctx) }()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
-		if s := p.Status(); s.Capacity > 0 && s.Report != nil && *s.Report == report {
+		s := p.Status()
+		if names != nil && len(s.Runtimes) == len(names) && !slices.ContainsFunc(names, func(name string) bool { return s.Runtimes[name] != report }) {
+			break
+		}
+		if names == nil && s.Capacity > 0 && s.Report != nil && *s.Report == report {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -428,7 +457,7 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 
 func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
-	p := controlledRemoteScope(t, card, 2, true)
+	p := controlledRemoteScope(t, card, 2, true, "author", "personal")
 	config := launchRemotePair(t, m, in, card, p)
 	device := p.Status().Device
 	ctl := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: config.RoomIdentity, ServiceEpoch: m.epoch}, Caller: in.Caller}
@@ -502,8 +531,11 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := MemberIdentity{RoomIdentity: in.Source, AgentID: "assistant", MembershipID: rand.Text()}
-	runner := memberRunner(device, p.Status().Hello.Host)
-	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, member)}}
+	if devices := m.approvedDevices(config.Collaboration); len(devices) != 2 || remoteLimit(devices) != 2 || devices[0].Available != 1 || devices[1].Available != 1 {
+		t.Fatal("duplicated device capacity", devices)
+	}
+	runner := memberRunner(device, p.Status().Hello.Host).withRuntime("personal")
+	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, member, reportedChoice(p.Status().ForRuntime(runner.Runtime)))}}
 	release, err := backend.reserveTurn(member)
 	if err != nil {
 		t.Fatal("last slot", err)
@@ -538,6 +570,9 @@ func TestRemoteLastSlotAcrossRooms(t *testing.T) {
 		t.Fatal("lost reservation", err, readErr)
 	}
 	last := j.Assignments[len(j.Assignments)-1]
+	if last.Device != device || last.Runtime != "personal" || !m.remoteFactoryFor(config.Collaboration, last.targetKey()).ready() {
+		t.Fatal("assignment lost runtime")
+	}
 	marker := filepath.Join(m.roomDir(j.RoomID), last.Member.Workspace) + ".clone-pending"
 	if err = os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
 		t.Fatal(err)
@@ -654,7 +689,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	stopB := connectControlled(t, ts, workers[b], keys[b], scope, 2)
 	stopC := connectControlled(t, ts, workers[unselected], keys[unselected], scope, 4)
 	dm := roomManager{config: serviceConfig{access: m.config.access, unifiedInputs: true}, workers: m.workers, defaultRuntime: m.defaultRuntime}
-	if _, _, err := dm.selectMemberDevice(b, false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
+	if _, _, err := dm.selectMemberDevice(b, "", false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
 		t.Fatal("expected repository restriction on private conversation", err)
 	}
 	config := launchRemotePair(t, m, in, card, workers[b], workers[a])
@@ -1037,14 +1072,14 @@ func TestRemoteSettledPauseSharesSlotAcrossRooms(t *testing.T) {
 	m := activationTestManager(t)
 	var card collaborationStartup
 	card.SourceAuthor.ID = "owner"
-	p := controlledRemote(t, card, 1)
+	p := controlledRemoteScope(t, card, 1, false, "work", "personal")
 	device := p.Status().Device
 	m.workers = &spaceWorkers{devices: map[string]*remoteWorker{device: p}}
 	prepare := func(n string) collaboration.Execution {
 		id := RoomIdentity{RoomID: rand.Text(), RoomInstance: rand.Text()}
 		a := collaboration.Assignment{ID: rand.Text(), Worker: MemberIdentity{RoomIdentity: id, AgentID: rand.Text(), MembershipID: rand.Text()}, Task: taskapi.TaskRef{NativeID: n}, Phase: "prepared"}
 		m.index.Rooms = append(m.index.Rooms, roomIndexEntry{roomSummary: roomSummary{RoomIdentity: id, Status: "ready"}, Selection: roomSelection{Collaboration: true}})
-		if err := m.saveCollaborationJournal(collaborationJournal{RoomIdentity: id, ID: rand.Text(), Version: collaborationJournalVersion, Revision: 1, Assignments: []collaborationMemberRecord{{Assignment: a, Device: device}}}); err != nil {
+		if err := m.saveCollaborationJournal(collaborationJournal{RoomIdentity: id, ID: rand.Text(), Version: collaborationJournalVersion, Revision: 1, Assignments: []collaborationMemberRecord{{Assignment: a, Device: device, Runtime: "work"}}}); err != nil {
 			t.Fatal(err)
 		}
 		return collaboration.Execution{Assignment: a, Version: 1, Revision: 1, StartID: rand.Text(), Initiator: "owner", Phase: "paused", Paused: true}
@@ -1105,13 +1140,22 @@ func TestRemoteSettledPauseSharesSlotAcrossRooms(t *testing.T) {
 	peer := a
 	peer.Assignment.ID, peer.Assignment.Task.NativeID = rand.Text(), "302"
 	peer.Assignment.Worker.AgentID, peer.Assignment.Worker.MembershipID = rand.Text(), rand.Text()
-	j.Assignments = append(j.Assignments, collaborationMemberRecord{Assignment: peer.Assignment, Device: device})
+	j.Assignments = append(j.Assignments, collaborationMemberRecord{Assignment: peer.Assignment, Device: device, Runtime: "personal"})
 	j.Revision++
 	if err := m.saveCollaborationJournal(j); err != nil {
 		t.Fatal(err)
 	}
 	save(peer)
 	checkRejected(errRemoteFull)
+	j.Assignments[1].Runtime = "removed"
+	j.Revision++
+	if err := m.saveCollaborationJournal(j); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected(errRemoteOffline)
+	if len(m.remoteResuming) != 0 {
+		t.Fatal("partial batch after losing a runtime")
+	}
 	if m.remoteAvailable(device, 1) != 1 {
 		t.Fatal("batch retained partial reservation")
 	}

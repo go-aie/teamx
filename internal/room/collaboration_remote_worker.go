@@ -6,9 +6,11 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
 
@@ -18,29 +20,52 @@ const (
 )
 
 // Zero preserves the original fixed model and the encoding of old approvals.
-type remoteChoice codex.Selection
+type remoteChoice struct {
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+	Runtime string `json:"runtime,omitempty"`
+}
 
 func (c remoteChoice) effective() codex.Selection {
 	if c == (remoteChoice{}) {
 		return codex.DefaultSelection()
 	}
-	return codex.Selection(c)
+	return codex.Selection{Model: c.Model, Effort: c.Effort}
 }
 func (c remoteChoice) valid() bool {
-	return c == (remoteChoice{}) || codex.Selection(c).Valid() && codex.Selection(c) != codex.DefaultSelection()
+	if c.Runtime != "" {
+		return link.ValidRuntime(c.Runtime) && c.effective().Valid()
+	}
+	return c == (remoteChoice{}) || c.effective().Valid() && c.effective() != codex.DefaultSelection()
 }
 func reportedChoice(s server.Status) remoteChoice {
 	if s.Report == nil || s.Report.Effort == "" {
 		return remoteChoice{}
 	}
-	c := remoteChoice{Model: s.Report.Model, Effort: s.Report.Effort}
-	if codex.Selection(c) == codex.DefaultSelection() {
+	c := remoteChoice{Runtime: s.Runtime, Model: s.Report.Model, Effort: s.Report.Effort}
+	if c.Runtime == "" && c.effective() == codex.DefaultSelection() {
 		return remoteChoice{}
 	}
 	return c
 }
 
+// Approval keys distinguish instances without changing legacy device keys.
+// Only the physical ID participates in authorization and slot accounting.
+func targetKey(device, runtime string) string {
+	if runtime == "" {
+		return device
+	}
+	return device + "/" + runtime
+}
+func splitTarget(key string) (string, string) {
+	device, runtime, _ := strings.Cut(key, "/")
+	return device, runtime
+}
+func (a collaborationMemberRecord) targetKey() string { return targetKey(a.Device, a.Runtime) }
+
 type remoteDevice struct {
+	Device     string       `json:"device,omitempty"` // physical ID for a named target
+	Runtime    string       `json:"runtime,omitempty"`
 	Choice     remoteChoice `json:"choice,omitzero"`
 	Paused     bool         `json:"paused,omitempty"`
 	Name       string       `json:"name,omitempty"`
@@ -147,6 +172,7 @@ func (m *roomManager) reserveRemoteResumeLocked(id RoomIdentity, assignment stri
 	}
 	var members []MemberIdentity
 	needed := map[string]int{}
+	statuses := map[string]server.Status{}
 	for _, a := range j.Assignments {
 		if a.Device == "" || a.Phase == "archived" || assignment != "" && a.ID != assignment || slices.Contains(stopped, a.Task) {
 			continue
@@ -167,6 +193,18 @@ func (m *roomManager) reserveRemoteResumeLocked(id RoomIdentity, assignment stri
 		if m.remoteResuming[a.Worker] {
 			return nil, ErrBusy
 		}
+		status, ok := statuses[a.Device]
+		if !ok {
+			p := m.workers.get(a.Device)
+			if p == nil {
+				return nil, errRemoteOffline
+			}
+			status = p.Status()
+			statuses[a.Device] = status
+		}
+		if !readyRemote(status.ForRuntime(a.Runtime)) {
+			return nil, errRemoteOffline
+		}
 		members = append(members, a.Worker)
 		if e.SettledPause() {
 			needed[a.Device]++
@@ -178,14 +216,7 @@ func (m *roomManager) reserveRemoteResumeLocked(id RoomIdentity, assignment stri
 	if len(needed) != 0 {
 		used := m.remoteUsage()
 		for device, n := range needed {
-			p := m.workers.get(device)
-			if p == nil {
-				return nil, errRemoteOffline
-			}
-			s := p.Status()
-			if !readyRemote(s) {
-				return nil, errRemoteOffline
-			}
+			s := statuses[device]
 			if used == nil || n > s.Capacity || used[device]+n > s.Hello.MaxWorkers {
 				return nil, errRemoteFull
 			}
@@ -218,10 +249,28 @@ func deviceHosts(devices []remoteDevice) map[string]string {
 }
 func remoteLimit(devices []remoteDevice) int {
 	n := 0
+	seen := map[string]bool{}
 	for _, d := range devices {
+		id, _ := splitTarget(d.ID)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		n += max(1, d.MaxWorkers)
 	}
 	return n
+}
+
+func anyReadyRemote(s server.Status) bool {
+	if readyRemote(s) {
+		return true
+	}
+	for id := range s.Runtimes {
+		if readyRemote(s.ForRuntime(id)) {
+			return true
+		}
+	}
+	return false
 }
 
 func readyRemote(s server.Status) bool {
@@ -263,24 +312,42 @@ func (m *roomManager) remoteDevices(repo string, allowed map[string]string) []re
 	}
 	used := m.remoteUsage()
 	var devices []remoteDevice
-	for _, id := range slices.Sorted(maps.Keys(allowed)) {
-		d := remoteDevice{ID: id, Host: allowed[id], Reason: "授权或仓库准入失效"}
-		if p := m.workers.get(id); p != nil {
-			s := p.Status()
-			if s.Scope.Account != m.config.access.space.OwnerUserID || s.Scope.Space != m.config.access.space.SpaceID || s.Revoked && d.Host == "" {
-				continue
+	statuses := map[string]server.Status{}
+	for _, key := range slices.Sorted(maps.Keys(allowed)) {
+		id, runtime := splitTarget(key)
+		host := allowed[key]
+		s, ok := statuses[id]
+		if !ok {
+			if p := m.workers.get(id); p != nil {
+				s = p.Status()
+				if s.Scope.Account != m.config.access.space.OwnerUserID || s.Scope.Space != m.config.access.space.SpaceID || s.Revoked && host == "" {
+					continue
+				}
+				statuses[id] = s
 			}
-			d.refresh(s, repo, used)
 		}
-		if d.Host != "" {
-			devices = append(devices, d)
+		// Only discovery expands an inventory. A frozen key always denotes
+		// exactly one target, even when the original report has disappeared.
+		ids := []string{runtime}
+		if host == "" && s.Runtimes != nil {
+			ids = slices.Sorted(maps.Keys(s.Runtimes))
+		}
+		for _, rid := range ids {
+			d := remoteDevice{ID: targetKey(id, rid), Runtime: rid, Host: host, Reason: "授权或仓库准入失效"}
+			if rid != "" {
+				d.Device = id
+			}
+			d.refresh(s.ForRuntime(rid), repo, used)
+			if d.Host != "" {
+				devices = append(devices, d)
+			}
 		}
 	}
 	return devices
 }
 
 func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int) {
-	if s.Device != d.ID || !s.Hello.Scope.AllowsRepository(repo) || d.Host != "" && d.Host != s.Hello.Host {
+	if targetKey(s.Device, s.Runtime) != d.ID || !s.Hello.Scope.AllowsRepository(repo) || d.Host != "" && d.Host != s.Hello.Host {
 		return
 	}
 	d.Name, d.Host, d.MaxWorkers = s.Name, s.Hello.Host, s.Hello.MaxWorkers
@@ -290,7 +357,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 	case !s.Online:
 		d.Reason = remoteOffline
 	case !readyRemote(s):
-		d.Reason = "预检未通过"
+		d.Reason = runtimeIssue(s)
 	case used == nil:
 		d.Reason = "等待核对占用记录"
 	default:
@@ -302,7 +369,7 @@ func (d *remoteDevice) refresh(s server.Status, repo string, used map[string]int
 			d.Reason = "已暂停派工"
 			return
 		}
-		d.occupied = used[d.ID]
+		d.occupied = used[s.Device]
 		d.Available = max(0, min(s.Capacity, d.MaxWorkers-d.occupied))
 		d.Reason = ""
 		if d.Available == 0 {
@@ -325,6 +392,17 @@ func chooseRemote(devices []remoteDevice) string {
 		if best.ID == "" || delta < 0 || delta == 0 && d.ID < best.ID {
 			best = d
 		}
+	}
+	// Equal choices on the selected host share its existing occupancy.
+	// Spread a parallel batch without introducing instance counters.
+	if best.Runtime != "" {
+		var eligible []string
+		for _, d := range devices {
+			if d.Device == best.Device && d.Online && d.Available > 0 {
+				eligible = append(eligible, d.ID)
+			}
+		}
+		return eligible[best.occupied%len(eligible)]
 	}
 	return best.ID
 }

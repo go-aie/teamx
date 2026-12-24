@@ -435,7 +435,7 @@
 #worker-facts .text-button { margin:-8px 0 -8px 8px; padding:0 4px; vertical-align:middle; color:var(--accent); }
 .worker-facts dl { display:grid; grid-template-columns:7em minmax(0,1fr); gap:6px 12px; font-size:13px; margin:0; }
 .worker-facts dt { color:var(--muted); }
-.worker-facts dd { margin:0; font-variant-numeric:tabular-nums; }
+.worker-facts dd { overflow-wrap:anywhere; margin:0; font-variant-numeric:tabular-nums; }
 .worker-limit-help { grid-column:1 / -1; color:var(--text-secondary); }
 .worker-limit-help .worker-value { margin:8px 0; background:var(--surface); color:var(--text); }
 .worker-limit-help code { text-wrap:balance; }

@@ -28,9 +28,9 @@ var defaultBackendFactory = dshfactory.NewFactory()
 // A value view of the assembled profile. Read it after bindAssignment for
 // the generation's tools. Neither the binding nor a device report grants access.
 type memberRuntimeBinding struct {
-	backend, model string
-	device, host   string
-	input, tools   string
+	backend, model        string
+	device, host, runtime string
+	input, tools          string
 }
 
 const (
@@ -49,7 +49,7 @@ func (b dshBackend) runtimeBinding() memberRuntimeBinding {
 	// Remote workers get their target from the prepared Assignment. The
 	// Runner carries a device only for ordinary remote members.
 	if f := b.profile.remote; f != nil {
-		r.device, r.host = f.device, f.host
+		r.device, r.host, r.runtime = f.device, f.host, f.choice.Runtime
 	}
 	if r.backend == "codex" {
 		r.input = inputRoomPage

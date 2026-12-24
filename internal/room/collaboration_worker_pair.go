@@ -309,20 +309,48 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		writeAPIError(out, ErrIdentity)
 		return
 	}
+	type runtimeView struct {
+		Runtime                       string       `json:",omitempty"`
+		Choice                        remoteChoice `json:",omitzero"`
+		Model                         string       `json:",omitempty"`
+		Effort                        string       `json:",omitempty"`
+		ModelFromFile, EffortFromFile bool
+		ModelOverride                 bool   `json:",omitempty"`
+		EffortOverride                bool   `json:",omitempty"`
+		Failure                       string `json:",omitempty"`
+		Ready, Checking               bool
+	}
+	describe := func(s server.Status) runtimeView {
+		v := runtimeView{Runtime: s.Runtime, Ready: readyRemote(s), Checking: s.Online && s.Report == nil}
+		if r := s.Report; r != nil {
+			switch r.Failure {
+			case "login", "network", "runtime", "preflight", "paused":
+				v.Failure = r.Failure
+			case "checking":
+				v.Checking = true
+			}
+			if v.Ready {
+				v.Choice = reportedChoice(s)
+				v.Model, v.Effort = r.Model, v.Choice.effective().Effort
+				v.ModelFromFile, v.EffortFromFile = r.ModelFromFile, r.EffortFromFile
+				v.ModelOverride, v.EffortOverride = r.ModelOverride, r.EffortOverride
+			}
+		}
+		return v
+	}
 	type device struct {
-		Choice                                  remoteChoice `json:",omitzero"`
-		Effort                                  string       `json:",omitempty"`
-		ModelFromFile, EffortFromFile           bool
-		ID, Name, Host, OS, Arch, Model, Impact string
-		Scope                                   link.Scope
-		Tasks                                   []string
-		Paused, Revoked, TextDM, ReadDM         bool
-		Expires, RenewUntil                     time.Time
-		Online, Authorized, Ready, Checking     bool
-		Origin                                  string `json:",omitempty"`
-		Failure                                 string `json:",omitempty"`
-		Used, Limit                             int
-		LastSync                                time.Time
+		runtimeView
+		Runtimes                         []runtimeView `json:",omitzero"`
+		ID, Name, Host, OS, Arch, Impact string
+		Scope                            link.Scope
+		Tasks                            []string
+		Paused, Revoked, TextDM, ReadDM  bool
+		Expires, RenewUntil              time.Time
+		Online, Authorized               bool
+		Origin                           string `json:",omitempty"`
+
+		Used, Limit int
+		LastSync    time.Time
 	}
 	devices := []device{}
 	until := time.Now().Add(server.GrantDuration)
@@ -338,12 +366,13 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if s.Revoked && usage != nil && len(tasks[id]) == 0 {
 			continue
 		}
-		// Expose only known diagnostic categories from the device.
-		var failure string
-		if s.Report != nil {
-			switch s.Report.Failure {
-			case "login", "network", "runtime", "preflight":
-				failure = s.Report.Failure
+		v := describe(s)
+		var runtimes []runtimeView
+		if s.Runtimes != nil {
+			v = runtimeView{Ready: anyReadyRemote(s)}
+			runtimes = make([]runtimeView, 0, len(s.Runtimes))
+			for _, rid := range slices.Sorted(maps.Keys(s.Runtimes)) {
+				runtimes = append(runtimes, describe(s.ForRuntime(rid)))
 			}
 		}
 		var reconnect string
@@ -351,17 +380,9 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		if s.PairID != "" && (s.Origin == router.origin || (a.activeMode == accessLAN && link.LANOrigin(s.Origin) && a.lanHost(strings.TrimPrefix(s.Origin, "http://")))) {
 			reconnect = s.Origin
 		}
-		var model, effort string
-		var choice remoteChoice
-		var modelFromFile, effortFromFile bool
-		if readyRemote(s) {
-			choice = reportedChoice(s)
-			model, effort = s.Report.Model, choice.effective().Effort
-			modelFromFile, effortFromFile = s.Report.ModelFromFile, s.Report.EffortFromFile
-		}
-		devices = append(devices, device{Origin: reconnect, Checking: s.Online && s.Report == nil, Failure: failure, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
-			Choice: choice, Model: model, Effort: effort, ModelFromFile: modelFromFile, EffortFromFile: effortFromFile, TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
-			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized, Ready: readyRemote(s),
+		devices = append(devices, device{runtimeView: v, Runtimes: runtimes, Origin: reconnect, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
+			TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized,
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}
 	view := map[string]any{"server_version": distributionVersion, "devices": devices, "pending": pending, "origin": router.origin, "now": time.Now()}
@@ -502,7 +523,7 @@ func (m *roomManager) manageWorkerLocked(subject userSubject, q workerRequest) e
 		}
 		return err
 	case "pause", "resume":
-		if q.Action == "resume" && (!s.Authorized || !readyRemote(s)) {
+		if q.Action == "resume" && (!s.Authorized || !anyReadyRemote(s)) {
 			return invalidField("device", "请确认设备授权有效、在线且通过 Codex 预检后再恢复派工。")
 		}
 		return p.SetPaused(q.Action == "pause", s.Revision)

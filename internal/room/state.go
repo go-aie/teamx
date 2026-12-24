@@ -68,6 +68,7 @@ type RoomMessage struct {
 
 // Device and Host are frozen only for managed remote conversations.
 type RunnerConfig struct {
+	Runtime     string `json:"runtime,omitempty"`
 	MemberReads bool   `json:"member_reads,omitempty"`
 	Device      string `json:"device,omitempty"`
 	Host        string `json:"host,omitempty"`
@@ -78,17 +79,17 @@ type RunnerConfig struct {
 // Standalone membership changes cannot introduce a device binding. Remote
 // profiles require the frozen room type and the exact member ID.
 func (r RunnerConfig) valid() bool {
-	return r.Device == "" && r.Host == "" && !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
 func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
-	if !validWorkerID(r.Device) || !validText(r.Host) || len(r.Host) > 128 {
+	if !validRuntimeID(r.Runtime) || !validWorkerID(r.Device) || !validText(r.Host) || len(r.Host) > 128 {
 		return false
 	}
 	if !direct {
-		return teamIdentifier(agentID) && r == groupRunner(agentID, r.Device, r.Host)
+		return teamIdentifier(agentID) && r == groupRunner(agentID, r.Device, r.Host).withRuntime(r.Runtime)
 	}
-	expected := memberRunner(r.Device, r.Host)
+	expected := memberRunner(r.Device, r.Host).withRuntime(r.Runtime)
 	expected.MemberReads = r.MemberReads
 	return agentID == assistantRoleID && r == expected
 }

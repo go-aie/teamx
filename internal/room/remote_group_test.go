@@ -246,10 +246,10 @@ func TestRemoteGroupConversation(t *testing.T) {
 		}
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
-	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteInstance(t, false, "personal", func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		t.Cleanup(connectNamed(t, ts, p, key, scope, 1, execute, "work", "personal"))
 	})
 	m := d.m
 	device := d.proxy.Status().Device
@@ -259,6 +259,10 @@ func TestRemoteGroupConversation(t *testing.T) {
 	ensureAssistant(t, m)
 	sel := directSelection("charlie")
 	sel.MemberDevice, sel.Name = device, "Charlie"
+	if _, err := m.create(sel); err == nil {
+		t.Fatal("unnamed request adopted a named instance")
+	}
+	sel.MemberChoice = reportedChoice(d.proxy.Status().ForRuntime("work"))
 	createDirectConversation(t, m, sel)
 	choices := assistantChoices(t, m)
 	room := chooseAssistants(t, m, "group", 200, *choices[1].Source, *choices[0].Source, *choices[2].Source)
@@ -316,6 +320,9 @@ func TestRemoteGroupConversation(t *testing.T) {
 	}
 	bob := received(1)
 	charlie := received(2)
+	if bob.Runtime != "personal" || charlie.Runtime != "work" {
+		t.Fatal("misrouted same-device members")
+	}
 	v, err := svc.store.LoadRoom()
 	if err != nil || v.LatestSeq != 3 || v.Members[0].ReadThrough != 0 || v.Members[1].ReadThrough != 2 || v.Members[2].ReadThrough != 3 || v.Messages[2].AuthorMembershipID != id(1).MembershipID || len(v.Messages[2].Mentions) != 1 || v.Messages[2].Mentions[0].MembershipID != id(2).MembershipID {
 		t.Fatal("wrong authorship, mention or read cursors", err, v.Members, v.Messages)
@@ -340,6 +347,7 @@ func TestRemoteGroupConversation(t *testing.T) {
 	saved.Publication = &memberPublication{ID: v.Messages[2].ClientMessageID, Operation: bob.ID, Message: memberMessage{Text: v.Messages[2].Text, ReplyTo: 1}}
 	for _, change := range []func(*remoteSession){
 		func(s *remoteSession) { s.Device = link.Fingerprint("different") },
+		func(s *remoteSession) { s.Choice.Runtime = "work" },
 		func(s *remoteSession) { s.Binding.MemberIdentity = id(2); s.Member = charlie.Member },
 		func(s *remoteSession) { s.Binding.Generation = "wrong-generation" },
 		func(s *remoteSession) { s.Request = link.Digest(charlie) },

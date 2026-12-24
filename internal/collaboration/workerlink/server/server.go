@@ -25,10 +25,11 @@ const GrantDuration = 24 * time.Hour
 const grantBytes = 1 << 20
 
 func (t turn) wire(id string) workerlink.Turn {
-	return workerlink.Turn{ID: id, Assignment: t.Assignment, Member: t.Member, Generation: t.Generation, Request: t.Request}
+	return workerlink.Turn{Runtime: t.Runtime, ID: id, Assignment: t.Assignment, Member: t.Member, Generation: t.Generation, Request: t.Request}
 }
 
 type turn struct {
+	Runtime       string `json:",omitempty"`
 	Member        string `json:",omitempty"`
 	Generation    string `json:",omitempty"`
 	Request       string `json:",omitempty"`
@@ -38,6 +39,7 @@ type turn struct {
 }
 
 type snapshot struct {
+	Runtimes map[string]workerlink.Report `json:",omitzero"`
 	Turns    map[string]turn
 	LastSeen time.Time `json:",omitzero"`
 	// Read single-operation grants written before concurrent execution.
@@ -58,15 +60,16 @@ type snapshot struct {
 	Report            *workerlink.Report
 }
 type Proxy struct {
-	memberRead bool // only the current authenticated session
-	work       map[string]*operation
-	mu         sync.Mutex
-	current    snapshot
-	path       string
-	writer     *persistence.Writer
-	changed    chan struct{}
-	lastSync   time.Time
-	wait       time.Duration
+	runtimeList bool
+	memberRead  bool // only the current authenticated session
+	work        map[string]*operation
+	mu          sync.Mutex
+	current     snapshot
+	path        string
+	writer      *persistence.Writer
+	changed     chan struct{}
+	lastSync    time.Time
+	wait        time.Duration
 }
 
 // GrantIdentity reads the routing fields without recovering or changing turns.
@@ -237,7 +240,7 @@ func (p *Proxy) SetPaused(paused bool, revision string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	if s.Revoked || s.Device == "" || !paused && (!s.active() || s.Revision != revision || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second) {
+	if s.Revoked || s.Device == "" || !paused && (!s.active() || s.Revision != revision || !s.ready() || time.Since(p.lastSync) >= 20*time.Second) {
 		return workerlink.ErrAuthorization
 	}
 	s.Paused = paused
@@ -267,7 +270,8 @@ func (p *Proxy) inspectLocked() (string, error) {
 	if !next.active() {
 		return "", workerlink.ErrAuthorization
 	}
-	if next.Report != nil {
+	if next.recorded() {
+		next.Runtimes = nil
 		next.Revision = rand.Text()
 		next.Report = nil
 		if err := p.save(next); err != nil {
@@ -277,7 +281,7 @@ func (p *Proxy) inspectLocked() (string, error) {
 	return next.Revision, nil
 }
 func (s snapshot) canRecheck() bool {
-	if s.Report == nil {
+	if !s.recorded() {
 		return false
 	}
 	for _, t := range s.Turns {
@@ -291,6 +295,8 @@ func (s snapshot) canRecheck() bool {
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
+	Runtimes           map[string]workerlink.Report
+	Runtime            string
 	MemberRead         bool
 	Scope              workerlink.Scope
 	Name               string
@@ -364,12 +370,15 @@ func (p *Proxy) Status() Status {
 		v.LastSync = s.LastSeen
 	}
 	v.Online = v.Authorized && time.Since(p.lastSync) < 20*time.Second
+	if v.Online && s.ready() {
+		v.Capacity = s.available()
+	}
+	if v.Online {
+		v.Runtimes = maps.Clone(s.Runtimes)
+	}
 	if v.Online && s.Report != nil {
 		r := *s.Report
 		v.Report = &r
-		if r.Failure == "" {
-			v.Capacity = s.available()
-		}
 	}
 	return v
 }
@@ -399,12 +408,13 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 		return
 	}
 	var q workerlink.Request
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 	d.DisallowUnknownFields()
 	if d.Decode(&q) != nil || d.Decode(new(any)) != io.EOF || len(q.Session) != 26 {
 		w.WriteHeader(400)
 		return
 	}
+	q.RuntimeList = r.Header.Get(workerlink.RuntimeHeader) == workerlink.RuntimeProtocol
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
 	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
 	w.Header().Set("Content-Type", "application/json")
@@ -442,6 +452,13 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			if !ValidHello(*h) {
 				return result, 426
 			}
+			if !q.RuntimeList {
+				for _, t := range s.Turns {
+					if !t.Done && t.Runtime != "" {
+						return result, 426
+					}
+				}
+			}
 			if s.Session != q.Session || s.Hello != *h {
 				if !h.ExecutionScope().Members {
 					for _, t := range s.Turns {
@@ -456,6 +473,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				if s.Session != "" {
 					s.Revision = rand.Text()
 					s.Report = nil
+					s.Runtimes = nil
 				}
 				s.Session = q.Session
 				s.Hello = *h
@@ -465,6 +483,10 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 					return result, 503
 				}
 			}
+			if s.Runtimes != nil && !q.RuntimeList {
+				return result, 426
+			}
+			p.runtimeList = q.RuntimeList && h.Scope.Execution && h.Scope.Member == ""
 			p.memberRead = q.MemberRead && h.ExecutionScope().Members
 			p.lastSync = time.Now()
 		case "recheck":
@@ -479,9 +501,24 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			p.lastSync = time.Now()
 		case "report":
 			p.lastSync = time.Now()
-			if q.Revision == s.Revision {
+			if q.Revision == s.Revision && q.Runtimes != nil {
+				if !p.runtimeList || q.Report != nil || s.Report != nil || !validReports(q.Runtimes) {
+					return result, 400
+				}
+				if s.Runtimes == nil || !maps.Equal(s.Runtimes, q.Runtimes) {
+					// Fence delayed reports from an earlier login check.
+					s.Revision = rand.Text()
+					s.Runtimes = maps.Clone(q.Runtimes)
+					if err := p.save(s); err != nil {
+						return result, 503
+					}
+				}
+			} else if q.Revision == s.Revision {
+				if s.Runtimes != nil {
+					return result, 409
+				}
 				r := q.Report
-				if r == nil || len(r.Agent)+len(r.Model)+len(r.Effort)+len(r.Version)+len(r.Failure) > 256 || r.Agent == "" || (r.Failure == "" && r.Version == "") {
+				if r == nil || !validReport(*r) || r.ModelOverride || r.EffortOverride {
 					return result, 400
 				}
 				if s.Report == nil {
@@ -497,6 +534,12 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			if !waited && q.Revision == s.Revision {
 				ch := p.changed
 				timeout := min(p.wait, time.Until(s.Expires))
+				for _, r := range s.Runtimes {
+					if r.Failure == "checking" {
+						timeout = min(timeout, 250*time.Millisecond)
+						break
+					}
+				}
 				p.mu.Unlock()
 				waitChange(ctx, ch, timeout)
 				p.mu.Lock()
@@ -507,7 +550,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		default:
 			return result, 404
 		}
-		result = workerlink.State{ModelPreferences: true, Revision: s.Revision, Recorded: s.Report != nil, CanRecheck: s.canRecheck()}
+		result = workerlink.State{RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

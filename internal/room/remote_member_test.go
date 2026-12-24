@@ -35,6 +35,9 @@ func newRemoteDM(t *testing.T, connect func(*server.Proxy, string, link.Scope)) 
 	return newRemoteConversation(t, false, connect)
 }
 func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy, string, link.Scope)) remoteDM {
+	return newRemoteInstance(t, reads, "", connect)
+}
+func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
 	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
 	if reads {
@@ -69,7 +72,7 @@ func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy,
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{device: p}}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice = device
-	sel.MemberChoice = reportedChoice(p.Status())
+	sel.MemberChoice = reportedChoice(p.Status().ForRuntime(runtime))
 	sel.MemberReads = reads
 	room, err := m.create(sel)
 	if err != nil {
@@ -83,7 +86,7 @@ func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy,
 	}
 	config, state := readManagedRoom(t, m, room)
 	member := state.Members[0]
-	expected := memberRunner(device, p.Status().Hello.Host)
+	expected := memberRunner(device, p.Status().Hello.Host).withRuntime(runtime)
 	expected.MemberReads = reads
 	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
@@ -241,7 +244,7 @@ func TestRemoteMemberHistoryResultLimit(t *testing.T) {
 func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	var card collaborationStartup
 	card.SourceAuthor.ID = humanCaller.ID
-	p := controlledRemote(t, card, 1)
+	p := controlledRemoteScope(t, card, 1, true, "personal", "work")
 	status := p.Status()
 	root := t.TempDir()
 	m := directTestManager(t, root, nil)
@@ -256,14 +259,15 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	defer freeSession()
 
 	peer := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "peer", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "other"}
-	runner := memberRunner(status.Device, status.Hello.Host)
-	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, peer)}}
+	runner := memberRunner(status.Device, status.Hello.Host).withRuntime("personal")
+	backend := dshBackend{isDirect: true, runner: runner, profile: dshProfile{remote: m.remoteMemberFactory(runner, peer, reportedChoice(status.ForRuntime(runner.Runtime)))}}
 	freeDevice, err := backend.reserveTurn(peer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sel := directSelection("capacity")
-	sel.MemberDevice = status.Device
+	runner = runner.withRuntime("work")
+	sel.MemberDevice, sel.MemberChoice = status.Device, reportedChoice(status.ForRuntime(runner.Runtime))
 	room, err := m.create(sel)
 	if err != nil {
 		t.Fatal("full device blocked creation", err)
@@ -289,7 +293,7 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	svc := openRoomOK(t, m, room, "open")
 	member := svc.dshProfiles[runner.Profile].remote.member
 	b := svc.memberBackend(runner)
-	if r := b.runtimeBinding(); r.backend != "codex" || r.device != runner.Device || r.host != runner.Host ||
+	if r := b.runtimeBinding(); r.backend != "codex" || r.runtime != runner.Runtime || r.device != runner.Device || r.host != runner.Host ||
 		r.model != codex.Model || r.tools != link.MemberTools || r.input != inputRoomPage {
 		t.Fatal("wrong assistant binding", r)
 	}

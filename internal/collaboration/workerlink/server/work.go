@@ -66,26 +66,27 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	p.mu.Lock()
 	s := p.current
 	scope := s.Hello.ExecutionScope()
-	if job.Tools != "" && !p.memberRead || job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || s.Report == nil || s.Report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	report := s.report(job.Runtime)
+	if job.Tools != "" && !p.memberRead || job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || report == nil || report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
 	// Check under the same lock as reservation. A reconnect between Room
 	// admission and Run must never redirect a fresh generation. Resumes are
 	// checked by the device against its original checkpoint instead.
-	if s.Report.Effort == "" {
+	if report.Effort == "" {
 		if job.Model != "" || job.Effort != "" {
 			p.mu.Unlock()
 			return zero, link.ErrProtocol
 		}
-	} else if job.Model == "" || job.Effort == "" || !job.Resume && (job.Model != s.Report.Model || job.Effort != s.Report.Effort) {
+	} else if job.Model == "" || job.Effort == "" || !job.Resume && (job.Model != report.Model || job.Effort != report.Effort) {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
-	pending := turn{Assignment: job.Assignment}
-	if job.Member != "" {
+	pending := turn{Runtime: job.Runtime, Assignment: job.Assignment}
+	if job.Member != "" || job.Runtime != "" {
 		pending.Request = link.Digest(job)
-		if scope.Members {
+		if job.Member != "" && scope.Members {
 			pending.Member, pending.Generation = job.Member, job.Binding.Generation
 		}
 	}
@@ -155,7 +156,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 			}
 			return zero, link.ErrAuthorization
 		case <-tick.C:
-			status := p.Status()
+			status := p.Status().ForRuntime(job.Runtime)
 			if status.Completed(job.ID, job.Assignment) || status.CompletedMember(job.ID, pending.Member, pending.Generation, pending.Request) {
 				continue
 			}
@@ -172,7 +173,7 @@ func (s *snapshot) complete(e link.Event) {
 	s.setTurn(e.Operation, t)
 }
 func (t turn) finishDigest(e link.Event) string {
-	if t.Member != "" {
+	if t.Member != "" || t.Runtime != "" {
 		// Only a specific failure can authorize resuming confirmed work.
 		return link.Digest([]any{e.Operation, e.Request, e.Result, e.Failure})
 	}
@@ -208,12 +209,17 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	}
 	s := p.current
 	op := p.work[e.Operation]
-	if e.Kind == "finish" && s.Turns[e.Operation].Member == "" && s.Scope.Member == "" && e.Request != "" {
+	if s.Turns[e.Operation].Runtime != e.Runtime {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return
 	}
-	if e.Kind == "finish" && (s.Scope.Member != "" || s.Turns[e.Operation].Member != "") && (e.Request == "" || s.Turns[e.Operation].Request != e.Request) {
+	if e.Kind == "finish" && s.Turns[e.Operation].Member == "" && s.Scope.Member == "" && e.Runtime == "" && e.Request != "" {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if e.Kind == "finish" && (s.Scope.Member != "" || s.Turns[e.Operation].Member != "" || e.Runtime != "") && (e.Request == "" || s.Turns[e.Operation].Request != e.Request) {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return

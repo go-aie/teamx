@@ -74,7 +74,9 @@ type CheckedRuntime struct {
 	id                    runtimeID
 }
 
-func (r CheckedRuntime) Version() string { return r.id.Version }
+// AccountFingerprint is local to the device. It must not enter a report.
+func (r CheckedRuntime) AccountFingerprint() string { return r.account }
+func (r CheckedRuntime) Version() string            { return r.id.Version }
 func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
 	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
 }

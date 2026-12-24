@@ -64,6 +64,15 @@ func (s Scope) allowsAssignment(id string) bool {
 	return !strings.HasPrefix(id, "member:") && (!s.Members || id != "" && (s.PerCollaboration || s.Repository != ""))
 }
 func (t Turn) ValidOwner(s Scope) bool {
+	if t.Runtime != "" {
+		if !ValidRuntime(t.Runtime) || s.Member != "" || len(t.Request) != 64 {
+			return false
+		}
+		if t.Member == "" {
+			_, err := hex.DecodeString(t.Request)
+			return err == nil && t.Generation == "" && t.Assignment != "" && s.allowsAssignment(t.Assignment)
+		}
+	}
 	if t.Member == "" {
 		return t.Generation == "" && s.allowsAssignment(t.Assignment) && (s.Member != "" || t.Request == "")
 	}
@@ -72,6 +81,9 @@ func (t Turn) ValidOwner(s Scope) bool {
 	return s.Members && s.Valid() && t.Assignment == "" && validGeneration(t.Generation) && strings.HasPrefix(t.Member, "member:") && err == nil && len(key) == 32 && e == nil && len(req) == 32
 }
 func (s Scope) AllowsJob(j Job) bool {
+	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
+		return false
+	}
 	if j.Tools != "" && (j.Tools != MemberReadTools || !s.Members || j.Member == "" || !j.BriefActivity) {
 		return false
 	}
@@ -97,6 +109,7 @@ func (s Scope) AllowsJob(j Job) bool {
 }
 
 type Job struct {
+	Runtime string `json:",omitempty"`
 	// Omitted on legacy jobs to retain the exact original request digest.
 	Model         string            `json:",omitempty"`
 	Effort        string            `json:",omitempty"`
@@ -113,6 +126,7 @@ type Job struct {
 	Resume                                                   bool
 }
 type Event struct {
+	Runtime string `json:",omitempty"`
 	Request string `json:",omitempty"`
 	// Receive may be called again for a fresh response after a transport error.
 	Receive             func(io.Reader) error `json:"-"`
@@ -218,6 +232,7 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 func (c *Connector) runJob(ctx context.Context, t Turn) {
 	id := t.ID
 	send := func(ctx context.Context, e Event) (Reply, error) {
+		e.Runtime = t.Runtime
 		e.Operation = id
 		e.ID = rand.Text()
 		for attempt := 1; ; attempt++ {
@@ -241,14 +256,14 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 		result, err = c.Recover(t)
 	} else {
 		v, claimErr := send(ctx, Event{Kind: "claim"})
-		if claimErr != nil || v.Job == nil || v.Job.ID != id || v.Job.Assignment != t.Assignment {
+		if claimErr != nil || v.Job == nil || v.Job.Runtime != t.Runtime || v.Job.ID != id || v.Job.Assignment != t.Assignment {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.Tools != "" && !c.MemberRead || !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
+		if v.Job.Tools != "" && !c.MemberRead || !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
-		result, err = c.Execute(ctx, *v.Job, send)
+		result, err = c.executor(t.Runtime)(ctx, *v.Job, send)
 	}
 	if errors.Is(err, ErrUnsettled) {
 		return
@@ -301,7 +316,7 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 			if c.Recover == nil {
 				continue
 			}
-		} else if c.Execute == nil || len(turns) > c.Hello.MaxWorkers || c.Hello.MaxWorkers > 1 && t.Owner() == "" {
+		} else if c.executor(t.Runtime) == nil || len(turns) > c.Hello.MaxWorkers || c.Hello.MaxWorkers > 1 && t.Owner() == "" {
 			return ErrProtocol
 		}
 		wanted[t.ID] = t

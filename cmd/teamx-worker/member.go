@@ -46,7 +46,7 @@ func recoverMember(root, member string, turn link.Turn, reaped string) (agent.Tu
 	dir := filepath.Join(root, link.Fingerprint(member))
 	path := filepath.Join(dir, "receipt.json")
 	var rec receipt
-	if turn.Member != "" && (turn.Member != member || turn.Generation == "") || turn.Assignment != "" || turn.Request == "" || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Operation != turn.ID || rec.Request != turn.Request {
+	if turn.Member != "" && (turn.Member != member || turn.Generation == "") || turn.Assignment != "" || turn.Request == "" || persistence.ReadJSON(path, &rec, 4<<20) != nil || rec.Runtime != turn.Runtime || rec.Operation != turn.ID || rec.Request != turn.Request {
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
 	if turn.Member != "" && (rec.Member != member || turn.Generation != rec.Generation) {

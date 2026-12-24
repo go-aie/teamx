@@ -11,7 +11,7 @@ func (p *Proxy) ImportMemberExit(device, member string, e link.Event) error {
 	s := p.current
 	id, request := e.Operation, e.Request
 	t, ok := s.Turns[id]
-	if !ok || !s.Revoked || s.Device != device || member == "" || (t.Member != member && s.Scope.Member != member) || len(request) != 64 || t.Request != request || p.work[id] != nil {
+	if !ok || e.Runtime != t.Runtime || !s.Revoked || s.Device != device || member == "" || (t.Member != member && s.Scope.Member != member) || len(request) != 64 || t.Request != request || p.work[id] != nil {
 		return link.ErrUnsettled
 	}
 	// Validate the same bounded summary as the live finish path. Keep it

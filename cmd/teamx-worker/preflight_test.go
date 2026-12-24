@@ -17,6 +17,7 @@ import (
 )
 
 func TestConnectPreferences(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
 	path := filepath.Join(home, "config.toml")
@@ -84,4 +85,60 @@ func TestConnectPreflightRetries(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestInstanceConfiguration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TEAMX_CODEX_AUTH", filepath.Join(home, "other.json"))
+	if instances, err := loadInstances(); err != nil || instances != nil {
+		t.Fatal("legacy default", instances, err)
+	}
+	for _, name := range []string{".teamx-worker", "work"} {
+		if err := os.Mkdir(filepath.Join(home, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(dir, body string) {
+		if err := os.WriteFile(filepath.Join(home, dir, "config.toml"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{"", "agents = 1", "[[agents]]\nid='x'\nbackend='other'", "[[agents]]\nid='../x'\nbackend='codex'", "[[agents]]\nid='x'\nbackend='codex'\nlegacy=true", strings.Repeat("[[agents]]\nid='x'\nbackend='codex'\n", 2)} {
+		write(".teamx-worker", bad)
+		if _, err := loadInstances(); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	write(".teamx-worker", "agents=[]")
+	if v, err := loadInstances(); err != nil || v == nil || len(v) != 0 {
+		t.Fatal("empty selection fell back", err)
+	}
+	write("work", "model='gpt-6.1-sol'\nmodel_reasoning_effort='low'")
+	write(".teamx-worker", `[[agents]]
+ id="work"
+ backend="codex"
+ binary="~/bin/codex"
+ home="~/work"
+ model_reasoning_effort="high"
+ [[agents]]
+ id="broken"
+ backend="codex"
+ model=""
+ `)
+	list, err := loadInstances()
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	bin, auth, p, err := list[0].inputs()
+	if err != nil || bin != filepath.Join(home, "bin", "codex") || auth != filepath.Join(home, "work", "auth.json") || !p.ModelFromFile || !p.EffortOverride || p.EffortFromFile || p.Effort != "high" {
+		t.Fatal(bin, auth, p, err)
+	}
+	if _, _, _, err := list[1].inputs(); err == nil {
+		t.Fatal("invalid explicit model inherited")
+	}
+	root := runtimeRoot(home, "work")
+	if root == runtimeRoot(home, "") || bindAccount(root, "first") != nil || bindAccount(root, "second") == nil || bindAccount(root, "first") != nil || bindAccount(runtimeRoot(home, "personal"), "second") != nil {
+		t.Fatal("login binding lost")
+	}
 }

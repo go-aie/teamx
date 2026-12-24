@@ -39,10 +39,15 @@ func (m *operationMeter) Write(b []byte) (int, error) {
 // processes use their normal startup, admission, tools and receipt paths.
 func TestRemoteMemberManagedReal(t *testing.T) {
 	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
+	instances := mode == "instances" || mode == "group-instances"
+	var runtime string
+	if instances {
+		runtime = "personal"
+	}
 	interrupt := mode == "proof"
 	reads := mode == "read"
-	group := mode == "group" || mode == "group-parallel" || mode == "group-sources"
-	if mode != "1" && !interrupt && !reads && !group {
+	group := mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
+	if mode != "1" && !instances && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
 	root := t.TempDir()
@@ -56,7 +61,8 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	}
 	var mu sync.Mutex
 	counts := map[string]int{}
-	d := newRemoteConversation(t, reads, func(p *server.Proxy, key string, scope link.Scope) {
+	var restart func()
+	d := newRemoteInstance(t, reads, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == link.Prefix+"operation" {
 				var body bytes.Buffer
@@ -127,31 +133,99 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "device.json"), b, 0600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, stop := context.WithCancel(t.Context())
-		cmd := exec.CommandContext(ctx, binary, "connect", ts.URL, "--state", dir, "--max-workers", "1", "--quiet")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-		if err := cmd.Start(); err != nil {
-			stop()
-			t.Fatal(err)
+		var stopWorker func()
+		restart = func() {
+			prior := ""
+			if stopWorker != nil {
+				stopWorker()
+				prior = p.Status().Revision
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			cmd := exec.CommandContext(ctx, binary, "connect", ts.URL, "--state", dir, "--max-workers", "1", "--quiet")
+			if instances {
+				writeRuntimeFixture(t, root)
+				home := os.Getenv("CODEX_HOME")
+				if home == "" {
+					user, err := os.UserHomeDir()
+					if err != nil {
+						t.Fatal(err)
+					}
+					home = filepath.Join(user, ".codex")
+				}
+				cmd.Env = append(os.Environ(), "HOME="+root, "CODEX_HOME="+home)
+			}
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+			if err := cmd.Start(); err != nil {
+				stop()
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait(); close(done) }()
+			stopWorker = func() { stop(); <-done }
+			t.Cleanup(stopWorker)
+			deadline := time.After(90 * time.Second)
+			for p.Status().Revision == prior || p.Status().Capacity == 0 || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
+				select {
+				case err := <-done:
+					t.Fatal("worker exited", err)
+				case <-deadline:
+					t.Fatal("worker preflight timed out")
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+			t.Log("Codex", *p.Status().ForRuntime(runtime).Report)
 		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait(); close(done) }()
-		t.Cleanup(func() { stop(); <-done })
-		deadline := time.After(90 * time.Second)
-		for p.Status().Capacity == 0 {
-			select {
-			case err := <-done:
-				t.Fatal("worker exited", err)
-			case <-deadline:
-				t.Fatal("worker preflight timed out")
-			case <-time.After(20 * time.Millisecond):
+		restart()
+	})
+	if instances && !group {
+		sel := directSelection("second")
+		s := d.proxy.Status()
+		sel.MemberDevice, sel.MemberChoice = s.Device, reportedChoice(s.ForRuntime("work"))
+		room := createDirectConversation(t, d.m, sel)
+		peer := remoteDM{d.m, openRoomOK(t, d.m, room, "second-open"), d.proxy, modelMember(t, d.m, room)}
+		codes := []string{rand.Text()[:8], rand.Text()[:8]}
+		var threads [2]string
+		for round := range 2 {
+			if round == 1 {
+				restart()
+			}
+			for i, dm := range []remoteDM{d, peer} {
+				question := "请记住本对话的代号 " + codes[i] + "，只回复代号。"
+				if round == 1 {
+					question = "请只回复本对话第一条消息中的代号。"
+				}
+				dm.check(t, time.Now(), dm.post(t, question), codes[i], 2*time.Minute)
+				name := []string{"personal", "work"}[i]
+				files, err := filepath.Glob(filepath.Join(dir, "runtime-"+name, "*", "sessions", "*", "codex.json"))
+				if err != nil || len(files) != 1 {
+					t.Fatal("runtime directory", name, len(files), err)
+				}
+				var record struct{ Thread, Model, Effort string }
+				data, err := os.ReadFile(files[0])
+				target := s.ForRuntime(name).Report
+				if err != nil || json.Unmarshal(data, &record) != nil || record.Thread == "" || record.Model != target.Model || record.Effort != target.Effort || round == 1 && record.Thread != threads[i] || record.Thread == threads[1-i] {
+					t.Fatal("wrong native thread or model configuration", name)
+				}
+				if _, err := os.Stat(filepath.Join(filepath.Dir(files[0]), "native", "auth.json")); !os.IsNotExist(err) {
+					t.Fatal("credential retained", name)
+				}
+				threads[i] = record.Thread
+				t.Logf("%s thread %.8s", name, link.Fingerprint(record.Thread))
 			}
 		}
-		t.Log("Codex", *p.Status().Report)
-	})
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("instance events", counts)
+		for _, name := range []string{"claim", "page", "proof", "send", "finish"} {
+			if counts[name] != 4 {
+				t.Fatal(name, counts[name])
+			}
+		}
+		return
+	}
 	if group {
-		runRealGroup(t, d, mode == "group-parallel", mode == "group-sources")
+		runRealGroup(t, d, mode == "group-parallel" || instances, mode == "group-sources", runtime)
 		mu.Lock()
 		defer mu.Unlock()
 		t.Log("group events", counts)
@@ -159,7 +233,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 		if mode == "group-sources" {
 			want, sends = 4, 3
 		}
-		if mode == "group-parallel" {
+		if mode == "group-parallel" || instances {
 			want = 1
 		}
 		if counts["send"] != sends || counts["page"] != want || counts["proof"] != want || counts["claim"] != want || counts["finish"] != want {
@@ -267,7 +341,7 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 }
 
 // Reuse the paired device. The mixed Room has its own members and sessions.
-func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
+func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string) {
 	cfg, err := readStartupConfig(os.Getenv("TEAMX_INPUT_COMPARISON_CONFIG"), true, false)
 	if err != nil || cfg.Runtime == nil {
 		t.Fatal("DSH config unavailable", err)
@@ -298,7 +372,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
 	if parallel {
 		mode = schedulingParallel
 		// Hold the only slot under the paired DM's actual membership.
-		runner := memberRunner(device, d.proxy.Status().Hello.Host)
+		runner := memberRunner(device, d.proxy.Status().Hello.Host).withRuntime(runtime)
 		release, err = d.svc.memberBackend(runner).reserveTurn(d.id)
 		if err != nil {
 			t.Fatal(err)
@@ -343,8 +417,11 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
 			}()
 		}
 	} else {
+		if runtime != "" {
+			runtime = "work"
+		}
 		room = createTestGroup(t, m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{
-			Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device, Choice: reportedChoice(d.proxy.Status())}},
+			Scheduling: mode, Members: []roomMemberTarget{{AgentID: "Alice"}, {AgentID: "Bob", Device: device, Choice: reportedChoice(d.proxy.Status().ForRuntime(runtime))}},
 		}})
 	}
 	svc := openRoomOK(t, m, room, "group-open")
@@ -407,5 +484,28 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool) {
 			t.Logf("seq=%d author=%s mentions=%d matches Alice=%t Bob=%t", msg.Seq, msg.Author.ID, len(msg.Mentions), msg.Text == code, msg.Text == code+"-OK")
 		}
 		t.Fatal("unexpected publication", v.LatestSeq, err)
+	}
+}
+
+func writeRuntimeFixture(t *testing.T, root string) {
+	t.Helper()
+	dir := filepath.Join(root, ".teamx-worker")
+	if err := link.PrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	const config = `[[agents]]
+id="personal"
+backend="codex"
+model="gpt-6.1-sol"
+model_reasoning_effort="low"
+
+[[agents]]
+id="work"
+backend="codex"
+model="gpt-6.1-sol"
+model_reasoning_effort="medium"
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
 	}
 }

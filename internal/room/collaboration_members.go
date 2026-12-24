@@ -29,6 +29,7 @@ type collaborationMemberRequest struct {
 }
 
 type collaborationMemberRecord struct {
+	Runtime              string              `json:"runtime,omitempty"`
 	Device               string              `json:"device,omitempty"`
 	RetiredMember        *MemberState        `json:"retired_member,omitempty"`
 	ReadProof            *roomReadProof      `json:"read_proof,omitempty"`
@@ -450,7 +451,8 @@ func (m *roomManager) reserveCollaborationMember(req collaborationMemberRequest,
 		member.Runner = managedRunner(c, member.AgentID)
 		member.Workspace = workspaceMemberPath(*c.Workspace, membershipID)
 		a := collaboration.Assignment{ID: assignmentID, Task: req.Task, Worker: MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: member.AgentID, MembershipID: membershipID}, Preset: req.Preset, PrepareID: req.OperationID, Phase: "preparing"}
-		j.Assignments = append(slices.Clone(j.Assignments), collaborationMemberRecord{Device: device, Assignment: a, Member: member})
+		device, runtime := splitTarget(device)
+		j.Assignments = append(slices.Clone(j.Assignments), collaborationMemberRecord{Runtime: runtime, Device: device, Assignment: a, Member: member})
 		p.After.Members = append(p.After.Members, member)
 		p.AssignmentID, p.Phase = assignmentID, "preparing"
 	case "retire":

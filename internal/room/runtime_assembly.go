@@ -271,13 +271,12 @@ func (m *roomManager) workspaceActivationConfig(id RoomIdentity, applying string
 					return serviceConfig{}, ErrIdentity
 				}
 				profile.BinaryPath = ""
-				profile.remote = m.remoteMemberFactory(member.Runner, MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID})
-				profile.remote.choice = entry.Selection.deviceChoice(i)
+				profile.remote = m.remoteMemberFactory(member.Runner, MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}, entry.Selection.deviceChoice(i))
 			} else if x := saved.Collaboration; x != nil && x.remote() {
 				profile.BinaryPath = ""
 				for _, a := range records {
-					if a.Worker.AgentID == member.AgentID && a.Worker.MembershipID == member.MembershipID && a.Phase == "prepared" && x.allowsDevice(a.Device) {
-						profile.remote = m.remoteFactoryFor(x, a.Device)
+					if a.Worker.AgentID == member.AgentID && a.Worker.MembershipID == member.MembershipID && a.Phase == "prepared" && x.allowsDevice(a.targetKey()) {
+						profile.remote = m.remoteFactoryFor(x, a.targetKey())
 						break
 					}
 				}
