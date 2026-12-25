@@ -170,8 +170,13 @@ func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
 			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
 			root := inspectContinuation(t, a.input).WorkID
 			f.finish <- dsh.ErrUnavailable
-			f.settled(t, 1)
-			f.advance(16 * time.Second)
+			// Work backoff starts at the terminal checkpoint. The fixture clock
+			// has been frozen since setup and Open fails before attempt can tick it.
+			first := f.settled(t, 1)
+			if first.WorkContinuation == nil || first.WorkContinuation.NextAt.IsZero() {
+				t.Fatal("missing recovery deadline", first)
+			}
+			f.clock.Store(first.WorkContinuation.NextAt.UnixNano())
 			second := f.settled(t, 2)
 			if second.WorkContinuation == nil || second.WorkContinuation.WorkID != root || second.WorkContinuation.AutoResumeAttempts != 0 {
 				t.Fatal(second)
