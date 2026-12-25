@@ -74,9 +74,13 @@ func (s *inputSession) preparePlatformPage(ctx context.Context, a inputstream.Re
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		link, err := s.service.resolveInputSource(ctx, s.storage.id, entry.Seq, entry.Location, s.execution.Turn, false, s.service.referenceResolver)
+		resolver := s.service.referenceResolver
+		if s.private != nil {
+			resolver = nil
+		} // Saved text only. No platform tool or live reference lookup.
+		link, err := s.service.resolveInputSource(ctx, s.storage.id, entry.Seq, entry.Location, s.execution.Turn, false, resolver)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve formal input: %w", err)
 		}
 		view := projectStreamNotification(s.storage.store.projectInboxEntry(entry, sourceSummary(link)))
 		page.notifications = append(page.notifications, view)

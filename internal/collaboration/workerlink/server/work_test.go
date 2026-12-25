@@ -525,6 +525,29 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	}
 	// A text-only Worker can settle and run its old jobs, never claim
 	// the extended registration or receive its new JSON field.
+	inbox := j
+	inbox.Inbox, inbox.BriefActivity = new("{}"), true
+	if !h.ExecutionScope().AllowsJob(inbox) || link.Digest(inbox) == link.Digest(j) {
+		t.Fatal("directory absent from member contract")
+	}
+	if _, err := p.RunMember(t.Context(), device, inbox, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal("Inbox on old worker", err)
+	}
+	inbox.Inbox = new(string)
+	if h.ExecutionScope().AllowsJob(inbox) {
+		t.Fatal("Inbox reproof without original thread")
+	}
+	inbox.Resume = true
+	if !h.ExecutionScope().AllowsJob(inbox) {
+		t.Fatal("reproof rejected")
+	}
+	if _, err := p.RunMember(t.Context(), device, inbox, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal("reproof on old worker", err)
+	}
+	inbox.Tools = link.MemberReadTools
+	if h.ExecutionScope().AllowsJob(inbox) {
+		t.Fatal("mixed member capability")
+	}
 	read := j
 	read.Tools, read.BriefActivity = link.MemberReadTools, true
 	if !h.ExecutionScope().AllowsJob(read) || link.Digest(j) == link.Digest(read) {
@@ -835,6 +858,21 @@ func TestRuntimeReconciliation(t *testing.T) {
 	reject()
 	fresh.Recovery.PreviousFailure = link.ErrMemberHistoryMissing.Error()
 	reject()
+	// Neither the single-page recovery offer nor selection alone
+	// permits continuing a mixed operation on an older endpoint.
+	fresh.Recovery.PreviousFailure = link.ErrMemberWorkPending.Error()
+	fresh.Inbox, fresh.Selection = new(string), link.AdvanceRoom
+	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true, MemberResume: true, MemberInbox: true, MemberSelection: true})
+	if code != 200 || report(s, list) != 200 || !h.ExecutionScope().AllowsJob(fresh) || p.Status().SelectionRecovery {
+		t.Fatal("private negotiation")
+	}
+	reject()
+	codex := fresh
+	codex.Backend, codex.Model = "", ""
+	if h.ExecutionScope().AllowsJob(codex) {
+		t.Fatal("fresh Codex inherited Claude transfer")
+	}
+	fresh.Inbox, fresh.Selection = nil, ""
 	fresh.Recovery.PreviousFailure = ""
 	fresh.Recovery.Request = link.Digest("changed")
 	reject()

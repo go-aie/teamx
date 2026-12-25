@@ -64,21 +64,28 @@ func (p *Proxy) RunMember(ctx context.Context, device string, job link.Job, hand
 	}
 	return p.run(ctx, device, job, handle, authorize)
 }
+func (p *Proxy) offers(job link.Job) bool {
+	return (job.Selection == "" || p.memberSelection) && (job.Inbox == nil || p.memberInbox) &&
+		(job.Tools == "" || p.memberRead) && job.RecoveryOffered(p.memberRecovery, p.memberResume, p.selectionRecovery)
+}
+
 func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Handler, authorize func(context.Context) error) (agent.TurnResult, error) {
 	var zero agent.TurnResult
 	p.mu.Lock()
 	s := p.current
 	scope := s.Hello.ExecutionScope()
 	report := s.report(job.Runtime)
-	if job.Tools != "" && !p.memberRead || job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || report == nil || report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
+	if !p.offers(job) || job.Member != "" && (scope.Members && authorize == nil || s.Paused || !ValidHello(s.Hello)) || s.Hello.Scope != s.Scope || !scope.AllowsJob(job) || !s.active() || !s.Scope.Execution || s.Device != device || s.available() == 0 || report == nil || report.Failure != "" || time.Since(p.lastSync) >= 20*time.Second {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
 	// Check the original exit before the next reservation replaces the
 	// owner's last receipt. A completed operation alone is insufficient.
-	if r := job.Recovery; r != nil && (!p.memberRecovery || r.PreviousFailure != "" && !p.memberResume || !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r)) {
-		p.mu.Unlock()
-		return zero, link.ErrAuthorization
+	if r := job.Recovery; r != nil {
+		if !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r) {
+			p.mu.Unlock()
+			return zero, link.ErrAuthorization
+		}
 	}
 	// Check under the same lock as reservation. A reconnect between Room
 	// admission and Run must never redirect a fresh generation. Resumes are
@@ -203,7 +210,7 @@ func (s *snapshot) complete(e link.Event) {
 	s.setTurn(e.Operation, t)
 }
 
-// Claude returns an empty result with this explicit pre-release failure.
+// The device returns an empty result with this explicit pre-release failure.
 // Never infer it from an absent claim, a generic failure or missing events.
 func (t turn) unreleased(member, runtime string, r link.MemberRecovery) bool {
 	return t.Done && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
@@ -270,7 +277,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	if op != nil {
 		tools = op.job.Tools
 	}
-	if s.Turns[e.Operation].Member != "" && !e.ValidForTools(tools) {
+	if s.Turns[e.Operation].Member != "" && !e.ValidForJob(tools, op != nil && op.job.Inbox != nil, op != nil && op.job.Selection != "") {
 		p.mu.Unlock()
 		w.WriteHeader(400)
 		return
@@ -305,7 +312,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	p.mu.Lock()
-	offerLost := op != nil && op.job.Recovery != nil && !p.memberRecovery || tools != "" && !p.memberRead
+	offerLost := op != nil && !p.offers(op.job)
 	if e.Kind != "finish" && offerLost || !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
 		p.mu.Unlock()
 		w.WriteHeader(409)
@@ -366,7 +373,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 			w.WriteHeader(409)
 			return
 		}
-	case "authorize":
+	case "authorize", "inbox_authorize":
 		// op.authorize ran under the operation lock. This check has no
 		// side effects and must never reuse a previous authorization.
 		if op.job.Backend != link.Claude || op.authorize == nil || op.job.Call != e.Call {
@@ -377,7 +384,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 			w.WriteHeader(409)
 			return
 		}
-	case "observe", "source", "upload", "page", "proof", "cli":
+	case "inbox_done", "inbox_page", "inbox_list", "inbox_read", "observe", "source", "upload", "page", "proof", "cli":
 		digest := link.Digest(e)
 		if old, ok := op.receipts[e.ID]; ok {
 			if old.digest != digest {

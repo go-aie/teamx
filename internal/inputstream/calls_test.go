@@ -21,6 +21,14 @@ func TestFrameworkCallReplayReopenAndReceiptLoss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A bound choice survives a restart even before the first reservation.
+	r = openTestRepo(t, dir)
+	if _, err := r.BindCall(e, "logical-1", other, 1); !errors.Is(err, ErrConflict) {
+		t.Fatal("retargeted an existing call", err)
+	}
+	if same, err := r.BindCall(e, "logical-1", stream, 1); err != nil || same != q {
+		t.Fatal("lost original choice", err)
+	}
 	a, err := r.Reserve(e, q)
 	if err != nil {
 		t.Fatal(err)

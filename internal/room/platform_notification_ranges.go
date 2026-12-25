@@ -83,7 +83,7 @@ func (m *roomManager) configureRangeNotification(ctx context.Context, key notifi
 		return platforms.RangeObservation{}, err
 	}
 
-	if key.Source != source {
+	if key.Source != source || !cfg.Target.Valid() {
 		return platforms.RangeObservation{}, ErrRequest
 	}
 	if m.closing || m.roomBusyLocked(key.Owner) {
@@ -110,13 +110,10 @@ func (m *roomManager) configureRangeNotification(ctx context.Context, key notifi
 	if current != nil && cfg.PlatformID != current.Binding.PlatformID {
 		return platforms.RangeObservation{}, ErrConflict
 	}
-	if current == nil {
-		if err := m.checkNotificationTargetLocked(ctx, key.Owner, cfg.Target); err != nil {
+	if current == nil || cfg.Enabled {
+		if err := m.checkSourceTargetLocked(ctx, key.Owner, cfg.Target, source, cfg.PlatformID); err != nil {
 			return platforms.RangeObservation{}, err
 		}
-	}
-	if err = m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return platforms.RangeObservation{}, err
 	}
 	var b notification.AccountBinding
 	if current != nil {
@@ -160,8 +157,10 @@ func (m *roomManager) configureRangeNotification(ctx context.Context, key notifi
 	if err := ctx.Err(); err != nil {
 		return platforms.RangeObservation{}, err
 	}
-	if err := m.validateNotificationTargetLocked(ctx, key.Owner, cfg.Target, cfg.Enabled); err != nil {
-		return platforms.RangeObservation{}, err
+	if current == nil || cfg.Enabled {
+		if err := m.checkSourceTargetLocked(ctx, key.Owner, cfg.Target, source, cfg.PlatformID); err != nil {
+			return platforms.RangeObservation{}, err
+		}
 	}
 	next, err := m.configureRangeState(source, key.Owner, current, b, cfg)
 	if err != nil {
@@ -211,7 +210,7 @@ func (m *roomManager) syncRangeSubscription(ctx context.Context, key notificatio
 	if s.Config.Target != target {
 		return ErrIdentity
 	}
-	if err := m.validateNotificationTargetLocked(ctx, key.Owner, target, true); err != nil {
+	if err := m.checkSourceTargetLocked(ctx, key.Owner, target, source, s.Binding.PlatformID); err != nil {
 		return err
 	}
 	if s.Retired || !s.Config.Enabled {
@@ -241,7 +240,7 @@ func (m *roomManager) syncRangeSubscription(ctx context.Context, key notificatio
 	if !ok || latest.Metadata().Version != next.SubscriptionVersion || latest.Metadata().Target != target {
 		return ErrConflict
 	}
-	if err := m.checkNotificationTargetLocked(ctx, key.Owner, target); err != nil {
+	if err := m.checkSourceTargetLocked(ctx, key.Owner, target, source, s.Binding.PlatformID); err != nil {
 		return err
 	}
 	account, _, err := m.resolvePlatformAccountLocked(key.Owner, next.Binding.PlatformID, source.Provider)

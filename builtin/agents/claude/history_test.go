@@ -10,11 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/membertools"
 )
 
 func TestNativeEvidence(t *testing.T) {
-	s := session{checkpoint: checkpoint{Thread: "thread", Workspace: "dir", Pages: []page{{"p1", "first", digest("one")}, {"p2", "last", digest("two")}}}}
+	s := session{checkpoint: checkpoint{Thread: "thread", Workspace: "dir", Pages: []page{{UUID: "p1", Call: "first", Body: digest("one")}, {UUID: "p2", Call: "last", Body: digest("two")}}}}
 	line := func(id, parent, role, content string) string {
 		r := record{Type: role, SessionID: s.Thread, Cwd: s.Workspace, Version: Version, UUID: id, ParentUUID: parent}
 		r.Message.Role, r.Message.Model, r.Message.Content = role, Model, json.RawMessage(content)
@@ -38,6 +39,67 @@ func TestNativeEvidence(t *testing.T) {
 			t.Fatal("accepted invalid native evidence")
 		}
 	}
+	t.Run("inbox", func(t *testing.T) {
+		const use = `[{"type":"tool_use","name":"mcp__teamx__inbox_read","id":"native","input":{"stream_ref":"room"}}]`
+		const result = `[{"type":"tool_result","tool_use_id":"native","content":[{"type":"text","text":"body"}]}]`
+		receiver := session{home: t.TempDir(), checkpoint: checkpoint{Thread: s.Thread, Workspace: s.Workspace}}
+		calls := 0
+		input := &agent.RoomPage{Call: "page", Inbox: &agent.RoomInbox{Call: func(context.Context, string, string) (agent.PageContent, error) {
+			calls++
+			return agent.PageContent{Body: "body"}, nil
+		}}}
+		// MCP dispatch serializes a batch. Reject a speculative second
+		// read locally without cancelling persistence of the first result.
+		cli := receiver.inboxReceiver(input, "dir")
+		if body, err := cli.Call(t.Context(), "native", "inbox_read", `{"stream_ref":"room"}`); err != nil || body != "body" {
+			t.Fatal(body, err)
+		}
+		if body, err := cli.Call(t.Context(), "extra", "inbox_read", `{"stream_ref":"other"}`); err == nil || errors.Is(err, membertools.ErrChannel) || body != "" || calls != 1 {
+			t.Fatal("extra read cancelled or replaced pending page", body, err, calls)
+		}
+		proof := func(log string) bool {
+			rows, err := receiver.parse([]byte(log))
+			if err != nil {
+				return false
+			}
+			_, err = receiver.proof(rows)
+			return err == nil
+		}
+		head := line("dir", "", "user", `"directory"`) + line("call", "dir", "assistant", use)
+		log := head + line("out", "call", "user", result)
+		request := `{"model":"` + Model + `","messages":[{"role":"assistant","content":` + use + `},{"role":"user","content":` + result + `}]}`
+		if !receiver.validRequest([]byte(request), []string{"body"}) || proof(head) {
+			t.Fatal("a complete gateway request cannot replace a missing native result")
+		}
+		if receiver.validRequest([]byte(strings.Replace(request, "body", "bod", 1)), []string{"body"}) {
+			t.Fatal("accepted a truncated resumed request")
+		}
+		// One assistant message, one result per native parent. The
+		// first is the bound read and the sibling is a local rejection.
+		sibling := strings.Replace(use, "native", "extra", 1)
+		batch := head + line("second", "call", "assistant", sibling)
+		batch = strings.ReplaceAll(batch, `"ID":""`, `"ID":"batch"`)
+		answers := line("out", "call", "user", result) + line("deny", "second", "user", `[{"type":"tool_result","tool_use_id":"extra","content":"`+extraRead+`","is_error":true}]`)
+		if !proof(batch+answers) || proof(batch+line("out", "call", "user", result)) || proof(batch+strings.Replace(answers, "extra", "other", 1)) || proof(batch+strings.Replace(answers, "true", "false", 1)) {
+			t.Fatal("invalid parallel read association")
+		}
+		if !proof(log) {
+			t.Fatal("missing tool result")
+		}
+		for _, bad := range []string{
+			log + line("again", "out", "user", result),
+			head + line("out", "call", "user", `"body"`),
+			strings.Replace(log, "body", "bod", 1),
+			strings.Replace(log, "native", "wrong", 1),
+			strings.Replace(log, "room", "wrong", 1),
+			strings.Replace(log, "inbox_read", "history_read", 1),
+			strings.Replace(log, `"content":[{"type":"text"`, `"is_error":true,"content":[{"type":"text"`, 1),
+		} {
+			if proof(bad) {
+				t.Fatal("accepted unrelated or incomplete Inbox evidence")
+			}
+		}
+	})
 	const call = `[{"type":"tool_use","name":"mcp__teamx__send","id":"native","input":{"text":"hello"}}]`
 	data += line("work", "p2", "user", `"start"`) + line("a", "work", "assistant", call)
 	rows, err = s.parse([]byte(data))
@@ -64,7 +126,7 @@ func TestNativeEvidence(t *testing.T) {
 }
 
 func TestMissingHistoryBeforeRelease(t *testing.T) {
-	s := session{home: t.TempDir(), checkpoint: checkpoint{Thread: uuid(), Version: Version, Model: Model, History: digest("native"), Pages: []page{{uuid(), "first", digest("one")}}}}
+	s := session{home: t.TempDir(), checkpoint: checkpoint{Thread: uuid(), Version: Version, Model: Model, History: digest("native"), Pages: []page{{UUID: uuid(), Call: "first", Body: digest("one")}}}}
 	dir := filepath.Join(s.home, "config", "projects", "workspace")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

@@ -81,7 +81,9 @@ team.json 的 instructions / instructions_file
 
 ## 每轮提供什么
 
-每轮保留 `current_turn`、policy revision/token、Room 未读数量和 Inbox 批次可用性。完整身份仍随 policy JSON 提供，读取范围由服务端固定，Agent 无需从通知文本自行计算。
+[远程文本成员](agent-runtime.zh.md#普通文本成员的输入)在接收阶段按需获得流目录和读取工具。直接交付的页无需再读。私信的答复提示只用于有请求的工作，单独的通知唤醒不要求公开回复。接收和工作分开授权。
+
+内置 DSH 每轮保留 `current_turn`、policy revision/token、Room 未读数量和 Inbox 批次可用性。完整身份仍随 policy JSON 提供，读取范围由服务端固定，Agent 无需从通知文本自行计算。
 
 长期规则正文在新建、恢复或轮换后的供给作用域中首次提供；有效规则 token 改变时再次完整提供。连续成功回合中 token 未变，仅提供上下文元数据。`effective` 出现时整体替换旧集合，包括空集合；Agent 缺少对应正文时可用 `policy read` 恢复。失败回合不视为已成功供给。
 

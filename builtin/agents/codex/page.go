@@ -18,10 +18,13 @@ func (w *worker) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.T
 	return w.RunPage(ctx, p, nil)
 }
 
-// The caller can reopen an interrupted injected page with its original Call.
+// The caller can reopen an interrupted member page with its original Call.
 // In that case Confirm checks the full native body against the host's saved
 // page. Read must not deliver the page again.
 func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (r agent.TurnResult, err error) {
+	if page != nil && page.Inbox != nil && !w.inject {
+		return r, errProof
+	}
 	if w.owner == nil || w.pending != 0 || w.v.Active {
 		return r, errors.New("Codex session unavailable")
 	}
@@ -33,6 +36,15 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		return r, errProof
 	}
 	if w.inject {
+		w.inbox = page.Inbox != nil
+		// Only a new Call may use a different delivery path. admitInjection
+		// below requires settlement or the original closed-page receipt.
+		if page.Call == w.v.Call && w.inbox != (w.v.Inbox != nil || w.v.Selection) {
+			return r, errProof
+		}
+		if w.inbox && (!w.reuse || w.tool == nil || page.Inbox.Call == nil || (page.Call == w.v.Call) != (page.Inbox.Directory == "")) {
+			return r, errProof
+		}
 		if err = w.v.admitInjection(page.Call, page.Previous); err != nil {
 			return r, err
 		}
@@ -64,7 +76,7 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 	defer func() {
 		if !errors.Is(err, ErrPending) {
 			w.v.Active = false
-			if w.inject && w.v.injected() && page.Call == w.v.Call {
+			if w.inject && (w.v.hasMemberPage() && page.Call == w.v.Call || w.v.Selection && w.v.ExitedRequest != "") {
 				var e error
 				w.v.HistorySHA256, e = w.historyDigest()
 				if e != nil {
@@ -74,9 +86,9 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 				}
 			}
 			saveErr := w.save()
-			if err != nil && saveErr == nil && w.tool != nil && page != nil && page.Call == w.v.Call && w.v.injected() && !w.v.More && !w.v.Ready && (w.v.PendingWork || w.v.AwaitingProof) && w.v.HistorySHA256 != "" {
+			if err != nil && saveErr == nil && w.tool != nil && page != nil && page.Call == w.v.Call && w.v.hasMemberPage() && (!w.v.More || page.Inbox != nil && page.Inbox.End != nil) && !w.v.Ready && (w.v.PendingWork || w.v.AwaitingProof) && w.v.HistorySHA256 != "" {
 				// The Server must independently verify confirmation. The next
-				// attempt must still prove this exact injection on this thread.
+				// attempt must still prove this exact page on this thread.
 				err = errors.Join(ErrMemberWorkPending, err)
 			}
 			err = errors.Join(err, saveErr)
@@ -93,20 +105,70 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		return r, err
 	}
 
+	// Only this invocation may continue selecting. Keep the last confirmed
+	// Call for work, even when the final receive elects to read nothing.
 	// Both paths release the receive subscription before inspecting history.
 	// Without reuse, exiting the receive process releases it.
 	err = w.withServer(ctx, func(s *server) error {
-		if e := w.receivePage(ctx, s, page, &input); e != nil || !w.reuse {
-			return e
-		}
-		if e := s.unsubscribe(w.v.Thread); e != nil {
-			return e
-		}
-		if e := w.checkServer(ctx, s); e != nil {
-			return e
-		}
-		if e := w.confirmDelivery(ctx, page, &input); e != nil || input.More {
-			return e
+		var previous []state
+		for next := page; next != nil; next = next.Next {
+			var received receivedPage
+			if e := w.receivePage(ctx, s, next, &received); e != nil {
+				return e
+			}
+			if !w.reuse {
+				input = received
+				return nil
+			}
+			if e := s.unsubscribe(w.v.Thread); e != nil {
+				return e
+			}
+			if e := w.checkServer(ctx, s); e != nil {
+				return e
+			}
+			if received.skipped {
+				if next.Inbox == nil || next.Inbox.End == nil {
+					return errProof
+				}
+				// All earlier pages already passed strict pre-work proof.
+				// Recheck each against this same unsubscribed rollout.
+				for _, v := range previous {
+					reader := worker{dir: w.dir, v: v}
+					body, e := reader.rolloutBody(v.Call, true)
+					if e != nil || hashText(body) != v.BodySHA256 {
+						return errProof
+					}
+				}
+				if e := w.checkSelectionEnd(received.turn, input.call != ""); e != nil {
+					return e
+				}
+				if e := next.Inbox.End(ctx); e != nil {
+					return e
+				}
+				w.v.Selection = true
+				if input.call == "" {
+					r.StopReason = "end_turn"
+					w.v.ExitedRequest = w.request
+					return nil
+				}
+				w.v.More, w.v.PendingWork = false, true
+				input.turn = received.turn
+				break
+			}
+			input, page = received, next
+			if e := w.confirmDelivery(ctx, page, &input); e != nil {
+				return e
+			}
+			if page.Next == nil {
+				if input.More {
+					return nil
+				}
+				break
+			}
+			if page.Next.Call == page.Call || page.Next.Inbox == nil || page.Next.Inbox.Advance {
+				return errProof
+			}
+			previous = append(previous, w.v)
 		}
 		if e := w.checkServer(ctx, s); e != nil {
 			return e
@@ -123,10 +185,11 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 }
 
 // Only a modeled receive has a native turn ID. On recovery, the body comes
-// directly from the original injection during confirmation.
+// directly from native history during confirmation.
 type receivedPage struct {
 	agent.PageContent
 	call, turn string
+	skipped    bool
 }
 
 func (w *worker) receivePage(ctx context.Context, s *server, page *agent.RoomPage, input *receivedPage) error {
@@ -147,6 +210,9 @@ func (w *worker) receivePage(ctx context.Context, s *server, page *agent.RoomPag
 	if w.inject && input.call == w.v.Call {
 		return nil
 	}
+	if page.Inbox != nil && !page.Inbox.Advance {
+		return w.receiveInbox(ctx, s, page.Inbox, input)
+	}
 	input.PageContent, err = page.Read(ctx)
 	if err != nil {
 		return err
@@ -155,6 +221,7 @@ func (w *worker) receivePage(ctx context.Context, s *server, page *agent.RoomPag
 		return errProof
 	}
 	if w.inject {
+		w.v.Selection = page.Inbox != nil
 		return w.injectPage(s, input.call, input.PageContent)
 	}
 	start := time.Now()
@@ -205,7 +272,7 @@ func (w *worker) runWork(ctx context.Context, s *server, a *turnActivity, prompt
 		return r, e
 	}
 	if w.inject {
-		e = w.beginInjectedWork(native, input.call, input.Body)
+		e = w.beginReceivedWork(native, input.call, input.Body, input.turn)
 	} else {
 		e = w.v.beginWork(native)
 	}
@@ -285,7 +352,7 @@ func (w *worker) confirmInput(ctx context.Context, page *agent.RoomPage, content
 }
 
 func (v *state) beginWork(native thread) error {
-	if v.injected() {
+	if v.hasMemberPage() {
 		return errProof
 	}
 	if v.PendingWork {

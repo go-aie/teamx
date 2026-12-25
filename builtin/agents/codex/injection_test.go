@@ -73,3 +73,63 @@ func BenchmarkInjectedHistory(b *testing.B) {
 		})
 	}
 }
+
+func TestInboxReceipt(t *testing.T) {
+	const head = `{"type":"session_meta","payload":{"id":"thread","cli_version":"0.179.0"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}
+`
+	const use = `{"type":"response_item","payload":{"type":"function_call","call_id":"native","name":"inbox_read","namespace":"teamx_inbox","arguments":"{\"stream_ref\":\"room\"}","internal_chat_message_metadata_passthrough":{"turn_id":"turn"}}}
+`
+	const result = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"native","output":[{"type":"input_text","text":"complete"}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn"}}}
+`
+	const end = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn"}}
+`
+	const log = head + use + result + end
+	const declarations = `{"type":"response_item","payload":{"type":"additional_tools","role":"developer","tools":[]}}` + "\n"
+	empty := state{Thread: "thread", Version: "0.179.0"}
+	if empty.selectionEnd(strings.NewReader(head+declarations+end), "turn", false) != nil {
+		t.Fatal("rejected a notification-only decline")
+	}
+	for _, bad := range []string{head + declarations + use + end, head + declarations, head + strings.Replace(declarations, "developer", "assistant", 1) + end} {
+		if empty.selectionEnd(strings.NewReader(bad), "turn", false) == nil {
+			t.Fatal("unverified selection end")
+		}
+	}
+	r := inboxReceipt{Turn: "turn", NativeCall: "native"}
+	r.Args.Stream = "room"
+	verify := func(data string, audit bool) bool {
+		body, err := r.body(strings.NewReader(data), "thread", "0.179.0", audit)
+		return err == nil && body == "complete"
+	}
+	later := log + `{"type":"event_msg","payload":{"type":"task_started","turn_id":"work"}}` + "\n"
+	if !verify(log, false) || verify(later, false) || !verify(later, true) {
+		t.Fatal("incorrect release boundary")
+	}
+	v := state{Thread: "thread", Version: "0.179.0", Inbox: &r}
+	const startChoice = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"choice"}}` + "\n"
+	const endChoice = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"choice"}}` + "\n"
+	if v.selectionEnd(strings.NewReader(log+startChoice+endChoice), "choice", true) != nil {
+		t.Fatal("missing selection end")
+	}
+	for _, bad := range []string{log, log + startChoice, later + startChoice + endChoice, log + startChoice + use + endChoice, log + startChoice + endChoice + use} {
+		if v.selectionEnd(strings.NewReader(bad), "choice", true) == nil {
+			t.Fatal("released work without an isolated selection end")
+		}
+	}
+	other := strings.Replace(result, "native", "other", 1)
+	for _, bad := range []string{
+		head + use + end, head + result + use + end, head + use + result + result + end,
+		strings.TrimSuffix(log, "\n"), log + use, head + use + other + end,
+		head + use + other + result + end,
+		head + use + strings.Replace(result, `"turn"`, `"other"`, 1) + end,
+	} {
+		if verify(bad, true) {
+			t.Error("accepted incomplete or unrelated result")
+		}
+	}
+	for _, field := range []string{"thread", "0.179.0", "inbox_read", "teamx_inbox", "native", "room", "input_text", "complete"} {
+		if verify(strings.Replace(log, field, "wrong", 1), false) {
+			t.Error("accepted mismatched", field)
+		}
+	}
+}

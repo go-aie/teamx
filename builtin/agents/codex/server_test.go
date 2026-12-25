@@ -199,7 +199,21 @@ func TestMemberToolsRoomTextV1(t *testing.T) {
 	if err := json.Compact(&compact, want); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(req.Params.DynamicTools, compact.Bytes()) {
+	// The frozen business tools must still match room-text/v1 byte for
+	// byte. New text threads also register exactly one receive namespace.
+	var registered []json.RawMessage
+	if err := json.Unmarshal(req.Params.DynamicTools, &registered); err != nil || len(registered) != 4 {
+		t.Fatal("unexpected member tool count", err)
+	}
+	var inbox struct {
+		Type, Name string
+		Tools      []struct{ Name string }
+	}
+	if json.Unmarshal(registered[3], &inbox) != nil || inbox.Type != "namespace" || inbox.Name != "teamx_inbox" || len(inbox.Tools) != 2 || inbox.Tools[0].Name != "inbox_list" || inbox.Tools[1].Name != "inbox_read" {
+		t.Fatal("invalid Inbox registration")
+	}
+	business, err := json.Marshal(registered[:3])
+	if err != nil || !bytes.Equal(business, compact.Bytes()) {
 		t.Fatalf("room-text/v1 registration changed: %s", req.Params.DynamicTools)
 	}
 	read := CheckedRuntime{}.RoomMemberFactory("request", membertools.RoomReadV1(), w.tool).(factory)
@@ -228,6 +242,22 @@ func TestMemberToolAdmission(t *testing.T) {
 	const input = `{"id":1,"result":{"turn":{"id":"t"}}}
 {"id":2,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","arguments":{"text":"消息"}}}
 {"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}`
+	t.Run("inbox", func(t *testing.T) {
+		const command = `{"id":1,"result":{"turn":{"id":"t"}}}
+{"method":"item/started","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"cmd"}}}`
+		inbox := agent.RoomInbox{Call: func(context.Context, string, string) (agent.PageContent, error) {
+			t.Fatal("unexpected side effect during receipt")
+			return agent.PageContent{}, nil
+		}}
+		for trace, want := range map[string]error{input: errProof, command: ErrPending} {
+			s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(trace))}
+			w := worker{v: state{Thread: "thread"}}
+			err := w.receiveInbox(t.Context(), &s, &inbox, &receivedPage{call: "page"})
+			if !errors.Is(err, want) || s.inbox != nil {
+				t.Fatal("incorrect receipt boundary", err)
+			}
+		}
+	})
 	for _, tc := range []struct {
 		profile, from, to string
 		worker, allowed   bool
@@ -236,6 +266,7 @@ func TestMemberToolAdmission(t *testing.T) {
 		{"receive", "", "", false, false},
 		{"worker", "", "", true, false},
 		{"worker", "send", "collaboration", false, false},
+		{"worker", `"tool":"send"`, `"namespace":"teamx_inbox","tool":"send"`, false, false},
 		{"worker", `"turnId":"t"`, `"turnId":"old"`, false, false},
 		{"worker", `"text":"消息"`, `"text":"消息","room":"other"`, false, false},
 	} {

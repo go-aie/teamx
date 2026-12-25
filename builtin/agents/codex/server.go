@@ -17,6 +17,7 @@ import (
 
 type object = map[string]any
 type server struct {
+	inbox        func(toolRequest) (string, error)
 	memberTitles map[string]string
 	memberTool   MemberTool
 	loginDigest  [sha256.Size]byte
@@ -148,13 +149,20 @@ type itemEvent struct {
 }
 
 type toolRequest struct {
-	ThreadID, TurnID, Tool, CallID string
-	Arguments                      json.RawMessage
+	ThreadID, TurnID, Tool, CallID, Namespace string
+	Arguments                                 json.RawMessage
 }
 
 func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (turn string, r agent.TurnResult, err error) {
 	var start struct{ Turn struct{ ID string } }
-	err = s.call("turn/start", object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}, &start)
+	params := object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}
+	if s.inbox != nil {
+		if profile != "receive" || cli != nil || s.memberTool != nil || s.publish != nil {
+			return "", r, errProof
+		}
+		params["environments"] = []object{}
+	}
+	err = s.call("turn/start", params, &start)
 	turn = start.Turn.ID
 	if err != nil || turn == "" {
 		return "", r, errors.Join(err, errProof)
@@ -185,10 +193,23 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		}
 		if m.ID != nil {
 			var q toolRequest
-			if profile != "worker" || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
+			if profile != "worker" && s.inbox == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
 				return turn, r, errors.New("unauthorized Codex tool request")
 			}
 			seen[q.CallID] = true
+			if s.inbox != nil {
+				text, e := s.inbox(q)
+				if e != nil {
+					return turn, r, e
+				}
+				if err = s.send(object{"id": m.ID, "result": object{"success": true, "contentItems": []object{{"type": "inputText", "text": text}}}}); err != nil {
+					return turn, r, err
+				}
+				continue
+			}
+			if q.Namespace == inboxNamespace {
+				return turn, r, errProof
+			}
 			var title, text string
 			var e error
 			switch {
@@ -275,6 +296,9 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 			}
 			if v.ThreadID != id || v.TurnID != turn {
 				continue
+			}
+			if s.inbox != nil && v.Item.Type == "commandExecution" {
+				return turn, r, ErrPending
 			}
 			if member && v.Item.Type == "commandExecution" {
 				if v.Item.ID == "" {

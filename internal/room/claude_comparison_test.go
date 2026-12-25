@@ -20,7 +20,33 @@ import (
 	"github.com/go-aie/teamx/internal/membertools"
 )
 
-func compareNativeClaude(t *testing.T) {
+// No CLI or MCP child receives gateway credentials. Only an explicitly
+// selected test configuration may enable the fixed Messages destination.
+func claudeProbeKey(t *testing.T) string {
+	path := os.Getenv("TEAMX_A8A_CONFIG")
+	if path == "" {
+		t.Skip("requires authorized OpenCSG test quota")
+	}
+	cfg, err := loadStartupConfig(path, true)
+	if err != nil || cfg.Models == nil {
+		t.Fatal("missing test configuration")
+	}
+	m, err := cfg.Models.resolve(modelSelection{Mode: "default"})
+	if err != nil || m.ModelID != claude.Model || m.BaseURL != "https://opencsg.com/aigateway/v1" {
+		t.Fatal("wrong OpenCSG target")
+	}
+	store, err := newModelCredentials(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := store.get(m.CredentialRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Value
+}
+
+func compareNativeClaude(t *testing.T, inbox bool) {
 	root := t.TempDir()
 	writeClaudeFixture(t, root, false)
 	runtime, err := claude.Check(t.Context(), os.Getenv("TEAMX_A8A_CLAUDE"), filepath.Join(root, ".teamx-worker", "writer.token"), false)
@@ -29,6 +55,9 @@ func compareNativeClaude(t *testing.T) {
 	}
 	code := os.Getenv("TEAMX_R0C_CODE")
 	steps := append(baselineDialogue(t)[:2], memberExchange{"请实际使用 history_list 和 history_read 核对本次对话第一条消息，公开回复当时代号，不加其他文字。", code})
+	if inbox {
+		steps = d4aDialogue(t)
+	}
 	h, input := newUnifiedReaderFixture(t, historyRoom(1, steps[0].question), 3*time.Minute)
 	input.roomHistoryOnly = true
 	id := input.storage.id
@@ -52,7 +81,11 @@ func compareNativeClaude(t *testing.T) {
 	l := agent.Launch{Workspace: t.TempDir(), StateDir: filepath.Join(root, "native"), Instructions: instructions, TurnTimeout: time.Minute}
 	err = f.NativeDialogue(h.ctx, l, []string{steps[0].question, steps[1].question, steps[2].question}, func(i int, elapsed time.Duration) error {
 		t.Log("native", i+1, elapsed.Milliseconds(), calls)
-		if len(answers) != 1 || answers[0] != steps[i].answer || i == 2 && (!slices.Contains(calls, membertools.HistoryList) || !slices.Contains(calls, membertools.HistoryRead)) {
+		if steps[i].answer == "" {
+			if len(answers) != 0 {
+				return errors.New("unexpected silent send")
+			}
+		} else if len(answers) != 1 || answers[0] != steps[i].answer || i == 2 && (!slices.Contains(calls, membertools.HistoryList) || !slices.Contains(calls, membertools.HistoryRead)) {
 			return errors.New("unexpected native send")
 		}
 		calls, answers = nil, nil

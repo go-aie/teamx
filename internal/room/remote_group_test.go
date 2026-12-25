@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 func createTestGroup(t *testing.T, m *roomManager, selection roomSelection) roomSummary {
@@ -221,7 +223,11 @@ func TestRemoteGroupConversation(t *testing.T) {
 		if j.Member != link.MemberOwner(j.Binding) || j.Assignment != "" || j.Tools != "" || !strings.Contains(j.Instructions, groupMemberRole) || !strings.Contains(j.Instructions, "Current conversation: group") || len(j.Prompt) != 1 || strings.Contains(j.Prompt[0].Text, "private conversation") {
 			return fail("wrong group instructions")
 		}
-		page, err := send(ctx, link.Event{Kind: "page", Call: j.Call})
+		var dir inputstream.Directory
+		if j.Inbox == nil || j.Selection != "" || json.Unmarshal([]byte(*j.Inbox), &dir) != nil || len(dir.Streams) != 1 || dir.Streams[0].Ref != roomStreamRef(j.Binding.MemberIdentity) || strings.Contains(*j.Inbox, "group-question") {
+			return fail("wrong group directory")
+		}
+		page, err := send(ctx, link.Event{Kind: "inbox_read", Call: j.Call, Input: fmt.Sprintf(`{"stream_ref":%q}`, dir.Streams[0].Ref)})
 		if err != nil || page.Page == nil || !strings.Contains(page.Page.Body, "group-question") {
 			return fail("missing group page", err)
 		}
@@ -341,6 +347,9 @@ func TestRemoteGroupConversation(t *testing.T) {
 	saved, err := readRemote(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !saved.CodexInbox || saved.legacyCodexThread() {
+		t.Fatal("lost thread registration")
 	}
 	// Replay a crash between successful send and local recording of the exit.
 	saved.Operation, saved.Request = bob.ID, link.Digest(bob)

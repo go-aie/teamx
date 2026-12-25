@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,10 +18,12 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
 type remoteFactory struct {
+	preferAdvance      func(inputstream.Directory) bool
 	choice             remoteChoice
 	memberReads        bool
 	member             MemberIdentity
@@ -32,6 +35,9 @@ type remoteFactory struct {
 	worker             func(MemberIdentity) *collaboration.Runner
 }
 type remoteSession struct {
+	// Codex registers dynamic tools at thread creation only. Upgrading a
+	// device does not add Inbox callbacks to an existing page-only thread.
+	CodexInbox                                  bool               `json:",omitempty"`
 	Choice                                      remoteChoice       `json:",omitzero"`
 	Publication                                 *memberPublication `json:",omitempty"`
 	Member                                      string             `json:",omitempty"`
@@ -101,6 +107,9 @@ func readRemote(dir string) (remoteSession, error) {
 	if err != nil {
 		return v, err
 	}
+	if v.CodexInbox && (v.Choice.Backend != "" || v.Member == "" || v.Tools != link.MemberTools) {
+		return v, ErrIdentity
+	}
 	if !v.Choice.memberValid() || v.Member == "" && !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
 		return v, ErrIdentity
 	}
@@ -112,10 +121,10 @@ func readRemote(dir string) (remoteSession, error) {
 		return v, ErrIdentity
 	}
 	if v.Member != "" {
-		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || v.Page != nil && !v.Page.valid() {
+		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || v.Page != nil && (!v.Page.valid() || v.Page.Inbox && v.Tools != link.MemberTools) {
 			return v, ErrIdentity
 		}
-		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.Choice.Backend != link.Claude || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
+		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.Choice.Backend != link.Claude && !v.Page.Selecting || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
 			return v, ErrIdentity
 		}
 		if p := v.Publication; p != nil {
@@ -283,6 +292,7 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 			return nil, err
 		}
 		state.Started, state.Page, state.Choice = saved.Started, saved.Page, saved.Choice
+		state.CodexInbox = saved.CodexInbox
 	} else {
 		s := f.status()
 		if !f.accepts(s) {
@@ -467,13 +477,18 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	}
 	if settled := c.proxy.Status(); !settled.Pending(job.ID) {
 		completed := c.state.completed(settled)
-		if err == link.ErrMemberHistoryMissing && job.Resume && job.Recovery != nil && pendingPage != "" &&
+		if err == link.ErrMemberHistoryMissing && !job.SelectionRecovery() && job.Resume && job.Recovery != nil && pendingPage != "" &&
 			completed && !t.confirmed && !t.usedTool && ctx.Err() == nil && c.state.Page != nil {
 			p := c.state.Page
 			p.PendingOperation, p.PendingRequest, p.PendingPage = job.ID, c.state.Request, pendingPage
 			err = errMemberHistoryMissing
 		}
-		if err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
+		if t.selection != "" && err == link.ErrMemberWorkPending && completed && !t.usedTool && ctx.Err() == nil &&
+			job.Recovery == nil && s.SelectionRecovery && settled.SelectionRecovery && c.state.Page != nil &&
+			c.status().MemberExitMatches(job.Member, link.MemberRecovery{Operation: job.ID, Request: c.state.Request, Generation: job.Binding.Generation}) && t.rememberSelection(ctx) {
+			err = &memberWorkPending{err}
+		}
+		if t.selection == "" && err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
 			if s.MemberRecovery && settled.MemberRecovery && job.Backend == link.Claude && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
 				t.rememberUnreleasedPage(ctx)
 			}
@@ -486,7 +501,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 		// Run has joined every operation handler. Only a settled job that
 		// never asked for this page can safely reuse the input continuation.
 		// A missing proof, Started=false or a diagnostic alone proves nothing.
-		if err != nil && job.Recovery == nil && page != nil && !t.requested && completed && ctx.Err() == nil {
+		if err != nil && job.Recovery == nil && page != nil && !t.requested && (t.selection == "" || c.state.Page == nil) && completed && ctx.Err() == nil {
 			err = &inputNotSent{err}
 		}
 		err = errors.Join(err, c.save())
@@ -520,6 +535,9 @@ type remoteTurn struct {
 	base                                 link.Snapshot
 	parent, manifest                     string
 	page                                 *agent.RoomPage
+	inbox                                bool
+	selection, rootCall, remainingStream string
+	selected                             bool
 	requested, more, confirmed, usedTool bool
 	upload                               *link.Delta
 	applied                              string
@@ -529,16 +547,19 @@ type remoteTurn struct {
 	revision                             uint64
 }
 
+func (t *remoteTurn) workEnabled() bool {
+	return t.confirmed && !t.more && (t.selection == "" || t.selected && t.state.Page != nil && t.state.Page.Confirmed && t.state.Page.Work == t.input().inputWorkID())
+}
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
 	if t.state.Member != "" {
-		if e.Operation != t.state.Operation || !e.ValidForTools(t.state.Tools) {
+		if e.Operation != t.state.Operation || !e.ValidForJob(t.state.Tools, t.inbox, t.selection != "") {
 			return v, link.ErrAuthorization
 		}
 	}
 	if e.Kind == "activity" {
 		// Diagnostics may be dropped during maintenance. Never wait for a
 		// heartbeat while holding the operation lock for a status update.
-		if !t.confirmed || t.more || ctx.Err() != nil || t.run != nil && !t.run.Admitted() {
+		if !t.workEnabled() || ctx.Err() != nil || t.run != nil && !t.run.Admitted() {
 			return v, ErrIdentity
 		}
 		previous, _ := t.Activity()
@@ -572,10 +593,58 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		}
 		v.Source = &t.base
 		return v, nil
-	case "page":
+	case "inbox_done":
+		if t.remainingStream != "" || t.selection != link.OptionalInput || t.selected || t.requested || t.page == nil || t.page.Call != e.Call {
+			return v, ErrIdentity
+		}
+		s := t.input()
+		if err = s.mutateInput(ctx, func(r *inputstream.Repository) error {
+			return r.FinishSelection(s.execution)
+		}); err != nil {
+			return v, err
+		}
+		t.selected, t.confirmed, t.more = true, true, false
+		return v, nil
+	case "inbox_authorize", "inbox_list":
+		if t.selected || t.selection == link.AdvanceRoom {
+			return v, ErrIdentity
+		}
+		if e.Kind == "inbox_authorize" && t.selection != "" && e.Call == t.rootCall && !t.requested && t.page != nil {
+			return v, nil
+		}
+		if !t.inbox || t.page == nil || t.requested || e.Call != t.page.Call {
+			return v, ErrIdentity
+		}
+		if e.Kind == "inbox_authorize" {
+			return v, nil
+		}
+		list, err := t.input().listInputStreams(ctx, []byte(e.Input))
+		if err != nil {
+			return v, err
+		}
+		b, err := json.Marshal(list)
+		v.Output = string(b)
+		return v, err
+	case "page", "inbox_read", "inbox_page":
+		if t.selected || (e.Kind != "page") != t.inbox || (e.Kind == "inbox_page") != (t.selection == link.AdvanceRoom) {
+			return v, ErrIdentity
+		}
 		// Retransmissions with the same event ID reuse the operation receipt.
 		if t.page == nil || t.requested || e.Call != t.page.Call {
 			return v, ErrIdentity
+		}
+		if e.Kind == "inbox_read" {
+			q, err := inputstream.DecodeStreamRead([]byte(e.Input))
+			if err != nil {
+				return v, err
+			}
+			if t.remainingStream != "" && q.Stream != t.remainingStream || t.selection != "" && (q.Stream == roomStreamRef(t.member)) != (t.selection == link.RequiredRoom) {
+				return v, ErrIdentity
+			}
+			t.page = t.input().workerStreamPage(e.Call, q)
+			if t.selection == link.OptionalInput {
+				t.remainingStream = q.Stream
+			}
 		}
 		t.requested = true
 		content, err := t.page.Read(ctx)
@@ -584,7 +653,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			return v, err
 		}
 		if t.state.Member != "" {
-			t.state.Page = &memberCheckpoint{Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			t.state.Page = &memberCheckpoint{Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
 			t.state.Started = true
 			if err = t.save(); err != nil {
 				t.page = nil
@@ -592,6 +661,9 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			}
 		}
 		t.more = content.More
+		if !t.more {
+			t.remainingStream = ""
+		}
 		v.Page = &content
 		return v, nil
 	case "proof":
@@ -603,14 +675,33 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			t.state.Page.Confirmed = true
 			err = t.save()
 		}
+		if err == nil && t.selection != "" {
+			directory, err := t.input().pendingDirectory(ctx)
+			if err != nil {
+				return v, err
+			}
+			mode, err := t.input().roomSelection()
+			if err != nil {
+				return v, err
+			}
+			if mode == link.OptionalInput {
+				t.selection = link.OptionalInput
+			} else {
+				t.selection = link.RequiredRoom
+			}
+			t.requested = false
+			t.page = &agent.RoomPage{Call: rand.Text()}
+			v.Next = &link.InboxStep{Call: t.page.Call, Directory: directory, Selection: t.selection}
+			return v, nil
+		}
 		t.confirmed = err == nil
 		return v, err
 	}
-	if !t.confirmed || t.more {
+	if !t.workEnabled() {
 		return v, ErrIdentity
 	}
 	if t.state.Member != "" {
-		if e.Kind == "authorize" && t.page != nil && e.Call == t.page.Call && t.state.Choice.Backend == link.Claude {
+		if e.Kind == "authorize" && t.page != nil && (e.Call == t.page.Call && t.selection == "" || e.Call == t.rootCall) && t.state.Choice.Backend == link.Claude {
 			return v, nil // Proxy checked the live grant under the operation lock.
 		}
 		t.usedTool = true

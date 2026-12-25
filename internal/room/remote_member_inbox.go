@@ -1,0 +1,439 @@
+package room
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/go-aie/teamx/agent"
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/platform/notification"
+)
+
+// Only sources explicitly composed for remote text delivery may participate.
+// No production source opts in. A device offer alone grants no access.
+type remoteTextSource interface {
+	allowsRemoteText(MemberIdentity, string) bool
+}
+
+func (m *roomManager) privateRecipient(id MemberIdentity, source notification.SourceID, platformID string) func(MemberState) bool {
+	return func(v MemberState) bool {
+		if canReceiveNotifications(v) {
+			return true
+		}
+		src, ok := m.notificationAdapters[source].Source.(remoteTextSource)
+		if !ok || platformID == "" || !src.allowsRemoteText(id, platformID) || !m.remoteDirectEnabled() ||
+			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads {
+			return false
+		}
+		svc, _ := m.runtimeServiceLocked(id.RoomIdentity)
+		if svc == nil || !svc.isDirect || !svc.unifiedInputs || svc.collaborationRun != nil {
+			return false
+		}
+		f := svc.dshProfiles[v.Runner.Profile].remote
+		return f != nil && f.member == id && f.device == v.Runner.Device && f.canSelect()
+	}
+}
+
+func (f *remoteFactory) canSelect() bool {
+	if f.proxy == nil || f.memberReads {
+		return false
+	}
+	st := f.status()
+	return st.MemberInbox && st.MemberSelection && f.accepts(st)
+}
+
+// This is an observation, never an independent grant. Recheck the saved
+// membership, subscription and account at each live operation boundary.
+type privateInboxAccess struct {
+	member       MemberIdentity
+	source       notification.SourceID
+	subscription string
+	version      uint64
+	binding      notification.AccountBinding
+}
+
+func (f *remoteFactory) privateAccess() (*privateInboxAccess, error) {
+	m := f.manager
+	if m == nil || m.notifications == nil {
+		return nil, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	target := platformMemberTarget(f.member)
+	var access *privateInboxAccess
+	for _, meta := range m.notifications.MetadataLocked(f.member.RoomIdentity) {
+		if meta.Target != target || meta.Retired || !meta.Enabled {
+			continue
+		}
+		source := meta.Key.Source
+		src, ok := m.notificationAdapters[source].Source.(remoteTextSource)
+		// One exact private subscription is supported. Never silently
+		// choose between subscriptions or drop one on capability loss.
+		if access != nil || !ok || !src.allowsRemoteText(f.member, meta.PlatformID) || !f.canSelect() {
+			return nil, link.ErrAuthorization
+		}
+		sub, err := m.currentRangeObservationLocked(f.member.RoomIdentity, source, meta.PlatformID, target)
+		if err != nil {
+			return nil, err
+		}
+		if sub == nil || !sub.Config.Enabled || sub.Retired || sub.Config.Target != target || sub.SubscriptionID == "" ||
+			sub.SubscriptionID != meta.Key.SubscriptionID || sub.SubscriptionVersion != meta.Version {
+			return nil, link.ErrAuthorization
+		}
+		acc, _, err := m.resolvePlatformAccountLocked(f.member.RoomIdentity, meta.PlatformID, source.Provider)
+		if err != nil || accountBinding(acc) != sub.Binding {
+			return nil, link.ErrAuthorization
+		}
+		access = &privateInboxAccess{f.member, source, sub.SubscriptionID, sub.SubscriptionVersion, sub.Binding}
+	}
+	return access, nil
+}
+
+func (a *privateInboxAccess) allows(e InboxEntry, rec inputstream.StoredRecord) bool {
+	src := e.Item.Source
+	account := a.binding.Account
+	return e.MemberIdentity == a.member && e.Item.Route.Target == platformMemberTarget(a.member) && e.Item.Route.Valid(a.version) &&
+		src.Provider == a.source.Provider && src.Channel == a.source.Channel && src.SubscriptionID == a.subscription &&
+		src.Instance == account.Instance && src.Reference.AccountTenant == account.Tenant && src.Reference.RecipientID == account.ID &&
+		rec.Group.Precision == "context" && rec.Group.Subscription == a.subscription
+}
+
+func (v remoteSession) legacyCodexThread() bool {
+	return v.Started && v.Choice.Backend == "" && !v.CodexInbox
+}
+
+func onlyRoomPending(d inputstream.Directory) bool {
+	return d.Pending == 1 && len(d.Streams) == 1 && d.Streams[0].Kind == "room"
+}
+
+// Direct delivery uses the same bound Room read and native page proof.
+// With no other input the proof itself releases work, without a selection turn.
+func (t *remoteTurn) prepareMemberInput(job *link.Job, saved *memberCheckpoint) error {
+	s := t.input()
+	if s.roomDirectory == nil {
+		return nil
+	}
+	st := t.status()
+	mixed := s.private != nil && !onlyRoomPending(*s.roomDirectory)
+	if t.state.Choice.Backend == "" && !job.Resume {
+		t.state.CodexInbox = st.MemberInbox
+	}
+	if mixed && (!st.MemberSelection || !st.MemberInbox || t.state.legacyCodexThread()) {
+		return link.ErrAuthorization
+	}
+	if saved != nil && saved.More {
+		// A multi-page read retains its original transport and upper bound.
+		if !saved.Inbox {
+			return nil
+		}
+		if !st.MemberInbox {
+			return link.ErrAuthorization
+		}
+	} else {
+		if !st.MemberInbox || t.state.legacyCodexThread() {
+			return nil
+		}
+		mode, err := s.roomSelection()
+		if err != nil {
+			return err
+		}
+		if mode == link.AdvanceRoom && (t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
+			mode = link.RequiredRoom
+		}
+		if mixed {
+			job.Selection, t.selection, t.rootCall = mode, mode, job.Call
+		} else if mode == link.AdvanceRoom {
+			return nil
+		}
+	}
+	data, err := json.Marshal(s.roomDirectory)
+	if err != nil {
+		return err
+	}
+	job.Inbox = new(string(data))
+	t.inbox = true
+	return nil
+}
+
+func (s *inputSession) roomSelection() (string, error) {
+	state, err := s.storage.store.LoadRoom()
+	if err != nil {
+		return "", err
+	}
+	id := s.storage.id
+	for _, member := range state.Members {
+		if member.AgentID != id.AgentID || member.MembershipID != id.MembershipID {
+			continue
+		}
+		mode := link.OptionalInput
+		for _, msg := range state.Messages {
+			if msg.Seq <= member.ReadThrough || msg.Seq > s.startSeq || !state.deliverable(msg, id) {
+				continue
+			}
+			if mode != link.OptionalInput || !s.service.isDirect || !msg.ordinary() || !workHumanRequest(msg) || !validText(msg.Text) || len(msg.Attachments) != 0 {
+				return link.RequiredRoom, nil
+			}
+			if _, complete := s.service.workRequestPreview(msg); !complete {
+				return link.RequiredRoom, nil
+			}
+			mode = link.AdvanceRoom
+		}
+		return mode, nil
+	}
+	return "", ErrIdentity
+}
+
+func (s *inputSession) pendingDirectory(ctx context.Context) (string, error) {
+	v, err := s.listInputStreams(ctx, []byte("{}"))
+	if err != nil {
+		return "", err
+	}
+	d, ok := v.(inputstream.Directory)
+	if !ok || d.Stop != "" {
+		return "", inputstream.ErrCapacity
+	}
+	data, err := json.Marshal(d)
+	return string(data), err
+}
+
+func (s *inputSession) checkPrivateStream(ctx context.Context, stream string) error {
+	s.knownMu.Lock()
+	_, shown := s.known[stream]
+	s.knownMu.Unlock()
+	if !shown {
+		return ErrIdentity
+	}
+	if stream == roomStreamRef(s.storage.id) {
+		return nil
+	}
+	p := s.storage
+	return p.run(ctx, "private_stream", func(context.Context) error {
+		p.store.mu.Lock()
+		defer p.store.mu.Unlock()
+		entries, err := p.repository.PendingStream(s.execution, stream)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 0 {
+			return ErrIdentity
+		}
+		for _, l := range entries {
+			entry, err := p.store.businessInputLocked(p.id, 0, &l)
+			if err != nil {
+				return err
+			}
+			_, snap, err := p.repository.Locate(l)
+			if err != nil {
+				return err
+			}
+			rec, err := p.repository.Read(snap, l)
+			if err != nil || !s.private.allows(entry, rec) {
+				return ErrIdentity
+			}
+			if c := entry.Item.Content; c != nil && (c.Truncated || c.MetadataTruncated || len(c.Attachments) > 0) {
+				return errors.New("private input requires complete text without attachments")
+			}
+		}
+		return nil
+	})
+}
+
+// The ordinary attachment path requires a platform tool binding. A private
+// text subscription instead rechecks the original saved material and its
+// exact authorization on both delivery and receipt. No download is allowed.
+func (s *inputSession) checkPrivateMaterials(ctx context.Context, notices []materialNotice) error {
+	p := s.storage
+	p.store.mu.Lock()
+	defer p.store.mu.Unlock()
+	for _, n := range notices {
+		if n.request.Local || len(n.images.Images) > 0 || n.request.ServiceInfo != s.service.info {
+			return fmt.Errorf("notice mismatch: %w", ErrIdentity)
+		}
+		saved, err := p.store.inputSourceLocked(p.id, n.request.SourceRef)
+		if err != nil || saved.Location == nil {
+			return fmt.Errorf("private input location unavailable: %w", ErrIdentity)
+		}
+		if err = p.store.authorizeInputLocationLocked(p.id, s.execution.Turn, *saved.Location); err != nil {
+			return err
+		}
+		e, err := p.store.businessInputLocked(p.id, 0, saved.Location)
+		if err != nil || e.Item.Source != n.source || e.Item.Text != n.text || inputSourceRef(e) != n.request.SourceRef {
+			return fmt.Errorf("source mismatch: %w", ErrIdentity)
+		}
+	}
+	return ctx.Err()
+}
+
+// Only a matching device exit before work release can turn an interrupted
+// selection into a continuation. The coordinator still owns all Call bindings
+// here. Save a commitment to the same ordered proofs Work retains at close.
+func (t *remoteTurn) rememberSelection(ctx context.Context) bool {
+	s, p := t.input(), t.state.Page
+	if t.selected || t.requested || p == nil || !p.Selecting || !p.Confirmed || p.Work == "" || p.Work != s.inputWorkID() || s.private == nil {
+		return false
+	}
+	state, err := s.inputState(ctx)
+	if err != nil || state.SelectionDone || len(state.Attempts) == 0 || len(state.Calls) != len(state.Attempts) {
+		return false
+	}
+	last := state.Attempts[len(state.Attempts)-1]
+	if last.Request.ID != p.Call || last.HasMore != p.More {
+		return false
+	}
+	for _, a := range state.Attempts {
+		b, ok := state.Calls[a.Request.ID]
+		if !ok || b.Request != a.Request || b.Stream != a.Stream || a.Execution != s.execution || a.Phase != "settled" || !a.Received || len(a.Entries) == 0 {
+			return false
+		}
+	}
+	store := s.storage.store
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	w, err := s.storage.loadContinuationLocked()
+	if err != nil || w.CurrentExecution != s.execution || w.WorkID != p.Work || w.Origin.Execution != s.execution || len(w.Pages) != len(state.Attempts) || s.storage.captureContinuationEvidenceLocked(&w) != nil {
+		return false
+	}
+	p.PendingOperation, p.PendingRequest, p.PendingPage = t.state.Operation, t.state.Request, last.ID
+	p.SelectionDigest = p.selectionDigest(w, s.private)
+	if !p.matchesSelection(w, s.private) {
+		p.PendingOperation, p.PendingRequest, p.PendingPage, p.SelectionDigest = "", "", "", ""
+		return false
+	}
+	return true
+}
+
+// Bind the last Call and its delivery mode to the original subscription,
+// ordered receipts and pre-release exit. Work remains the sole page owner.
+func (p memberCheckpoint) selectionDigest(w workContinuation, a *privateInboxAccess) string {
+	p.SelectionDigest = ""
+	return link.Digest([]any{p, a.member, a.source, a.subscription, a.version, a.binding, w.Origin, w.Pages})
+}
+
+func (p memberCheckpoint) matchesSelection(w workContinuation, a *privateInboxAccess) bool {
+	if !p.Selecting || a == nil || !p.Confirmed || p.Work != w.WorkID || w.Closure != nil || len(w.Pages) == 0 ||
+		p.SelectionDigest != p.selectionDigest(w, a) || w.Pages[len(w.Pages)-1].ID != p.PendingPage {
+		return false
+	}
+	for i, page := range w.Pages {
+		if page.Execution != w.Origin.Execution || page.Shared != nil || page.Evidence == nil || !page.Evidence.Received || len(page.Locations) == 0 {
+			return false
+		}
+		if i == 0 && (page.Kind != "room" || page.Snapshot.Through != p.Through) {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *remoteTurn) resumeSelection(ctx context.Context, job *link.Job, p *memberCheckpoint) error {
+	s := t.input()
+	if !job.Resume || p.PendingOperation == "" || !t.status().SelectionRecovery || s.private == nil || p.Work != s.inputWorkID() {
+		return errors.New("private input selection interrupted; reconcile the original operation before continuing")
+	}
+	store := s.storage.store
+	store.mu.Lock()
+	w, err := s.storage.loadContinuationLocked()
+	store.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if w.CurrentExecution != s.execution || w.Origin.Execution.Generation != job.Binding.Generation || !p.matchesSelection(w, s.private) {
+		return ErrIdentity
+	}
+	job.Call = p.Call
+	job.Recovery = p.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), p.Body)
+	if !t.status().MemberExitMatches(job.Member, *job.Recovery) {
+		return link.ErrAuthorization
+	}
+	t.beginSelectionRecovery(job, p.Inbox)
+	t.requested = true
+	t.more = p.More
+	if last := w.Pages[len(w.Pages)-1]; p.More && last.Kind == "" {
+		t.remainingStream = last.Stream
+		if err := s.checkPrivateStream(ctx, last.Stream); err != nil {
+			return err
+		}
+	}
+	s.roomThrough = s.startSeq
+	t.page = &agent.RoomPage{Call: p.Call, Confirm: func(ctx context.Context, call, body string) error {
+		if call != p.Call || link.Fingerprint(body) != p.Body {
+			return ErrIdentity
+		}
+		return t.authorizeMemberRecovery(ctx)
+	}}
+	return t.authorizeMemberRecovery(ctx)
+}
+
+func (t *remoteTurn) beginSelectionRecovery(job *link.Job, read bool) {
+	job.Inbox = new(string)
+	job.Selection = link.AdvanceRoom
+	if read {
+		job.Selection = link.RequiredRoom
+	}
+	t.inbox, t.selection, t.rootCall = true, job.Selection, job.Call
+}
+
+// Recheck only exact locations from confirmed Work pages. Never expand the
+// member's ordinary History scope or use the newest body of a retained stream.
+func (s *inputSession) privateHistoryEntry(l inputstream.Location) (InboxEntry, error) {
+	p := s.storage
+	p.store.mu.Lock()
+	defer p.store.mu.Unlock()
+	_, snap, err := p.repository.Locate(l)
+	if err != nil {
+		return InboxEntry{}, err
+	}
+	rec, err := p.repository.Read(snap, l)
+	if err != nil {
+		return InboxEntry{}, err
+	}
+	entry, err := p.store.businessInputLocked(p.id, 0, &l)
+	if err != nil || !s.private.allows(entry, rec) {
+		return InboxEntry{}, errHistoryAccess
+	}
+	ad, err := p.store.inboxAdmissionLocked(entry)
+	if err != nil || !ad.Verified || ad.Decision != notification.AdmissionAllow {
+		return InboxEntry{}, errHistoryAccess
+	}
+	if c := entry.Item.Content; c != nil && (c.Truncated || c.MetadataTruncated || len(c.Attachments) > 0) {
+		return InboxEntry{}, errHistoryAccess
+	}
+	return entry, nil
+}
+
+// A fresh Claude session may adopt one complete text request and its
+// confirmed private notifications. Never infer a transfer from missing
+// history, a partially read page, or a previous recovery attempt.
+func (p memberCheckpoint) transferableSelection(w workContinuation, a *privateInboxAccess, from string, missing bool, turn uint64) bool {
+	if missing || p.More || w.Origin.Execution.Generation != from || w.Origin.Execution.Turn != turn || !p.matchesSelection(w, a) {
+		return false
+	}
+	if len(w.Pages[0].Locations) != 1 || w.Pages[0].Through != p.Through {
+		return false
+	}
+	for _, page := range w.Pages[1:] {
+		if page.Kind != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *inputSession) limitPrivateSelection(ctx context.Context) error {
+	return s.mutateInput(ctx, func(r *inputstream.Repository) error {
+		w, err := s.storage.loadContinuationLocked()
+		if err != nil {
+			return err
+		}
+		if w.WorkID != s.inputWorkID() || w.CurrentExecution != s.execution || w.Closure != nil {
+			return ErrIdentity
+		}
+		if w.Origin.Execution == s.execution {
+			return nil
+		}
+		return r.LimitSelection(s.execution, w.Origin.Private)
+	})
+}

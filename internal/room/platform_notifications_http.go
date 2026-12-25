@@ -367,7 +367,7 @@ func (m *roomManager) setNotificationTargetViewLocked(v *notificationView, targe
 			return
 		}
 	}
-	if err := m.checkNotificationTargetLocked(context.Background(), v.RoomIdentity, target); err != nil {
+	if err := m.checkSourceTargetLocked(context.Background(), v.RoomIdentity, target, v.SourceID, v.PlatformID); err != nil {
 		v.TargetErrorCode = "target_unavailable"
 		if errors.Is(err, ErrIdentity) {
 			v.TargetErrorCode = "target_removed"

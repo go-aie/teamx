@@ -78,14 +78,16 @@ func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) 
 // Preparing the workspace or starting the backend may fail. Until Read
 // there is no input attempt to settle and the original message stays unread.
 func (s *inputSession) workerPage() *agent.RoomPage {
-	call := rand.Text()
+	return s.workerStreamPage(rand.Text(), inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)})
+}
+func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadRequest) *agent.RoomPage {
 	var sent string
 	var digest string
 	return &agent.RoomPage{Call: call, Read: func(ctx context.Context) (agent.PageContent, error) {
 		if sent != "" {
 			return agent.PageContent{}, ErrIdentity
 		}
-		content, err := s.readWorkerPage(ctx, call)
+		content, err := s.readWorkerStream(ctx, call, q)
 		if err != nil {
 			return agent.PageContent{}, err
 		}
@@ -107,8 +109,26 @@ func (s *inputSession) workerPage() *agent.RoomPage {
 }
 
 func (s *inputSession) readWorkerPage(ctx context.Context, call string) (agent.PageContent, error) {
+	return s.readWorkerStream(ctx, call, inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)})
+}
+func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inputstream.StreamReadRequest) (agent.PageContent, error) {
+	if s.private != nil {
+		if err := s.checkPrivateStream(ctx, q.Stream); err != nil {
+			return agent.PageContent{}, err
+		}
+	} else if q.Stream != roomStreamRef(s.storage.id) {
+		return agent.PageContent{}, ErrIdentity
+	}
 	// Reject unsupported content while Abort can still release the reservation.
 	render := func(a inputstream.ReadAttempt, page inputPageContent) (json.RawMessage, error) {
+		if s.private != nil && !page.room && a.Kind != "shared" && len(page.notifications) > 0 {
+			for _, e := range page.notifications {
+				if e.Item.Truncated || e.Item.MetadataTruncated || len(e.Item.Attachments) > 0 || !validText(e.Item.Text) {
+					return nil, &inputSourceUnavailable{Reason: "private input requires complete text without attachments"}
+				}
+			}
+			return s.renderInputPage(a, page)
+		}
 		if !page.room || len(page.roomEntries) == 0 {
 			return nil, &inputSourceUnavailable{Reason: "incomplete formal Room page"}
 		}
@@ -119,7 +139,7 @@ func (s *inputSession) readWorkerPage(ctx context.Context, call string) (agent.P
 		}
 		return s.renderInputPage(a, page)
 	}
-	q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}
+
 	result, _, release, err := s.readBoundStream(ctx, call, q, render)
 	if release != nil {
 		defer release()

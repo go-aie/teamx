@@ -30,7 +30,7 @@ func (w *worker) rolloutBody(call string, audit bool) (string, error) {
 // settled snapshot before reopening a thread, never while Codex appends.
 func (w *worker) checkHistory() error {
 	if w.v.HistorySHA256 == "" {
-		if w.v.injected() {
+		if w.v.hasMemberPage() || w.v.Selection {
 			return errProof
 		}
 		return nil
@@ -45,13 +45,29 @@ func (w *worker) checkHistory() error {
 func (w *worker) historyDigest() (string, error) {
 	h := sha256.New()
 	body, e := w.readRollout(w.v.Call, w.v.Ready, h)
-	if e != nil || hashText(body) != w.v.BodySHA256 {
+	if e != nil || w.v.hasMemberPage() && hashText(body) != w.v.BodySHA256 {
 		return "", errProof
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (w *worker) readRollout(call string, audit bool, digest io.Writer) (string, error) {
+	return w.inspectRollout(func(f io.Reader) (string, error) {
+		if !w.v.hasMemberPage() && w.v.Selection && call == "" {
+			_, err := io.Copy(digest, f)
+			return "", err
+		}
+		if w.v.Inbox != nil {
+			if call != w.v.Call {
+				return "", errProof
+			}
+			return w.v.Inbox.body(io.TeeReader(f, digest), w.v.Thread, w.v.Version, audit)
+		}
+		return injectedBody(io.TeeReader(f, digest), w.v.Thread, w.v.Version, call, audit)
+	})
+}
+
+func (w *worker) inspectRollout(check func(io.Reader) (string, error)) (string, error) {
 	var size int64
 	if w.measureScan != nil {
 		done := w.measureScan()
@@ -76,7 +92,7 @@ func (w *worker) readRollout(call string, audit bool, digest io.Writer) (string,
 		return "", errProof
 	}
 	defer f.Close()
-	return injectedBody(io.TeeReader(f, digest), w.v.Thread, w.v.Version, call, audit)
+	return check(f)
 }
 
 // Once work was released, later work records can corroborate past delivery
@@ -85,19 +101,7 @@ func injectedBody(r io.Reader, id, version, call string, audit bool) (string, er
 	if id == "" || version == "" || call == "" {
 		return "", errProof
 	}
-	lines := bufio.NewScanner(r)
-	lines.Buffer(nil, 16<<20)
-	// ScanLines also returns an unterminated final line, even when a write
-	// stopped just after the closing brace.
-	lines.Split(func(data []byte, eof bool) (int, []byte, error) {
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
-			return i + 1, data[:i], nil
-		}
-		if eof && len(data) > 0 {
-			return 0, nil, errProof
-		}
-		return 0, nil, nil
-	})
+	lines := rolloutLines(r)
 	var body string
 	first, work := true, false
 	for lines.Scan() {
@@ -192,7 +196,7 @@ func AuditMemberPage(dir string, b agent.ExecutionBinding, call, body string, re
 	if err != nil {
 		return "", err
 	}
-	if !v.injected() || v.Binding != b || v.Assignment != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
+	if !v.hasMemberPage() || v.Binding != b || v.Assignment != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
 		return "", errProof
 	}
 	w := worker{dir: dir, v: v}
@@ -203,7 +207,10 @@ func AuditMemberPage(dir string, b agent.ExecutionBinding, call, body string, re
 }
 
 func (v state) validDelivery() bool {
-	if !v.injected() {
+	if v.Inbox != nil && (!v.RoomTools || !v.hasMemberPage() || v.Inbox.NativeCall == "" || v.Inbox.Turn == "" || v.Inbox.Args.Stream == "") {
+		return false
+	}
+	if !v.hasMemberPage() {
 		return !v.More && !v.AwaitingProof
 	}
 	if v.Assignment != "" || v.Binding.MembershipID == "" || v.Binding.Probe || v.Version == "" || !sha256Digest.MatchString(v.BodySHA256) {
@@ -219,7 +226,7 @@ func (v state) admitInjection(call string, previous *agent.ClosedPage) error {
 	if previous != nil {
 		// checkHistory still verifies the untouched native record before
 		// the next read. A stale receipt cannot replace a different page.
-		if !v.injected() || v.More || v.Call == call || previous.Call != v.Call || previous.BodySHA256 != v.BodySHA256 {
+		if !v.hasMemberPage() || v.More || v.Call == call || previous.Call != v.Call || previous.BodySHA256 != v.BodySHA256 {
 			return errProof
 		}
 		return nil
@@ -233,32 +240,43 @@ func (v state) admitInjection(call string, previous *agent.ClosedPage) error {
 	if v.Ready {
 		return ErrWorkReleased
 	}
-	if !v.injected() || !v.AwaitingProof && !v.PendingWork {
+	if !v.hasMemberPage() || !v.AwaitingProof && !v.PendingWork {
 		return errProof
 	}
 	return nil
 }
 
 func (w *worker) injectPage(s *server, call string, content agent.PageContent) error {
-	// Persist before the uncertain RPC. Until this proof is reconciled no
-	// different call can overwrite the evidence or submit the page again.
-	w.v.HistorySHA256 = ""
-	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.Body)
-	w.v.Ready, w.v.AwaitingProof, w.v.More = false, true, content.More
-	if e := w.save(); e != nil {
-		return e
+	if err := w.bindPage(call, content, nil); err != nil {
+		return err
 	}
 	start := time.Now()
 	err := injectMessage(s, w.v.Thread, call, content.Body)
 	w.elapsed("inject", start)
 	return err
 }
+func (w *worker) bindPage(call string, content agent.PageContent, read *inboxReceipt) error {
+	// Persist before the uncertain RPC. Until this proof is reconciled no
+	// different call can overwrite the evidence or submit the page again.
+	w.v.Inbox = read
+	w.v.PendingWork = false
+	w.v.HistorySHA256 = ""
+	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.Body)
+	w.v.Ready, w.v.AwaitingProof, w.v.More = false, true, content.More
+	return w.save()
+}
 
 func (w *worker) beginInjectedWork(native thread, call, body string) error {
-	if !w.v.injected() || !w.v.validDelivery() || native.ID != w.v.Thread || !w.v.PendingWork || w.v.Call != call || w.v.BodySHA256 != hashText(body) {
+	return w.beginReceivedWork(native, call, body, "")
+}
+func (w *worker) beginReceivedWork(native thread, call, body, selectionTurn string) error {
+	if !w.v.hasMemberPage() || !w.v.validDelivery() || native.ID != w.v.Thread || !w.v.PendingWork || w.v.Call != call || w.v.BodySHA256 != hashText(body) {
 		return errProof
 	}
-	actual, e := w.rolloutBody(call, false)
+	if selectionTurn != "" && w.checkSelectionEnd(selectionTurn, true) != nil {
+		return errProof
+	}
+	actual, e := w.rolloutBody(call, selectionTurn != "")
 	if e != nil || actual != body {
 		return errProof
 	}
@@ -275,7 +293,7 @@ func MemberExit(dir, request string) (agent.ExecutionBinding, error) {
 	}
 	defer owner.Close()
 	v, err := read(dir)
-	if err != nil || !sha256Digest.MatchString(request) || v.ExitedRequest != request || !v.injected() || !v.Ready || v.HistorySHA256 == "" {
+	if err != nil || !sha256Digest.MatchString(request) || v.ExitedRequest != request || !(v.hasMemberPage() && v.Ready || !v.hasMemberPage() && v.Selection) || v.HistorySHA256 == "" {
 		return agent.ExecutionBinding{}, errProof
 	}
 	w := worker{v: v, dir: dir}
@@ -283,4 +301,21 @@ func MemberExit(dir, request string) (agent.ExecutionBinding, error) {
 		return agent.ExecutionBinding{}, err
 	}
 	return v.Binding, nil
+}
+
+func rolloutLines(r io.Reader) *bufio.Scanner {
+	lines := bufio.NewScanner(r)
+	lines.Buffer(nil, 16<<20)
+	// ScanLines also returns an unterminated final line, even when a write
+	// stopped just after the closing brace.
+	lines.Split(func(data []byte, eof bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if eof && len(data) > 0 {
+			return 0, nil, errProof
+		}
+		return 0, nil, nil
+	})
+	return lines
 }

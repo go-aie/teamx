@@ -261,6 +261,30 @@ func (p *platformInputStorage) computeInputStatus(ctx context.Context) (unifiedI
 	if agent.Turn == nil || agent.Turn.Status != "completed" {
 		return out, nil
 	}
+	if state.SelectionDone && state.Closed && state.Execution.Turn == agent.Turn.Number {
+		// New arrivals can wake the member. Leaving an observed stream
+		// unread is not a stalled delivery, even after reopening the Room.
+		for _, l := range locations {
+			if ad := admissions[l]; !ad.Verified || ad.Decision == notification.AdmissionExcluded {
+				continue
+			}
+			provider, _, err := p.repository.Locate(l)
+			if err != nil {
+				return out, err
+			}
+			if l.Seq > state.Bounds[provider].Through {
+				stream, err := p.repository.StreamAt(l)
+				if err != nil {
+					return out, err
+				}
+				if !blockedStreams[stream] {
+					out.Ready = true
+					break
+				}
+			}
+		}
+		return out, nil
+	}
 	if state.Stall != nil || state.Used == 0 && out.Pending > 0 {
 		out.Recovery, err = p.repository.ReconcileStall(state.Execution, time.Now(), inboxRecoveryBackoff[:])
 		if err != nil {

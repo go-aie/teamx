@@ -165,7 +165,7 @@ func (m *roomManager) admitPlatformNotificationLocked(ctx context.Context, state
 	if err != nil || entry.Status != "ready" {
 		return scope, notification.ErrIdentity
 	}
-	if err := m.checkNotificationTargetLocked(ctx, meta.Key.Owner, meta.Target); err != nil {
+	if err := m.checkSourceTargetLocked(ctx, meta.Key.Owner, meta.Target, meta.Key.Source, meta.PlatformID); err != nil {
 		return scope, roomNotificationError(err)
 	}
 	if meta.Target.Mode == "shared_inbox" {
@@ -209,6 +209,12 @@ func (m *roomManager) commitPlatformNotification(ctx context.Context, meta notif
 	owner := meta.Key.Owner
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(owner)
+	if _, ok := m.notificationAdapters[meta.Key.Source].Source.(remoteTextSource); ok {
+		if item.Route.Target != meta.Target || item.Source.SubscriptionID != meta.Key.SubscriptionID || item.Source.Provider != meta.Key.Source.Provider || item.Source.Channel != meta.Key.Source.Channel || m.checkSourceTargetLocked(ctx, owner, meta.Target, meta.Key.Source, meta.PlatformID) != nil {
+			m.mu.Unlock()
+			return notification.ErrIdentity
+		}
+	}
 	if m.closing || m.roomBusyLocked(owner) || svc == nil || !svc.changes.TryRLock() {
 		m.mu.Unlock()
 		return notification.ErrBusy

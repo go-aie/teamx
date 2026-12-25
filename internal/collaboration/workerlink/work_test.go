@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberRead: true, MemberRecovery: true, MemberResume: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -42,6 +42,23 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 }
 
 func TestMemberToolEvent(t *testing.T) {
+	for _, kind := range []string{"inbox_read", "inbox_list", "inbox_authorize", "inbox_done", "inbox_page"} {
+		e := Event{Kind: kind, Call: rand.Text()}
+		if kind == "inbox_list" || kind == "inbox_read" {
+			e.Input = "{}"
+		}
+		selection := kind == "inbox_done" || kind == "inbox_page"
+		if e.ValidMemberEvent() || e.ValidForJob(MemberReadTools, true, selection) || !e.ValidForJob(MemberTools, true, selection) || selection && e.ValidForJob(MemberTools, true, false) {
+			t.Fatal("unexpected Inbox access", kind)
+		}
+		e.Args = []string{"send"}
+		if e.ValidForJob(MemberTools, true, selection) {
+			t.Fatal("mixed Inbox payload", kind)
+		}
+	}
+	if (Event{Kind: "page", Call: rand.Text()}).ValidForJob(MemberTools, true, false) {
+		t.Fatal("active read downgraded to host delivery")
+	}
 	limit := strings.Repeat("x", 128<<10)
 	for _, name := range []string{"tools_list", "tools_skill", "tools_run"} {
 		event := Event{Kind: "cli", Args: []string{name}, Call: "c", Input: limit}

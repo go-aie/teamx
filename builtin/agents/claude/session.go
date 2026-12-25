@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -23,7 +24,10 @@ type Factory struct {
 	Call      membertools.Call
 	Authorize func(context.Context) error
 }
-type page struct{ UUID, Call, Body string }
+type page struct {
+	UUID, Call, Body string
+	Read             *nativeRead `json:",omitempty"`
+}
 type checkpoint struct {
 	Binding                      agent.ExecutionBinding
 	Workspace, Thread, Account   string
@@ -37,6 +41,7 @@ type session struct {
 	checkpoint
 	home, instructions string
 	timeout            time.Duration
+	localAck           *atomic.Bool
 }
 
 func uuid() string {
@@ -66,13 +71,16 @@ func (s *session) load() error {
 	if len(s.Thread) != 36 || filepath.Base(s.Thread) != s.Thread || s.Version != Version || s.Model != Model {
 		return errProof
 	}
-	if len(s.Pages) > 0 {
+	if len(s.Pages) > 0 || s.History != "" {
 		rows, sum, err := s.history()
 		if err == errHistoryMissing && len(s.Pages) == 1 && !s.Released && !s.More && len(s.History) == 64 && s.ExitedRequest == "" {
 			return &MissingHistory{Call: s.Pages[0].Call, Body: s.Pages[0].Body}
 		}
 		if err != nil || sum != s.History {
 			return errProof
+		}
+		if len(s.Pages) == 0 {
+			return nil
 		}
 		_, err = s.proof(rows)
 		return err
@@ -81,7 +89,7 @@ func (s *session) load() error {
 }
 func MemberExit(dir, request string) (agent.ExecutionBinding, error) {
 	s := session{home: dir}
-	if s.load() != nil || len(request) != 64 || request != s.ExitedRequest || len(s.Pages) == 0 || !s.Released && !s.More {
+	if s.load() != nil || len(request) != 64 || request != s.ExitedRequest || s.History == "" || len(s.Pages) > 0 && !s.Released && !s.More {
 		return agent.ExecutionBinding{}, errProof
 	}
 	return s.Binding, nil
@@ -151,51 +159,92 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 	if prev := p.Previous; prev != nil && (s.More || last.Call != prev.Call || last.Body != prev.BodySHA256 || last.Call == p.Call) {
 		return result, errProof
 	}
-	if p.Call != last.Call {
-		if last.Call != "" && !s.More && !s.Released && p.Previous == nil {
+	var bodies []string
+	var err error
+	for {
+		if p.Call != last.Call {
+			if last.Call != "" && !s.More && !s.Released && p.Previous == nil && bodies == nil {
+				return result, errProof
+			}
+			if p.Inbox != nil && !p.Inbox.Advance {
+				if p.Inbox.Directory == "" || p.Inbox.Call == nil {
+					return result, errProof
+				}
+				before := len(s.Pages)
+				if err := s.receiveInbox(ctx, p); err != nil {
+					return result, err
+				}
+				if len(s.Pages) == before {
+					rows, sum, err := s.history()
+					if err != nil {
+						return result, err
+					}
+					s.History = sum
+					if bodies == nil {
+						// Notification-only wake, no formal input and no work.
+						s.ExitedRequest = s.Request
+						result.StopReason = "end_turn"
+						return result, s.save()
+					}
+					if _, err = s.proof(rows); err != nil {
+						return result, err
+					}
+					s.More = false
+					break
+				}
+			} else {
+				input, err := p.Read(ctx)
+				if err != nil {
+					return result, err
+				}
+				if input.Body == "" {
+					return result, errProof
+				}
+				// Bind the Call before touching the CLI. A missing native record can
+				// never be replaced by a second delivery or by the local acknowledgement.
+				resume := s.History != ""
+				last = page{UUID: uuid(), Call: p.Call, Body: digest(input.Body)}
+				s.Pages = append(s.Pages, last)
+				s.More, s.Released, s.ExitedRequest, s.History = input.More, false, "", ""
+				if err = s.save(); err != nil {
+					return result, err
+				}
+				if err = s.run(ctx, last.UUID, input.Body, nil, resume); err != nil {
+					return result, err
+				}
+			}
+		} else if s.Released || (p.Inbox != nil && !p.Inbox.Advance) != (last.Read != nil) || p.Inbox != nil && p.Inbox.Directory != "" {
 			return result, errProof
 		}
-		input, err := p.Read(ctx)
+		rows, sum, err := s.history()
 		if err != nil {
 			return result, err
 		}
-		if input.Body == "" {
-			return result, errProof
+		bodies, err = s.proof(rows)
+		if err != nil {
+			return result, err
 		}
-		// Bind the Call before touching the CLI. A missing native record can
-		// never be replaced by a second delivery or by the local acknowledgement.
-		last = page{uuid(), p.Call, digest(input.Body)}
-		s.Pages = append(s.Pages, last)
-		s.More, s.Released, s.ExitedRequest, s.History = input.More, false, "", ""
+		s.History = sum
 		if err = s.save(); err != nil {
 			return result, err
 		}
-		if err = s.run(ctx, last.UUID, input.Body, nil, len(s.Pages) > 1); err != nil {
+		if err = p.Confirm(ctx, p.Call, bodies[len(bodies)-1]); err != nil {
+			if !s.More || p.Inbox != nil && p.Inbox.End != nil {
+				return result, errors.Join(ErrWorkPending, err)
+			}
 			return result, err
 		}
-	} else if s.Released {
-		return result, errProof
-	}
-	rows, sum, err := s.history()
-	if err != nil {
-		return result, err
-	}
-	bodies, err := s.proof(rows)
-	if err != nil {
-		return result, err
-	}
-	s.History = sum
-	if err = s.save(); err != nil {
-		return result, err
-	}
-	if err = p.Confirm(ctx, p.Call, bodies[len(bodies)-1]); err != nil {
-		if !s.More {
-			return result, errors.Join(ErrWorkPending, err)
+		if p.Next == nil {
+			break
 		}
-		return result, err
+		last = s.Pages[len(s.Pages)-1]
+		p = p.Next
+		if p.Call == "" || p.Call == last.Call || p.Inbox == nil || p.Inbox.Advance || p.Confirm == nil {
+			return result, errProof
+		}
 	}
 	if !s.More {
-		if err = s.Authorize(ctx); err != nil {
+		if err := s.Authorize(ctx); err != nil {
 			return result, errors.Join(ErrWorkPending, err)
 		}
 		s.Released = true

@@ -75,8 +75,9 @@ func (factory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path stri
 }
 
 type state struct {
-	ToolDigest                                                    string `json:",omitempty"`
-	RoomTools                                                     bool   `json:",omitempty"`
+	Inbox                                                         *inboxReceipt `json:",omitempty"`
+	ToolDigest                                                    string        `json:",omitempty"`
+	RoomTools                                                     bool          `json:",omitempty"`
 	Thread, Workspace, Account, Assignment, Instructions, Runtime string
 	Version, HostDigest                                           string
 	Model, ConfigDigest                                           string
@@ -91,7 +92,9 @@ type state struct {
 	// so that re-confirming a non-final page can never enable work.
 	AwaitingProof bool `json:",omitempty"`
 	More          bool `json:",omitempty"`
-	// A newly opened session has no native thread until the first formal page.
+	// Inbox tools remain installed even if the last selection read no page.
+	Selection bool `json:",omitempty"`
+	// A newly opened session has no native thread until the first receive.
 	AwaitingPage bool `json:",omitempty"`
 	Binding      agent.ExecutionBinding
 	Active       bool
@@ -125,8 +128,11 @@ func (v state) selection() Selection {
 	}
 	return Selection{v.Model, v.Effort}
 }
-func (v state) injected() bool    { return v.Call != "" && v.Turn == "" }
-func hashText(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+// Both injected messages and direct reads use the member checkpoint.
+// Turn stays reserved for the legacy modeled page. Inbox binds its own turn.
+func (v state) hasMemberPage() bool { return v.Call != "" && v.Turn == "" }
+func hashText(text string) string   { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 func settledState(dir string) (state, error) {
 	owner, err := lock(dir)
 	if err != nil {
@@ -168,7 +174,7 @@ func (f factory) checkDelivery(v state) error {
 	if v.ToolDigest != f.toolDigest() {
 		return errProof
 	}
-	if v.RoomTools != (f.tool != nil) || v.Call != "" && v.injected() != f.inject {
+	if v.RoomTools != (f.tool != nil) || v.Call != "" && v.hasMemberPage() != f.inject {
 		return errProof
 	}
 	return nil
@@ -250,6 +256,7 @@ func accessExpired(token string, now time.Time) bool {
 }
 
 type worker struct {
+	inbox    bool
 	activity atomic.Pointer[turnActivity]
 	observe  func()
 	factory
@@ -387,6 +394,10 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 		settings = pythonConfig()
 	}
 	settings = w.v.selection().config(settings)
+	if w.inbox {
+		settings = strings.Replace(settings, "[features]", "[features]\nshell_tool=false\nunified_exec=false\nimage_generation=false\nview_image=false", 1)
+		settings += "\n[features.code_mode]\nenabled=true\ndirect_only_tool_namespaces=[\"" + inboxNamespace + "\"]\n"
+	}
 	env := appServerEnv(ctx, w.dir, home)
 	if runtime.GOOS == "linux" {
 		// bwrap re-execs the pinned executable via Codex's arg0 helper.
@@ -544,6 +555,12 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 		}
 		// Resumed threads keep their native registration. Enforce the same
 		// host-selected set on callbacks even when no tools go over the wire.
+		// Dynamic tools can only be registered at thread creation. A later
+		// batch may need a read even when the first request was injected.
+		// Only receiveInbox installs the callback, never a work turn.
+		if w.inbox || w.inject && w.reuse && slices.Equal(w.tools, membertools.RoomTextV1()) {
+			tools = append(tools, inboxTools())
+		}
 		s.memberTitles = titles
 		return w.attachTools(s, profile, tools)
 	}

@@ -16,6 +16,27 @@ type Call func(ctx context.Context, call, name, arguments string) (string, error
 
 var ErrChannel = errors.New("member tool channel interrupted; check the original operation")
 
+const InboxReadSchema = `{"type":"object","additionalProperties":false,"required":["stream_ref"],"properties":{"stream_ref":{"type":"string","minLength":1,"maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":10000}}}`
+
+func InboxTools() []Definition {
+	return []Definition{
+		{Name: "inbox_list", Title: "查看输入目录", Description: InboxDescription("inbox_list"), Schema: string(inputstream.ListSchema())},
+		{Name: "inbox_read", Title: "读取输入", Description: InboxDescription("inbox_read"), Schema: InboxReadSchema},
+	}
+}
+func InboxPrompt(directory string) string {
+	return "Input directory (JSON):\n" + directory + "\nRead pending human instructions with inbox_read. Use inbox_list if needed. After one page stop and wait for host confirmation. Do not start work or publish yet."
+}
+func SelectionPrompt(directory string) string {
+	return "Pending input (JSON):\n" + directory + "\nPrevious receipts are confirmed. Use inbox_read for one more page only if needed for the current task. Use inbox_list if needed. Do not guess ambiguous targets. If no further input is needed, finish privately without reading. Work and publication remain disabled until the host enables them."
+}
+func InboxDescription(name string) string {
+	if name == "inbox_list" {
+		return "List saved readable input streams without consuming. First request: optional limit (default 10, max 20). More: only the returned directory cursor. First-screen streams can be read directly. Empty arguments refresh the directory."
+	}
+	return "Formally read the oldest pending entries of one selected stream. Only stream_ref and optional limit. Repeat after success for the next batch; choose another stream when appropriate. remaining_entries counts entries still pending in this stream's fixed observation. Reading is distinct from business completion or action authority."
+}
+
 const (
 	Send        = "send"
 	HistoryList = "history_list"

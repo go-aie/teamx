@@ -420,6 +420,23 @@ func TestConsumptionCatalogHidesLaterInputs(t *testing.T) {
 	if err != nil || len(list.Streams) != 1 {
 		t.Fatal(list, err)
 	}
+	next := Execution{"g", 2}
+	if err := r.Begin(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LimitSelection(next, obs.Bounds); err != nil {
+		t.Fatal(err)
+	}
+	limited, err := r.ConsumptionObservation(next)
+	if err != nil || limited.Bounds["a"].Through != 1 || limited.Bounds["b"].Through != 0 {
+		t.Fatal("shifted selection", limited, err)
+	}
+	if _, err := r.BindCall(next, "call", list.Streams[0].Ref, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LimitSelection(next, obs.Bounds); !errors.Is(err, ErrBusy) {
+		t.Fatal("changed bound after choice", err)
+	}
 }
 func TestConsumptionMaterialReservationDoesNotRenewAfterCrash(t *testing.T) {
 	dir := t.TempDir()

@@ -618,6 +618,49 @@ for mode in claude-auto-pairs claude-auto-threshold claude-recovery-faults; do
 done
 ```
 
+D4d 沿用 D4a 双后端对照。测试使用同机隔离的真实 Worker、CLI 与模型。以下是本次 macOS 的配置示例，执行前按本机安装和授权调整路径。保留独立的空 `CODEX_HOME`，明确指定登录文件，核对日志中的模型与推理档位。第一条测试在 macOS 上交替三组执行原生、默认单条私信直接交付和强制主动读取对照，第二条测试在主动读取下验证中断和恢复。复核 Claude Code 自动选择时另跑后两项。需要保存原始证据时在子 shell 中指定私有的 `TEAMX_D3A_OUTPUT` 绝对目录，原生记录和检查点不可提交。
+
+```sh
+(
+  set -e
+  export TEAMX_A8A_CLAUDE="$HOME/.local/bin/claude" TEAMX_A8A_CONFIG="$PWD/.teamx/config.toml"
+  export TEAMX_CODEX_BINARY="$HOME/.codex/packages/app-server-daemon/current/bin/codex"
+  export TEAMX_CODEX_AUTH="$HOME/.codex/auth.json"
+  CODEX_HOME="$(mktemp -d)"
+  export CODEX_HOME
+  trap 'rmdir "$CODEX_HOME"' EXIT
+  TEAMX_REMOTE_MEMBER_REAL=d4a-pairs go test -tags=e2e -count=1 -v ./internal/room -run '^TestRoomInboxComparisons$' -timeout=45m
+  for mode in d4a-faults d4a-claude-auto d4a-claude-auto-threshold; do
+    TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=45m
+  done
+)
+```
+
+D4d 的默认路径还需检查重启前后同一线程在单条、批量、单条私信之间切换，仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
+
+```sh
+go test -tags=integration -race -count=1 ./internal/room -run '^Test(RemoteMemberConversation|RemoteMemberV1PendingSession|RemoteMemberReadConversation|RemoteMemberProofContinuation|RemoteGroupConversation|RemoteMemberPrivateSelection|RemoteMemberPrivateRecovery)$'
+# 下列命令调用真实模型
+export TEAMX_INPUT_COMPARISON_CONFIG="$TEAMX_A8A_CONFIG"
+for mode in d4d-switch d4d-notices claude-group claude-before-send claude-partial; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=15m
+done
+```
+
+D4b 混合选流使用本地飞书搜索夹具和两条合成群消息。默认先读 Room，再由 Agent 选择通知。提前交付 Room 仅作对照。第一条命令使用受控执行器，第二条需要在上述 D4a 隔离子 shell 里使用相同的 CLI、授权和空 `CODEX_HOME`，会调用真实模型。需要复核原始记录时，设置 `TEAMX_D4B_OUTPUT` 指向私有绝对目录，每个样本单独保存。不要提交这些文件。
+
+```sh
+go test -tags=integration -count=1 ./internal/room -run '^Test(RemoteMemberPrivateSelection|CompletedSelectionLeavesUnreadUntilNewArrival)$'
+TEAMX_REMOTE_MEMBER_REAL=d4b-pairs go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateComparison$' -timeout=30m
+```
+
+D4c 沿用 D4b 的合成订阅、隔离子 shell 和证据目录。第一条覆盖受控续办、跨页、拒绝旧回复、停止与撤权。第二条会调用真实模型，逐例重启 Worker、重开 Room，按原线程与 Claude 新会话分别核对正文、退出和发布。可将第二条的 `-run` 改为 `'^TestRemoteMemberPrivateRecoveryReal$/^claude-fresh$/^cancel$'`，只复核新会话收到撤回消息时的两种交付方式。旧线程丢失的预期结果是阻塞，Codex 不做新线程接手。
+
+```sh
+go test -tags=integration -race -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateRecovery$'
+TEAMX_REMOTE_MEMBER_REAL=d4c go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateRecoveryReal$' -timeout=60m
+```
+
 在 `internal/room` 中分别运行以下 `e2e` 用例，每次指定全新的绝对目录 `TEAMX_DSH_OUTPUT`。真实模型用 `TEAMX_INPUT_COMPARISON_CONFIG` 指定已授权配置，必要时用 `TEAMX_WORK_ACCEPTANCE_DSH` 指定测试用 DSH 入口。
 
 | 开关 | 用例 |

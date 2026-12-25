@@ -331,26 +331,15 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		}
 		if e != nil {
 			if missing, ok := e.(*claude.MissingHistory); ok && c == nil && ctx.Err() == nil && j.Resume && j.Recovery != nil &&
-				missing.Call == j.Call && missing.Body == j.Recovery.ContextDigest {
+				!j.SelectionRecovery() && missing.Call == j.Call && missing.Body == j.Recovery.ContextDigest {
 				return result, link.ErrMemberHistoryMissing
 			}
 			return result, e
 		}
 		var page *agent.RoomPage
 		if j.Call != "" {
-			page = &agent.RoomPage{Call: j.Call, Previous: j.Previous, Read: func(ctx context.Context) (agent.PageContent, error) {
-				v, err := t.call(ctx, link.Event{Kind: "page", Call: j.Call})
-				if err != nil {
-					return agent.PageContent{}, err
-				}
-				if v.Page == nil || j.Recovery != nil && (v.Page.More || link.Fingerprint(v.Page.Body) != j.Recovery.ContextDigest) {
-					return agent.PageContent{}, link.ErrProtocol
-				}
-				return *v.Page, nil
-			}, Confirm: func(ctx context.Context, call, body string) error {
-				_, err := t.call(ctx, link.Event{Kind: "proof", Call: call, Body: body})
-				return err
-			}}
+			page = t.memberPage(j, j.Call, j.Inbox, j.Selection)
+			page.Previous = j.Previous
 		}
 		if reader, ok := c.(agent.ActivityReader); ok && (!member || j.BriefActivity) {
 			reporting, cancel := context.WithCancel(ctx)
@@ -372,4 +361,77 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		}
 		return link.FinishActivity(r, j.ToolTiming), err
 	}
+}
+
+func (t deviceTurn) memberPage(j link.Job, call string, directory *string, selection string) *agent.RoomPage {
+	page := &agent.RoomPage{Call: call}
+	page.Read = func(ctx context.Context) (agent.PageContent, error) {
+		kind := "page"
+		if directory != nil {
+			if selection != link.AdvanceRoom {
+				return agent.PageContent{}, link.ErrProtocol
+			}
+			kind = "inbox_page"
+		}
+		v, err := t.call(ctx, link.Event{Kind: kind, Call: call})
+		if err != nil {
+			return agent.PageContent{}, err
+		}
+		if v.Page == nil || j.Recovery != nil && call == j.Call && (v.Page.More || link.Fingerprint(v.Page.Body) != j.Recovery.ContextDigest) {
+			return agent.PageContent{}, link.ErrProtocol
+		}
+		return *v.Page, nil
+	}
+	page.Confirm = func(ctx context.Context, id, body string) error {
+		if id != call || call == j.Call && j.Recovery != nil && link.Fingerprint(body) != j.Recovery.ContextDigest {
+			return link.ErrProtocol
+		}
+		v, err := t.call(ctx, link.Event{Kind: "proof", Call: call, Body: body})
+		if err != nil {
+			return err
+		}
+		if n := v.Next; n != nil {
+			if selection == "" || len(n.Call) != 26 || n.Call == call || n.Directory == "" || len(n.Directory) > 32<<10 || n.Selection != link.RequiredRoom && n.Selection != link.OptionalInput {
+				return link.ErrProtocol
+			}
+			page.Next = t.memberPage(j, n.Call, &n.Directory, n.Selection)
+		} else if selection != "" {
+			return link.ErrProtocol
+		}
+		return nil
+	}
+	if directory == nil {
+		return page
+	}
+	page.Inbox = &agent.RoomInbox{Advance: selection == link.AdvanceRoom, Directory: *directory, Call: func(ctx context.Context, name, args string) (agent.PageContent, error) {
+		if *directory == "" || selection == link.AdvanceRoom {
+			return agent.PageContent{}, link.ErrProtocol
+		}
+		id := call
+		switch name {
+		case "inbox_list", "inbox_read":
+		case "inbox_authorize":
+			id = j.Call
+		default:
+			return agent.PageContent{}, link.ErrProtocol
+		}
+		v, err := t.call(ctx, link.Event{Kind: name, Call: id, Input: args})
+		if err != nil {
+			return agent.PageContent{}, err
+		}
+		if name == "inbox_read" {
+			if v.Page == nil || v.Page.Body == "" {
+				return agent.PageContent{}, link.ErrProtocol
+			}
+			return *v.Page, nil
+		}
+		return agent.PageContent{Body: v.Output}, nil
+	}}
+	if selection == link.OptionalInput {
+		page.Inbox.End = func(ctx context.Context) error {
+			_, err := t.call(ctx, link.Event{Kind: "inbox_done", Call: call})
+			return err
+		}
+	}
+	return page
 }

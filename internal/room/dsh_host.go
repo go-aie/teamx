@@ -327,6 +327,18 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if s.backend.memberRemote() {
 			s.input.executionContext = ctx
 			s.input.roomHistoryOnly = roomText
+			remote := s.backend.profile.remote
+			if runtime.tools == toolsRoomText && svc.isDirect && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+				s.input.private, err = remote.privateAccess()
+				if err != nil {
+					return nil, dshFailure(err)
+				}
+				if s.input.private != nil {
+					if err = s.input.limitPrivateSelection(ctx); err != nil {
+						return nil, dshFailure(err)
+					}
+				}
+			}
 		}
 		c, e := s.input.catalog(ctx)
 		if e != nil {
@@ -348,11 +360,19 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 				return nil, dshFailure(e)
 			}
 		}
-		b, e := json.Marshal(directoryValue)
-		if e != nil {
-			return nil, dshFailure(e)
+		if s.input.roomHistoryOnly && runtime.tools == toolsRoomText && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+			d, ok := directoryValue.(inputstream.Directory)
+			if !ok || d.Stop != "" {
+				return nil, dshFailure(inputstream.ErrCapacity)
+			}
+			s.input.roomDirectory = &d
+		} else {
+			b, err := json.Marshal(directoryValue)
+			if err != nil {
+				return nil, dshFailure(err)
+			}
+			notification = "Input directory (JSON):\n" + string(b)
 		}
-		notification = "Input directory (JSON):\n" + string(b)
 		if roomText && !s.backend.isDirect {
 			notification = "Only send(text) publishes to the shared Room. Use @mentions when a specific person needs to act."
 		} else if roomText {
@@ -371,6 +391,19 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	workContext, err := s.input.continuationContext(ctx, !s.recoverySupplied)
 	if err != nil {
 		return nil, dshFailure(err)
+	}
+	if workContext == nil && s.input != nil && s.input.private != nil && input.UnreadCount == 0 {
+		// Do not turn a notification wake into a request for a public reply.
+		notification = "Notification-only wake. No pending Room request."
+	}
+	if workContext != nil && workContext.NewHuman && s.input.private != nil {
+		// A changed request supersedes the old reply target. The member
+		// role already covers silence. Do not urge a public response here.
+		if input.NewestUnreadSeq == 0 || input.NewestUnreadSeq > s.input.startSeq {
+			return nil, dshFailure(ErrIdentity)
+		}
+		s.input.privateReplyTo = input.NewestUnreadSeq
+		notification = fmt.Sprintf("New human input at seq %d (reply_to if requested).", s.input.privateReplyTo)
 	}
 	if svc := s.backend.inputService; svc != nil && workContext == nil && runtime.tools == toolsBusiness {
 		work, e := svc.supplyCalendar(ctx, s.opts.MemberIdentity, policy.CurrentTurn)
@@ -441,7 +474,10 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	}
 	if workContext != nil && roomText {
 		if workContext.Request != "" {
-			prompt[0].Text += "\nContinue only the confirmed request. For missing context use history_read with cursor " + workContext.Request + ". Never repeat a published reply."
+			if s.input.privateReplyTo == 0 {
+				prompt[0].Text += "\nContinue only the confirmed request."
+			}
+			prompt[0].Text += " For missing context use history_read with cursor " + workContext.Request + ". Never repeat a published reply."
 		}
 	} else if workContext != nil {
 		prompt, err = workContext.appendTo(prompt)
@@ -479,7 +515,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if s.input == nil {
 			return nil, ErrIdentity
 		}
-		if input.UnreadCount > 0 {
+		if input.UnreadCount > 0 || s.input.private != nil && workContext == nil {
 			page = s.input.workerPage()
 		} else if workContext == nil {
 			return nil, errors.New("backend requires formal Room input or a saved continuation")

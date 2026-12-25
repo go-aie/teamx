@@ -149,14 +149,30 @@ type ClosedPage struct {
 	Call, BodySHA256 string
 }
 
-// Read hands off formal input. Call it once, immediately before sending
-// to the prepared native session. Only independent native evidence permits
-// Confirm. A failed Read or missing proof never authorizes work.
+// RoomPage binds a single receipt. For direct delivery, call Read once just
+// before handing the body to the native session. Active delivery binds the
+// body through Inbox.Call instead. Both require independent native evidence
+// before Confirm. An unconfirmed page never authorizes work.
 type RoomPage struct {
+	// The host can offer another restricted receive after Confirm. More
+	// describes only the current stream and cannot end selection.
+	Next     *RoomPage
+	Inbox    *RoomInbox
 	Previous *ClosedPage
 	Call     string
 	Read     func(context.Context) (PageContent, error)
 	Confirm  func(context.Context, string, string) error
+}
+
+// RoomInbox offers restricted input access during receipt only. The host
+// chooses the delivery method before handoff and owns the visible directory.
+type RoomInbox struct {
+	// Advance uses the ordinary native page receipt before active selection.
+	Advance bool
+	// End is available only when the member may finish without another read.
+	End       func(context.Context) error
+	Directory string
+	Call      func(ctx context.Context, name, arguments string) (PageContent, error)
 }
 
 type PageContent struct {

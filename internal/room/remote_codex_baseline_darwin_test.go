@@ -4,6 +4,7 @@ package room
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"testing"
@@ -17,7 +18,9 @@ func TestRemoteCodexNative(t *testing.T) {
 	if mode != "text" && mode != "echo" {
 		t.Skip("use the R0c baseline driver")
 	}
-	steps := baselineDialogue(t)
+	compareNativeCodex(t, mode, baselineDialogue(t))
+}
+func compareNativeCodex(t *testing.T, mode string, steps []memberExchange) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
@@ -50,7 +53,11 @@ func TestRemoteCodexNative(t *testing.T) {
 				ready = time.Since(start)
 			}
 			fmt.Printf("result turn=%d answer_ms=%d completed_ms=%d calls=%d\n", i+1, ready.Milliseconds(), time.Since(start).Milliseconds(), calls)
-			if answer != step.answer || mode == "echo" && calls != 1 {
+			want := 1
+			if step.answer == "" {
+				want = 0
+			}
+			if answer != step.answer || mode == "echo" && calls != want {
 				return fmt.Errorf("turn %d: incorrect answer or send count", i+1)
 			}
 		}
@@ -60,4 +67,33 @@ func TestRemoteCodexNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("closed_ms=%d\n", time.Since(start).Milliseconds())
+}
+
+func TestRoomInboxComparisons(t *testing.T) {
+	if os.Getenv("TEAMX_REMOTE_MEMBER_REAL") != "d4a-pairs" {
+		t.Skip("isolated real model comparison")
+	}
+	paths := []string{"native", "page", "inbox"}
+	for i := range 3 {
+		t.Setenv("TEAMX_R0C_CODE", rand.Text()[:7])
+		for j := range paths {
+			path := paths[(i+j)%len(paths)]
+			for _, backend := range []string{"claude", "codex"} {
+				t.Run(backend+"-"+path, func(t *testing.T) {
+					switch path {
+					case "native":
+						if backend == "claude" {
+							compareNativeClaude(t, true)
+						} else {
+							compareNativeCodex(t, "echo", d4aDialogue(t))
+						}
+					case "page":
+						testRemoteMemberMode(t, "d4a-"+backend+"-page")
+					case "inbox":
+						testRemoteMemberMode(t, "d4a-"+backend)
+					}
+				})
+			}
+		}
+	}
 }

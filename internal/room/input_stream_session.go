@@ -11,6 +11,9 @@ import (
 // Rooms keep their prior entry until the separately authorized upgrade.
 // CLI and MCP share this member service and the same durable coordinator.
 type inputSession struct {
+	private          *privateInboxAccess
+	privateReplyTo   uint64 // New human input supersedes the old reply target during mixed recovery.
+	roomDirectory    *inputstream.Directory
 	roomThrough      uint64 // Frozen upper bound for successive native pages.
 	roomHistoryOnly  bool
 	executionContext context.Context // Original turn cancellation, independent of HTTP request lifetime.

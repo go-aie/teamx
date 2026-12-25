@@ -15,9 +15,22 @@ func (s *inputSession) catalog(ctx context.Context) (*inputstream.Catalog, error
 		return inputOwnerValue(ctx, s.storage, "catalog", s.catalog)
 	}
 
+	if s.roomHistoryOnly && s.private == nil {
+		if err := s.check(ctx); err != nil {
+			return nil, err
+		}
+		c, err := s.storage.repository.Catalog(s.execution.Turn, inputstream.Observation{Bounds: map[string]inputstream.Snapshot{}})
+		if err != nil {
+			return nil, err
+		}
+		return c, s.addRoomCatalog(c)
+	}
 	c, err := s.platformCatalog(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if s.private != nil {
+		return c, s.addRoomCatalog(c)
 	}
 	if err := s.addSharedCatalog(c); err != nil {
 		return nil, err
@@ -55,6 +68,16 @@ func (s *inputSession) platformCatalog(ctx context.Context) (*inputstream.Catalo
 			e, err := p.store.businessInputLocked(p.id, 0, &l)
 			if err != nil {
 				return nil, err
+			}
+			if s.private != nil {
+				rec, err := p.repository.Read(snap, l)
+				if err != nil {
+					return nil, err
+				}
+				if !s.private.allows(e, rec) {
+					o.Blocked[l] = "private_source_unavailable"
+					continue
+				}
 			}
 			ad, err := p.store.inboxAdmissionLocked(e)
 			if err != nil {

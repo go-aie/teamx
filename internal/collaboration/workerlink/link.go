@@ -121,18 +121,27 @@ type Report struct {
 const MemberRecoveryHeader = "X-TeamX-Member-Recovery"
 const MemberResumeHeader = "X-TeamX-Member-Resume"
 const ClaudeRecovery = "claude-room-text/v1"
+const SelectionRecoveryHeader = "X-TeamX-Selection-Recovery"
+const PrivateRecovery = "private-recovery/v1"
+const SelectionHeader = "X-TeamX-Member-Selection"
+const PrivateInbox = "private-inbox/v1"
+const MemberInboxHeader = "X-TeamX-Member-Inbox"
+const RoomInbox = "room-inbox/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 type Request struct {
-	MemberResume   bool              `json:"-"`
-	MemberRecovery bool              `json:"-"`
-	RuntimeList    bool              `json:"-"`
-	Runtimes       map[string]Report `json:",omitzero"`
-	MemberRead     bool              `json:"-"`
-	Session        string
-	Hello          *Hello `json:",omitempty"`
-	Revision       string
-	Report         *Report `json:",omitempty"`
+	SelectionRecovery bool              `json:"-"`
+	MemberSelection   bool              `json:"-"`
+	MemberInbox       bool              `json:"-"`
+	MemberResume      bool              `json:"-"`
+	MemberRecovery    bool              `json:"-"`
+	RuntimeList       bool              `json:"-"`
+	Runtimes          map[string]Report `json:",omitzero"`
+	MemberRead        bool              `json:"-"`
+	Session           string
+	Hello             *Hello `json:",omitempty"`
+	Revision          string
+	Report            *Report `json:",omitempty"`
 }
 type Turn struct {
 	Runtime        string `json:",omitempty"`
@@ -155,6 +164,9 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	SelectionRecovery    bool
+	MemberSelection      bool
+	MemberInbox          bool
 	MemberResume         bool
 	Runtimes             map[string]Runtime
 	OnIncompatible       func()
@@ -197,6 +209,15 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 	if action == "connect" || action == "sync" {
 		req.Header.Set(RuntimeHeader, RuntimeProtocol)
 		if c.Hello.ExecutionScope().Members {
+			if c.MemberSelection && c.MemberInbox {
+				req.Header.Set(SelectionHeader, PrivateInbox)
+				if c.SelectionRecovery {
+					req.Header.Set(SelectionRecoveryHeader, PrivateRecovery)
+				}
+			}
+			if c.MemberInbox {
+				req.Header.Set(MemberInboxHeader, RoomInbox)
+			}
 			if c.MemberRead {
 				req.Header.Set(MemberReadHeader, MemberReadTools)
 			}

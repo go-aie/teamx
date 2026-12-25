@@ -87,6 +87,28 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
+	if j.SelectionRecovery() {
+		// The first step only reproves the previous page or receives a
+		// new, separately bound Claude projection. No unread body in Job.
+		if j.Inbox == nil || *j.Inbox != "" || j.Recovery.PreviousFailure != ErrMemberWorkPending.Error() ||
+			j.Selection != AdvanceRoom && (j.Selection != RequiredRoom || !j.Resume) {
+			return false
+		}
+	} else if j.Selection != "" && (j.Inbox == nil || *j.Inbox == "" || j.Recovery != nil || j.Selection != RequiredRoom && j.Selection != AdvanceRoom && j.Selection != OptionalInput) {
+		return false
+	}
+	if j.Inbox != nil {
+		if !s.Members || j.Member == "" || j.Tools != "" || !j.BriefActivity || len(*j.Inbox) > 32<<10 {
+			return false
+		}
+		if *j.Inbox == "" {
+			if !j.Resume && !j.SelectionRecovery() || j.Previous != nil {
+				return false
+			}
+		} else if j.Recovery != nil {
+			return false
+		}
+	}
 	if j.Tools != "" && (j.Tools != MemberReadTools || !s.Members || j.Member == "" || !j.BriefActivity) {
 		return false
 	}
@@ -97,7 +119,7 @@ func (s Scope) AllowsJob(j Job) bool {
 			r.PreviousFailure != "" && r.PreviousFailure != ErrMemberWorkPending.Error() && r.PreviousFailure != ErrMemberHistoryMissing.Error() {
 			return false
 		}
-		if j.Backend != Claude || j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
+		if j.Backend != Claude && !(j.Resume && j.SelectionRecovery()) || j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
 			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != j.Resume || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
 			return false
 		}
@@ -143,7 +165,37 @@ func validDigest(s string) bool {
 	return len(s) == 64 && err == nil
 }
 
+const (
+	RequiredRoom  = "room"
+	AdvanceRoom   = "advance"
+	OptionalInput = "choose"
+)
+
+// A fresh Call is issued only after the previous page has settled.
+type InboxStep struct {
+	Call, Directory, Selection string
+}
+
+func (j Job) SelectionRecovery() bool { return j.Selection != "" && j.Recovery != nil }
+
+// RecoveryOffered keeps the single-Room and mixed-input contracts distinct.
+// Check both admission and subsequent syncs against the same offer.
+func (j Job) RecoveryOffered(member, resume, selection bool) bool {
+	if j.Recovery == nil {
+		return true
+	}
+	if j.SelectionRecovery() {
+		return selection
+	}
+	return member && (j.Recovery.PreviousFailure == "" || resume)
+}
+
 type Job struct {
+	Selection string `json:",omitempty"`
+	// An empty directory withholds discovery until the original thread
+	// reproves the page or a fresh Claude session proves its projection.
+	// Legacy jobs omit Inbox entirely and retain their original digest.
+	Inbox    *string         `json:",omitempty"`
 	Recovery *MemberRecovery `json:",omitempty"`
 	Backend  string          `json:",omitempty"`
 	Runtime  string          `json:",omitempty"`
@@ -186,6 +238,7 @@ type Delivery struct {
 	Check  func(context.Context) (context.Context, func(), error)
 }
 type Reply struct {
+	Next            *InboxStep         `json:",omitempty"`
 	Delivery        *Delivery          `json:"-"`
 	Page            *agent.PageContent `json:",omitempty"`
 	Revision        uint64
@@ -297,7 +350,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.Recovery != nil && (!c.MemberRecovery || v.Job.Recovery.PreviousFailure != "" && !c.MemberResume) || v.Job.Tools != "" && !c.MemberRead {
+		if v.Job.Selection != "" && !c.MemberSelection || v.Job.Inbox != nil && !c.MemberInbox || !v.Job.RecoveryOffered(c.MemberRecovery, c.MemberResume, c.SelectionRecovery) || v.Job.Tools != "" && !c.MemberRead {
 			return
 		}
 		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
@@ -402,6 +455,9 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 // Reject cross-purpose payloads before looking up a cached response.
 func (e Event) ValidMemberEvent() bool { return e.ValidForTools(MemberTools) }
 func (e Event) ValidForTools(tools string) bool {
+	return e.ValidForJob(tools, false, false)
+}
+func (e Event) ValidForJob(tools string, inbox, selection bool) bool {
 	if e.Delta != nil || e.Checked != "" || e.Revision != 0 || e.Output != "" || e.Exit != 0 || len(e.Call) > 256 {
 		return false
 	}
@@ -409,6 +465,15 @@ func (e Event) ValidForTools(tools string) bool {
 		return false
 	}
 	if e.Kind != "activity" && e.Kind != "finish" && Digest(e.Result) != Digest(agent.TurnResult{}) {
+		return false
+	}
+	if e.Kind == "inbox_done" || e.Kind == "inbox_page" {
+		return selection && inbox && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
+	}
+	if e.Kind == "inbox_read" || e.Kind == "inbox_list" || e.Kind == "inbox_authorize" {
+		return inbox && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
+	}
+	if inbox && e.Kind == "page" {
 		return false
 	}
 	if e.Kind != "cli" && (len(e.Args) != 0 || e.Input != "") {

@@ -31,6 +31,9 @@ func (r *Repository) BindCall(e Execution, id, stream string, limit int) (ReadRe
 		}
 		return b.Request, nil
 	}
+	if s.SelectionDone {
+		return ReadRequest{}, ErrExpired
+	}
 	if len(s.Calls) >= MaxReadSessions {
 		return ReadRequest{}, ErrCapacity
 	}

@@ -26,7 +26,7 @@ func environment(home string) []string {
 }
 
 // Each CLI process gets its own unguessable loopback endpoint. The
-// receiver has neither an upstream handler nor an MCP route.
+// page receiver is local only. The Inbox receiver has its own restricted MCP set.
 func (s *session) run(ctx context.Context, id, prompt string, bodies []string, resume bool) error {
 	if err := s.check(); err != nil {
 		return err
@@ -50,6 +50,10 @@ func (s *session) run(ctx context.Context, id, prompt string, bodies []string, r
 		mux.HandleFunc("POST "+route+"/v1/messages", acknowledge)
 	} else {
 		mux.HandleFunc("POST "+route+"/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+			if s.localAck != nil && s.localAck.Load() {
+				acknowledge(w, r)
+				return
+			}
 			if err := s.forward(ctx, w, r, bodies); err != nil {
 				cancel(err)
 				w.WriteHeader(403)
@@ -86,7 +90,11 @@ func (s *session) run(ctx context.Context, id, prompt string, bodies []string, r
 		return errProof
 	}
 	last := rows[len(rows)-1]
-	if last.Type != "assistant" || bodies != nil && last.Message.Model != Model {
+	expected := Model
+	if s.localAck != nil && s.localAck.Load() {
+		expected = "local-receipt"
+	}
+	if last.Type != "assistant" || bodies != nil && last.Message.Model != expected {
 		return errWork
 	}
 	return nil
@@ -127,6 +135,16 @@ func (s *session) validRequest(data []byte, bodies []string) bool {
 			return false
 		}
 	}
+	var rows []record
+	for _, m := range req.Messages {
+		row := record{Type: m.Role}
+		row.Message.Content = m.Content
+		rows = append(rows, row)
+	}
+	results, err := s.inboxResults(rows, false)
+	if err != nil {
+		return false
+	}
 	n := 0
 	for _, m := range req.Messages {
 		if m.Role != "user" {
@@ -134,7 +152,7 @@ func (s *session) validRequest(data []byte, bodies []string) bool {
 		}
 		var text string
 		if json.Unmarshal(m.Content, &text) == nil {
-			if n < len(bodies) && text == bodies[n] {
+			if n < len(bodies) && text == bodies[n] && (n >= len(s.Pages) || s.Pages[n].Read == nil) {
 				n++
 			}
 			continue
@@ -144,7 +162,11 @@ func (s *session) validRequest(data []byte, bodies []string) bool {
 			return false
 		}
 		for _, b := range parts {
-			if n < len(bodies) && b.Type == "text" && b.Text == bodies[n] {
+			if n < len(bodies) && n < len(s.Pages) && s.Pages[n].Read != nil {
+				if b.Type == "tool_result" && b.ToolID == s.Pages[n].Read.ID && results[b.ToolID] == bodies[n] {
+					n++
+				}
+			} else if n < len(bodies) && b.Type == "text" && b.Text == bodies[n] {
 				n++
 			}
 		}
@@ -199,6 +221,9 @@ func (s *session) tools(ctx context.Context, work string, cancel context.CancelC
 			args, err := json.Marshal(q.GetArguments())
 			if err != nil || len(args) > 128<<10 || q.Params.Name != d.Name {
 				return mcp.NewToolResultError("Invalid arguments"), nil
+			}
+			if s.localAck != nil && s.localAck.Load() {
+				return mcp.NewToolResultError(extraRead), nil
 			}
 			id, err := s.callID(ctx, work, d.Name, args)
 			if err != nil || used[id] || ctx.Err() != nil || s.check() != nil {

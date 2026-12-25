@@ -113,6 +113,7 @@ type LastPage struct {
 	Confirmed bool       `json:"confirmed"`
 }
 type CoordinatorState struct {
+	SelectionDone  bool                           `json:"selection_done,omitempty"`
 	External       map[string]ExternalObservation `json:"external,omitempty"`
 	SharedIntent   *SharedReadIntent              `json:"shared_intent,omitempty"`
 	Calls          map[string]CallBinding         `json:"calls,omitempty"`
@@ -1046,6 +1047,26 @@ func (r *Repository) seal(s CoordinatorState, retired string) error {
 	return r.saveCoordinator(s)
 }
 
+// FinishSelection records a decision to leave the remaining streams unread
+// within this execution's fixed bounds. It never advances a source.
+func (r *Repository) FinishSelection(e Execution) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.execution(e); err != nil {
+		return err
+	}
+	s := r.stateCopy()
+	if s.Closed {
+		return ErrExpired
+	}
+	for _, a := range s.Attempts {
+		if !a.Received || a.Phase != "settled" {
+			return ErrBusy
+		}
+	}
+	s.SelectionDone = true
+	return r.saveCoordinator(s)
+}
 func (r *Repository) ChargeDiscovery(e Execution, n int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1168,4 +1189,41 @@ func (r *Repository) recoverConfirmation() error {
 		return r.saveCoordinator(s)
 	}
 	return ErrCorrupt
+}
+
+// LimitSelection freezes a resumed selection at its original upper bounds.
+// New arrivals remain pending for the next Work. Never move consumption or
+// change the range behind an already exposed directory or a bound call.
+func (r *Repository) LimitSelection(e Execution, bounds map[string]Snapshot) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.execution(e); err != nil {
+		return err
+	}
+	s := r.stateCopy()
+	if s.Closed || s.SelectionDone || s.DiscoveryBytes != 0 || len(s.Calls) != 0 || len(s.Attempts) != 0 || s.SharedIntent != nil {
+		return ErrBusy
+	}
+	for provider, bound := range bounds {
+		now, ok := s.Bounds[provider]
+		if !ok || now.Partition != bound.Partition || now.Through < bound.Through || now.Reclaimed > bound.Through || now.Revision < bound.Revision {
+			return ErrExpired
+		}
+	}
+	changed := false
+	for provider, b := range s.Bounds {
+		through := bounds[provider].Through
+		if through < b.Reclaimed {
+			return ErrExpired
+		}
+		if through < b.Through {
+			b.Through = through
+			s.Bounds[provider] = b
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return r.saveCoordinator(s)
 }

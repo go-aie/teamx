@@ -125,7 +125,7 @@ func (s *inputSession) continuationHistoryCursor(ctx context.Context, limit int)
 		}
 		index, exists := byRef[page.Stream]
 		if !exists {
-			visible, err := s.captureHistory(ctx, page.Stream)
+			visible, err := s.captureRecoveryStream(ctx, page.Stream)
 			if err != nil {
 				return "", err
 			}
@@ -179,7 +179,7 @@ func (h *historyQueries) keepQuery(q *historyQuery, now time.Time) {
 func (s *inputSession) refreshRecoveryStreams(ctx context.Context, streams []historyStream) ([]historyStream, error) {
 	out := slices.Clone(streams)
 	for i, old := range streams {
-		visible, err := s.captureHistory(ctx, old.summary.Ref)
+		visible, err := s.captureRecoveryStream(ctx, old.summary.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -198,6 +198,14 @@ func (s *inputSession) refreshRecoveryStreams(ctx context.Context, streams []his
 			retained[l] = true
 		}
 		for _, l := range old.locations {
+			if s.roomHistoryOnly && old.provider != "room" {
+				if s.private == nil {
+					return nil, errHistoryAccess
+				}
+				if _, err := s.privateHistoryEntry(l); err != nil {
+					return nil, err
+				}
+			}
 			if !retained[l] {
 				return nil, errors.Join(errHistorySnapshot, inputstream.ErrCorrupt)
 			}
@@ -235,4 +243,20 @@ func (s *inputSession) checkRecoveryHistory(ctx context.Context, r *historyRecov
 		}
 		return nil
 	})
+}
+
+func (s *inputSession) captureRecoveryStream(ctx context.Context, ref string) ([]historyStream, error) {
+	if !s.roomHistoryOnly || s.private == nil || ref == roomStreamRef(s.storage.id) {
+		return s.captureHistory(ctx, ref)
+	}
+	all, err := s.storage.repository.RetainedStreams()
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range all {
+		if v.Ref == ref {
+			return []historyStream{{summary: retainedHistorySummary(v, false), provider: v.Provider, bound: v.Snapshot, locations: v.Locations}}, nil
+		}
+	}
+	return nil, errHistoryAccess
 }

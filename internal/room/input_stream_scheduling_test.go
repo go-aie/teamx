@@ -72,6 +72,45 @@ func (s *service) inputStatusFor(id MemberIdentity) func(ctx context.Context) (u
 	return func(ctx context.Context) (unifiedInputStatus, error) { return s.inputStatus(ctx, id) }
 }
 
+func TestCompletedSelectionLeavesUnreadUntilNewArrival(t *testing.T) {
+	h, s := unifiedReaderFixture(t, 0)
+	p, id := s.storage, s.storage.id
+	receivePlatform(t, p, storedGitLab(id, "unread", "events", "7", "42", "unread"))
+	a, err := h.store.LoadAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.TurnNumber = 2
+	a.Turn = &TurnRecord{Number: 2, Status: "running"}
+	if err := h.store.SaveAgent(a); err != nil {
+		t.Fatal(err)
+	}
+	s = startPlatformReader(t, h, p, s.service, 2)
+	if err := p.repository.FinishSelection(s.execution); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.repository.BindCall(s.execution, "late", "unread", 1); !errors.Is(err, inputstream.ErrExpired) {
+		t.Fatal("late read", err)
+	}
+	if err := p.repository.Seal(s.execution); err != nil {
+		t.Fatal(err)
+	}
+	a.Turn.Status = "completed"
+	if err := h.store.SaveAgent(a); err != nil {
+		t.Fatal(err)
+	}
+	check := func(count int, ready bool) {
+		t.Helper()
+		status, err := s.service.inputStatus(h.ctx, id)
+		if err != nil || status.Pending != count || status.Ready != ready || status.Recovery != nil {
+			t.Fatal(status, err)
+		}
+	}
+	check(1, false)
+	receivePlatform(t, p, storedGitLab(id, "new", "events", "7", "42", "new"))
+	check(2, true)
+}
+
 func TestUnifiedRecoveryStatusAndContinuationKeepLifecycleGates(t *testing.T) {
 	h, s := unifiedReaderFixture(t, 0)
 	id := s.storage.id

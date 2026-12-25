@@ -19,6 +19,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
@@ -179,7 +180,7 @@ func TestRemoteMemberV1PendingSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Operation != job.ID || v.Request != link.Digest(job) {
+	if !v.legacyCodexThread() || v.Operation != job.ID || v.Request != link.Digest(job) {
 		t.Fatalf("pending operation or request changed: %s %s", job.ID, link.Digest(job))
 	}
 	if v.Page == nil || !v.Page.Confirmed || v.Page.Call != job.Call || v.Page.Body != link.Fingerprint("original page") {
@@ -400,7 +401,15 @@ func TestRemoteMemberConversation(t *testing.T) {
 		if tool("early", "send", `{"text":"early"}`).Failure == "" {
 			return fail("send before proof")
 		}
-		page, e := send(ctx, link.Event{Kind: "page", Call: j.Call})
+		event := link.Event{Kind: "page", Call: j.Call}
+		if j.Inbox != nil {
+			var dir inputstream.Directory
+			if json.Unmarshal([]byte(*j.Inbox), &dir) != nil || len(dir.Streams) != 1 || dir.Streams[0].Kind != "room" {
+				return fail("invalid directory")
+			}
+			event.Kind, event.Input = "inbox_read", fmt.Sprintf(`{"stream_ref":%q}`, dir.Streams[0].Ref)
+		}
+		page, e := send(ctx, event)
 		if e != nil || page.Page == nil {
 			return fail("page", e, page.Failure)
 		}
@@ -409,6 +418,9 @@ func TestRemoteMemberConversation(t *testing.T) {
 			return fail("proof", e, proof.Failure)
 		}
 		if page.Page.More {
+			if j.Inbox == nil {
+				return fail("batched input advanced")
+			}
 			if tool("premature", "send", `{"text":"too soon"}`).Failure == "" {
 				return fail("work before final page")
 			}
@@ -426,6 +438,9 @@ func TestRemoteMemberConversation(t *testing.T) {
 			}
 		}
 		if strings.Contains(page.Page.Body, "obsolete") {
+			if j.Inbox != nil {
+				return fail("offered Inbox to a page-only device")
+			}
 			close(stale)
 			select {
 			case <-updated:
@@ -476,7 +491,16 @@ func TestRemoteMemberConversation(t *testing.T) {
 		t.Cleanup(stop)
 		reconnect = func() {
 			stop()
-			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, next))
+			// A reconnect can lose the optional Inbox protocol. With
+			// the batch settled, new Room input uses the original page.
+			legacy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Del(link.MemberInboxHeader)
+				r.Header.Del(link.SelectionHeader)
+				r.Header.Del(link.SelectionRecoveryHeader)
+				p.ServeHTTP(w, r)
+			}))
+			t.Cleanup(legacy.Close)
+			t.Cleanup(connectReportedExecutor(t, legacy, p, key, rand.Text(), scope, 1, execute, next))
 		}
 	})
 	close(initialized)
@@ -561,7 +585,10 @@ func TestRemoteMemberConversation(t *testing.T) {
 			t.Fatalf("collaboration chose %q want %q", got, choice)
 		}
 	}
-	d.post(t, "obsolete")
+	if d.proxy.Status().MemberInbox {
+		t.Fatal("retained capability after reconnect")
+	}
+	d.post(t, "obsolete"+strings.Repeat("x", 4<<10))
 	select {
 	case <-stale:
 	case <-time.After(5 * time.Second):
@@ -654,9 +681,14 @@ func (d remoteDM) checkPlatformDenied(t *testing.T) {
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
 	t.Run("without-thread", testRemoteWithoutThread)
-	for _, mode := range []string{"reply", "fresh", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
+	for _, mode := range []string{"reply", "inbox", "fresh", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			code := rand.Text()[:8]
+			if mode == "inbox" {
+				// An incomplete preview requires active reading. Verify
+				// the entire value, including the suffix, after restart.
+				code = strings.Repeat("x", 4<<10) + code
+			}
 			testRemoteProofContinuation(t, "请只回复代号 "+code, code, mode)
 		})
 	}
@@ -681,12 +713,36 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		var body string
 		first := !j.Resume && j.Recovery == nil
 		if !j.Resume {
-			reply, err := send(ctx, link.Event{Kind: "page", Call: j.Call})
+			event := link.Event{Kind: "page", Call: j.Call}
+			if mode == "inbox" {
+				var directory inputstream.Directory
+				if j.Inbox == nil || json.Unmarshal([]byte(*j.Inbox), &directory) != nil || len(directory.Streams) != 1 || directory.Streams[0].Kind != "room" || strings.Contains(*j.Inbox, question) || strings.Contains(j.Prompt[0].Text, question) {
+					t.Error("invalid directory or early body")
+					return zero, ErrIdentity
+				}
+				listed, err := send(ctx, link.Event{Kind: "inbox_list", Call: j.Call, Input: "{}"})
+				if err != nil || listed.Output != *j.Inbox || listed.Page != nil {
+					t.Error("list", err, listed.Failure)
+					return zero, ErrIdentity
+				}
+				event.Kind, event.Input = "inbox_read", fmt.Sprintf(`{"stream_ref":%q,"limit":1}`, directory.Streams[0].Ref)
+				if _, err := send(ctx, link.Event{Kind: "page", Call: j.Call}); err == nil {
+					t.Error("page downgrade")
+				}
+			}
+			reply, err := send(ctx, event)
 			if err != nil || reply.Page == nil {
 				t.Error("page", err, reply.Failure)
 				return zero, ErrRequest
 			}
 			body = reply.Page.Body
+			if mode == "inbox" {
+				for _, bad := range []link.Event{event, {Kind: "proof", Call: rand.Text(), Body: body}, {Kind: "proof", Call: j.Call, Body: body[:len(body)-1]}, {Kind: "cli", Call: "early", Args: []string{"send"}, Input: `{"text":"too early"}`}} {
+					if got, e := send(ctx, bad); e != nil || got.Failure == "" || got.Page != nil {
+						t.Error("second page, invalid proof or early work", bad.Kind, e)
+					}
+				}
+			}
 			if first {
 				select {
 				case saved <- savedPage{j, body}:
@@ -720,7 +776,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			default:
 				return zero, ErrIdentity
 			}
-			if old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
+			if (j.Inbox != nil) != (mode == "inbox") || j.Inbox != nil && *j.Inbox != "" || old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
 				t.Error("wrong continuation")
 				return zero, ErrIdentity
 			}
@@ -919,7 +975,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		return
 	}
 	d.check(t, start, q, want, 6*time.Second)
-	if fresh {
+	if fresh || mode == "inbox" {
 		return
 	}
 	// Reconstruct the disk image at the crash boundary after Room commit and finish.
@@ -1274,6 +1330,13 @@ func (d *remoteDM) reopenRecovery(t *testing.T) {
 	}
 	d.m = directTestManager(t, old.store.dir, old.defaultRuntime)
 	d.m.config, d.m.workers = old.config, old.workers
+	// Synthetic notifications must age on the same clock after restart.
+	d.m.notifications.Clock = old.notifications.Clock
+	for source, adapter := range old.notificationAdapters {
+		if _, ok := adapter.Source.(remoteTextSource); ok {
+			d.m.notificationAdapters[source] = adapter
+		}
+	}
 	d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, rand.Text())
 }
 

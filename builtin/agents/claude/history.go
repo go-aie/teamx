@@ -14,12 +14,14 @@ type record struct {
 	Type, SessionID, UUID, Version, Cwd, ParentUUID string
 	IsSidechain                                     bool
 	Message                                         struct {
-		Role, Model string
-		Content     json.RawMessage
+		Role, Model, ID string
+		Content         json.RawMessage
 	}
 }
 type block struct {
 	Type, ID, Name, Text string
+	Content              json.RawMessage
+	IsError              bool   `json:"is_error"`
 	ToolID               string `json:"tool_use_id"`
 	Input                json.RawMessage
 }
@@ -60,6 +62,7 @@ func (s *session) parse(data []byte) ([]record, error) {
 	var rows []record
 	ids := map[string]bool{}
 	parent := ""
+	var batch []record
 	for line := range bytes.Lines(data) {
 		var r record
 		if json.Unmarshal(line, &r) != nil || r.SessionID != s.Thread {
@@ -68,20 +71,41 @@ func (s *session) parse(data []byte) ([]record, error) {
 		if r.Type == "queue-operation" || r.Type == "last-prompt" {
 			continue
 		}
-		if r.Cwd != s.Workspace || r.Version != Version || r.IsSidechain || r.UUID == "" || ids[r.UUID] || r.ParentUUID != parent || r.Type != r.Message.Role || (r.Type != "user" && r.Type != "assistant") {
+		if r.Cwd != s.Workspace || r.Version != Version || r.IsSidechain || r.UUID == "" || ids[r.UUID] || r.Type != r.Message.Role || (r.Type != "user" && r.Type != "assistant") {
 			return nil, errProof
+		}
+		if r.ParentUUID != parent || len(batch) > 0 {
+			// Claude links parallel MCP results to their own tool_use
+			// records instead of the preceding result. Only accept a
+			// complete, ordered Inbox batch with all extra reads rejected.
+			first := len(batch) == 0
+			if first {
+				i := slices.IndexFunc(rows, func(row record) bool { return row.UUID == r.ParentUUID })
+				if i < 0 || len(rows)-i < 2 {
+					return nil, errProof
+				}
+				batch = rows[i:]
+			}
+			if !inboxSibling(batch[0], r, first) || batch[0].Message.ID == "" || batch[0].Message.ID != batch[len(batch)-1].Message.ID {
+				return nil, errProof
+			}
+			batch = batch[1:]
 		}
 		ids[r.UUID] = true
 		parent = r.UUID
 		rows = append(rows, r)
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 || len(batch) > 0 {
 		return nil, errProof
 	}
 	return rows, nil
 }
 
 func (s *session) proof(rows []record) ([]string, error) {
+	results, err := s.inboxResults(rows, true)
+	if err != nil {
+		return nil, err
+	}
 	var bodies []string
 	for _, r := range rows {
 		if len(bodies) == len(s.Pages) {
@@ -92,6 +116,9 @@ func (s *session) proof(rows []record) ([]string, error) {
 			continue
 		}
 		text := r.text()
+		if p.Read != nil {
+			text = results[p.Read.ID]
+		}
 		if text == "" || digest(text) != p.Body {
 			return nil, errProof
 		}

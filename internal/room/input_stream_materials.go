@@ -36,6 +36,12 @@ func (s *inputSession) checkMaterials(ctx context.Context, notices []materialNot
 	if err := s.check(ctx); err != nil {
 		return err
 	}
+	if s.private != nil && len(notices) > 0 && !notices[0].request.Local {
+		if len(accesses) != 0 {
+			return ErrIdentity
+		}
+		return s.checkPrivateMaterials(ctx, notices)
+	}
 	if m := s.service.materialAttachments; m != nil {
 		reader := attachmentReader{s.storage.id, s.execution.Turn}
 		platformNotices := notices

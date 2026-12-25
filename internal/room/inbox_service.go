@@ -151,6 +151,9 @@ func (s *service) stopInboxLocked(ctx context.Context, membership string) error 
 // Query admission also checks targets when no backlog exists. Collaboration
 // state and model budgets do not participate in notification admission.
 func (m *roomManager) checkNotificationTargetLocked(ctx context.Context, owner RoomIdentity, target notification.Target) error {
+	return m.checkSourceTargetLocked(ctx, owner, target, notification.SourceID{}, "")
+}
+func (m *roomManager) checkSourceTargetLocked(ctx context.Context, owner RoomIdentity, target notification.Target, source notification.SourceID, platformID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -177,7 +180,7 @@ func (m *roomManager) checkNotificationTargetLocked(ctx context.Context, owner R
 			return err
 		}
 	}
-	if !memberEligible(roster, target.AgentID, target.MembershipID, canReceiveNotifications) {
+	if !memberEligible(roster, target.AgentID, target.MembershipID, m.privateRecipient(id, source, platformID)) {
 		return ErrIdentity
 	}
 	return nil
