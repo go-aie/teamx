@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,31 +43,46 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 	testRemoteMemberMode(t, os.Getenv("TEAMX_REMOTE_MEMBER_REAL"))
 }
 func testRemoteMemberMode(t *testing.T, mode string) {
-	if mode == "claude-pairs" {
+	if mode == "claude-recovery-faults" {
+		for _, path := range []string{"claude-missing-resume", "claude-missing-fresh", "claude-partial", "claude-lifecycle", "claude-disconnect"} {
+			t.Run(path, func(t *testing.T) { testRemoteMemberMode(t, path) })
+		}
+		return
+	}
+	if mode == "claude-recovery-pairs" || mode == "claude-pairs" {
+		paths := []string{"native", "claude", "claude-resume", "claude-fresh"}
+		if mode == "claude-pairs" {
+			paths = paths[:2]
+		}
 		for i := range 3 {
 			t.Setenv("TEAMX_R0C_CODE", rand.Text()[:7])
-			order := []string{"native", "worker"}
-			if i == 1 {
-				slices.Reverse(order)
-			}
-			for _, path := range order {
-				t.Run(path, func(t *testing.T) {
+			for j := range paths {
+				path := paths[(i+j)%len(paths)]
+				name := path
+				if mode == "claude-pairs" && name == "claude" {
+					name = "worker"
+				}
+				t.Run(name, func(t *testing.T) {
 					if path == "native" {
 						compareNativeClaude(t)
 						return
 					}
-					testRemoteMemberMode(t, "claude")
+					testRemoteMemberMode(t, path)
 				})
 			}
 		}
 		return
 	}
 	instances := mode == "instances" || mode == "group-instances"
+	partial := mode == "claude-partial"
 	lifecycle := mode == "claude-lifecycle"
 	disconnect := mode == "claude-disconnect"
 	lostExit := make(chan link.Event, 1)
 	var droppedSession string
-	claude := disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group"
+	missing := mode == "claude-missing-resume" || mode == "claude-missing-fresh"
+	fresh := mode == "claude-fresh" || mode == "claude-missing-fresh"
+	recovery := mode == "claude-resume" || fresh || missing
+	claude := partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group"
 	var runtime string
 	if claude {
 		runtime = "writer"
@@ -73,7 +90,7 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	if instances {
 		runtime = "personal"
 	}
-	interrupt := mode == "proof" || mode == "claude-proof"
+	interrupt := recovery || mode == "proof" || mode == "claude-proof"
 	reads := mode == "read" || mode == "claude-read"
 	group := mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
 	if !claude && mode != "1" && !instances && !interrupt && !reads && !group {
@@ -90,6 +107,9 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	}
 	var mu sync.Mutex
 	counts := map[string]int{}
+	var jobs []link.Job
+	var published memberPublication
+	var sendEvent string
 	var restart func()
 	d := newRemoteInstance(t, reads, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +141,15 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 					}
 				}
 				counts[kind]++
+				if (partial || lifecycle || disconnect) && kind == "send" && published.Operation == "" {
+					published = memberPublication{Operation: e.Operation, ID: link.Digest([]string{e.Operation, e.Call})}
+					if json.Unmarshal([]byte(e.Input), &published.Message) != nil {
+						t.Error("invalid publication")
+					}
+					sendEvent = e.ID
+				} else if lifecycle && kind == "send" && (sendEvent != e.ID || published.Operation != e.Operation || published.ID != link.Digest([]string{e.Operation, e.Call})) {
+					t.Error("new send after lost response")
+				}
 				if disconnect && kind == "finish" {
 					session := r.Header.Get("X-Worker-Session")
 					if droppedSession == "" {
@@ -147,16 +176,37 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 					}
 					counts["read_"+operation]++
 				}
-				loseReply := lifecycle && kind == "send" && counts[kind] == 1
-				loseProof := interrupt && kind == "proof" && counts[kind] == 1
+				loseReply := (partial || lifecycle) && kind == "send" && counts[kind] == 1
+				loseProof := interrupt && (!recovery || len(jobs) == 1) && kind == "proof" && counts[kind] == 1
 				mu.Unlock()
+				if recovery && kind == "claim" {
+					out := httptest.NewRecorder()
+					p.ServeDevice(out, r, "http://"+r.Host)
+					var reply link.Reply
+					if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Job == nil {
+						t.Error("claim", out.Code)
+						w.WriteHeader(409)
+						return
+					}
+					mu.Lock()
+					jobs = append(jobs, *reply.Job)
+					mu.Unlock()
+					w.Write(out.Body.Bytes())
+					return
+				}
 				if loseReply {
 					out := httptest.NewRecorder()
 					p.ServeDevice(out, r, "http://"+r.Host)
 					if out.Code != 200 {
 						t.Error("send not committed", out.Code)
 					}
-					w.WriteHeader(http.StatusServiceUnavailable)
+					if partial {
+						// The Room committed send, but the CLI never receives
+						// its result or completes the private turn.
+						w.WriteHeader(http.StatusConflict)
+					} else {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					}
 					return
 				}
 				if loseProof {
@@ -233,6 +283,27 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		}
 		restart()
 	})
+	if partial {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		code := rand.Text()[:8]
+		user := d.post(t, "只回复 "+code+"。")
+		done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber > 0 })
+		if done.Agent.Turn.Status != "failed" || done.Agent.Turn.EndKind == "member_work_pending" || done.WorkContinuation == nil || d.proxy.Status().Capacity != 1 {
+			t.Fatal("incorrect release decision", done.Error)
+		}
+		d.reopenRecovery(t)
+		current := inspectMember(t, ctx, d.svc.target(d.id.MembershipID), d.id)
+		room, err := d.svc.store.LoadRoom()
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil || current.Active || current.WorkContinuation == nil || current.WorkContinuation.State != "blocked" || current.WorkContinuation.WorkID != done.WorkContinuation.WorkID ||
+			!published.committed(room, d.id) || published.Message.Text != code || room.LatestSeq != user.Seq+1 || counts["send"] != 1 || counts["claim"] != 1 || counts["finish"] != 1 {
+			t.Fatal("publication was lost or reoffered", err, counts, current.WorkContinuation)
+		}
+		t.Log("published, private turn interrupted", current.Status, counts)
+		return
+	}
 	if disconnect {
 		code := rand.Text()[:8]
 		d.post(t, "只回复 "+code+"。")
@@ -241,6 +312,19 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		case exit = <-lostExit:
 		case <-time.After(time.Minute):
 			t.Fatal("no exit")
+		}
+		roomBefore, e := d.svc.store.LoadRoom()
+		mu.Lock()
+		committed := published.Operation == exit.Operation && published.committed(roomBefore, d.id)
+		mu.Unlock()
+		if e != nil || !committed {
+			t.Fatal("missing published portion before device settlement", e)
+		}
+		gen := recoveryWork(t, d).CurrentExecution.Generation
+		old := filepath.Join(d.svc.store.dir, "agents", d.id.MembershipID, gen)
+		factory := d.svc.memberBackend(snapshotRunner(t, d.svc.store, d.id)).profile.remote
+		if factory.CheckResume(old) == nil || factory.CheckReset(old) == nil {
+			t.Fatal("released without device exit")
 		}
 		if s := d.proxy.Status(); !s.Pending(exit.Operation) || s.Capacity != 0 || exit.Failure != "" {
 			t.Fatal("premature slot release or failed job")
@@ -269,6 +353,10 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		mu.Lock()
 		defer mu.Unlock()
 		t.Log("lifecycle events", counts)
+		room, err := d.svc.store.LoadRoom()
+		if err != nil || !published.committed(room, d.id) {
+			t.Fatal("lost original publication", err)
+		}
 		if counts["page"] != 3 || counts["proof"] != 3 || counts["send"] != 2 || counts["claim"] != 3 || counts["finish"] != 3 {
 			t.Fatal("unexpected lifecycle counts", counts)
 		}
@@ -356,7 +444,7 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	if claude {
 		steps = append(steps[:2], steps[3])
 	}
-	if interrupt {
+	if interrupt && !recovery {
 		steps = steps[:1]
 	}
 	mail := testMail{subject: "TeamX-Read-Test-" + rand.Text()[:8], code: rand.Text()[:8]}
@@ -392,7 +480,74 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		start := time.Now()
 		user := d.post(t, step.question)
 		attempts := 1
-		if interrupt {
+		if recovery && i == 0 {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			pending := waitRemoteWorkPending(t, ctx, d)
+			old := recoveryWork(t, d)
+			if old.Closure != nil || len(old.Pages) != 1 || old.Pages[0].Evidence == nil || !old.Pages[0].Evidence.Received || old.Pages[0].Through != user.Seq || d.proxy.Status().Capacity != 1 {
+				t.Fatal("missing original receipt")
+			}
+			mu.Lock()
+			if len(jobs) != 1 || counts["authorize"] != 0 || counts["send"] != 0 || counts["finish"] != 1 {
+				t.Error("work before confirmation", counts)
+			}
+			mu.Unlock()
+			if root := os.Getenv("TEAMX_D3A_OUTPUT"); root != "" {
+				saveRecoverySample(t, root, dir, d, pending.CurrentGeneration)
+			}
+			if missing {
+				// Quarantine only this isolated CLI history, preserving the
+				// device receipt, account binding and original checkpoint.
+				files, _ := filepath.Glob(filepath.Join(dir, "runtime-writer", "*", "sessions", pending.CurrentGeneration, "config", "projects", "*", "*.jsonl"))
+				if len(files) != 1 {
+					t.Fatal("missing original history")
+				}
+				saved := files[0] + ".held"
+				if err := os.Rename(files[0], saved); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := os.Rename(saved, files[0]); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			start = time.Now()
+			restart()
+			d.reopenRecovery(t)
+			if fresh {
+				d.rotateRecovery(t, pending.CurrentGeneration)
+			}
+			if reopened := recoveryWork(t, d); reopened.WorkID != old.WorkID || !reflect.DeepEqual(reopened.Pages, old.Pages) {
+				t.Fatal("lost original proof")
+			}
+			resumeRemoteWork(t, d, 10*time.Second)
+			done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber >= 2 })
+			w := recoveryWork(t, d)
+			if missing && !fresh {
+				room, err := d.svc.store.LoadRoom()
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil || done.WorkContinuation == nil || done.WorkContinuation.State != "blocked" || w.WorkID != old.WorkID || !reflect.DeepEqual(w.Pages, old.Pages) || w.Closure != nil || len(jobs) != 2 || !validRecoveryJobs(jobs[0], jobs[1], w, false) ||
+					counts["page"] != 1 || counts["proof"] != 1 || counts["authorize"] != 0 || counts["send"] != 0 || counts["finish"] != 2 || room.LatestSeq != user.Seq || room.Members[0].ReadThrough != user.Seq || d.proxy.Status().Capacity != 1 {
+					t.Fatal("missing history did not stop original thread", done.Error, counts)
+				}
+				t.Log("original history missing", done.Status, counts)
+				return
+			}
+			if done.WorkContinuation != nil || done.Agent.Turn.EndKind != "end_turn" || w.WorkID != old.WorkID || w.Closure == nil || w.Closure.Execution != w.CurrentExecution || w.Closure.EndKind != "end_turn" || len(w.Pages) != 0 || w.AutoResumeAttempts != 1 || w.Origin.Execution != old.CurrentExecution || w.CurrentExecution.Turn != 2 || (old.CurrentExecution.Generation != w.CurrentExecution.Generation) != fresh {
+				t.Fatal("recovery did not close original Work", done.Error, done.Status, done.WorkContinuation, done.Rotation)
+			}
+			mu.Lock()
+			if len(jobs) != 2 || !validRecoveryJobs(jobs[0], jobs[1], w, fresh) || !d.proxy.Status().CompletedMember(jobs[1].ID, jobs[1].Member, jobs[1].Binding.Generation, link.Digest(jobs[1])) {
+				t.Error("wrong recovery operation")
+			} else {
+				t.Logf("work=%s generation=%s -> %s through=%d operations=%s -> %s recovery_ms=%d", w.WorkID, old.CurrentExecution.Generation, w.CurrentExecution.Generation, old.Pages[0].Through, jobs[0].ID, jobs[1].ID, time.Since(start).Milliseconds())
+			}
+			mu.Unlock()
+			attempts = 2
+		} else if interrupt && !recovery {
 			attempts = 2
 			resumeRemoteWork(t, d, 90*time.Second)
 		}
@@ -405,7 +560,11 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		if reads && (mail.search.Load() != 1 || mail.body.Load() != 1 || i == 0 && counts["tools_run"] != 2 || i == 2 && counts["tools_list"] == 0) {
 			t.Error("unexpected read behavior", counts, "search requests", mail.search.Load(), "body requests", mail.body.Load())
 		}
-		if counts["page"] != 1 || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
+		pages := 1
+		if fresh && i == 0 {
+			pages = 2
+		}
+		if counts["page"] != pages || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
 			t.Error("unexpected calls", counts)
 		}
 		t.Log("events", counts)
@@ -413,7 +572,22 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		mu.Unlock()
 	}
 	if claude {
-		logClaudeUsage(t, filepath.Join(dir, "runtime-writer", "*", "sessions", "*"))
+		homes, _ := filepath.Glob(filepath.Join(dir, "runtime-writer", "*", "sessions", "*"))
+		want := 1
+		if fresh {
+			want = 2
+		}
+		if missing {
+			// The original native file remains quarantined until this test exits.
+			homes = slices.DeleteFunc(homes, func(home string) bool { return filepath.Base(home) == jobs[0].Binding.Generation })
+			want--
+		}
+		if len(homes) != want {
+			t.Fatal("wrong native session count", len(homes))
+		}
+		for _, home := range homes {
+			logClaudeUsage(t, home)
+		}
 		return
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "sessions", "*", "native", "sessions", "*", "*", "*", "rollout-*.jsonl"))
@@ -778,4 +952,45 @@ func exerciseClaudeLifecycle(t *testing.T, d remoteDM, restart func()) {
 	if state, err := d.svc.store.LoadRoom(); err != nil || state.Members[0].ReadThrough != silent.Seq {
 		t.Fatal("consumed after revocation", err)
 	}
+}
+
+func validRecoveryJobs(old, next link.Job, w workContinuation, fresh bool) bool {
+	b := old.Binding
+	b.Generation = w.CurrentExecution.Generation
+	if old.ID == next.ID || next.Binding != b || old.Member != next.Member || old.Runtime != next.Runtime || next.Previous != nil || next.Resume == fresh ||
+		len(next.Prompt) != 1 || !strings.Contains(next.Prompt[0].Text, "work_history_") {
+		return false
+	}
+	r := next.Recovery
+	if !fresh {
+		return r == nil && next.Call == old.Call
+	}
+	return r != nil && r.Operation == old.ID && r.Request == link.Digest(old) && r.Generation == old.Binding.Generation && r.Work == w.WorkID && r.Call == old.Call && next.Call != old.Call
+}
+
+// Save only isolated test evidence. The device pairing and gateway credentials
+// must never be copied out of the temporary Worker directory.
+func saveRecoverySample(t *testing.T, root, dir string, d remoteDM, generation string) {
+	t.Helper()
+	out, err := os.MkdirTemp(root, "claude-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := filepath.Join(d.svc.store.dir, "agents", d.id.MembershipID)
+	owner := filepath.Join(dir, "runtime-writer", "*")
+	session := filepath.Join(owner, "sessions", generation)
+	for _, pattern := range []string{filepath.Join(session, "config", "projects", "*", "*.jsonl"), filepath.Join(session, "claude.json"), filepath.Join(owner, "receipt.json"), filepath.Join(member, generation, "remote.json"), filepath.Join(member, "agent.json"), filepath.Join(member, "continuation.json")} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) != 1 {
+			t.Fatal("missing test evidence", filepath.Base(pattern), err)
+		}
+		data, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, filepath.Base(files[0])), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("original evidence", filepath.Base(out))
 }

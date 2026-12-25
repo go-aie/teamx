@@ -794,4 +794,43 @@ func TestRuntimeReconciliation(t *testing.T) {
 	if err := <-done; err != nil || !p.Status().CompletedMember(job.ID, job.Member, binding.Generation, link.Digest(job)) {
 		t.Fatal("original member turn did not settle", err)
 	}
+
+	// A successful finish is not a pre-release failure, even on a new
+	// connection that offers the recovery capability.
+	fresh := job
+	fresh.ID, fresh.Call, fresh.Binding.Generation = rand.Text(), rand.Text(), "next"
+	fresh.Recovery = &link.MemberRecovery{Operation: job.ID, Request: link.Digest(job), Generation: binding.Generation, Work: rand.Text(), Call: job.Call, ContextDigest: link.Fingerprint("context")}
+	if !h.ExecutionScope().AllowsJob(fresh) {
+		t.Fatal("invalid recovery fixture")
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := p.RunMember(ctx, id, fresh, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) || !p.Status().CompletedMember(job.ID, job.Member, binding.Generation, link.Digest(job)) {
+			t.Fatal("unverified replacement or lost receipt", err)
+		}
+	}
+	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true})
+	if code != 200 || report(s, list) != 200 || !p.Status().MemberRecovery {
+		t.Fatal("recovery negotiation")
+	}
+	reject()
+	p.current.complete(link.Event{Operation: job.ID, Request: link.Digest(job), Failure: link.ErrMemberWorkPending.Error()})
+	if err := p.save(p.current); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(p.path, scope)
+	if err != nil || p.Status().MemberRecovery || !p.current.Turns[job.ID].unreleased(job.Member, job.Runtime, *fresh.Recovery) {
+		t.Fatal("restart must retain only the exit evidence", err)
+	}
+	s, code = p.handle(ctx, id, "connect", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true})
+	if code != 200 || report(s, list) != 200 || !p.Status().MemberRecovery {
+		t.Fatal("recovery renegotiation")
+	}
+	fresh.Recovery.Request = link.Digest("changed")
+	reject()
+	fresh.Recovery.Request = link.Digest(job)
+	if _, code := connect(true); code != 200 || p.Status().MemberRecovery {
+		t.Fatal("old worker inherited recovery")
+	}
+	reject()
 }

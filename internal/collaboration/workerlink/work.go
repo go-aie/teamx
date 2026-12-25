@@ -90,6 +90,12 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Tools != "" && (j.Tools != MemberReadTools || !s.Members || j.Member == "" || !j.BriefActivity) {
 		return false
 	}
+	if r := j.Recovery; r != nil {
+		if j.Backend != Claude || j.Tools != "" || j.Resume || j.Previous != nil || !validGeneration(r.Generation) || r.Generation == j.Binding.Generation ||
+			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || r.Call == j.Call || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
+			return false
+		}
+	}
 	if p := j.Previous; p != nil && (!s.Members || j.Member == "" || !j.Resume || len(p.Call) != 26 || p.Call == j.Call || len(p.BodySHA256) != 64) {
 		return false
 	}
@@ -111,9 +117,21 @@ func (s Scope) AllowsJob(j Job) bool {
 		j.Assignment == "" && j.Parent == "" && j.SourceDigest == "" && len(j.Call) == 26 && j.Instructions != ""
 }
 
+// MemberRecovery binds a new, read-only context delivery to the exact
+// unreleased operation. Call belongs to the old page, Job.Call to the new one.
+type MemberRecovery struct {
+	Operation, Request, Generation, Work, Call, ContextDigest string
+}
+
+func validDigest(s string) bool {
+	_, err := hex.DecodeString(s)
+	return len(s) == 64 && err == nil
+}
+
 type Job struct {
-	Backend string `json:",omitempty"`
-	Runtime string `json:",omitempty"`
+	Recovery *MemberRecovery `json:",omitempty"`
+	Backend  string          `json:",omitempty"`
+	Runtime  string          `json:",omitempty"`
 	// Omitted on legacy jobs to retain the exact original request digest.
 	Model         string            `json:",omitempty"`
 	Effort        string            `json:",omitempty"`
@@ -264,7 +282,10 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.Tools != "" && !c.MemberRead || !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
+		if v.Job.Recovery != nil && !c.MemberRecovery || v.Job.Tools != "" && !c.MemberRead {
+			return
+		}
+		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
 		if (c.Runtimes[t.Runtime].Backend == Claude) != (v.Job.Backend == Claude) {

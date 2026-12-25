@@ -359,6 +359,8 @@ func (b dshBackend) sessionGuides(lead bool) (string, string) {
 	return guide, strings.TrimSpace(dshBackendGuide)
 }
 
+const rotatedSessionNotice = "\n\nSession context: explicitly rotated; private context has been reset."
+
 // Frozen per generation. Dynamic policy, capabilities and pending work are
 // supplied separately by prepareTurn.
 func (b dshBackend) sessionInstructions(opts SessionOptions, ref sessionReference, operator string, lead bool) string {
@@ -387,7 +389,7 @@ func (b dshBackend) sessionInstructions(opts SessionOptions, ref sessionReferenc
 		instructions += "\n\nInbox entry mode: " + mcpInboxContract + ". Use the discovered inbox_read MCP tool with turn_number=current_turn. Omit cursor to retry the first page; pass next_cursor to continue until has_more=false. Consumption confirms complete server output, independently of business success. Missing images remain unverified. The consumption CLI is disabled for this turn. On an Inbox recovery wake, read first and check existing matters/action receipts before continuing; never repeat confirmed actions or resend unknown outcomes."
 	}
 	if ref.Directory != "" && ref.Directory != filepath.Base(dshStateDir(opts.StatePath)) {
-		instructions += "\n\nSession context: explicitly rotated; private context has been reset."
+		instructions += rotatedSessionNotice
 	}
 
 	return instructions

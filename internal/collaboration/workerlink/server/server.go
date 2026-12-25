@@ -60,16 +60,17 @@ type snapshot struct {
 	Report            *workerlink.Report
 }
 type Proxy struct {
-	runtimeList bool
-	memberRead  bool // only the current authenticated session
-	work        map[string]*operation
-	mu          sync.Mutex
-	current     snapshot
-	path        string
-	writer      *persistence.Writer
-	changed     chan struct{}
-	lastSync    time.Time
-	wait        time.Duration
+	runtimeList    bool
+	memberRecovery bool
+	memberRead     bool // only the current authenticated session
+	work           map[string]*operation
+	mu             sync.Mutex
+	current        snapshot
+	path           string
+	writer         *persistence.Writer
+	changed        chan struct{}
+	lastSync       time.Time
+	wait           time.Duration
 }
 
 // GrantIdentity reads the routing fields without recovering or changing turns.
@@ -304,6 +305,7 @@ func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expir
 type Status struct {
 	Runtimes           map[string]workerlink.Report
 	Runtime            string
+	MemberRecovery     bool
 	MemberRead         bool
 	Scope              workerlink.Scope
 	Name               string
@@ -368,7 +370,7 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{MemberRead: p.memberRead,
+	v := Status{MemberRecovery: p.memberRecovery, MemberRead: p.memberRead,
 		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
@@ -422,6 +424,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 		return
 	}
 	q.RuntimeList = r.Header.Get(workerlink.RuntimeHeader) == workerlink.RuntimeProtocol
+	q.MemberRecovery = r.Header.Get(workerlink.MemberRecoveryHeader) == workerlink.ClaudeRecovery
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
 	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
 	w.Header().Set("Content-Type", "application/json")
@@ -494,6 +497,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				return result, 426
 			}
 			p.runtimeList = q.RuntimeList && h.Scope.Execution && h.Scope.Member == ""
+			p.memberRecovery = q.MemberRecovery && p.runtimeList && h.ExecutionScope().Members
 			p.memberRead = q.MemberRead && h.ExecutionScope().Members
 			p.lastSync = time.Now()
 		case "recheck":

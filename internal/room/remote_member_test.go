@@ -646,16 +646,20 @@ func (d remoteDM) checkPlatformDenied(t *testing.T) {
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
 	t.Run("without-thread", testRemoteWithoutThread)
-	t.Run("reply", func(t *testing.T) {
-		code := rand.Text()[:8]
-		testRemoteProofContinuation(t, "请只回复代号 "+code, code)
-	})
+	for _, mode := range []string{"reply", "fresh", "fresh-correction"} {
+		t.Run(mode, func(t *testing.T) {
+			code := rand.Text()[:8]
+			testRemoteProofContinuation(t, "请只回复代号 "+code, code, mode)
+		})
+	}
 	t.Run("silent", func(t *testing.T) {
-		testRemoteProofContinuation(t, "请保持静默，不要回复。", "")
+		testRemoteProofContinuation(t, "请保持静默，不要回复。", "", "silent")
 	})
 }
 
-func testRemoteProofContinuation(t *testing.T, question, want string) {
+func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
+	fresh := mode == "fresh" || mode == "fresh-correction"
+	proved, corrected := make(chan struct{}), make(chan struct{})
 	type savedPage struct {
 		job  link.Job
 		body string
@@ -665,6 +669,7 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		var zero agent.TurnResult
 		var body string
+		first := !j.Resume && j.Recovery == nil
 		if !j.Resume {
 			reply, err := send(ctx, link.Event{Kind: "page", Call: j.Call})
 			if err != nil || reply.Page == nil {
@@ -672,7 +677,32 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 				return zero, ErrRequest
 			}
 			body = reply.Page.Body
-			saved <- savedPage{j, body}
+			if first {
+				select {
+				case saved <- savedPage{j, body}:
+				default:
+					return zero, ErrIdentity
+				}
+			} else {
+				var old savedPage
+				select {
+				case old = <-saved:
+				default:
+					return zero, ErrIdentity
+				}
+				if !fresh || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
+					return zero, ErrIdentity
+				}
+				for _, bad := range []link.Event{
+					{Kind: "proof", Call: old.job.Call, Body: old.body},
+					{Kind: "proof", Call: j.Call, Body: old.body},
+					{Kind: "cli", Call: "early", Args: []string{"send"}, Input: `{"text":"forbidden"}`},
+				} {
+					if reply, err := send(ctx, bad); err != nil || reply.Failure == "" {
+						t.Error("accepted old proof or premature publication", err)
+					}
+				}
+			}
 		} else {
 			var old savedPage
 			select {
@@ -691,16 +721,39 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 			t.Error("proof", err, proof.Failure)
 			return zero, ErrIdentity
 		}
-		if !j.Resume {
+		if first {
 			return zero, link.ErrMemberWorkPending
 		}
+		if mode == "fresh-correction" {
+			close(proved)
+			select {
+			case <-corrected:
+			case <-ctx.Done():
+				return zero, ctx.Err()
+			}
+			if _, err := send(ctx, link.Event{Kind: "authorize", Call: j.Call}); !errors.Is(err, link.ErrAuthorization) {
+				t.Error("stale request passed the model gate", err)
+			}
+			return zero, link.ErrAuthorization
+		}
 		// Only the original device copy supplies the request on resume.
-		var page struct{ Entries []inputRoomBody }
-		if json.Unmarshal([]byte(body), &page) != nil || len(page.Entries) != 1 || page.Entries[0].Author != humanCaller.Author {
+		var page struct {
+			Entries   []inputRoomBody
+			Confirmed *agentRoomMessage `json:"confirmed_request"`
+		}
+		var request string
+		if json.Unmarshal([]byte(body), &page) != nil {
+			return zero, ErrInvalid
+		}
+		if fresh && page.Confirmed != nil && page.Confirmed.Author == humanCaller.Author {
+			request = page.Confirmed.Text
+		} else if !fresh && len(page.Entries) == 1 && page.Entries[0].Author == humanCaller.Author {
+			request = page.Entries[0].Text
+		} else {
 			t.Error("expected a single human request")
 			return zero, ErrIdentity
 		}
-		request := page.Entries[0].Text
+
 		if code, ok := strings.CutPrefix(request, "请只回复代号 "); ok {
 			sent, err := send(ctx, link.Event{Kind: "cli", Args: []string{"send"}, Call: "once", Input: fmt.Sprintf(`{"text":%q}`, code)})
 			if err != nil || sent.Failure != "" {
@@ -714,10 +767,18 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 		last <- j
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
-	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+	runtime := ""
+	if fresh {
+		runtime = "writer"
+	}
+	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		if fresh {
+			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
+		} else {
+			t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		}
 	})
 	start := time.Now()
 	q := d.post(t, question)
@@ -728,18 +789,30 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 	if err != nil || before.LatestSeq != q.Seq || before.Members[0].ReadThrough != q.Seq {
 		t.Fatal("expected confirmed input without a publication", pending.Status, err)
 	}
-	// Reopen the Server storage, keeping the same device and original thread.
-	old := d.m
-	if err := old.close(); err != nil {
-		t.Fatal(err)
+	d.reopenRecovery(t)
+	if fresh {
+		d.rotateRecovery(t, pending.CurrentGeneration)
 	}
-	d.m = directTestManager(t, old.store.dir, old.defaultRuntime)
-	d.m.config, d.m.workers = old.config, old.workers
-	d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, "resume-dm")
 	resumeRemoteWork(t, d, 10*time.Second)
+	if mode == "fresh-correction" {
+		select {
+		case <-proved:
+		case <-ctx.Done():
+			t.Fatal("missing recovery proof")
+		}
+		d.post(t, "别发了。")
+		close(corrected)
+	}
 	done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
 		return !s.Active && s.Agent != nil && s.Agent.TurnNumber >= 2
 	})
+	if mode == "fresh-correction" {
+		room, err := d.svc.store.LoadRoom()
+		if err != nil || room.LatestSeq != q.Seq+1 || room.Members[0].ReadThrough != q.Seq || done.WorkContinuation == nil || done.WorkContinuation.WorkID != pending.Agent.Turn.WorkID {
+			t.Fatal("lost correction or original work", done.Status, err)
+		}
+		return
+	}
 	if done.Agent.TurnNumber != 2 || done.Agent.Turn.EndKind != "end_turn" || done.Agent.Turn.WorkID != pending.Agent.Turn.WorkID || done.WorkContinuation != nil {
 		t.Fatal("work did not complete", done.Status, done.Error)
 	}
@@ -763,6 +836,9 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 		return
 	}
 	d.check(t, start, q, want, 6*time.Second)
+	if fresh {
+		return
+	}
 	// Reconstruct the disk image at the crash boundary after Room commit and finish.
 	root := t.TempDir()
 	dir := filepath.Join(root, "agents", d.id.MembershipID, j.Binding.Generation)
@@ -785,6 +861,12 @@ func testRemoteProofContinuation(t *testing.T, question, want string) {
 		publication.Message.Text = msg
 		if err = d.m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10); err != nil {
 			t.Fatal(err)
+		}
+		factory := remoteFactory{device: v.Device, proxy: d.proxy}
+		for _, check := range []func(string) error{factory.CheckResume, factory.CheckReset} {
+			if e := check(dir); msg != want && !errors.Is(e, codex.ErrPending) || msg == want && e != nil {
+				t.Fatal("incorrect publication gate", e)
+			}
 		}
 		if err = d.m.reconcileClosedWorker(opts, j.Binding.Generation, state.Members[0].Runner); (err == nil) != (msg == want) {
 			t.Fatal("incorrect settlement", err)
@@ -909,10 +991,11 @@ func testRemoteWithoutThread(t *testing.T) {
 			return zero, ctx.Err()
 		}
 	}
-	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+	const runtime = "writer"
+	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -955,7 +1038,14 @@ func testRemoteWithoutThread(t *testing.T) {
 		t.Fatal("exit did not match the original operation and work")
 	}
 	after, err := readRemote(filepath.Join(d.m.store.dir, dir))
-	if err != nil || after.Operation != "" || after.Request != "" || after.Page == nil || *after.Page != *before.Page {
+	want := *before.Page
+	want.PendingOperation, want.PendingRequest = v.operation, v.request
+	work := recoveryWork(t, d)
+	if len(work.Pages) != 1 || work.Pages[0].Evidence == nil || !work.Pages[0].Evidence.Received || work.WorkID != want.Work || before.Choice.Runtime != runtime || before.Device != d.proxy.Status().Device {
+		t.Fatal("wrong original input or runtime")
+	}
+	want.PendingPage = work.Pages[0].ID
+	if err != nil || after.Operation != "" || after.Request != "" || after.Page == nil || *after.Page != want {
 		t.Fatal("wrong settlement boundary", err)
 	}
 	for _, mode := range []string{"before-clear", "after-clear"} {
@@ -1001,7 +1091,7 @@ func testRemoteWithoutThread(t *testing.T) {
 	})
 	select {
 	case j := <-resumed:
-		if j.ID == v.operation || j.Binding != v.binding || j.Call != v.call || j.Previous != nil || len(j.Prompt) != 1 ||
+		if j.Recovery != nil || j.ID == v.operation || j.Binding != v.binding || j.Call != v.call || j.Previous != nil || len(j.Prompt) != 1 ||
 			strings.Contains(j.Prompt[0].Text, code) || !strings.Contains(j.Prompt[0].Text, "work_history_") {
 			t.Fatal("expected original thread reproof and only a current history reference")
 		}
@@ -1012,5 +1102,35 @@ func testRemoteWithoutThread(t *testing.T) {
 	if err != nil || state.LatestSeq != q.Seq || state.Members[0].ReadThrough != q.Seq || done.Agent.Turn.Status != "failed" ||
 		done.WorkContinuation == nil || done.WorkContinuation.WorkID != before.Page.Work || done.WorkContinuation.State != "blocked" {
 		t.Fatal("missing thread did not stop work", done.Status, done.Error, err)
+	}
+}
+func (d *remoteDM) reopenRecovery(t *testing.T) {
+	t.Helper()
+	old := d.m
+	if err := old.close(); err != nil {
+		t.Fatal(err)
+	}
+	d.m = directTestManager(t, old.store.dir, old.defaultRuntime)
+	d.m.config, d.m.workers = old.config, old.workers
+	d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, "reopen-work")
+}
+
+func recoveryWork(t *testing.T, d remoteDM) workContinuation {
+	t.Helper()
+	store := d.svc.store
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	w, err := store.loadMemberContinuationLocked(d.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (d remoteDM) rotateRecovery(t *testing.T, generation string) {
+	t.Helper()
+	_, err := d.svc.rotateSession(t.Context(), apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, OperationID: strings.Repeat("a", 32), FromGeneration: generation})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

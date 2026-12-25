@@ -57,8 +57,8 @@ func (m *MemberAgent) workReady() bool {
 // and verifying that no formal input was handed off.
 type inputNotSent struct{ error }
 
-// This attempt has consumed a confirmed page. Only the original
-// device and thread may continue, without reading a new page.
+// The device exited before releasing work on the confirmed page.
+// The backend must verify the original receipt before handing off work.
 type memberWorkPending struct{ error }
 
 func (e *inputNotSent) Unwrap() error { return e.error }

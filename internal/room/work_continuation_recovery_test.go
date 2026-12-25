@@ -434,95 +434,11 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 			dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, s.CurrentGeneration)
 			var data []byte
 			if mode != "capacity" {
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					t.Fatal(err)
-				}
-				if mode == "interrupted-reset" {
-					if err := os.WriteFile(filepath.Join(dir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				ref := map[string]any{"version": 1, "sessionId": "old-controlled-session", "configSHA256": "test", "stopped": mode != "unsettled" && mode != "interrupted-reset"}
-				data, _ = json.Marshal(ref)
-				if err := os.WriteFile(filepath.Join(dir, "backend.json"), data, 0600); err != nil {
-					t.Fatal(err)
-				}
+				data = writeContinuationBackend(t, dir, mode != "unsettled" && mode != "interrupted-reset", mode == "interrupted-reset")
 			}
-			path := f.h.store.dir
-			if err := f.h.store.Close(); err != nil {
-				t.Fatal(err)
-			}
-			reopened, err := OpenStore(path, f.id.RoomID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.h.store = reopened
-			room, err := NewRoom(f.h.store)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.h.rt, err = actorx.NewRuntime(f.h.ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.h.addr, err = f.h.rt.Spawn(room)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.h.scheduler, err = f.h.rt.Spawn(agents.NewTurnScheduler(f.h.id, agents.SchedulingSerial, nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-			state, err := f.h.store.LoadRoom()
-			if err != nil {
-				t.Fatal(err)
-			}
-			svc := &service{ctx: f.h.ctx, store: f.h.store, room: f.h.addr, info: ServiceInfo{RoomIdentity: f.h.id, ServiceEpoch: "reopened-service"}, unifiedInputs: true, inputAdapters: storageAdapters(), targets: map[string]actorx.Addr{}, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: {}}, cliPath: os.Args[0], endpoint: "http://127.0.0.1:1", maxTurns: 16}
-			if strings.HasPrefix(mode, "configuration-") {
-				svc.dshProfiles[state.Members[0].Runner.Profile] = dshProfile{BinaryPath: os.Args[0], Workspace: t.TempDir(), Instructions: "updated public instructions"}
-			}
-			if mode == "workspace" {
-				svc.workspaceOperationID = strings.Repeat("d", 32)
-			}
-			if _, err := svc.inputStorage(f.id); err != nil {
-				t.Fatal(err)
-			}
-			if err := svc.loadMembers(state); err != nil {
-				t.Fatal(err)
-			}
-			if strings.HasPrefix(mode, "configuration-") && (!svc.recovered[0].recovery || svc.recovered[0].backendResume || !strings.Contains(svc.recovered[0].blocked, "requires settled Session rotation")) {
-				t.Fatal("configuration mismatch did not require safe recovery", svc.recovered[0])
-			}
-			m := svc.newMember(f.id, state.Members[0].Runner, svc.recovered[0].state).(*MemberAgent)
-			access, _, _ := accessFixture(t)
-			backend := m.Backend.(dshBackend)
-			backend.access, backend.inputService = access, svc
-			backend.open = func(context.Context, dsh.Options) (dshComponent, error) {
-				f.opens.Add(1)
-				return &adapterComponent{runPrompt: func(ctx context.Context, prompt []dsh.ContentBlock) (dsh.TurnResult, error) {
-					live, _ := f.h.store.activeSessions.Load(f.id)
-					f.entered <- continuationAttempt{input: live.(*dshSession).input, prompt: prompt}
-					select {
-					case err := <-f.finish:
-						return dsh.TurnResult{StopReason: "end_turn"}, err
-					case <-ctx.Done():
-						return dsh.TurnResult{}, ctx.Err()
-					}
-				}}, nil
-			}
-			m.Backend = backend
-			m.now = func() time.Time { return time.Unix(0, f.clock.Load()) }
-			f.addr, err = f.h.spawn(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			svc.setTarget(f.id.MembershipID, f.addr)
-			roomCall[MemberInfo](t, f.h, AttachMember{MemberIdentity: f.id, Target: f.addr})
-			if f.opens.Load() != opens {
-				t.Fatal("startup ran before readiness")
-			}
+			f.reopenScheduler(t, mode)
 			f.advance(time.Hour)
-			if err := svc.resumeMembers(f.h.ctx); err != nil {
+			if err := f.svc.resumeMembers(f.h.ctx); err != nil {
 				t.Fatal(err)
 			}
 			if mode == "paused" || mode == "stop-intent" || mode == "unsettled" || mode == "hard-cancel" || mode == "hard-cancel-window" || mode == "workspace" {
@@ -567,6 +483,98 @@ func TestWorkContinuationRecoveryStartup(t *testing.T) {
 				t.Fatal(done)
 			}
 		})
+	}
+}
+
+// Stopping normally permits resume. Separate settlement evidence can permit
+// replacement even when no resumable native session survives.
+func writeContinuationBackend(t *testing.T, dir string, stopped, settled bool) []byte {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if settled {
+		if err := os.WriteFile(filepath.Join(dir, "settled.json"), []byte(`{"version":1}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := map[string]any{"version": 1, "sessionId": "old-controlled-session", "configSHA256": "test", "stopped": stopped}
+	data, err := json.Marshal(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backend.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Rebuild the actual Room, input owner and member from a stopped fixture.
+// Only the backend component and clock remain controlled.
+func (f *continuationSchedulerFixture) reopenScheduler(t *testing.T, mode string) {
+	t.Helper()
+	opens := f.opens.Load()
+	path := f.h.store.dir
+	if err := f.h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(path, f.id.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.store = reopened
+	room, err := NewRoom(f.h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.rt, err = actorx.NewRuntime(f.h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.addr, err = f.h.rt.Spawn(room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.scheduler, err = f.h.rt.Spawn(agents.NewTurnScheduler(f.h.id, agents.SchedulingSerial, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.h.store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &service{ctx: f.h.ctx, store: f.h.store, room: f.h.addr, info: ServiceInfo{RoomIdentity: f.h.id, ServiceEpoch: "reopened-service"}, unifiedInputs: true, inputAdapters: storageAdapters(), targets: map[string]actorx.Addr{}, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: {}}, cliPath: os.Args[0], endpoint: "http://127.0.0.1:1", maxTurns: 16}
+	if strings.HasPrefix(mode, "configuration-") {
+		svc.dshProfiles[state.Members[0].Runner.Profile] = dshProfile{BinaryPath: os.Args[0], Workspace: t.TempDir(), Instructions: "updated public instructions"}
+	}
+	if mode == "workspace" {
+		svc.workspaceOperationID = strings.Repeat("d", 32)
+	}
+	if _, err := svc.inputStorage(f.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.loadMembers(state); err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(mode, "configuration-") && (!svc.recovered[0].recovery || svc.recovered[0].backendResume || !strings.Contains(svc.recovered[0].blocked, "requires settled Session rotation")) {
+		t.Fatal("configuration mismatch did not require safe recovery", svc.recovered[0])
+	}
+	m := svc.newMember(f.id, state.Members[0].Runner, svc.recovered[0].state).(*MemberAgent)
+	access, _, _ := accessFixture(t)
+	backend := m.Backend.(dshBackend)
+	backend.access, backend.inputService = access, svc
+	backend.open = f.openComponent
+	m.Backend = backend
+	m.now = func() time.Time { return time.Unix(0, f.clock.Load()) }
+	f.addr, err = f.h.spawn(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.setTarget(f.id.MembershipID, f.addr)
+	roomCall[MemberInfo](t, f.h, AttachMember{MemberIdentity: f.id, Target: f.addr})
+	f.svc = svc
+	if f.opens.Load() != opens {
+		t.Fatal("startup ran before readiness")
 	}
 }
 

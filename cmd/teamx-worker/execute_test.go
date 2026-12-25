@@ -426,3 +426,65 @@ func TestMemberPendingReceiptWithoutSession(t *testing.T) {
 		t.Fatal("missing native session must stop before Open", err, d.opens)
 	}
 }
+
+func TestMemberRecoveryRequiresOriginalExit(t *testing.T) {
+	scope := link.Scope{Account: "user", Space: "space", Execution: true, Members: true}
+	binding := agent.ExecutionBinding{UserID: scope.Account, SpaceID: scope.Space, Generation: "next",
+		MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "room", RoomInstance: "one"}, AgentID: "assistant", MembershipID: "member"}}
+	r := link.MemberRecovery{Operation: rand.Text(), Request: link.Digest("original"), Generation: "first", Work: rand.Text(), Call: rand.Text(), ContextDigest: link.Fingerprint("confirmed")}
+	j := link.Job{Member: link.MemberOwner(binding), Runtime: "writer", BriefActivity: true, Backend: link.Claude, Model: "text", Instructions: "role", Binding: binding, ID: rand.Text(), Call: rand.Text(), Recovery: &r}
+	if !scope.AllowsJob(j) {
+		t.Fatal("invalid recovery job")
+	}
+	for _, mutate := range []func(*link.Job){
+		func(v *link.Job) { v.Resume = true }, func(v *link.Job) { v.Binding.Generation = r.Generation },
+		func(v *link.Job) { v.Call = r.Call }, func(v *link.Job) { v.Assignment = "assignment" },
+		func(v *link.Job) { v.Backend = "" }, func(v *link.Job) { v.Tools = link.MemberReadTools },
+	} {
+		v := j
+		mutate(&v)
+		if scope.AllowsJob(v) {
+			t.Fatal("mixed work admitted")
+		}
+	}
+	root := t.TempDir()
+	device := &interruptedPageDevice{}
+	exec := deviceExecutor(root, progress{quiet: true, emit: func(string) {}}, scope, func(link.Job) (turnFactory, error) {
+		return func(deviceTurn, string) opener { return device }, nil
+	})
+	dir := filepath.Join(root, link.Fingerprint(j.Member))
+	if err := link.PrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "receipt.json")
+	prior := receipt{Member: j.Member, Runtime: j.Runtime, Backend: j.Backend, Operation: r.Operation, Request: r.Request, Generation: r.Generation, Done: true, Failed: true, Failure: link.ErrMemberWorkPending.Error()}
+	for _, change := range []func(*receipt){
+		func(v *receipt) { v.Request = link.Digest("other") }, func(v *receipt) { v.Operation = rand.Text() }, func(v *receipt) { v.Generation = "another" },
+		func(v *receipt) { v.Failure = "worker_turn_failed" }, func(v *receipt) { v.Result.StopReason = "end_turn" }, func(v *receipt) { v.Done = false },
+	} {
+		bad := prior
+		change(&bad)
+		data, _ := json.Marshal(bad)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := exec(t.Context(), j, nil)
+		kept, e := os.ReadFile(path)
+		if err == nil || device.opens != 0 || e != nil || !bytes.Equal(kept, data) {
+			t.Fatal("replaced unverified receipt", err, e)
+		}
+	}
+	data, _ := json.Marshal(prior)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := exec(t.Context(), j, func(_ context.Context, e link.Event) (link.Reply, error) {
+		if e.Kind != "page" || e.Call != j.Call {
+			t.Error("unexpected proof")
+		}
+		return link.Reply{Page: &agent.PageContent{Body: "different"}}, nil
+	})
+	if !errors.Is(err, link.ErrProtocol) || device.opens != 1 {
+		t.Fatal("accepted changed context", err)
+	}
+}

@@ -74,6 +74,12 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
+	// Check the original exit before the next reservation replaces the
+	// owner's last receipt. A completed operation alone is insufficient.
+	if r := job.Recovery; r != nil && (!p.memberRecovery || !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r)) {
+		p.mu.Unlock()
+		return zero, link.ErrAuthorization
+	}
 	// Check under the same lock as reservation. A reconnect between Room
 	// admission and Run must never redirect a fresh generation. Resumes are
 	// checked by the device against its original checkpoint instead.
@@ -193,6 +199,14 @@ func (s *snapshot) complete(e link.Event) {
 	t.Claimed, t.Done, t.Digest = false, true, t.finishDigest(e)
 	s.setTurn(e.Operation, t)
 }
+
+// Claude returns an empty result with this explicit pre-release failure.
+// Never infer it from an absent claim, a generic failure or missing events.
+func (t turn) unreleased(member, runtime string, r link.MemberRecovery) bool {
+	return t.Done && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
+		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: link.ErrMemberWorkPending.Error()})
+}
+
 func (t turn) finishDigest(e link.Event) string {
 	if t.Member != "" || t.Runtime != "" {
 		// Only a specific failure can authorize resuming confirmed work.
@@ -284,7 +298,8 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	p.mu.Lock()
-	if tools != "" && e.Kind != "finish" && !p.memberRead || !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
+	offerLost := op != nil && op.job.Recovery != nil && !p.memberRecovery || tools != "" && !p.memberRead
+	if e.Kind != "finish" && offerLost || !valid() || !p.current.pending(e.Operation) || op != p.work[e.Operation] {
 		p.mu.Unlock()
 		w.WriteHeader(409)
 		return

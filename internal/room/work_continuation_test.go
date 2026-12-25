@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
@@ -325,6 +326,7 @@ func TestWorkContinuationSuccessCheckpointReconciliation(t *testing.T) {
 	}
 }
 
+// This component receives no previous execution, expected answer or Inbox tool.
 func TestWorkContinuationCandidateDoesNotProveDelivery(t *testing.T) {
 	request := "请只回复代号 " + rand.Text()[:8]
 	h, s := newUnifiedReaderFixture(t, historyRoom(1, request), 10*time.Second)
@@ -526,6 +528,167 @@ func TestWorkContinuationBaseline(t *testing.T) {
 			}
 			t.Logf("terminal owner operations: %d; snapshots: %v", operations, writes)
 			mu.Unlock()
+		})
+	}
+}
+
+// A short request fits the preview. Otherwise only the current History cursor
+// can supply it.
+func freshRequestComponent(read func(string) ([]byte, error), send func(string) error) *adapterComponent {
+	return &adapterComponent{runPrompt: func(ctx context.Context, blocks []dsh.ContentBlock) (dsh.TurnResult, error) {
+		var result dsh.TurnResult
+		var w dshWorkContext
+		if len(blocks) != 1 || json.Unmarshal([]byte(strings.TrimPrefix(blocks[0].Text, workRecoveryGuide())), &w) != nil ||
+			w.NewHuman || w.MaterialCount != 1 || w.Request == "" {
+			return result, ErrInvalid
+		}
+		messages := w.Preview
+		if len(messages) == 0 {
+			raw, err := read(w.Request)
+			if err != nil {
+				return result, err
+			}
+			var page struct {
+				Entries []agentRoomMessage
+				Next    string `json:"next_cursor"`
+			}
+			if json.Unmarshal(raw, &page) != nil || page.Next != "" {
+				return result, ErrInvalid
+			}
+			messages = page.Entries
+		}
+		if len(messages) != 1 || messages[0].Author != humanCaller.Author {
+			return result, ErrIdentity
+		}
+		text := messages[0].Text
+		if _, instruction, ok := strings.Cut(text, "\n"); ok {
+			text = instruction
+		}
+		if code, ok := strings.CutPrefix(text, "请只回复代号 "); ok {
+			if err := send(code); err != nil {
+				return result, err
+			}
+		} else if text != "请保持静默，不要回复。" {
+			return result, ErrRequest
+		}
+		return dsh.TurnResult{StopReason: "end_turn"}, ctx.Err()
+	}}
+}
+
+func TestWorkContinuationRecoveryWithoutNativeHistory(t *testing.T) {
+	parallelFixtureTest(t)
+	for _, mode := range []string{"reply", "silent"} {
+		t.Run(mode, func(t *testing.T) {
+			other := "请只回复代号 " + rand.Text()[:8]
+			state := historyRoom(3, other)
+			state.Members[0].ReadThrough = 1
+			// Older human request and a more recent unrelated self message.
+			state.Messages[2].Author = Author{Kind: "agent", ID: "A"}
+			state.Messages[2].AuthorMembershipID = "generation-A"
+			code := rand.Text()[:8]
+			state.Messages[1].Text = strings.Repeat("参考材料。", 300) + "\n请只回复代号 " + code
+			if mode == "silent" {
+				state.Messages[1].Text = "请保持静默，不要回复。"
+			}
+			h, s := newUnifiedReaderFixture(t, state, 10*time.Second)
+			s = admitContinuationTest(t, h, s, false)
+			id, work := s.storage.id, s.inputWorkID()
+			old, err := s.continuationHistoryCursor(h.ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := s.workerPage()
+			content, err := page.Read(h.ctx)
+			var delivered struct{ Entries []inputRoomBody }
+			if err != nil || content.More || json.Unmarshal([]byte(content.Body), &delivered) != nil ||
+				len(delivered.Entries) != 1 || delivered.Entries[0].Text != state.Messages[1].Text {
+				t.Fatal("wrong formal page", err)
+			}
+			if err := page.Confirm(h.ctx, page.Call, content.Body); err != nil {
+				t.Fatal(err)
+			}
+			input, err := s.inputState(h.ctx)
+			if err != nil || len(input.Attempts) != 1 || !input.Attempts[0].Received {
+				t.Fatal("missing receipt", err)
+			}
+			attempt := input.Attempts[0]
+			if err := finishContinuationTest(h, s, "interrupted"); err != nil {
+				t.Fatal(err)
+			}
+			s = reopenContinuation(t, h, s)
+			w := inspectContinuation(t, s)
+			if w.WorkID != work || w.Closure != nil || len(w.Pages) != 1 || w.Pages[0].ID != attempt.ID ||
+				w.Pages[0].Evidence == nil || !w.Pages[0].Evidence.Received || w.Pages[0].Evidence.Proof != attempt.Proof() ||
+				w.Pages[0].Evidence.ResultDigest != attempt.ResultDigest || !reflect.DeepEqual(w.Pages[0].Locations, []inputstream.Location{{Partition: roomPartitionRef(h.id), Seq: 2}}) {
+				t.Fatal("reopen lost delivery evidence", w)
+			}
+			// Hold backend availability constant and advance past backoff.
+			// Only the open Work should make this idle member ready.
+			ready := func() bool {
+				t.Helper()
+				a, err := h.store.LoadAgent(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m := s.service.newMember(id, state.Members[0].Runner, &a).(*MemberAgent)
+				status, err := m.Inputs(h.ctx)
+				if err != nil || status.Pending != 0 || h.list(t).Members[0].UnreadCount != 0 {
+					t.Fatal("unexpected pending input", status, err)
+				}
+				m.enabled, m.ResumeContinuation = true, true
+				m.state, m.inputStatus, m.currentGeneration = a, &status, s.execution.Generation
+				m.now = func() time.Time { return w.NextAt.Add(time.Minute) }
+				return m.workReady()
+			}
+			member := h.list(t).Members[0]
+			if member.ReadThrough != 3 || !ready() {
+				t.Fatal("open work did not wake the member", member)
+			}
+			if err := s.service.checkSessionRecovery(id); err != nil {
+				t.Fatal(err)
+			}
+			s.validate = func(ctx context.Context) error { return ctx.Err() }
+			s = admitContinuationTest(t, h, s, true)
+			current, err := s.continuationContext(h.ctx, true)
+			if err != nil || current == nil || current.Directory == old || s.inputWorkID() != work ||
+				(len(current.Preview) == 0) != (mode == "reply") {
+				t.Fatal("wrong fresh context", err)
+			}
+			if _, err := s.historyCall(h.ctx, "stale", "history_list", mustJSON(t, map[string]string{"cursor": old})); !errors.Is(err, errHistoryCursor) {
+				t.Fatal("old cursor survived restart", err)
+			}
+			prompt, err := current.appendTo(nil)
+			if err != nil || strings.Contains(prompt[0].Text, other) {
+				t.Fatal("unrelated history in prompt", err)
+			}
+			c := freshRequestComponent(func(cursor string) ([]byte, error) {
+				return s.historyCall(h.ctx, "read", "history_read", mustJSON(t, historyReadRequest{Cursor: cursor}))
+			}, func(text string) error {
+				if err := s.check(h.ctx); err != nil {
+					return err
+				}
+				_, err := s.service.postMessage(h.ctx, PostMessage{RoomIdentity: h.id, Caller: agentCallerIdentity(id), ClientMessageID: rand.Text(), Text: text})
+				return err
+			})
+			result, err := c.RunPrompt(h.ctx, prompt)
+			if err != nil || result.StopReason != "end_turn" {
+				t.Fatal(result, err)
+			}
+			if now, err := s.inputState(h.ctx); err != nil || len(now.Attempts) != 0 || h.list(t).Members[0].ReadThrough != member.ReadThrough {
+				t.Fatal("fresh execution consumed again", err)
+			}
+			if err := finishContinuationTest(h, s, "completed"); err != nil {
+				t.Fatal(err)
+			}
+			s = reopenContinuation(t, h, s)
+			closed := inspectContinuation(t, s)
+			if closed.WorkID != work || closed.Closure == nil || closed.Closure.Execution != s.execution || h.store.continuationStatus(id) != nil || ready() {
+				t.Fatal("closed work still eligible", closed)
+			}
+			room, err := h.store.LoadRoom()
+			if err != nil || mode == "silent" && room.LatestSeq != 3 || mode == "reply" && (room.LatestSeq != 4 || room.Messages[3].Text != code || room.Messages[3].AuthorMembershipID != id.MembershipID) {
+				t.Fatal("unexpected publication", room.LatestSeq, err)
+			}
 		})
 	}
 }

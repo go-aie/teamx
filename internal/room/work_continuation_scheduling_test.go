@@ -51,25 +51,7 @@ func continuationSchedulerState(t *testing.T, state RoomSnapshot, configure func
 	f := &continuationSchedulerFixture{h: h, svc: svc, id: id, entered: make(chan continuationAttempt, 8), finish: make(chan error, 8)}
 	f.clock.Store(time.Now().UnixNano())
 	access, _, _ := accessFixture(t)
-	backend := dshBackend{store: h.store, access: access, inputService: svc, open: func(context.Context, dsh.Options) (dshComponent, error) {
-		f.opens.Add(1)
-		return &adapterComponent{runPrompt: func(ctx context.Context, prompt []dsh.ContentBlock) (dsh.TurnResult, error) {
-			active, ok := h.store.activeSessions.Load(id)
-			if !ok {
-				return dsh.TurnResult{}, ErrIdentity
-			}
-			f.entered <- continuationAttempt{input: active.(*dshSession).input, prompt: prompt}
-			select {
-			case err := <-f.finish:
-				return dsh.TurnResult{StopReason: "end_turn"}, err
-			case <-ctx.Done():
-				if f.cancelHard.Load() {
-					return dsh.TurnResult{}, errors.Join(ctx.Err(), ErrInvalid)
-				}
-				return dsh.TurnResult{}, ctx.Err()
-			}
-		}}, nil
-	}}
+	backend := dshBackend{store: h.store, access: access, inputService: svc, open: f.openComponent}
 	m := &MemberAgent{Options: adapterOptions(h.store, id), Store: h.store, Room: h.addr, Backend: backend, MaxTurns: 16,
 		now: func() time.Time { return time.Unix(0, f.clock.Load()) },
 		Inputs: func(ctx context.Context) (unifiedInputStatus, error) {
@@ -101,6 +83,27 @@ func continuationSchedulerState(t *testing.T, state RoomSnapshot, configure func
 	controlMember(t, h, f.addr, id, "enable", n, false, false)
 	return f
 }
+
+func (f *continuationSchedulerFixture) openComponent(context.Context, dsh.Options) (dshComponent, error) {
+	f.opens.Add(1)
+	return &adapterComponent{runPrompt: func(ctx context.Context, prompt []dsh.ContentBlock) (dsh.TurnResult, error) {
+		active, ok := f.h.store.activeSessions.Load(f.id)
+		if !ok {
+			return dsh.TurnResult{}, ErrIdentity
+		}
+		f.entered <- continuationAttempt{input: active.(*dshSession).input, prompt: prompt}
+		select {
+		case err := <-f.finish:
+			return dsh.TurnResult{StopReason: "end_turn"}, err
+		case <-ctx.Done():
+			if f.cancelHard.Load() {
+				return dsh.TurnResult{}, errors.Join(ctx.Err(), ErrInvalid)
+			}
+			return dsh.TurnResult{}, ctx.Err()
+		}
+	}}, nil
+}
+
 func (f *continuationSchedulerFixture) attempt(t *testing.T) continuationAttempt {
 	t.Helper()
 	// An asynchronous lifecycle admission can legitimately return Busy and set

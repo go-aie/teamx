@@ -118,16 +118,19 @@ type Report struct {
 
 // Negotiated per live connection, outside the strictly decoded v1 Hello
 // and pair records. The server acknowledges the offer on opted-in Jobs only.
+const MemberRecoveryHeader = "X-TeamX-Member-Recovery"
+const ClaudeRecovery = "claude-room-text/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 type Request struct {
-	RuntimeList bool              `json:"-"`
-	Runtimes    map[string]Report `json:",omitzero"`
-	MemberRead  bool              `json:"-"`
-	Session     string
-	Hello       *Hello `json:",omitempty"`
-	Revision    string
-	Report      *Report `json:",omitempty"`
+	MemberRecovery bool              `json:"-"`
+	RuntimeList    bool              `json:"-"`
+	Runtimes       map[string]Report `json:",omitzero"`
+	MemberRead     bool              `json:"-"`
+	Session        string
+	Hello          *Hello `json:",omitempty"`
+	Revision       string
+	Report         *Report `json:",omitempty"`
 }
 type Turn struct {
 	Runtime        string `json:",omitempty"`
@@ -152,6 +155,7 @@ func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]b
 type Connector struct {
 	Runtimes             map[string]Runtime
 	OnIncompatible       func()
+	MemberRecovery       bool
 	MemberRead           bool
 	OnConnection         func(online bool)
 	OnReceipt            func(Turn, bool)
@@ -189,9 +193,14 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 	req.Header.Set("Content-Type", "application/json")
 	if action == "connect" || action == "sync" {
 		req.Header.Set(RuntimeHeader, RuntimeProtocol)
-	}
-	if c.MemberRead && (action == "connect" || action == "sync") && c.Hello.ExecutionScope().Members {
-		req.Header.Set(MemberReadHeader, MemberReadTools)
+		if c.Hello.ExecutionScope().Members {
+			if c.MemberRead {
+				req.Header.Set(MemberReadHeader, MemberReadTools)
+			}
+			if c.MemberRecovery {
+				req.Header.Set(MemberRecoveryHeader, ClaudeRecovery)
+			}
+		}
 	}
 	resp, err := c.Client.Do(req)
 	if err != nil {

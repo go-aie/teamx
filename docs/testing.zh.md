@@ -610,6 +610,14 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Agent 输入工作续办
 
+Claude Code 私信用上文[外部成员](#外部成员)的 CLI 和模型配置。以下命令会调用真实模型。第一组交替比较原生、正常 Worker、原线程续办和手动轮换接手。第二组核对原生记录缺失、已发布后中断、发布回包丢失和退出回执未确认。可将 `TEAMX_D3A_OUTPUT` 指向私有目录，保留首次中断时的原生会话和检查点，其中包含测试消息。
+
+```sh
+for mode in claude-recovery-pairs claude-recovery-faults; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e ./internal/room -run '^TestRemoteMemberManagedReal$' -v -count=1 -timeout=15m
+done
+```
+
 在 `internal/room` 中分别运行以下 `e2e` 用例，每次指定全新的绝对目录 `TEAMX_DSH_OUTPUT`。真实模型用 `TEAMX_INPUT_COMPARISON_CONFIG` 指定已授权配置，必要时用 `TEAMX_WORK_ACCEPTANCE_DSH` 指定测试用 DSH 入口。
 
 | 开关 | 用例 |

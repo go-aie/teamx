@@ -115,6 +115,9 @@ func readRemote(dir string) (remoteSession, error) {
 		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || v.Page != nil && !v.Page.valid() {
 			return v, ErrIdentity
 		}
+		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.Choice.Backend != link.Claude || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
+			return v, ErrIdentity
+		}
 		if p := v.Publication; p != nil {
 			// Unified input keeps committed messages in the published segments.
 			room, err := readPublishedRoom(filepath.Join(dir, "..", "..", ".."), v.Binding.RoomIdentity)
@@ -420,6 +423,10 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	} else if c.state.Choice != (remoteChoice{}) {
 		return zero, errors.New("请升级原设备的 TeamX Worker，以核对已有会话的模型和推理强度")
 	}
+	// A retry cannot inherit a previous operation's release decision.
+	if p := c.state.Page; p != nil {
+		p.PendingOperation, p.PendingRequest, p.PendingPage = "", "", ""
+	}
 	c.state.Operation = job.ID
 	if job.Member != "" || job.Runtime != "" {
 		c.state.Request = link.Digest(job)
@@ -434,7 +441,11 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	defer c.activity.Store(nil)
 	var result agent.TurnResult
 	if job.Member != "" {
-		result, err = c.proxy.RunMember(ctx, c.device, job, t.handle, t.memberAuthorized)
+		authorize := t.memberAuthorized
+		if job.Recovery != nil {
+			authorize = t.authorizeMemberRecovery
+		}
+		result, err = c.proxy.RunMember(ctx, c.device, job, t.handle, authorize)
 	} else {
 		result, err = c.proxy.Run(ctx, c.device, job, t.handle)
 	}
@@ -451,9 +462,12 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if t.confirmed && page != nil {
 		c.state.Started = true
 	}
-	if s := c.proxy.Status(); !s.Pending(job.ID) {
-		completed := c.state.completed(s)
+	if settled := c.proxy.Status(); !settled.Pending(job.ID) {
+		completed := c.state.completed(settled)
 		if err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
+			if s.MemberRecovery && settled.MemberRecovery && job.Backend == link.Claude && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
+				t.rememberUnreleasedPage(ctx)
+			}
 			err = &memberWorkPending{err}
 		}
 		if job.Member != "" && err == nil && t.confirmed && !t.more {

@@ -252,6 +252,13 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		if old.Operation != "" && !old.Done {
 			return result, link.ErrUnsettled
 		}
+		if r := j.Recovery; r != nil {
+			// Reject mismatches before replacing the only local exit receipt.
+			if old.Operation != r.Operation || old.Request != r.Request || old.Generation != r.Generation ||
+				!old.Done || !old.Failed || old.Failure != link.ErrMemberWorkPending.Error() || link.Digest(old.Result) != link.Digest(agent.TurnResult{}) {
+				return result, link.ErrProtocol
+			}
+		}
 		if current.Member != "" && gen != old.Generation {
 			// A generation with an existing directory cannot be revived after
 			// rotation. Reject it before replacing the current owner's receipt.
@@ -329,7 +336,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				if err != nil {
 					return agent.PageContent{}, err
 				}
-				if v.Page == nil {
+				if v.Page == nil || j.Recovery != nil && (v.Page.More || link.Fingerprint(v.Page.Body) != j.Recovery.ContextDigest) {
 					return agent.PageContent{}, link.ErrProtocol
 				}
 				return *v.Page, nil
