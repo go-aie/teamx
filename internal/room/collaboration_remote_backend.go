@@ -423,8 +423,11 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	} else if c.state.Choice != (remoteChoice{}) {
 		return zero, errors.New("请升级原设备的 TeamX Worker，以核对已有会话的模型和推理强度")
 	}
-	// A retry cannot inherit a previous operation's release decision.
+	// Keep the original association only in this invocation while the
+	// bound resume is running. A crash cannot inherit its release decision.
+	var pendingPage string
 	if p := c.state.Page; p != nil {
+		pendingPage = p.PendingPage
 		p.PendingOperation, p.PendingRequest, p.PendingPage = "", "", ""
 	}
 	c.state.Operation = job.ID
@@ -464,6 +467,12 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	}
 	if settled := c.proxy.Status(); !settled.Pending(job.ID) {
 		completed := c.state.completed(settled)
+		if err == link.ErrMemberHistoryMissing && job.Resume && job.Recovery != nil && pendingPage != "" &&
+			completed && !t.confirmed && !t.usedTool && ctx.Err() == nil && c.state.Page != nil {
+			p := c.state.Page
+			p.PendingOperation, p.PendingRequest, p.PendingPage = job.ID, c.state.Request, pendingPage
+			err = errMemberHistoryMissing
+		}
 		if err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
 			if s.MemberRecovery && settled.MemberRecovery && job.Backend == link.Claude && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
 				t.rememberUnreleasedPage(ctx)
@@ -477,7 +486,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 		// Run has joined every operation handler. Only a settled job that
 		// never asked for this page can safely reuse the input continuation.
 		// A missing proof, Started=false or a diagnostic alone proves nothing.
-		if err != nil && page != nil && !t.requested && completed && ctx.Err() == nil {
+		if err != nil && job.Recovery == nil && page != nil && !t.requested && completed && ctx.Err() == nil {
 			err = &inputNotSent{err}
 		}
 		err = errors.Join(err, c.save())

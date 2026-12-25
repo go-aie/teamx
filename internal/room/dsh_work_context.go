@@ -52,6 +52,16 @@ Related Calendar runs retain their original results and owner. Query the supplie
 `
 }
 
+func workHumanRequest(m RoomMessage) bool {
+	return m.Author.Kind == "human" && (m.ordinary() || m.Type == "directed")
+}
+
+func (s *service) workRequestPreview(m RoomMessage) (agentRoomMessage, bool) {
+	view := projectRoomMessage(s.labelMessage(ReadPage{Messages: []RoomMessage{m}}).Messages[0])
+	b, err := json.Marshal(view)
+	return view, err == nil && len(b) <= 4<<10
+}
+
 func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*dshWorkContext, error) {
 	if s == nil || !s.unified || s.inputWorkID() == "" {
 		return nil, nil
@@ -117,7 +127,7 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 		}
 	}
 	for _, m := range room.Messages {
-		if m.Seq > through && m.Author.Kind == "human" && (m.ordinary() || m.Type == "directed") && room.deliverable(m, p.id) {
+		if m.Seq > through && workHumanRequest(m) && room.deliverable(m, p.id) {
 			w.NewHuman = true
 		}
 	}
@@ -140,10 +150,9 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 			}
 		}
 		for _, m := range room.Messages {
-			if original[m.Seq] && m.Author.Kind == "human" && (m.ordinary() || m.Type == "directed") {
-				view := projectRoomMessage(s.service.labelMessage(ReadPage{Messages: []RoomMessage{m}}).Messages[0])
-				b, _ := json.Marshal(view)
-				if len(w.Preview) < 4 && len(b) <= 4<<10 {
+			if original[m.Seq] && workHumanRequest(m) {
+				view, fits := s.service.workRequestPreview(m)
+				if len(w.Preview) < 4 && fits {
 					w.Preview = append(w.Preview, view)
 				} else {
 					w.PreviewOmitted++

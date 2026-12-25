@@ -436,6 +436,21 @@ func TestMemberRecoveryRequiresOriginalExit(t *testing.T) {
 	if !scope.AllowsJob(j) {
 		t.Fatal("invalid recovery job")
 	}
+	resume := j
+	resume.Resume, resume.Call, resume.Binding.Generation = true, r.Call, r.Generation
+	r.PreviousFailure = link.ErrMemberWorkPending.Error()
+	if !scope.AllowsJob(resume) {
+		t.Fatal("bound reproof rejected")
+	}
+	r.PreviousFailure = link.ErrMemberHistoryMissing.Error()
+	if scope.AllowsJob(resume) {
+		t.Fatal("looped back to unavailable thread")
+	}
+	r.PreviousFailure = "worker_turn_failed"
+	if scope.AllowsJob(j) {
+		t.Fatal("generic failure cannot transfer work")
+	}
+	r.PreviousFailure = ""
 	for _, mutate := range []func(*link.Job){
 		func(v *link.Job) { v.Resume = true }, func(v *link.Job) { v.Binding.Generation = r.Generation },
 		func(v *link.Job) { v.Call = r.Call }, func(v *link.Job) { v.Assignment = "assignment" },
@@ -460,6 +475,7 @@ func TestMemberRecoveryRequiresOriginalExit(t *testing.T) {
 	prior := receipt{Member: j.Member, Runtime: j.Runtime, Backend: j.Backend, Operation: r.Operation, Request: r.Request, Generation: r.Generation, Done: true, Failed: true, Failure: link.ErrMemberWorkPending.Error()}
 	for _, change := range []func(*receipt){
 		func(v *receipt) { v.Request = link.Digest("other") }, func(v *receipt) { v.Operation = rand.Text() }, func(v *receipt) { v.Generation = "another" },
+		func(v *receipt) { v.Failure = link.ErrMemberHistoryMissing.Error() },
 		func(v *receipt) { v.Failure = "worker_turn_failed" }, func(v *receipt) { v.Result.StopReason = "end_turn" }, func(v *receipt) { v.Done = false },
 	} {
 		bad := prior

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -58,6 +60,36 @@ func TestNativeEvidence(t *testing.T) {
 		if _, err = pendingCall(rows, "work", "send", args); err == nil {
 			t.Fatal("ambiguous or completed call")
 		}
+	}
+}
+
+func TestMissingHistoryBeforeRelease(t *testing.T) {
+	s := session{home: t.TempDir(), checkpoint: checkpoint{Thread: uuid(), Version: Version, Model: Model, History: digest("native"), Pages: []page{{uuid(), "first", digest("one")}}}}
+	dir := filepath.Join(s.home, "config", "projects", "workspace")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	load := func() error {
+		t.Helper()
+		if err := s.save(); err != nil {
+			t.Fatal(err)
+		}
+		return (&session{home: s.home}).load()
+	}
+	var missing *MissingHistory
+	if !errors.As(load(), &missing) || missing.Call != "first" || missing.Body != digest("one") {
+		t.Fatal("missing exact original page")
+	}
+	s.Released = true
+	if !errors.Is(load(), errProof) {
+		t.Fatal("released work cannot be transferred")
+	}
+	s.Released = false
+	if err := os.WriteFile(filepath.Join(dir, s.Thread+".jsonl"), []byte("truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(load(), errProof) {
+		t.Fatal("corruption is not an absent thread")
 	}
 }
 

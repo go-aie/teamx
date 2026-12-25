@@ -154,6 +154,9 @@ func (b dshBackend) latestModelSelection(opts SessionOptions) (dshBackend, error
 }
 
 func (b dshBackend) recoverableFailure(err error) bool {
+	if errors.Is(err, errMemberHistoryMissing) {
+		return b.workEndKind(err) == memberHistoryMissing
+	}
 	if errors.Is(err, errRuntimeInspectionFailed) {
 		return false
 	}
@@ -387,7 +390,8 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 			result.resume = true
 			// For an already resumable Session the old failed-turn path does not
 			// require a completed rotation; the member's rotation gate still applies.
-			result.recovery = agent.Turn != nil && agent.Turn.Status == "failed" && recoverableDSHHistory(agent) && localReset()
+			result.recovery = agent.Turn != nil && agent.Turn.Status == "failed" && (recoverableDSHHistory(agent) ||
+				b.memberRemote() && agent.Turn.EndKind == memberHistoryMissing && agent.Turn.StopIntent != stopIntentUser) && localReset()
 			result.notice = "DSH original session will resume lazily using current tool identity"
 			opts.CLIPath, opts.CLIEnv = s.cliPath, s.toolEnv(opts.MemberIdentity)
 			config, configErr := b.componentOptions(opts, ref)

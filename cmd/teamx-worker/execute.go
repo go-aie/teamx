@@ -135,6 +135,9 @@ func (r receipt) outcome() (agent.TurnResult, error) {
 	if !r.Failed {
 		return r.Result, nil
 	}
+	if r.Failure == link.ErrMemberHistoryMissing.Error() {
+		return r.Result, link.ErrMemberHistoryMissing
+	}
 	// Older devices saved only Failed. Never infer a more specific cause.
 	if code := link.FailureCode(r.Failure); code != "" {
 		return r.Result, errors.New(code)
@@ -255,7 +258,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		if r := j.Recovery; r != nil {
 			// Reject mismatches before replacing the only local exit receipt.
 			if old.Operation != r.Operation || old.Request != r.Request || old.Generation != r.Generation ||
-				!old.Done || !old.Failed || old.Failure != link.ErrMemberWorkPending.Error() || link.Digest(old.Result) != link.Digest(agent.TurnResult{}) {
+				!old.Done || !old.Failed || old.Failure != r.ExitFailure() || link.Digest(old.Result) != link.Digest(agent.TurnResult{}) {
 				return result, link.ErrProtocol
 			}
 		}
@@ -327,6 +330,10 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			defer func() { err = errors.Join(err, c.Close(context.Background())) }()
 		}
 		if e != nil {
+			if missing, ok := e.(*claude.MissingHistory); ok && c == nil && ctx.Err() == nil && j.Resume && j.Recovery != nil &&
+				missing.Call == j.Call && missing.Body == j.Recovery.ContextDigest {
+				return result, link.ErrMemberHistoryMissing
+			}
 			return result, e
 		}
 		var page *agent.RoomPage

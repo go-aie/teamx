@@ -76,7 +76,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	}
 	// Check the original exit before the next reservation replaces the
 	// owner's last receipt. A completed operation alone is insufficient.
-	if r := job.Recovery; r != nil && (!p.memberRecovery || !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r)) {
+	if r := job.Recovery; r != nil && (!p.memberRecovery || r.PreviousFailure != "" && !p.memberResume || !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r)) {
 		p.mu.Unlock()
 		return zero, link.ErrAuthorization
 	}
@@ -159,6 +159,9 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 				if pending.Member != "" && e.Failure == link.ErrMemberWorkPending.Error() {
 					return e.Result, link.ErrMemberWorkPending
 				}
+				if job.Resume && job.Recovery != nil && e.Failure == link.ErrMemberHistoryMissing.Error() && link.Digest(e.Result) == link.Digest(zero) {
+					return e.Result, link.ErrMemberHistoryMissing
+				}
 				code := link.FailureCode(e.Failure)
 				if code == "" {
 					code = "worker_turn_failed"
@@ -204,7 +207,11 @@ func (s *snapshot) complete(e link.Event) {
 // Never infer it from an absent claim, a generic failure or missing events.
 func (t turn) unreleased(member, runtime string, r link.MemberRecovery) bool {
 	return t.Done && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
-		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: link.ErrMemberWorkPending.Error()})
+		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: r.ExitFailure()})
+}
+
+func (s Status) MemberExitMatches(member string, r link.MemberRecovery) bool {
+	return s.turns[r.Operation].unreleased(member, s.Runtime, r)
 }
 
 func (t turn) finishDigest(e link.Event) string {

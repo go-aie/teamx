@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrMemberHistoryMissing = errors.New("member_history_missing")
 	ErrMemberWorkPending    = errors.New("member_work_pending")
 	ErrSnapshotFormat       = errors.New("snapshot format rejected")
 	ErrSnapshotDownload     = errors.New("download source snapshot")
@@ -20,7 +21,7 @@ func FailureCode(diagnostic string) string {
 		switch code {
 		case "remote Codex turn failed; inspect original device and operation":
 			return "worker_turn_failed"
-		case "member_work_pending", "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
+		case "member_history_missing", "member_work_pending", "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
 			return code
 		}
 	}
@@ -29,6 +30,11 @@ func FailureCode(diagnostic string) string {
 
 func TurnFailure(err error) string {
 	if code := FailureCode(err.Error()); code != "" {
+		// A diagnostic line (including a mixed cleanup failure) cannot
+		// certify a bound resume stopped before opening the native thread.
+		if code == ErrMemberHistoryMissing.Error() && err != ErrMemberHistoryMissing {
+			return "worker_turn_failed"
+		}
 		return code
 	}
 	switch {

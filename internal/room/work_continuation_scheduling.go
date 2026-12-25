@@ -61,6 +61,12 @@ type inputNotSent struct{ error }
 // The backend must verify the original receipt before handing off work.
 type memberWorkPending struct{ error }
 
+// Only a bound, settled resume that failed before opening the native
+// conversation may select a replacement. Generic worker errors never qualify.
+var errMemberHistoryMissing = errors.New("Claude Code original history missing before work release")
+
+const memberHistoryMissing = "member_history_missing"
+
 func (e *inputNotSent) Unwrap() error { return e.error }
 
 func (t *TurnRecord) canContinueSession() bool {
@@ -237,6 +243,13 @@ func (b dshBackend) workEndKind(err error) string {
 	var walk func(error) bool
 	walk = func(e error) bool {
 		if e == errBackendPaused {
+			return true
+		}
+		if e == errMemberHistoryMissing && b.memberRemote() {
+			if reason != "" {
+				return false
+			}
+			reason = memberHistoryMissing
 			return true
 		}
 		if _, ok := e.(*memberWorkPending); ok && b.memberRemote() {

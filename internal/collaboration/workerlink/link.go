@@ -119,10 +119,12 @@ type Report struct {
 // Negotiated per live connection, outside the strictly decoded v1 Hello
 // and pair records. The server acknowledges the offer on opted-in Jobs only.
 const MemberRecoveryHeader = "X-TeamX-Member-Recovery"
+const MemberResumeHeader = "X-TeamX-Member-Resume"
 const ClaudeRecovery = "claude-room-text/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 type Request struct {
+	MemberResume   bool              `json:"-"`
 	MemberRecovery bool              `json:"-"`
 	RuntimeList    bool              `json:"-"`
 	Runtimes       map[string]Report `json:",omitzero"`
@@ -153,6 +155,7 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	MemberResume         bool
 	Runtimes             map[string]Runtime
 	OnIncompatible       func()
 	MemberRecovery       bool
@@ -199,6 +202,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 			}
 			if c.MemberRecovery {
 				req.Header.Set(MemberRecoveryHeader, ClaudeRecovery)
+				if c.MemberResume {
+					req.Header.Set(MemberResumeHeader, ClaudeRecovery)
+				}
 			}
 		}
 	}

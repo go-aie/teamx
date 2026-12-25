@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -39,6 +40,10 @@ func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy,
 }
 func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
+	return newRemoteInstanceLimit(t, reads, runtime, 0, connect)
+}
+func newRemoteInstanceLimit(t *testing.T, reads bool, runtime string, limit uint64, connect func(*server.Proxy, string, link.Scope)) remoteDM {
+	t.Helper()
 	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
 	if reads {
 		space, err := newOpaqueID()
@@ -70,6 +75,9 @@ func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*s
 	a.executions = make(map[[32]byte]executionBinding)
 	m.config.access, m.config.unifiedInputs = a, true
 	m.workers = &spaceWorkers{access: a, devices: map[string]*remoteWorker{device: p}}
+	if limit != 0 {
+		m.maxTurns = limit
+	}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice = device
 	sel.MemberChoice = reportedChoice(p.Status().ForRuntime(runtime))
@@ -646,7 +654,7 @@ func (d remoteDM) checkPlatformDenied(t *testing.T) {
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
 	t.Run("without-thread", testRemoteWithoutThread)
-	for _, mode := range []string{"reply", "fresh", "fresh-correction"} {
+	for _, mode := range []string{"reply", "fresh", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			code := rand.Text()[:8]
 			testRemoteProofContinuation(t, "请只回复代号 "+code, code, mode)
@@ -658,7 +666,9 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 }
 
 func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
-	fresh := mode == "fresh" || mode == "fresh-correction"
+	held := strings.HasPrefix(mode, "hold-")
+	automatic := held || mode == "threshold" || mode == "missing" || mode == "unsupported"
+	fresh := automatic || mode == "fresh" || mode == "fresh-correction"
 	proved, corrected := make(chan struct{}), make(chan struct{})
 	type savedPage struct {
 		job  link.Job
@@ -690,7 +700,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 				default:
 					return zero, ErrIdentity
 				}
-				if !fresh || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
+				if !fresh || (j.Recovery.PreviousFailure != "") != automatic || (j.Recovery.ExitFailure() == link.ErrMemberHistoryMissing.Error()) != (mode == "missing") || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
 					return zero, ErrIdentity
 				}
 				for _, bad := range []link.Event{
@@ -713,6 +723,13 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			if old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
 				t.Error("wrong continuation")
 				return zero, ErrIdentity
+			}
+			if mode == "missing" {
+				if j.Recovery == nil || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Operation != old.job.ID || j.Recovery.ContextDigest != link.Fingerprint(old.body) {
+					t.Error("resume not bound to the original exit")
+				}
+				saved <- savedPage{j, old.body}
+				return zero, link.ErrMemberHistoryMissing
 			}
 			body = old.body
 		}
@@ -771,8 +788,18 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 	if fresh {
 		runtime = "writer"
 	}
-	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
-		ts := httptest.NewTLSServer(p)
+	var limit uint64
+	if automatic && mode != "missing" {
+		limit = 1
+	}
+	d := newRemoteInstanceLimit(t, false, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if mode == "unsupported" {
+				// A v1 worker can accept a manual transfer only.
+				r.Header.Del(link.MemberResumeHeader)
+			}
+			p.ServeHTTP(w, r)
+		}))
 		t.Cleanup(ts.Close)
 		if fresh {
 			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
@@ -790,10 +817,56 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		t.Fatal("expected confirmed input without a publication", pending.Status, err)
 	}
 	d.reopenRecovery(t)
-	if fresh {
-		d.rotateRecovery(t, pending.CurrentGeneration)
+	turns := uint64(2)
+	if automatic {
+		if held {
+			// Occupy the only device slot before the threshold becomes due.
+			d.m.memberSlots.Store("other", d.proxy.Status().Device)
+		}
+		if mode == "threshold" {
+			// Interrupt after the target was committed but before old cleanup.
+			d.svc.beginPlatformMemberChange = func(context.Context, MemberIdentity) (func(), error) {
+				return nil, context.DeadlineExceeded
+			}
+		}
+		d.elapseWorkBackoff(t)
+		if mode == "threshold" {
+			failed := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return s.Rotation != nil && s.Rotation.Status == "failed" })
+			if failed.Rotation.Phase != "prepared" || failed.SessionTurns.Total != 1 || failed.SessionRecovery == nil || failed.SessionRecovery.Blocked {
+				t.Fatal("unexpected rotation failure", failed.Rotation, failed.SessionRecovery)
+			}
+			d.reopenRecovery(t)
+			r, err := d.svc.store.loadRotation(d.id)
+			if err != nil || r == nil || r.Phase != "completed" || r.OperationID != failed.Rotation.OperationID || r.To != failed.Rotation.ToGeneration {
+				t.Fatal("lost rotation target", r, err)
+			}
+		}
+		if held {
+			d.checkTransferInterruption(t, ctx, mode, pending, q)
+			return
+		}
+		if mode == "unsupported" {
+			blocked := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return s.SessionRecovery != nil && s.SessionRecovery.Blocked })
+			if blocked.Rotation != nil || blocked.CurrentGeneration != pending.CurrentGeneration || blocked.WorkContinuation == nil || blocked.WorkContinuation.State != "blocked" || blocked.WorkContinuation.AutoResumeAttempts != 0 || blocked.Agent.TurnNumber != 1 {
+				t.Fatal("rotated an unsupported device", blocked)
+			}
+			return
+		}
+		if mode == "missing" {
+			failed := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
+			if failed.Agent.Turn.EndKind != memberHistoryMissing || failed.WorkContinuation == nil || failed.WorkContinuation.AutoResumeAttempts != 1 {
+				t.Fatal("unexpected resume", failed.Error, failed.WorkContinuation)
+			}
+			d.reopenRecovery(t)
+			d.elapseWorkBackoff(t)
+			turns++
+		}
+	} else {
+		if fresh {
+			d.rotateRecovery(t, pending.CurrentGeneration)
+		}
+		resumeRemoteWork(t, d, 10*time.Second)
 	}
-	resumeRemoteWork(t, d, 10*time.Second)
 	if mode == "fresh-correction" {
 		select {
 		case <-proved:
@@ -804,8 +877,18 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		close(corrected)
 	}
 	done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
-		return !s.Active && s.Agent != nil && s.Agent.TurnNumber >= 2
+		return !s.Active && s.Agent != nil && s.Agent.TurnNumber >= turns
 	})
+	if automatic {
+		w := recoveryWork(t, d)
+		wantReason := "session_max_turns"
+		if mode == "missing" {
+			wantReason = "backend_recovery"
+		}
+		if done.Rotation == nil || done.Rotation.Reason != wantReason || done.Rotation.ToGeneration != done.CurrentGeneration || done.Rotation.FromGeneration != pending.CurrentGeneration || w.AutoResumeAttempts != int(turns)-1 || w.RetryGrants != 0 || w.Closure == nil || done.SessionTurns.Total != turns {
+			t.Fatal("incorrect choice or work budget", done.Rotation, w)
+		}
+	}
 	if mode == "fresh-correction" {
 		room, err := d.svc.store.LoadRoom()
 		if err != nil || room.LatestSeq != q.Seq+1 || room.Members[0].ReadThrough != q.Seq || done.WorkContinuation == nil || done.WorkContinuation.WorkID != pending.Agent.Turn.WorkID {
@@ -813,7 +896,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		}
 		return
 	}
-	if done.Agent.TurnNumber != 2 || done.Agent.Turn.EndKind != "end_turn" || done.Agent.Turn.WorkID != pending.Agent.Turn.WorkID || done.WorkContinuation != nil {
+	if done.Agent.TurnNumber != turns || done.Agent.Turn.EndKind != "end_turn" || done.Agent.Turn.WorkID != pending.Agent.Turn.WorkID || done.WorkContinuation != nil {
 		t.Fatal("work did not complete", done.Status, done.Error)
 	}
 	var j link.Job
@@ -993,7 +1076,10 @@ func testRemoteWithoutThread(t *testing.T) {
 	}
 	const runtime = "writer"
 	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
-		ts := httptest.NewTLSServer(p)
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Del(link.MemberResumeHeader)
+			p.ServeHTTP(w, r)
+		}))
 		t.Cleanup(ts.Close)
 		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
 	})
@@ -1104,6 +1190,82 @@ func testRemoteWithoutThread(t *testing.T) {
 		t.Fatal("missing thread did not stop work", done.Status, done.Error, err)
 	}
 }
+
+// Intervene after selection but before opening the target. A restart
+// must preserve the exact target and never spend a turn on capacity waits.
+func (d remoteDM) checkTransferInterruption(t *testing.T, ctx context.Context, mode string, pending MemberStatus, q PostReceipt) {
+	t.Helper()
+	selected := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
+		return s.Rotation != nil && s.Rotation.Status == "completed" && s.Error == errRemoteFull.Error()
+	})
+	if selected.Active || selected.SessionTurns.Total != 1 || selected.WorkContinuation == nil || selected.WorkContinuation.AutoResumeAttempts != 0 || selected.Rotation.FromGeneration != pending.CurrentGeneration {
+		t.Fatal("capacity wait spent a turn", selected)
+	}
+	w := selected.WorkContinuation
+	req := apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}
+	var err error
+	switch mode {
+	case "hold-pause":
+		_, err = d.svc.control(ctx, req, "pause")
+	case "hold-stop":
+		req.WorkID, req.ExpectedRevision = w.WorkID, w.Revision
+		_, err = d.svc.control(ctx, req, "cancel")
+	case "hold-revoke":
+		err = d.proxy.Revoke()
+	case "hold-input":
+		d.post(t, "别发了。")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.m.memberSlots.Delete("other")
+	d.reopenRecovery(t)
+	current := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
+		switch mode {
+		case "hold-pause":
+			return s.Paused
+		case "hold-stop":
+			return s.WorkContinuation == nil
+		default:
+			return s.Error != "" || s.Active
+		}
+	})
+	work := recoveryWork(t, d)
+	room, err := d.svc.store.LoadRoom()
+	if err != nil || current.Active || current.Agent.TurnNumber != 1 || current.SessionTurns.Total != 1 || current.Rotation == nil || current.Rotation.OperationID != selected.Rotation.OperationID || current.CurrentGeneration != selected.CurrentGeneration || work.WorkID != w.WorkID || work.RetryGrants != 0 || work.AutoResumeAttempts != 0 || room.Members[0].ReadThrough != q.Seq {
+		t.Fatal("redispatched after intervention", mode, err, current)
+	}
+	if mode == "hold-stop" {
+		if work.Closure == nil || work.Closure.EndKind != "user_stop" {
+			t.Fatal("lost durable stop", work.Closure)
+		}
+	} else if work.Closure != nil || len(work.Pages) != 1 || work.Pages[0].Evidence == nil || !work.Pages[0].Evidence.Received {
+		t.Fatal("lost confirmed work")
+	}
+	for _, m := range room.Messages {
+		if m.Author.Kind == "agent" {
+			t.Fatal("unexpected publication")
+		}
+	}
+}
+
+// Advance only the saved deadline, without issuing an operator grant.
+func (d remoteDM) elapseWorkBackoff(t *testing.T) {
+	t.Helper()
+	s := d.svc.store
+	p := s.continuationInputHandle(d.id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, err := p.loadContinuationLocked()
+	if err != nil || w.NextAt.IsZero() || w.Closure != nil {
+		t.Fatal("missing work deadline", err)
+	}
+	w.NextAt = time.Now().Add(-time.Second)
+	if err = p.saveContinuationLocked(w); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (d *remoteDM) reopenRecovery(t *testing.T) {
 	t.Helper()
 	old := d.m
@@ -1112,7 +1274,7 @@ func (d *remoteDM) reopenRecovery(t *testing.T) {
 	}
 	d.m = directTestManager(t, old.store.dir, old.defaultRuntime)
 	d.m.config, d.m.workers = old.config, old.workers
-	d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, "reopen-work")
+	d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, rand.Text())
 }
 
 func recoveryWork(t *testing.T, d remoteDM) workContinuation {

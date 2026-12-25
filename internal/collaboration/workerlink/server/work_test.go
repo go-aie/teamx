@@ -826,6 +826,16 @@ func TestRuntimeReconciliation(t *testing.T) {
 	if code != 200 || report(s, list) != 200 || !p.Status().MemberRecovery {
 		t.Fatal("recovery renegotiation")
 	}
+	// After reconnect the old offer must reject both a bound resume
+	// and an automatic rotation, even with the exact pending exit.
+	fresh.Recovery.PreviousFailure = link.ErrMemberWorkPending.Error()
+	fresh.Resume, fresh.Call, fresh.Binding.Generation = true, job.Call, binding.Generation
+	reject()
+	fresh.Resume, fresh.Call, fresh.Binding.Generation = false, rand.Text(), "next"
+	reject()
+	fresh.Recovery.PreviousFailure = link.ErrMemberHistoryMissing.Error()
+	reject()
+	fresh.Recovery.PreviousFailure = ""
 	fresh.Recovery.Request = link.Digest("changed")
 	reject()
 	fresh.Recovery.Request = link.Digest(job)

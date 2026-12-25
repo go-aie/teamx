@@ -181,7 +181,20 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 		member.Inputs = func(ctx context.Context) (unifiedInputStatus, error) {
 			return s.inputStatus(ctx, id)
 		}
-		member.CheckContinuation = func(ctx context.Context) error { return s.checkSessionRecovery(id) }
+		member.CheckContinuation = func(ctx context.Context) error {
+			if err := s.checkSessionRecovery(id); err != nil || runner.Device == "" {
+				return err
+			}
+			v := s.store.continuationStatus(id)
+			if v == nil || !v.confirmedRoomEnd {
+				return nil
+			}
+			r, err := s.store.loadRotation(id)
+			if err != nil || r == nil || r.Phase != "completed" || r.From != v.Execution.Generation {
+				return err
+			}
+			return s.checkMemberTransfer(id, runner, r.From, r.Automatic, r.Recovery)
+		}
 		member.ClaimInputRecovery = func(ctx context.Context) error { return s.claimInputRecovery(ctx, id) }
 		for _, recovered := range s.recovered {
 			if recovered.id == id {

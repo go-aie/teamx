@@ -49,6 +49,16 @@ func uuid() string {
 func (s *session) save() error {
 	return persistence.NewWriter(persistence.DefaultOperations()).Save(filepath.Join(s.home, "claude.json"), s.checkpoint, 4<<20)
 }
+
+var errHistoryMissing = errors.New("Claude Code native history missing")
+
+// MissingHistory identifies a failed Open, before any process or work grant.
+// It cannot prove delivery. Only a caller holding the original pre-release
+// receipt can decide whether the confirmed request can be transferred.
+type MissingHistory struct{ Call, Body string }
+
+func (*MissingHistory) Error() string { return errHistoryMissing.Error() }
+
 func (s *session) load() error {
 	if err := persistence.ReadJSON(filepath.Join(s.home, "claude.json"), &s.checkpoint, 4<<20); err != nil {
 		return err
@@ -58,6 +68,9 @@ func (s *session) load() error {
 	}
 	if len(s.Pages) > 0 {
 		rows, sum, err := s.history()
+		if err == errHistoryMissing && len(s.Pages) == 1 && !s.Released && !s.More && len(s.History) == 64 && s.ExitedRequest == "" {
+			return &MissingHistory{Call: s.Pages[0].Call, Body: s.Pages[0].Body}
+		}
 		if err != nil || sum != s.History {
 			return errProof
 		}
@@ -89,7 +102,14 @@ func (f Factory) Open(ctx context.Context, l agent.Launch, resume bool) (agent.C
 	definitions, _ := json.Marshal(f.Tools)
 	instructions := digest(l.Instructions + "\x00" + string(definitions))
 	if resume {
-		if s.load() != nil || s.Binding != l.ExecutionBinding || s.Account != f.account || s.Instructions != instructions || workspace != s.Workspace {
+		err := s.load()
+		if s.Binding != l.ExecutionBinding || s.Account != f.account || s.Instructions != instructions || workspace != s.Workspace {
+			return nil, errProof
+		}
+		if err != nil {
+			if _, ok := err.(*MissingHistory); ok {
+				return nil, err
+			}
 			return nil, errProof
 		}
 	} else {

@@ -49,8 +49,11 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		}
 		return
 	}
-	if mode == "claude-recovery-pairs" || mode == "claude-pairs" {
+	if mode == "claude-auto-pairs" || mode == "claude-recovery-pairs" || mode == "claude-pairs" {
 		paths := []string{"native", "claude", "claude-resume", "claude-fresh"}
+		if mode == "claude-auto-pairs" {
+			paths = append(paths, "claude-auto", "claude-auto-missing")
+		}
 		if mode == "claude-pairs" {
 			paths = paths[:2]
 		}
@@ -79,9 +82,12 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	disconnect := mode == "claude-disconnect"
 	lostExit := make(chan link.Event, 1)
 	var droppedSession string
-	missing := mode == "claude-missing-resume" || mode == "claude-missing-fresh"
-	fresh := mode == "claude-fresh" || mode == "claude-missing-fresh"
-	recovery := mode == "claude-resume" || fresh || missing
+	fallback := mode == "claude-auto-missing"
+	threshold := mode == "claude-auto-threshold"
+	auto := threshold || fallback || mode == "claude-auto"
+	missing := fallback || mode == "claude-missing-resume" || mode == "claude-missing-fresh"
+	fresh := threshold || fallback || mode == "claude-fresh" || mode == "claude-missing-fresh"
+	recovery := auto || mode == "claude-resume" || fresh || missing
 	claude := partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group"
 	var runtime string
 	if claude {
@@ -111,8 +117,16 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	var published memberPublication
 	var sendEvent string
 	var restart func()
-	d := newRemoteInstance(t, reads, runtime, func(p *server.Proxy, key string, scope link.Scope) {
+	var limit uint64
+	if threshold {
+		limit = 1
+	}
+	d := newRemoteInstanceLimit(t, reads, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if recovery && !auto {
+				// Pin the original v1 path for the specified controls.
+				r.Header.Del(link.MemberResumeHeader)
+			}
 			if r.URL.Path == link.Prefix+"operation" {
 				var body bytes.Buffer
 				if _, err := body.ReadFrom(r.Body); err != nil {
@@ -444,7 +458,7 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 	if claude {
 		steps = append(steps[:2], steps[3])
 	}
-	if interrupt && !recovery {
+	if threshold || interrupt && !recovery {
 		steps = steps[:1]
 	}
 	mail := testMail{subject: "TeamX-Read-Test-" + rand.Text()[:8], code: rand.Text()[:8]}
@@ -516,14 +530,37 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 			start = time.Now()
 			restart()
 			d.reopenRecovery(t)
-			if fresh {
+			if fresh && !auto {
 				d.rotateRecovery(t, pending.CurrentGeneration)
 			}
 			if reopened := recoveryWork(t, d); reopened.WorkID != old.WorkID || !reflect.DeepEqual(reopened.Pages, old.Pages) {
 				t.Fatal("lost original proof")
 			}
-			resumeRemoteWork(t, d, 10*time.Second)
+			if !auto {
+				resumeRemoteWork(t, d, 10*time.Second)
+			}
 			done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber >= 2 })
+			attempts = 2
+			if fallback {
+				w := recoveryWork(t, d)
+				if done.Agent.Turn.EndKind != memberHistoryMissing || w.WorkID != old.WorkID || !reflect.DeepEqual(w.Pages, old.Pages) || w.AutoResumeAttempts != 1 || w.RetryGrants != 0 || w.Closure != nil || d.proxy.Status().Capacity != 1 {
+					t.Fatal("missing settled resume", done.Error, done.Status, done.Agent.Turn.EndKind, done.WorkContinuation)
+				}
+				mu.Lock()
+				if len(jobs) != 2 || !validRecoveryJobs(jobs[0], jobs[1], w, false) || jobs[1].Recovery == nil || counts["authorize"] != 0 || counts["proof"] != 1 || counts["page"] != 1 || counts["send"] != 0 || counts["finish"] != 2 {
+					t.Error("unexpected failed resume", counts)
+				}
+				mu.Unlock()
+				t.Logf("resume=%s elapsed_ms=%d backoff_ms=%d", done.Agent.Turn.EndKind, time.Since(start).Milliseconds(), time.Until(w.NextAt).Milliseconds())
+				d.reopenRecovery(t)
+				if reopened := recoveryWork(t, d); !reflect.DeepEqual(w, reopened) {
+					t.Fatal("restart changed Work or deadline")
+				}
+				retry, stop := context.WithDeadline(t.Context(), w.NextAt.Add(time.Minute))
+				defer stop()
+				done = waitMember(t, retry, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber >= 3 })
+				attempts++
+			}
 			w := recoveryWork(t, d)
 			if missing && !fresh {
 				room, err := d.svc.store.LoadRoom()
@@ -536,17 +573,30 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 				t.Log("original history missing", done.Status, counts)
 				return
 			}
-			if done.WorkContinuation != nil || done.Agent.Turn.EndKind != "end_turn" || w.WorkID != old.WorkID || w.Closure == nil || w.Closure.Execution != w.CurrentExecution || w.Closure.EndKind != "end_turn" || len(w.Pages) != 0 || w.AutoResumeAttempts != 1 || w.Origin.Execution != old.CurrentExecution || w.CurrentExecution.Turn != 2 || (old.CurrentExecution.Generation != w.CurrentExecution.Generation) != fresh {
+			if done.WorkContinuation != nil || done.Agent.Turn.EndKind != "end_turn" || w.WorkID != old.WorkID || w.Closure == nil || w.Closure.Execution != w.CurrentExecution || w.Closure.EndKind != "end_turn" || len(w.Pages) != 0 || w.AutoResumeAttempts != attempts-1 || auto && w.RetryGrants != 0 || w.Origin.Execution != old.CurrentExecution || w.CurrentExecution.Turn != uint64(attempts) || (old.CurrentExecution.Generation != w.CurrentExecution.Generation) != fresh {
 				t.Fatal("recovery did not close original Work", done.Error, done.Status, done.WorkContinuation, done.Rotation)
 			}
 			mu.Lock()
-			if len(jobs) != 2 || !validRecoveryJobs(jobs[0], jobs[1], w, fresh) || !d.proxy.Status().CompletedMember(jobs[1].ID, jobs[1].Member, jobs[1].Binding.Generation, link.Digest(jobs[1])) {
+			if auto {
+				reason := "backend_recovery"
+				if threshold {
+					reason = "session_max_turns"
+				}
+				if fresh && (done.Rotation == nil || done.Rotation.Reason != reason || done.Rotation.ToGeneration != w.CurrentExecution.Generation) || !fresh && done.Rotation != nil {
+					t.Error("wrong automatic selection", done.Rotation)
+				}
+				if fresh {
+					t.Log("automatic rotation", reason, done.Rotation.OperationID)
+				} else {
+					t.Log("original session within turn limit", done.SessionTurns.Used, done.SessionTurns.Limit)
+				}
+			}
+			if len(jobs) != attempts || !validRecoveryJobs(jobs[attempts-2], jobs[attempts-1], w, fresh) || (jobs[1].Recovery != nil) != (auto || fresh) || !d.proxy.Status().CompletedMember(jobs[attempts-1].ID, jobs[attempts-1].Member, jobs[attempts-1].Binding.Generation, link.Digest(jobs[attempts-1])) {
 				t.Error("wrong recovery operation")
 			} else {
-				t.Logf("work=%s generation=%s -> %s through=%d operations=%s -> %s recovery_ms=%d", w.WorkID, old.CurrentExecution.Generation, w.CurrentExecution.Generation, old.Pages[0].Through, jobs[0].ID, jobs[1].ID, time.Since(start).Milliseconds())
+				t.Logf("work=%s generation=%s -> %s through=%d operations=%s -> %s recovery_ms=%d", w.WorkID, old.CurrentExecution.Generation, w.CurrentExecution.Generation, old.Pages[0].Through, jobs[0].ID, jobs[attempts-1].ID, time.Since(start).Milliseconds())
 			}
 			mu.Unlock()
-			attempts = 2
 		} else if interrupt && !recovery {
 			attempts = 2
 			resumeRemoteWork(t, d, 90*time.Second)
@@ -564,7 +614,7 @@ func testRemoteMemberMode(t *testing.T, mode string) {
 		if fresh && i == 0 {
 			pages = 2
 		}
-		if counts["page"] != pages || counts["proof"] != attempts || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
+		if counts["page"] != pages || counts["proof"] != min(attempts, 2) || counts["send"] != 1 || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
 			t.Error("unexpected calls", counts)
 		}
 		t.Log("events", counts)
@@ -963,9 +1013,9 @@ func validRecoveryJobs(old, next link.Job, w workContinuation, fresh bool) bool 
 	}
 	r := next.Recovery
 	if !fresh {
-		return r == nil && next.Call == old.Call
+		return next.Call == old.Call && (r == nil || r.PreviousFailure == link.ErrMemberWorkPending.Error() && r.Operation == old.ID && r.Request == link.Digest(old) && r.Generation == old.Binding.Generation && r.Work == w.WorkID && r.Call == old.Call)
 	}
-	return r != nil && r.Operation == old.ID && r.Request == link.Digest(old) && r.Generation == old.Binding.Generation && r.Work == w.WorkID && r.Call == old.Call && next.Call != old.Call
+	return r != nil && (r.ExitFailure() == link.ErrMemberHistoryMissing.Error()) == old.Resume && r.Operation == old.ID && r.Request == link.Digest(old) && r.Generation == old.Binding.Generation && r.Work == w.WorkID && r.Call == old.Call && next.Call != old.Call
 }
 
 // Save only isolated test evidence. The device pairing and gateway credentials

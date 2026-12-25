@@ -41,6 +41,9 @@ func (s *session) history() ([]record, string, error) {
 		return nil, "", errProof
 	}
 	file, err := os.Open(filepath.Join(projects, dirs[0].Name(), s.Thread+".jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", errHistoryMissing
+	}
 	if err != nil {
 		return nil, "", errProof
 	}

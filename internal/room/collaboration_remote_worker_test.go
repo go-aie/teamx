@@ -429,6 +429,7 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 		c.Hello.MemberTools = link.MemberTools
 		c.MemberRead = true
 		c.MemberRecovery = report.Agent == link.Claude
+		c.MemberResume = c.MemberRecovery
 	}
 	c.Execute = execute
 	if names != nil {

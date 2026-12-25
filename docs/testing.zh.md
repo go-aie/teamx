@@ -610,10 +610,10 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Agent 输入工作续办
 
-Claude Code 私信用上文[外部成员](#外部成员)的 CLI 和模型配置。以下命令会调用真实模型。第一组交替比较原生、正常 Worker、原线程续办和手动轮换接手。第二组核对原生记录缺失、已发布后中断、发布回包丢失和退出回执未确认。可将 `TEAMX_D3A_OUTPUT` 指向私有目录，保留首次中断时的原生会话和检查点，其中包含测试消息。
+Claude Code 私信用上文[外部成员](#外部成员)的 CLI 和模型配置。以下命令会调用真实模型。`claude-auto-pairs` 交替三组比较原生、正常 Worker、指定复用、手动轮换、自动复用及复用失败后自动换代。自动路径保留实际退避，耗时包含首次等待 15 秒及复用失败后的 1 分钟。`claude-auto-threshold` 单独验证轮数到限。`claude-recovery-faults` 核对旧协议下的原生记录缺失、已发布后中断、发布回包丢失和退出回执未确认。只复验原有四组对照可使用 `claude-recovery-pairs`。可将 `TEAMX_D3A_OUTPUT` 指向私有目录，保留首次中断时的原生会话和检查点，其中包含测试消息。
 
 ```sh
-for mode in claude-recovery-pairs claude-recovery-faults; do
+for mode in claude-auto-pairs claude-auto-threshold claude-recovery-faults; do
   TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e ./internal/room -run '^TestRemoteMemberManagedReal$' -v -count=1 -timeout=15m
 done
 ```

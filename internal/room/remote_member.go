@@ -413,6 +413,12 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		return ErrIdentity
 	}
 	job.Call = saved.Call
+	if saved.PendingOperation != "" && t.status().MemberResume {
+		if !job.Resume || saved.Through != t.input().startSeq {
+			return errors.New("original Room work requires reconciliation before processing new input")
+		}
+		job.Recovery = saved.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), saved.Body)
+	}
 	t.requested = true
 	t.page = &agent.RoomPage{Call: saved.Call, Confirm: func(ctx context.Context, call, body string) error {
 		if call != saved.Call || link.Fingerprint(body) != saved.Body {
@@ -455,13 +461,102 @@ func (t *remoteTurn) authorizeMemberRecovery(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if update.Status != "unchanged" {
+	control, err := s.storage.store.loadScheduling(t.member)
+	if err != nil {
+		return err
+	}
+	if !control.Enabled || control.UserStop != nil && control.UserStop.WorkID == s.inputWorkID() || update.Status != "unchanged" {
 		return link.ErrAuthorization
 	}
 	return ctx.Err()
 }
 
-// Only an explicit, completed rotation can transfer a single confirmed
+func (p *memberCheckpoint) recovery(generation, failure, digest string) *link.MemberRecovery {
+	return &link.MemberRecovery{Operation: p.PendingOperation, Request: p.PendingRequest, Generation: generation, Work: p.Work, Call: p.Call, ContextDigest: digest, PreviousFailure: failure}
+}
+
+// Check before allocating a generation and again at turn admission. At
+// dispatch the new execution must still obtain its own authorized projection.
+func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, from string, automatic, missing bool) error {
+	v := s.store.continuationStatus(id)
+	if v == nil || !v.confirmedRoomEnd {
+		return nil
+	}
+	b := s.memberBackend(runner)
+	f := b.profile.remote
+	if !s.isDirect || !b.matchesRemoteMember(id) || f.choice.Backend != link.Claude || f.memberReads || f.proxy == nil {
+		return errors.New("confirmed Room work requires the original device session")
+	}
+	status := f.status()
+	if issue := memberDeviceIssue(status); issue != "" {
+		return errors.New(issue)
+	}
+	if !status.MemberRecovery || automatic && !status.MemberResume || !f.accepts(status) {
+		return errors.New("original device is not authorized for confirmed Room work transfer")
+	}
+	a, err := s.store.LoadAgent(id)
+	if err != nil {
+		return err
+	}
+	turn := a.Turn
+	if turn == nil || turn.WorkID != v.WorkID || workExecution(turn) != v.Execution || turn.Status != "failed" || turn.StopIntent == stopIntentUser ||
+		v.Execution.Generation != from || missing && turn.EndKind != memberHistoryMissing || !missing && turn.EndKind != "member_work_pending" {
+		return errors.New("confirmed Room work has no matching pre-release turn")
+	}
+	dir := filepath.Join(s.store.dir, "agents", id.MembershipID, from)
+	old, err := readRemote(dir)
+	if err != nil {
+		return err
+	}
+	opts := SessionOptions{MemberIdentity: id, StatePath: filepath.Join(filepath.Dir(dir), "session.json")}
+	instructions := b.sessionInstructions(opts, sessionReference{Directory: from}, status.Scope.Account, false)
+	p := old.Page
+	if old.Binding.MemberIdentity != id || old.Binding.UserID != status.Scope.Account || old.Binding.SpaceID != status.Scope.Space ||
+		old.Device != f.device || old.Host != f.host || old.Choice != reportedChoice(status) || old.Instructions != link.Fingerprint(instructions) ||
+		p == nil || p.PendingOperation == "" || p.Work != v.WorkID || !status.MemberExitMatches(old.Member, *p.recovery(from, turn.EndKind, p.Body)) {
+		return errors.New("original device, configuration or pre-release receipt does not match confirmed Room work")
+	}
+	s.store.mu.Lock()
+	w, err := s.store.loadMemberContinuationLocked(id)
+	s.store.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if w.CurrentExecution != v.Execution || !p.matchesWork(w, from, missing, v.Execution.Turn) {
+		return ErrIdentity
+	}
+	room, err := s.store.LoadRoom()
+	if err != nil {
+		return err
+	}
+	for _, msg := range room.Messages {
+		if msg.Seq != w.Pages[0].Locations[0].Seq {
+			continue
+		}
+		if room.LatestSeq == p.Through && workHumanRequest(msg) && len(msg.Attachments) == 0 {
+			if _, ok := s.workRequestPreview(msg); ok {
+				return nil
+			}
+		}
+		break
+	}
+	return errors.New("confirmed Room request changed or unavailable for transfer")
+}
+
+func (p *memberCheckpoint) matchesWork(w workContinuation, from string, missing bool, previousTurn uint64) bool {
+	expected := w.Origin.Execution.Turn
+	if missing {
+		expected++
+	}
+	if w.Closure != nil || w.WorkID != p.Work || w.Origin.Execution.Generation != from || previousTurn != expected || len(w.Pages) != 1 {
+		return false
+	}
+	page := w.Pages[0]
+	return page.ID == p.PendingPage && page.Execution == w.Origin.Execution && page.Kind == "room" && page.Stream == roomStreamRef(w.MemberIdentity) &&
+		len(page.Locations) == 1 && page.Through == p.Through && page.Snapshot.Through == p.Through && page.Evidence != nil && page.Evidence.Received
+}
+
+// Only a completed rotation can transfer a single confirmed
 // private request. The original page stays in its generation. This execution
 // obtains its own native receipt without touching Inbox or its checkpoint.
 func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) error {
@@ -474,7 +569,7 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 	if err != nil {
 		return err
 	}
-	if rotation == nil || rotation.Automatic || rotation.Phase != "completed" || rotation.To != job.Binding.Generation {
+	if rotation == nil || rotation.Phase != "completed" || rotation.To != job.Binding.Generation {
 		return ErrIdentity
 	}
 	old, err := readRemote(filepath.Join(filepath.Dir(t.l.StateDir), rotation.From))
@@ -500,15 +595,12 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 	if err != nil {
 		return err
 	}
-	if w.Closure != nil || w.WorkID != p.Work || w.CurrentExecution != s.execution || w.Origin.Execution.Generation != rotation.From ||
-		w.Origin.Execution.Turn+1 != s.execution.Turn || len(w.Pages) != 1 {
+	missing := rotation.Recovery
+	if w.CurrentExecution != s.execution || !p.matchesWork(w, rotation.From, missing, s.execution.Turn-1) ||
+		rotation.Automatic && !t.status().MemberResume {
 		return ErrIdentity
 	}
 	page := w.Pages[0]
-	if page.ID != p.PendingPage || page.Execution != w.Origin.Execution || page.Kind != "room" || page.Stream != roomStreamRef(t.member) ||
-		len(page.Locations) != 1 || page.Through != p.Through || page.Snapshot.Through != p.Through || page.Evidence == nil || !page.Evidence.Received {
-		return ErrIdentity
-	}
 	work, err := s.continuationContext(ctx, true)
 	if err != nil {
 		return err
@@ -528,7 +620,13 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 	}
 	body := string(data)
 	job.Call = rand.Text()
-	job.Recovery = &link.MemberRecovery{Operation: p.PendingOperation, Request: p.PendingRequest, Generation: rotation.From, Work: p.Work, Call: p.Call, ContextDigest: link.Fingerprint(body)}
+	var failure string
+	if missing {
+		failure = link.ErrMemberHistoryMissing.Error()
+	} else if rotation.Automatic {
+		failure = link.ErrMemberWorkPending.Error()
+	}
+	job.Recovery = p.recovery(rotation.From, failure, link.Fingerprint(body))
 	s.roomThrough = p.Through
 	t.page = &agent.RoomPage{Call: job.Call, Read: func(ctx context.Context) (agent.PageContent, error) {
 		if err := t.authorizeMemberRecovery(ctx); err != nil {

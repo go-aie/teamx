@@ -220,7 +220,7 @@ func run(ctx context.Context, args []string) error {
 		if id.Scope.Members || id.Scope.PerCollaboration {
 			c.Hello.MemberTools = workerlink.MemberTools
 			c.MemberRead = true
-			c.MemberRecovery = true
+			c.MemberRecovery, c.MemberResume = true, true
 		}
 		configureInstances(&c, instances, root, display, *quiet)
 		c.OnReceipt = display.receipt

@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberRead: true, MemberRecovery: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberRead: true, MemberRecovery: true, MemberResume: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -117,6 +117,11 @@ type sourceTransport func(*http.Request) (*http.Response, error)
 func (f sourceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestSavedWorkerFailure(t *testing.T) {
+	for _, err := range []error{errors.New(ErrMemberHistoryMissing.Error()), errors.Join(ErrMemberHistoryMissing, context.DeadlineExceeded)} {
+		if TurnFailure(err) != "worker_turn_failed" {
+			t.Fatal("diagnostic certified an unopened resume")
+		}
+	}
 	for diagnostic, want := range map[string]string{
 		"worker_snapshot_invalid": "worker_snapshot_invalid",
 		"remote Codex turn failed; inspect original device and operation": "worker_turn_failed",

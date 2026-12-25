@@ -485,6 +485,9 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 			m.sessionRecovery = nil
 			m.rotationNext = time.Time{}
 			m.RecoveryPending, m.recoveryArmed = false, false
+			if v := m.pendingContinuation(); v != nil && m.remoteMember() && m.state.Turn != nil && m.state.Turn.EndKind == memberHistoryMissing && v.Execution.Generation == m.currentGeneration {
+				m.RecoveryPending, m.recoveryArmed = true, true
+			}
 		}
 		if m.active && msg.Retry {
 			return MemberStatus{}, ErrBusy

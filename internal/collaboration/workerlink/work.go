@@ -91,8 +91,14 @@ func (s Scope) AllowsJob(j Job) bool {
 		return false
 	}
 	if r := j.Recovery; r != nil {
-		if j.Backend != Claude || j.Tools != "" || j.Resume || j.Previous != nil || !validGeneration(r.Generation) || r.Generation == j.Binding.Generation ||
-			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || r.Call == j.Call || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
+		// The original transfer contract has an implicit pending exit.
+		// A bound resume or automatic transfer names its required exit.
+		if j.Resume && r.PreviousFailure != ErrMemberWorkPending.Error() ||
+			r.PreviousFailure != "" && r.PreviousFailure != ErrMemberWorkPending.Error() && r.PreviousFailure != ErrMemberHistoryMissing.Error() {
+			return false
+		}
+		if j.Backend != Claude || j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
+			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != j.Resume || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
 			return false
 		}
 	}
@@ -117,10 +123,19 @@ func (s Scope) AllowsJob(j Job) bool {
 		j.Assignment == "" && j.Parent == "" && j.SourceDigest == "" && len(j.Call) == 26 && j.Instructions != ""
 }
 
-// MemberRecovery binds a new, read-only context delivery to the exact
-// unreleased operation. Call belongs to the old page, Job.Call to the new one.
+// MemberRecovery binds the exact pre-release exit. Negotiated resumes
+// reprove the original call and body in place. A replacement generation
+// uses an independent call and the digest of its read-only projection.
 type MemberRecovery struct {
+	PreviousFailure                                           string `json:",omitempty"`
 	Operation, Request, Generation, Work, Call, ContextDigest string
+}
+
+func (r MemberRecovery) ExitFailure() string {
+	if r.PreviousFailure != "" {
+		return r.PreviousFailure
+	}
+	return ErrMemberWorkPending.Error()
 }
 
 func validDigest(s string) bool {
@@ -282,7 +297,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.Recovery != nil && !c.MemberRecovery || v.Job.Tools != "" && !c.MemberRead {
+		if v.Job.Recovery != nil && (!c.MemberRecovery || v.Job.Recovery.PreviousFailure != "" && !c.MemberResume) || v.Job.Tools != "" && !c.MemberRead {
 			return
 		}
 		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
