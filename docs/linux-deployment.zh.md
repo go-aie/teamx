@@ -1,6 +1,6 @@
 # Linux 打包、部署与升级
 
-本文供维护者准备 Linux 服务器和执行后续运维。通用安装参数见[安装与运行](installation.zh.md)，发布流程见[正式发行指南](../packaging/releasing.zh.md)，本轮实机结果与未完成项见[空间部署验收记录](implementation/space-deployment.zh.md#阶段交接2026-11-25)。
+本文供维护者准备 Linux 服务器和执行后续运维。通用安装参数见[安装与运行](installation.zh.md)，发布流程见[正式发行指南](../packaging/releasing.zh.md)。
 
 **当前交付的是开发验收环境。** `linux-amd64 standard` 的原生打包、systemd、HTTPS、OpenCSG 登录、首次模型验证与同模式升级已有实机证据；S5a 正式出口、最终生产候选及所选前置验收尚未关闭。正式 `release` 构建仍拒绝多用户启动。下面给出服务器操作路径；多用户部分当前用于明确选择的 `dev`／`dev-*` 验收包，不能通过改版本名或配置绕过生产门槛。
 
@@ -199,11 +199,11 @@ GitLab CLI 同样使用控制面绑定的 `teamx-gitlab` 与其同目录 `glab`�
 
 Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 和 Scion 协作的受管副本按下段的部署能力开放，Git 继续限制。新 standard 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
 
-新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH 和 Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。普通 Room 的组合及恢复范围见 [R3 记录](implementation/scion-execution-r3.zh.md)，这不解除正式多用户发行门槛，也不安装、升级或重启既有服务。
+新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH 和 Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。支持范围与发布状态须按实际归档核对。
 
-同一组合已通过 R4.1／R4.2 的 Scion 协作验收，新构建移除了内部 candidate 门禁。创建、动态准备、启动、派发、恢复及页面选项共用原能力判断，要求真实 owner、SRT、私有临时根、账号／成员目录命令，以及 Claims／Deliveries／WorkspaceVersion；缺能力仍拒绝。双 Space 并行、慢准备续租、claim 失效结清、准确依赖集成、交付及退役的范围见 [R4.2 记录](implementation/scion-execution-r42.zh.md)。正式发行、完整打包／安装升级及 Mac／Linux 日常服务采用仍独立，本轮未升级或重启既有服务。
+Scion 协作还需要真实 owner、私有临时根、账号及成员目录命令，以及 Claims、Deliveries、WorkspaceVersion。验证双 Space 并行、慢准备续租、claim 失效后的结清、依赖集成和副本退役。完整评审和目标合入另行验证。复验方法见 [Scion 执行探针](../scripts/scion_execution_probe/README.zh.md)。
 
-恢复时先只读检查程序、原账号与权限，再观察原通知查询；采集仍可能等待原退避到期。若接入记录只有工具未完成，读取原 operation 并继续该步骤，不重建连接、订阅或重走 OAuth。`unknown/submission_unconfirmed` 保持原结果核对规则。[程序绑定的 3A 产物验收](implementation/platform-program-dependencies.zh.md#linux-安装产物验收3a)已固定候选归档与 SHA-256；[本轮 3B](implementation/platform-program-dependencies.zh.md#目标-linux-服务恢复3b)使用同一份包完成原生 Ubuntu 22.04／glibc 2.35 的 systemd 升级，原通知和成员工具恢复已确认。用户选择成员“开启工具”恢复，原 onboarding 未续跑；实际刷新、第三方写入及未检查的旧 Session 不计作通过。
+恢复时先只读检查程序、原账号与权限，再观察原通知查询；采集仍可能等待原退避到期。若接入记录只有工具未完成，读取原 operation 并继续该步骤，不重建连接、订阅或重走 OAuth。`unknown/submission_unconfirmed` 保持原结果核对规则。升级后还应分别检查原通知和成员工具、真实令牌刷新及旧 Session 续接。
 
 
 先确认运行版本、目标包摘要、原登记路径和足够磁盘空间。新备份使用版本 3：`snapshot.tar` 保存整个 home、安装登记等可变信息及可用的服务单元，`backup.json` 记录当前版本和配置／Space／Room／Session 所需程序归档的 SHA-256、大小与原 release 名称。程序文件不再写入数据快照，也不生成逐文件摘要清单。数据归档流式写入、同步落盘并顺序回读校验。
@@ -235,7 +235,7 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 恢复会在停止现有服务和替换 Home 之前检查备份内容。版本 1、2、3 均按可执行引用判断，不能因备份格式较新就认为身份已经迁移。已退出执行路径的历史代和已准备收据的原 Result 仅作审计，不因此拒绝恢复；已迁移收据的执行投影及原验证事实关联继续核验。
 
-未迁移数据须先通过保留的、支持阶段 2 适配的过渡版本维护：在隔离的原绝对路径环境恢复同实例一致备份，核验旧基线并完成身份维护，再生成新一致备份供当前版本恢复。不要在隔离环境重复执行生产业务，不降级宿主库，也不为清零而修改 Stop、暂停、未知动作或正常关闭证明。迁移前的一致备份与过渡安装包须保留。一次性维护及验证边界见[退场记录](implementation/session-runtime-retirement.zh.md)，历史安装采用证据见[阶段 3 记录](implementation/session-runtime-s3.zh.md)。
+未迁移数据须先通过保留的、支持阶段 2 适配的过渡版本维护：在隔离的原绝对路径环境恢复同实例一致备份，核验旧基线并完成身份维护，再生成新一致备份供当前版本恢复。不要在隔离环境重复执行生产业务，不降级宿主库，也不为清零而修改 Stop、暂停、未知动作或正常关闭证明。迁移前的一致备份与过渡安装包须保留。复验见[安装后会话恢复](testing.zh.md#安装后会话恢复)。
 
 已有 Space 继续使用固定物理 release；新 Space 使用当前 release。程序留存仍保护配置、归档 Space、Room 和冻结 Session 的引用，不能把旧映射退场当作删除 release 的授权。正常关闭、执行结清、ACP 握手、policy、用户意图及动作结果门禁保持，pending 仍按原授权懒创建，不重放历史失败工作。
 
@@ -267,19 +267,21 @@ sudo /usr/local/bin/teamx service restore --server-root /opt/teamx \
 
 失败时先读命令输出、`service status` 和 `service logs`：尚未切版本的备份失败可在排除原因后启动原版本；已经切版本或数据则依据完整一致备份恢复。部署命令不会自动切回旧 binary；不要只改 `current` 软链接来回滚数据格式。平台授权／刷新和不兼容模型操作仍按各自状态处理。
 
-## 7. 本轮 alpha 留存环境
+## 7. 多用户部署验收与交接
 
-2026-11-25 交接时已保留多用户开发验收环境，包含 HTTPS／OpenCSG、普通账号 systemd、SRT、原个人数据与一致备份。已完成与未完成范围见[阶段交接](implementation/space-deployment.zh.md#阶段交接2026-11-25)。
+在同一候选归档上逐项记录环境和结果。开发包允许人工验证，正式版本仍受多用户发布条件限制。
 
-实际 SSH 主机／IP、域名、内部代理地址、安装／数据／备份目录和工具链路径仅保存在本地被 Git 忽略的文件中：
+- 核对普通账号 systemd、SRT、外部 HTTPS、代理长连接与整机重启后的访问。检查 [OpenCSG 登录与续期](opencsg-login.zh.md)，分别验证第二个真实账号的首次使用、交叉访问拒绝、停用与撤权传播。
+- 在隔离的原绝对路径恢复整份备份。覆盖保留多个 release 时的清单容量，核对原 User、Space、模型凭据和运行时身份，再验证新消息能续接原私有 Session。备份成功或兼容预检通过都不足以证明续接。
+- 按所选平台验证授权、刷新、通知和工具，托管 GitLab 还需核对[共享应用及空间授权](reference/gitlab-oauth.zh.md)。单账号成功不能推断多账号隔离。容量、长时观察和故障恢复分开报告。
+
+实际地址、账号和安装路径只保留在本地私有文件中。以下是可选的交接材料。
 
 - `.local/linux-environment.md`：实际访问入口、路径表、只读状态／日志命令及部署命令。
 - `.local/deploy-linux.json`：当前主机的实际部署参数，不含 SSH host／port。
-- `.local/space-deployment-private.zh.md`：脱敏前的验收记录，用于定位历史证据。
+- 私有验收目录保留候选摘要、失败记录、恢复回执与待验项。
 
-仓库文档及配置示例只保留模板或脱敏别名；请勿把它们当作当前实例的真实路径。上述本地文件以 `0600` 保存，不随仓库分发，另换工作区时须自行安全保管。
-
-环境继续留存供人工测试，本轮收尾不变更 DNS／Caddy、服务配置、账号、数据、版本或备份。后续维护另按明确安排执行；优先补齐[阶段交接中的未完成项](implementation/space-deployment.zh.md#阶段交接2026-11-25)，再冻结生产候选。
+仓库示例使用脱敏地址。私有文件以 `0600` 保存，另换工作区时须自行安全保管。
 
 ## 8. 一条命令部署本地最新 commit
 

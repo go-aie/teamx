@@ -101,6 +101,6 @@ go test -tags=e2e -run '^TestRealReadProbe$' -count=1 -v ./tools/gitlab
 
 先确认账号和获准项目，再使用单独授权的临时对象；记录类型、项目、IID/ID、SHA、退出码和独立远端查询。Issue 不能替代通用 WorkItem，帮助输出、离线测试和旧工具的通过记录不证明当前实例效果。输出与失败处理要求、其他待验项见[验证说明](../../internal/room/README.zh.md#验证入口)。
 
-历史 R4 的服务专用动作协议已由[内部能力方案 B](../../docs/PLATFORM-INTERNAL-CAPABILITIES-PLAN.zh.md#b-实施记录2026-11-05)移除。当前内部动作及回执语义见[平台架构](../../docs/platform-architecture.zh.md)；旧工具协议测试和真实验收仅说明当时版本，不能证明当前内部路径的真实实例效果。
+服务直接通过内置 API 解析来源、执行评论和核对回执，见[平台架构](../../docs/platform-architecture.zh.md)。独立 CLI 仍需单独安装和回归。
 
-当前内部路径的真实读取和恢复证据见[内部能力 C 验收](../../docs/reference-followups-acceptance.zh.md#内部能力-c真实来源读取与恢复)：已用当前成员绑定核实来源，并在缺少本工具的隔离副本完成显式恢复。该结果不代表 Agent CLI 可免安装，也不代表执行了真实 GitLab 写入或恢复了日常失败 Session。独立工具仍单独构建和回归，不承担内部身份解析协议。
+验证时分别记录来源只读解析、原 Session 恢复和远端写入。隔离副本成功不能证明日常服务已恢复，旧工具的写入结果也不能替代内置动作验收。

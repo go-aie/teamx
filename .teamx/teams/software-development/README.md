@@ -42,7 +42,7 @@ Scion 使用 `.scion` 和完整原生 ObjectId，不能执行 Git fetch/checkout
 
 Room 交接包含实例、canonical repo、真实 Review 链接与编号、target、revision、完整 base/head、实际测试及未验项。三个独立 Workspace 可以共用一个平台账号，平台评论作者相同不代表没有独立检出和测试。
 
-`land` 发布任务分支；`review land` 合入目标分支。当前 Scion 流程只用普通版本化评论，不自动 approve、request-changes、合入或关闭。合入属于 [S5](../../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)，须先解决原子版本校验和排队结果限制。未知写入先查远端，不重发或改用 REST 重试。
+`land` 发布任务分支；`review land` 合入目标分支。当前 Scion 流程只用普通版本化评论，不自动 approve、request-changes、合入或关闭。模板要支持自动合入，须先解决原子版本校验和排队结果限制。未知写入先查远端，不重发或改用 REST 重试。
 
 GitLab 仍使用 Git 和原生 glab 语法，具体准确检出、普通评论、已确认 head 的合并规则见 `tools skill gitlab`。保留已有修改，不直接发布目标分支、不 force push、不部署、不删除远端分支、不 reset/clean。
 
@@ -50,4 +50,4 @@ GitLab 仍使用 Git 和原生 glab 语法，具体准确检出、普通评论�
 
 新模板只影响新建 Room。已有 Room 保留角色、成员和 Session 快照，不自动替换角色或重放任务；首次 Scion 协作使用新 Room，保留原 GitLab Room。当前动态工具说明适用于已有成员，绑定仍须显式应用。
 
-架构见[平台架构](../../../docs/platform-architecture.zh.md)，分阶段验收见 [Scion 方案](../../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)与 [GitLab 工具验收](../../../tools/gitlab/README.zh.md#真实验收)。
+架构见[平台架构](../../../docs/platform-architecture.zh.md)。复验见 [Scion 验证与待验项](../../../docs/scion.zh.md#验证与待验项)与 [GitLab 工具验收](../../../tools/gitlab/README.zh.md#真实验收)。

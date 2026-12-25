@@ -88,4 +88,4 @@ go test -tags=e2e ./internal/room -run '^TestOpenCSGSSOLoopback$' -v -count=1 -t
 
 轮换后先保存最新凭据，再复核 userinfo 并发布新检查期限。轮换后保存失败会隔离该会话；快照提交结果不确定时暂停本进程浏览器认证，需受控重启并重新读盘恢复，不能在线替换 writer 或重置业务目录。回退到旧二进制前应停服并使浏览器登录快照失效，然后重新登录；不要恢复旧 refresh token 来尝试恢复登录。
 
-本次实现与实测状态见[续期实现记录](implementation/opencsg-session-renewal.zh.md)。上述行为不代表真实 IAM／Linux 安装组合已经验收通过。
+真实 IAM 刷新与 Linux 安装组合须单独验收。既有登录成功和模拟续期不能证明自然到期后的会话仍可使用。

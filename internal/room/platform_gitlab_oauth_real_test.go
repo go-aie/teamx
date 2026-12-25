@@ -35,7 +35,7 @@ import (
 func TestRealGitLabOAuthG5(t *testing.T) {
 	phase := os.Getenv("TEAMX_G5_PHASE")
 	if phase == "" {
-		t.Skip("set TEAMX_G5_PHASE and TEAMX_G5_ROOT; see docs/gitlab-oauth-g5-acceptance.zh.md")
+		t.Skip("set TEAMX_G5_PHASE and TEAMX_G5_ROOT; see docs/reference/gitlab-oauth.zh.md")
 	}
 	if !strings.Contains("|browser|read|refresh|boundary|revoked|", "|"+phase+"|") {
 		t.Fatal("unknown G5 phase")

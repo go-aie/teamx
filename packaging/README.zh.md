@@ -62,7 +62,7 @@ Pull request 也会自动构建快照，默认使用 standard。快照流程不�
 
 ## 在本机打包
 
-在 Apple Silicon Mac 上，开发包和正式包都需要安装含 Swift 编译器的 Xcode 命令行工具。打包和仓库根目录的 `make build` 共用 [Mac 控件构建脚本](../scripts/build-mac-control.sh)，将 `teamx-mac-control` 和 Chrome 转接程序 `teamx-worktab` 放在 `teamx` 旁边。工作页扩展内嵌在 TeamX 程序中，用户主动安装后才写入个人目录并注册 Chrome Native Messaging。安装和复验见[仅浏览器](../docs/implementation/computer/local-c9a-2.zh.md)。完整电脑组合复用这两个程序，无需增加运行时；验收进度见 [C9a-3](../docs/implementation/computer/local-c9a-3.zh.md)。打包时还会校验随包 DSH 的原生应用签名。
+在 Apple Silicon Mac 上，开发包和正式包都需要安装含 Swift 编译器的 Xcode 命令行工具。打包和仓库根目录的 `make build` 共用 [Mac 控件构建脚本](../scripts/build-mac-control.sh)，将 `teamx-mac-control` 和 Chrome 转接程序 `teamx-worktab` 放在 `teamx` 旁边。工作页扩展内嵌在 TeamX 程序中，用户主动安装后才写入个人目录并注册 Chrome Native Messaging。完整电脑模式复用这两个程序。使用与权限见[我的 Mac](../docs/agent-mcp.zh.md#我的-mac)。打包时还会校验随包 DSH 的原生应用签名。
 
 Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../internal/computer/browser/registration/registration.go) 设为已核验的商店条目 ID，重新构建 TeamX 和转接程序。商店包应使用商店分配的身份，勿沿用不匹配的开发版 manifest 公钥。用户点击安装后，TeamX 注册两个本机通信入口，并按 [Chrome 的 macOS 外部安装流程](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions) 写入用户级 External Extensions 配置。Chrome 启动时检查安装，用户确认启用后由 Chrome 管理更新。发布前需在隔离的 Mac 用户环境验证首次启用、旧版迁移、停用和商店更新。
 
@@ -163,12 +163,12 @@ bash ./install-offline.sh
 
 通用安装、运行和维护指南统一维护在 [docs/installation.zh.md](../docs/installation.zh.md)。[bundle-files.json](bundle-files.json) 将它原样复制为包内 `README.zh.md`；正式发布脚本也将同一来源复制为 Release 的 `README.zh.md`。指南使用文档内锚点导航，独立下载后可完整阅读，不依赖仓库中的其他文件。不再分别维护 bundle、Release 或 Server 使用说明模板。仓库内的 [Linux 维护者手册](../docs/linux-deployment.zh.md)另负责串联原生构建、部署前置、运维与环境交接，不作为另一份随包 README。
 
-需要追溯设计、历史归档摘要或当时的验收范围时，查阅[实施记录](../docs/implementation/packaging/README.zh.md)。这些记录不作为当前操作入口。
+[模型变更与迁移](../docs/reference/model-delivery.zh.md)是打包输入。Linux amd64 和 macOS arm64 的 standard 包使用 `server_deployment.model_delivery_sha256` 关联该文档与验收报告。核对时使用同一候选源码及归档。
 
 ## 选择性依赖供应的当前边界
 
-P5b.1a 已接通构建侧供应推导：配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 随包供应所选 CLI；full 固定 Git、共享 Node／DSH 和原 SRT 规则保持。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
+配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 随包供应所选 CLI；full 固定 Git、共享 Node／DSH 和原 SRT 规则保持。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
 
-自定义 selected/v1 配方现可沿原流水线制作归档；standard 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。依赖供应的历史证据见[实施记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)。
+自定义 selected/v1 配方现可沿原流水线制作归档；standard 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。
 
-P5b.1b 已将 smoke、doctor 和服务归档接到同一供应投影。新包的 `build.packaging_contract` 为 `delivery/v1`，安装／程序／备份记录保存稳定组合；同组合版本更新保留，跨组合替换拒绝，旧记录缺组合时按默认全集解释。自定义在线升级在下载前提示改用精确离线归档，安装范围仍只接受本机 standard 常驻包。省略资源变体仍为 `legacy-full/v1`；显式 `selected/v1` 的隔离资源及原／派生输入盘点见[所选资源记录](../docs/implementation/architecture/teamx-selected-resources.zh.md)。切换这两种资源变体也会改变组合，原实例不能直接跨变体升级。生成运行侧窄投影使用 `node scripts/generate-delivery-policy.mjs`，原打包预检查会拒绝生成物漂移。交付合同历史证据见[消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)，真实归档／安装验收入口为 `python3 build/delivery_matrix.py --output NEW_DIR`；本机八组合 standard、两份 core 和同组合新版的联合结果见[交付结案记录](../docs/implementation/architecture/teamx-delivery-closure.zh.md)，其他正式目标仍按原发布门槛验收。
+smoke、doctor 和服务归档共用供应信息。`build.packaging_contract` 为 `delivery/v1`，安装、程序与备份记录保存组合身份。旧记录缺组合时按默认全集解释。自定义组合在线升级会在下载前提示使用精确离线归档。省略资源变体时使用 `legacy-full/v1`，显式 `selected/v1` 只交付所选资源。切换资源变体也会改变组合。生成运行侧策略使用 `node scripts/generate-delivery-policy.mjs`，打包预检查会拒绝生成物漂移。按[构建指南](../build/README.zh.md)运行 `python3 build/delivery_matrix.py --output NEW_DIR` 验证归档与安装。

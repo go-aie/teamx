@@ -90,7 +90,9 @@ DSH Session 使用绑定 Room、成员和服务代际的独立执行凭据，不
 
 首次模型初始化的 `/access` 受限入口尚无 Room 业务服务，待核对操作仍通过 `/v1/setup` 查询；该入口不包含在会话页的空闲零读取结论中。
 
-通知分类、读取限频与多端隔离的实现约束见 [Web 更新说明](implementation/web-updates.zh.md)。
+Room 订阅同时核对 `room_id`、`room_instance` 和 `room_service_epoch`。`hello` 和 `resync` 要求页面核对现态，`invalidate` 标记资源有变化，`heartbeat` 只维持连接。切房或重连后丢弃旧流事件和旧读取结果。事件不携带业务正文或成功回执。
+
+[读取调度器](../internal/web/assets/updates.mjs)按资源合并通知。读取中再次变化，完成后再核对一次。普通失效的最小读取间隔分别为消息 500 ms、目录／活动／Inbox／协作 1.5 秒、平台通知 2 秒，其余资源 1 秒。通知来源的配置、积压与错误会更新摘要，扫描进度和耗时仅在诊断详情可见时读取。两类变化合并时保留摘要更新。来源轮询本身不触发整页重读，实际入箱和消费由对应模块通知。详见[多端验证](testing.zh.md#web-更新通知与自动读取)。
 
 ## 生命周期与恢复
 
@@ -108,7 +110,7 @@ Server 生命周期接受 context 取消，前台入口适配终端信号，常�
 
 源码构建、开发用的归档前台运行与系统服务安装复用同一服务核心。部署材料随版本闭包交付；Web 由同一 Server 提供，没有单独的浏览器客户端安装包。正式发行另附固定版本与仓库的安装脚本，纳入同一资产摘要；使用已验收的同一归档，外部资格绑定归档摘要，包内 manifest 保留构建时状态。
 
-当前仍是开发预览，真实设备、平台与持续观察等正式出口以[发行验收记录](implementation/server-release-acceptance.zh.md)为准。Electron 轻量客户端、桌面一体安装、手机 App 和原生通知保留在[后续 W7–W10](DESKTOP-APPLICATION-ANALYSIS-AND-PLAN.zh.md#14-保留的后续阶段w7w10)，不作为当前 Web 实现的依赖。
+发布时分别核对同一归档的模型变更与恢复、常驻服务和 Web 交付证据。桌面 Chromium 的手机视口只能说明布局。真实移动设备、HTTPS 代理、后台采集与限流恢复、重启及备份恢复均须单独验证。短时测试无法覆盖连续 24 小时观察。
 
 ## 代码阅读入口
 
@@ -124,6 +126,6 @@ Server 生命周期接受 context 取消，前台入口适配终端信号，常�
 | [package.mjs](../scripts/package.mjs) | 固定依赖、随包白名单与归档构建 |
 | [install.sh](../packaging/install.sh)／[package-publish.mjs](../scripts/package-publish.mjs) | 单次安装引导、稳定命令入口与固定版本的正式安装器发布 |
 
-设计演进见[原方案](DESKTOP-APPLICATION-ANALYSIS-AND-PLAN.zh.md)，最终验证与待验项见[发行验收记录](implementation/server-release-acceptance.zh.md)；日常操作统一使用[安装与运行](installation.zh.md)。
+安装、升级与恢复见[安装与运行](installation.zh.md)，发布检查见[正式发行指南](../packaging/releasing.zh.md)。
 
 私有输入的成员 owner、日志布局、检查点和 Session 证明关系见[存储架构](storage-architecture.zh.md)。

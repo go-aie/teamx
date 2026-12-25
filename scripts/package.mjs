@@ -20,6 +20,7 @@ import { preparePackageDependencies } from './package-dependencies.mjs';
 import { progress } from './package-progress.mjs';
 import { buildTool, buildCandidate, acceptCandidate, compilePrograms, preserveBuild, packageBuildRecord, checkPackagedBuild, checkSourceInputs } from './package-build.mjs';
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
+const modelDeliveryPath = 'docs/reference/model-delivery.zh.md';
 // Public distribution files must be readable/executable by the service account,
 // even when the operator protects deployment evidence with umask 077.
 process.umask(0o022);
@@ -64,7 +65,7 @@ try {
     assets = json(p.join(root, 'packaging/bundle-files.json'));
   const packagingInputs = [...new Set([
     'go.mod', 'go.sum', 'packaging/dependencies.lock.json', deliveryPolicyPath,
-    'docs/implementation/model-deletion-migration-delivery.zh.md',
+    modelDeliveryPath,
     'packaging/bundle-files.json', 'packaging/git-launcher', 'packaging/glab-launcher',
     'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
@@ -272,7 +273,7 @@ try {
       qualification_baseline: lock.targets[opts.target].qualification_baseline,
       ...(opts.profile === 'standard' && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {
         server_deployment: { contract: 1,
-          model_delivery_sha256: hash(fs.readFileSync(p.join(root, 'docs/implementation/model-deletion-migration-delivery.zh.md'))),
+          model_delivery_sha256: packagingInputs.find(input => input.path === modelDeliveryPath).sha256,
         }
       } : {}),
       scion: plan.bundled_dependencies.includes('scn') ? 'included' : 'deferred'

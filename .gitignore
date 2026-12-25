@@ -26,10 +26,11 @@ __pycache__/
 /dist/
 /.packaging/
 
-# Local acceptance artifacts; keep implementation notes in version control
-/docs/implementation/**/*.log
-/docs/implementation/**/*.png
-/docs/implementation/**/*.json
+# Local design plans, implementation notes and acceptance artifacts
+/docs/*-PLAN.zh.md
+/docs/*-ANALYSIS.zh.md
+/docs/implementation/
+/docs/gitlab-oauth-g5-acceptance.zh.md
 
 # Root editor swap may contain private working text.
 /.swp

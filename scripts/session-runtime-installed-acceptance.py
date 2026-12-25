@@ -2,7 +2,7 @@
 """Bounded HTTP acceptance for the disposable stage 3 installed instance.
 
 Use with TestSessionRuntimeInstalledUsers and the procedure in
-docs/implementation/session-runtime-s3.zh.md. Never run against a live Home.
+docs/testing.zh.md#安装后会话恢复. Never run against a live Home.
 Authentication identities are synthetic; model, SRT and service are real.
 """
 import argparse

@@ -54,6 +54,16 @@ flowchart TD
 
 启动卡按代码策略 v3 保存任务集身份、版本、摘要、仓库、Review 和目标分支。确认时重新检查任务版本和分支保护。接受后以原操作 ID 占用任务集，再创建 Room 并绑定回执。中断后沿原卡重试，缺失版本时停止恢复。旧 Scion 策略沿用原绑定指纹。降版前先关闭新建入口，保留可读取 v3 的服务，直至未决写入和活动责任全部结清。
 
+### 内置计划如何确定最终集成任务
+
+[CodeScope](../internal/app/localtasks/integration.go)只处理完整的已验证任务图。没有后继的任务称为终点。未指定最终任务时，唯一终点直接承担最终集成。多个终点则仅在执行图追加 `/integration`，直接依赖全部终点。比如「接口 → 缓存」与独立的「前端」并行，集成等待缓存和前端完成。用户无需补写汇总任务，原任务包、版本、摘要和下载内容保持不变。
+
+- 显式指定的任务必须在原图上满足覆盖检查。派生节点最多有 32 个直接前置，执行范围连同任务集根和派生节点最多 256 项。超限时拒绝启动，不能截断依赖。
+- 启动确认复核原计划版本、选择和授权。恢复时从绑定的任务包重建执行图，核对冻结的任务集合和最终任务身份。平台原生任务仍使用各自的任务图。
+- [任务库](../internal/app/localtasks/execution.go)只在用户任务全部完成且没有占用后，才允许领取派生步骤。用户任务的完成计数不包含该步骤，需另查原集成完成回执。
+- 仅对派生步骤，[受管交付](../internal/app/collaboration/code_submission.go)允许在无需改动时直接提交准备版本的检查证据。工作区须干净，检查摘要须匹配，必需检查至少一项通过且没有未验项。若 Scion 返回 `no_target_diff`，先核对目标是否已包含结果，不制造空提交。
+- 最终集成逐项核验整份计划。[待答问题检查](../internal/room/collaboration_question.go)能拦住已记录的未决选择。若没人提问，仍需 Worker 和 Lead 对照计划识别缺失的业务决定，不能用最终合入授权代替用户答复。
+
 ## 2. 身份、持久化与生命周期
 
 | 对象 | 含义与边界 |
@@ -157,11 +167,11 @@ Execution v4 和 v5 使用相同的交付机制，将有界 `DeliverySubmission`
 
 停用新派发时，唯一 Runner 完成并结清后，Room 仍读取写后的完整任务范围。若本轮读取新鲜、完整且控制版本未变，就省去这次完成自身触发的额外唤醒。失败或观察不完整时保留唤醒。外部信号、显式刷新和 10 秒定时复查保持独立。
 
-受管交付首次创建 Review 后遇到超时或服务暂不可用时，调度器最多再用三轮只读核对原请求。确认后沿用原交付，仍须验证工作区、远端版本、任务范围和执行权。暂停、控制变更或核对次数耗尽时停止自动核对，未决结果交由操作者处理，禁止重发写入。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。详见 [P2 实施记录](implementation/collaboration-flow-simplification-p2.zh.md)。
+受管交付首次创建 Review 后遇到超时或服务暂不可用时，调度器最多再用三轮只读核对原请求。确认后沿用原交付，仍须验证工作区、远端版本、任务范围和执行权。暂停、控制变更或核对次数耗尽时停止自动核对，未决结果交由操作者处理，禁止重发写入。旧执行、冻结角色和已恢复 Session 保留原路径，不自动迁移。
 
-Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/app/collaboration/code_advance.go)。Runner 先核对控制与未决回执，再推进已保存的交付或恢复原操作。两档都可以只读刷新已交接的 Review，只有普通自动子任务由服务发起合入。原合入结果沿独立只读预算观察，进度查询不触发平台操作。详见 [P1b 实施记录](implementation/collaboration-flow-simplification-p1b.zh.md)。
+Room dispatcher 轮转唤醒各 Assignment 的 [Runner.AdvanceCode](../internal/app/collaboration/code_advance.go)。Runner 先核对控制与未决回执，再推进已保存的交付或恢复原操作。两档都可以只读刷新已交接的 Review，只有普通自动子任务由服务发起合入。原合入结果沿独立只读预算观察，进度查询不触发平台操作。
 
-新建代码协作（Room 配置 v6、Definition v4、CodePolicy v2、Execution v5） 在严格子任务和最终集成上由服务按已保存的 `ready_for_review` 结清作者并交接。Lead 仍需单独保存作者版本的 `accepted` 并明确请求合入。Lead 独立验证原合入回执中的准确结果并保存通过结论后，服务复核目标包含关系，完成原生任务并结清本地执行。原生完成后若本地结清失败，依赖和归档仍需等待。旧 Room 配置 v5 的 Definition v3 继续以 Execution v4 创建后续任务，独立验收路径保留 Lead 的两次 `finish`。见 [P3a.1 交接](implementation/collaboration-flow-simplification-p3a1.zh.md)、[P3a.2 收尾](implementation/collaboration-flow-simplification-p3a2.zh.md)和 [P3n 指引与按需唤醒](implementation/collaboration-flow-simplification-p3n.zh.md)。
+新建代码协作（Room 配置 v6、Definition v4、CodePolicy v2、Execution v5） 在严格子任务和最终集成上由服务按已保存的 `ready_for_review` 结清作者并交接。Lead 仍需单独保存作者版本的 `accepted` 并明确请求合入。Lead 独立验证原合入回执中的准确结果并保存通过结论后，服务复核目标包含关系，完成原生任务并结清本地执行。原生完成后若本地结清失败，依赖和归档仍需等待。旧 Room 配置 v5 的 Definition v3 继续以 Execution v4 创建后续任务，独立验收路径保留 Lead 的两次 `finish`。
 
 新流程的 Room 调度器根据同一份进度投影恢复 Lead 所需的正式输入。交接后在可验收时唤醒，原生门禁仍在等待时不重复投递。Agent 从 `guidance` 取得当前动作和原引用，从 `handoff_evidence` 查看可复用检查和需重验项。最终授权仍沿原卡片及沟通兜底处理。
 
@@ -228,7 +238,7 @@ Scion 的服务端收尾分三轮调度，每轮沿用 20 秒上限。第一轮�
 
 对于已经发出的合入，保留的后台服务可以在原恢复准入内只读核对原结果；这不执行第二次合入、不解除暂停，也不替代完成与结清。仍无法确认时保留原操作员核对入口，见 [`ObservePendingMerge`](../internal/app/collaboration/code_merge.go)。
 
-恢复先核对原 Assignment、执行责任、依赖与来源事实、工具和人工控制，再通过既有 Session 恢复检查；不能以新 Session 或补造结清记录绕过。已分类的瞬态 scope 读取故障可在重新验证全部条件后自动恢复原执行；结构冲突、截断、过时事实和未分类历史状态保留阻断。[实现入口](../internal/room/collaboration_scope_recovery.go)与[恢复边界记录](implementation/collaboration-scope-observation-recovery.zh.md)给出细节。
+恢复先核对原 Assignment、执行责任、依赖与来源事实、工具和人工控制，再通过既有 Session 恢复检查；不能以新 Session 或补造结清记录绕过。已分类的瞬态 scope 读取故障可在重新验证全部条件后自动恢复原执行；结构冲突、截断、过时事实和未分类历史状态保留阻断。[实现入口](../internal/room/collaboration_scope_recovery.go)说明自动恢复条件。
 
 来源会话的 `end` 需原人类明确意图及准确关联目标：停止后保留历史，不把未完成原生任务标成成功；`delete` 另需明确删除意图、结清与删除回执。`launch-status` 只读查询原启动／结束／删除事实，查询本身不继续这些操作，目标缺失也不证明删除成功。入口见[来源结束](../internal/room/collaboration_source_end.go)、[来源删除](../internal/room/collaboration_source_delete.go)。
 
@@ -242,4 +252,4 @@ Scion 的服务端收尾分三轮调度，每轮沿用 20 秒上限。第一轮�
 | 状态聚合和 UI／Agent 投影 | [`task_progress.go`](../internal/app/collaboration/task_progress.go)、[`collaboration_progress.go`](../internal/room/collaboration_progress.go)、[`collaboration_agent_view.go`](../internal/room/collaboration_agent_view.go) |
 | 提示词、CLI 或平台工作方式 | 公共 guide、冻结角色、对应 `collaboration_*_help.go`、平台 managed-code 指引及真实消费者一起检查 |
 
-验证按改动选取核心 collaboration 测试、Room 协议／输入／权限测试和[平台依赖边界测试](../internal/architecture/collaboration_test.go)。真实 DSH、Hub、浏览器、安装包与部署验证是不同证据层，不能相互替代，入口见[测试说明](testing.zh.md)。历次范围和验收限制保留在[实施记录](implementation/)，后续设计保留在[原协作方案](SCION-MULTI-AGENT-COLLABORATION-PLAN.zh.md)、[代码闭环方案](SCION-COLLABORATION-CODE-REVIEW-AND-MERGE-PLAN.zh.md)与[合入模式方案](COLLABORATION-MERGE-MODES-AND-REVIEW-INTERACTION-PLAN.zh.md)；阅读当前架构无需先通读这些历史材料。
+验证按改动选取核心 collaboration 测试、Room 协议／输入／权限测试和[平台依赖边界测试](../internal/architecture/collaboration_test.go)。真实 DSH、Hub、浏览器、安装包与部署验证是不同证据层，不能相互替代，入口见[测试说明](testing.zh.md)。检查业务结果时分开记录任务完成、合入版本独立验证、执行结清、重启后的状态和用户收到的最终答复。已有真实样本完成了合入与结清，却缺少 Lead 的最终文字，不能以任务状态替代消息回执。

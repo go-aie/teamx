@@ -106,8 +106,7 @@ connect flags and the deployment command help follow selection; unselected
 fixed setup/authorization/notification endpoints are absent. OAuth Source access
 retains the original core flight/lease/Call and sole grant writer.
 Representative sets are empty, GitLab alone, Lark plus Scion, and the original
-three-platform default. See the [M2b record](../../docs/implementation/architecture/platform-modularization-m2b.zh.md)
-for old-state regression, limits and actual evidence.
+three-platform default. Verify recovery from stored state with each selection.
 
 For bounded M2a/M2b resource, SDK, HTTP, browser and package-input checks, reuse:
 
@@ -139,8 +138,7 @@ Use separate OUTPUT directories. The bounded M2d sets are empty, Gmail alone,
 the original three providers, and all four providers. Resource acceptance checks
 the selected candidate's actual embedded bytes and omitted routes, desktop and
 mobile Gmail settings/message contributions, then the same candidate's package
-input admission. See the [M2d record](../../docs/implementation/architecture/platform-modularization-m2d.zh.md)
-for controlled lifecycle regression, source-freeze retries and real-account limits.
+input admission. Check lifecycle and revocation separately from real-account access.
 
 
 ## M3.3 frozen joint gate
@@ -168,7 +166,6 @@ association. Actual HTTP assets, desktop/phone Chromium, effective guidance and
 production package input admission all use each candidate. Public author and
 second-repository gates retain their separate real consumers and frozen fixtures.
 
-The [M3.3 record](../../docs/implementation/architecture/platform-modularization-m33.zh.md)
-freezes public/internal boundaries, errors and wire/storage behavior, limitations,
-state recovery and Linux/SRT evidence association. M3 passes do not establish
+Follow the [platform test guide](../../docs/testing.zh.md#平台组合验证) to associate
+candidate digests with recovery, revocation and Linux/SRT evidence. These checks do not establish
 real-provider/model, complete Room/e2e, archive installation or M4 acceptance.

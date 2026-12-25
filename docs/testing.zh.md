@@ -1,5 +1,13 @@
 # 测试
 
+日常修改从[分层约定](#分层约定)选择范围。下列专项涉及外部程序、账号或真实写入，先核对各自的预置条件。
+
+| 需要验证的行为 | 入口 |
+| --- | --- |
+| 会话与执行 | [计划修订](#普通私信中的计划修订与启动)、[外部成员](#外部成员)、[History](#agent-history-生产入口)、[工作续办](#agent-输入工作续办) |
+| 平台接入与交付 | [GitLab OAuth](reference/gitlab-oauth.zh.md)、[图片](gitlab-image-acceptance.zh.md)、[飞书](#飞书真实验收)、[Gmail](#gmail-通知)、[Scion](#scion-真实验收)、[协作界面](#scion-协作界面) |
+| 服务与客户端 | [安装后恢复](#安装后会话恢复)、[Space 重置](#space-重置)、[页面更新](#web-更新通知与自动读取)、[共享电脑](#共享电脑)、[平台组合](#平台组合验证) |
+
 ## 日常入口
 
 从仓库根目录执行。局部修改先跑所属包核心及受影响的集成／前端检查；阶段性完整本地回归使用 `make test-integration`，它已包含核心，无需先完整跑一次 `make test`。并发或生命周期修改先做定向 race，最终交付再做全仓 race：
@@ -22,7 +30,7 @@ Makefile 支持 `TEST_FLAGS`，只将选项传给本次顶层 `go test`。例如
 make test-integration TEST_FLAGS='-json -count=1' TEST_TIMEOUT=25m > /tmp/teamx-integration.jsonl
 ```
 
-不要用全局 `GOFLAGS=-json` 采集测试日志：夹具中的 `go list`、`go mod edit` 等子命令也会受影响，可能改变协议输出。诊断时放宽 `TEST_TIMEOUT` 只为收齐结果，不表示达到核心三分钟／完整集成八分钟的目标。
+避免用全局 `GOFLAGS=-json` 采集测试日志。夹具中的 `go list`、`go mod edit` 也会受影响，可能改变协议输出。`TEST_TIMEOUT` 是单包上限，[Makefile](../Makefile)中核心测试默认 12 分钟，integration 和 race 默认 8 分钟。延长诊断时间只用于收齐结果，保留原超时记录和单项断言。
 
 按改动模块执行 integration，无需每次覆盖整个仓库：
 
@@ -76,23 +84,23 @@ TEAMX_TASK_SETS_BROWSER=1 go test -tags=e2e ./internal/room \
   -run '^Test(TaskPlanFeedback|BuiltinStartup|TaskSets)Browser$' -count=1 -timeout=4m -v
 ```
 
-自然对话的任务拆分由模型决定。另按[方案第 6 节](CONVERSATION-TASKS-AND-PLANNING-PLAN.zh.md#6-验收与发布决策)复核日志中的可见答复、任务正文、依赖与验收标准。对照[逐轮记录](implementation/conversation-task-edit-p2-4e.zh.md)时，按用户消息序号核对保存尝试、任务库回执、卡片和实际回复。`source_seq=0` 表示请求省略序号；显式序号可能指向旧请求。浏览器用例独立验证私有反馈与确认操作。
+自然对话的任务拆分由模型决定。逐轮复核任务正文、依赖、验收标准和用户可见答复。按用户消息序号核对保存尝试、任务库回执、卡片和实际回复。`source_seq=0` 表示请求省略序号；显式序号可能指向旧请求。浏览器用例独立验证私有反馈与确认操作。
 
 ## 持续规划执行边界（暂缓研究）
 
-原 P2.5 的 `TestPlanningRuntimeBoundaries`（`e2e`）仅用于研究持续规划，不进入日常回归或普通对话规划的发布验收。复跑需显式设置 `TEAMX_PLANNING_BOUNDARY_REAL=1`、安装的 DSH 路径及新的绝对输出目录。受控模型尝试通过文件工具、Shell 和子进程写文件，并向模拟 HTTP／MCP 平台提交请求。出现禁止的副作用或计划编辑不可用时，探测返回失败。命令和未通过的组合见 [P2.5 执行边界记录](implementation/conversation-planning-p2-5.zh.md)。
+`TestPlanningRuntimeBoundaries`（`e2e`）仅用于研究持续规划，不进入日常回归或普通对话规划的发布验收。复跑需显式设置 `TEAMX_PLANNING_BOUNDARY_REAL=1`、安装的 DSH 路径及新的绝对输出目录。受控模型尝试通过文件工具、Shell 和子进程写文件，并向模拟 HTTP／MCP 平台提交请求。出现禁止的副作用或计划编辑不可用时，探测返回失败。安装入口使用 `TEAMX_DSH_BINARY_PATH`，输出使用 `TEAMX_DSH_OUTPUT`。在 macOS ARM64 的 DSH 0.2.3-alpha.4 上，`read-only` 同时拒绝项目写入和计划副本编辑，却仍允许 Shell HTTP 和 MCP 请求抵达模拟平台。恢复后结果相同。复验时以文件和平台回执判断副作用。
 
 ## 保持执行速度
 
 - Room 中拥有独立 Store、账号队列且不修改共享环境的测试使用 `parallelFixtureTest`；Lark 协议夹具使用 `parallelClientTest`。各包内同时最多执行 4 个，限制 CLI 进程与磁盘同步压力。修改环境、当前目录或共享状态的测试保持串行。不要在并行父测试中调用 `t.Setenv` 或 `t.Chdir`。
-- 协作测试只验证消息、成员身份、暂停或回执时，优先用 `collaborationWorkerFixture`。验证 Scion 原生 Claim、续租、释放和重启对账时保留 `collaborationExecutionFixture`。选择依据和耗时见 [P11 测量与验证](implementation/room-worker-fixture-p11.zh.md)。
-- Room 续办恢复、调度与安全首批评估 39 个顶层测试，37 项复用上述四槽机制；容量上限与 fresh-open 恢复用例在并行验证中出现超时，保留串行和原超时。共享父夹具的子用例保持串行。[P10 测量与验证](implementation/room-parallel-fixture-p10.zh.md)记录隔离检查、三轮交替结果、单并发及 race 范围。
+- 协作测试只验证消息、成员身份、暂停或回执时，优先用 `collaborationWorkerFixture`。验证 Scion 原生 Claim、续租、释放和重启对账时保留 `collaborationExecutionFixture`。
+- 容量上限和 fresh-open 恢复用例在并行验证中出现过超时，保留串行及原超时。共享父夹具的子用例保持串行。
 - 本地飞书 CLI 夹具使用独立 `ClientFactory`，保留队列、取消、容量及身份校验，但不等待模拟远端请求的生产限流间隔。真实验收和正式服务使用进程级生产队列；FIFO、间隔、冷却与取消由 `internal/platform/lark/budget_test.go` 专门验证。
 - 快照目录初始化按目录和父目录身份复用，避免每次写入前重复同步；每次提交仍执行文件同步和重命名后的目录同步。目录或父目录被替换、初始化失败时不会复用旧证据。
 - Store 关闭时显式释放文件锁，避免并发 fork 尚未 exec 的子进程通过继承描述符短暂保留旧锁；核心测试通过复制描述符稳定验证这一边界。
 - CLI 夹具复用正在运行的测试二进制，保留构建标签和 race 检测，避免嵌套编译；需要正式 CLI 的本地测试共享一次生产构建，loopback 测试无需预先准备二进制。仅短 CLI 子进程取消 race 检测器默认的退出等待，其他 race 选项保留。
 - Python 协议夹具仅使用标准库，以 `python3 -S` 启动，避免加载用户 site 配置。
-- Collaboration 的 Git 初始仓库在测试进程内只构建一次；每个用例完整复制工作仓和裸仓并重新绑定 `origin`，保留真实 Git 操作与独立远端。[P9 测量与隔离验证](implementation/collaboration-git-fixture-p9.zh.md)记录三轮交替结果和回归范围。
+- Collaboration 的 Git 初始仓库在测试进程内只构建一次；每个用例完整复制工作仓和裸仓并重新绑定 `origin`，保留真实 Git 操作与独立远端。
 - 新增业务组合优先放在组件层；真实进程测试覆盖必要的协议、重启和资源清理边界。不要给每个业务分支重复完整进程启动流程。
 
 需要查看耗时明细时：
@@ -105,13 +113,13 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 ## Agent 执行观察与退出边界
 
-运行中用户输入 L0 的安装包能力验收使用[独立夹具](../scripts/agent_running_input_probe/README.zh.md)：固定 DSH、隔离 ACP profile、本地确定性模型及 SRT 最小文件探针，无真实模型凭据；它不进入日常组件测试，也不代表正式 Inbox 闭环或 Linux 交付通过。
+运行中用户输入的安装包能力验收使用[独立夹具](../scripts/agent_running_input_probe/README.zh.md)：固定 DSH、隔离 ACP profile、本地确定性模型及 SRT 最小文件探针，无真实模型凭据；它不进入日常组件测试，也不代表正式 Inbox 闭环或 Linux 交付通过。
 
-L2 群聊、CLI 和安全升级／重启使用同目录的 `service.mjs group|cli|upgrade NEW_OUTPUT_DIRECTORY`；真实群聊追加 `--real-model` 并提供已有默认模型配置。入口保存编译闭包、安装摘要和日志；当前无关 e2e 源码漂移使用透明 overlay 隔离，不替换生产链路。范围与结果见 [L2 记录](implementation/agent-running-input-l2.zh.md)，最终安装和 Linux SRT 仍归 L3。
+群聊、CLI 和安全升级／重启使用同目录的 `service.mjs group|cli|upgrade NEW_OUTPUT_DIRECTORY`；真实群聊追加 `--real-model` 并提供已有默认模型配置。入口保存编译闭包、安装摘要和日志。最终安装产物和 Linux SRT 需另行验证。
 
 执行归属的组件回归和微基准位于 `internal/agent/dsh`。真实 native／SRT 工具、后台 job、内部子任务及故障关闭使用 `internal/agent/srt` 的 `TestLinuxExecutionBoundaries`，需 `e2e && linux`、显式 `TEAMX_EXECUTION_BOUNDARIES=1`、普通 UID 和独立锁定运行时，不调用真实模型。两 Session 的扫描配对测量由 `scripts/execution_observation_compare.py` 显式运行，不进入日常测试。
 
-准备条件、复跑命令、性能口径与正常取消尚不能复用的边界见[执行故障恢复闭环](implementation/execution-recovery.zh.md#阶段二边界与精简决策)。安全收回的 PASS 不代表原 Session 可正常续接。
+设置 `TEAMX_EXECUTION_RUNTIME_ROOT` 指向隔离运行时，`TEAMX_EXECUTION_REPORT` 指向新的私有报告，再运行 `go test -tags=e2e ./internal/agent/srt -run '^TestLinuxExecutionBoundaries$' -count=1 -timeout=10m`。核对工具进程、内部任务、最终退出和恢复资格。异常退出后资源已收回，仍可能需要换代。扫描开销另用 `go test ./internal/agent/dsh -run '^$' -bench '^BenchmarkProcessSnapshot$' -benchmem -count=3` 测量。
 
 ## 私信与默认助理
 
@@ -157,19 +165,29 @@ TEAMX_SELECTION_BROWSER=1 go test -tags=e2e ./internal/room \
 
 已有单账号真实 DSH／模型、飞书与浏览器验证，覆盖默认 DM 的新 OAuth 连接和自动接续，以及复用已核验账号后的群关注、持续规则保存、暂停后恢复接续。用户主动继续的原操作查询由本地 CLI 回归覆盖；第二真实账号、新群消息触发实际业务提醒、真实远端故障和并发自然语言反馈去重仍未实测。连接、订阅保存与实际提醒不能互相代替，复验范围见[飞书真实验收](#飞书真实验收)。
 
-## 本机验证记录
+## 如何比较测试耗时
 
-2026-12-14 协作测试首批收缩：选定业务组的 Git 前置装配从 57 次减至 15 次，Room 的五组旧工作流接线共用一次装配。删除短引用矩阵中已由完整输入规则测试承接的 6 个分支，完整 Git 合同链从两条收为一条，保留完整输入重试与独立结果验证。相同范围的单轮、`-count=1` 包耗时分别为业务组 39.205 → 7.383 秒、Room 接线 21.267 → 4.534 秒、短引用矩阵 12.218 → 7.799 秒；这些不是全仓或 release 提速结论。协作包及契约子包共 243 项顶层通过，11 项定向 integration race、e2e 编译和所属包 vet 通过。Room 协作范围首轮 12 分钟超时，已通过 177 项、跳过 4 项；剩余 58 项补跑通过 50 项、跳过 8 项，合计 227 项通过、12 项原有跳过，属于分批覆盖，不能称为单次完整 Room 通过。默认标签、Makefile 和发布门槛未调整，整包预算问题仍在。
+先固定测试选择、标签、并发度、依赖版本与缓存条件。前后版本交替运行三轮，逐轮报告墙钟、包耗时、中位数和变化范围。单个切片变快不能推出整包达标。保留首次失败、超时和跳过项，分批补跑时注明每批范围。
 
-2026-12-15 协作测试优化：作者检查规则由快速校验测试覆盖，静态拒绝复用候选并恢复状态；Room 代码夹具直接装配最终 Runner，统一任务事实，保留 Store、身份、授权和调度接线。协作包回归及受影响切片的三轮测试、定向 race、e2e 编译和核心 vet 通过；带 integration 标签的 vet 仍有 6 处既有告警。本轮仅做局部验证，未重跑全仓或部署。
-
-2026-11-20 最近一次独立全仓核心通过，墙钟 **453.328 秒（7 分 33 秒）**，较 T1 修复后的 557.748 秒缩短约 **18.7%**，仍超过 Makefile 的三分钟默认上限。§9.2 第四批后的完整核心＋本地集成 1,933 项顶层通过、9 项跳过，22 包通过；墙钟 948.975 秒（15 分 49 秒），八分钟预算未达。第四批同范围切片三样本墙钟中位数 12.439 → 9.427 秒（约缩短 24.2%）；单并发、定向 race、默认／e2e 编译及 vet 通过，全仓 race 尚未运行，核心预算未重新独立测量。覆盖与计时口径见[定时等待与装配实施记录](implementation/timer-assembly.zh.md)；前三批历史证据保留在各自记录中。不要沿用 11 月 8 日约 70 秒核心／4 分 45 秒集成的数据估算当前运行。
-
-实际测量、覆盖承接和剩余门槛统一见[测试实施与耗时记录](implementation/test-suite-health.zh.md)。Makefile 的三分钟／八分钟上限未因诊断放宽；局部反馈使用 `TEST_PACKAGES`／`TEST_RUN`，长跑前说明范围和预计成本。结果缓存继续保留，计时才加 `-count=1`。
+精简装配前先列出保留的断言、独有失败路径与真实副作用。共享 Git 基线时核对各自的远端和工作树。改变并发时补单并发和定向 race 检查。涉及进程与网络的用例仍要验证取消、超时和资源回收。
 
 ## 少量按需 e2e
 
-Codex 成员的原生记录、丢失注入响应和分页恢复由 `go test ./builtin/agents/codex -run '^TestInjected'` 覆盖。真实模型的 WorkerLink 交替对照、断线和设备退出验证见 [R0c.6 复验步骤](implementation/remote-codex-member-r0c6.zh.md#复验步骤)。这些场景只用隔离 Room 和一次性设备，需显式运行。
+### 外部成员
+
+`go test ./builtin/agents/codex -run '^TestInjected'` 覆盖原生记录、注入响应丢失和分页恢复。以下测试仅用于隔离 Room 和一次性设备。使用真实模型前确认测试登录、模型额度和授权。故障探针会终止测试进程。
+
+```sh
+d=$(mktemp -d)
+go test -tags=e2e -c -o "$d/room.test" ./internal/room
+go test -tags=e2e -c -o "$d/worker.test" ./cmd/teamx-worker
+TEAMX_R0C5_PROBE=1 "$d/room.test" -test.run '^TestRemoteCodexTrialRecovery$' -test.v
+TEAMX_R0C4_MODE=combined python3 scripts/remote-codex-member.py --suite paired --worker "$d/worker.test" --server "$d/room.test"
+```
+
+单独选择 `crash-before-receipt`、`crash` 或 `boundary` 核对工作放行前后、设备退出与分页边界。确认消费、正式发布和退出回执分开记录。Claude Code 原生对照使用 `TEAMX_A8A_CLAUDE` 指向安装入口，`TEAMX_A8A_CONFIG` 和 `TEAMX_INPUT_COMPARISON_CONFIG` 指向授权的隔离模型配置，运行 `TEAMX_REMOTE_MEMBER_REAL=claude-pairs go test -tags=e2e ./internal/room -run '^TestRemoteMemberManagedReal$' -count=1 -timeout=10m`。混合房间另需可用的 Codex 登录和 DSH。
+
+### 阅读与会话
 
 会话共享阅读的核心检查覆盖普通打开位置与逐条提及的独立合并、计数去重、v1 有限转换、存储故障、提及匹配和只读目录统计；integration 覆盖固定进入快照后新到消息、独立 HTTP 客户端、重启、生命周期及实时阅读锁隔离。前端 DOM 用例检查回看集合、固定分隔线、详情／后台暂停与移动列表退出、键盘裁剪、目录角标、旧响应丢弃和失败重试，不能代替视觉检查：
 
@@ -234,7 +252,15 @@ go test -tags=e2e ./internal/room -run '^TestRealDSHRoom$' -count=1 -timeout=25m
 
 该命令仍需场景的显式启用参数，否则会跳过。具体方式见 [Agent 运行时](agent-runtime.zh.md#真实验收)、[Workspace](reference/workspace.zh.md#真实验收)、[通知](reference/notifications.zh.md#接口与验证)与 [GitLab 工具](../tools/gitlab/README.zh.md#真实验收)。不要把全部 e2e 加进日常核心或 integration 入口。
 
-阶段验收结束后，将仍需维护的复跑方法与未完成项收进对应模块说明，删除重复的阶段记录；不要求每次实施新增一份永久验收文档。私有回执、防重记录和必要失败证据独立保留。
+阶段验收后，将长期维护的复跑方法与未完成项收进对应模块说明。私有回执、防重记录和失败证据在本地保留。
+
+### 安装后会话恢复
+
+仅在可丢弃的 Linux amd64 systemd 容器中运行[用户夹具](../internal/room/session_runtime_installed_real_test.go)与 [HTTP 脚本](../scripts/session-runtime-installed-acceptance.py)。使用隔离的 SRT 安装、登记的普通服务账号、`/opt/teamx` 和 `/var/lib/teamx`，不挂载日常 Home。认证身份为合成数据，模型、服务、DSH 和 SRT 为真实依赖。
+
+1. 在容器内准备 `/acceptance/allow-installed-fixture`，内容为 `session-runtime-stage3` 加换行。私有 `/acceptance/input.json` 提供模型 `Entry` 和 `Key`。服务监听 `127.0.0.1:18098`，测试 origin 为 `https://runtime-acceptance.example`。
+2. 停服后用登记账号运行 `TEAMX_SESSION_RUNTIME_INSTALLED_USERS=seed go test -tags=e2e ./internal/room -run '^TestSessionRuntimeInstalledUsers$' -count=1`。启动后运行 `python3 scripts/session-runtime-installed-acceptance.py remember`，等待两位用户的回合持久完成。已受理的请求用 `--continue-accepted` 继续观察，不重发。
+3. 按[部署手册](linux-deployment.zh.md)一致备份，脚本使用 `snapshot --label before` 保留原 Session 与代际。分别在升级、重启、原路径恢复后运行 `verify` 和带独立标签的 `recall`，核对跨用户拒绝、本人私有标记、原身份与回合计数。仅 HTTP 身份校验通过不能证明 ACP 已续接。
 
 ## 飞书真实验收
 
@@ -286,6 +312,44 @@ Lark 账号另设 `TEAMX_LARK_TEST_BRAND=lark`。wiki 返回不同的原生文�
 
 复跑入口为 `TestRealLarkImageMaterials`（`internal/room`，`-tags=e2e`）：`TEAMX_LARK_IMAGE_INPUT` 指向包含 `profile`（`platform.CLIProfile`）、已保存通知 `item` 和可选 `model` 的私有 JSON，不含 OAuth 凭据；`TEAMX_DSH_OUTPUT` 使用全新绝对路径。模型验证另设 `TEAMX_LARK_IMAGE_MODEL=1` 及 `TEAMX_LARK_IMAGE_EXPECT`（像素中独有文字的 JSON 数组，不放入提示），安装与凭据沿用 DSH 配置。`TEAMX_LARK_IMAGE_BROWSER=1` 启动隔离页面，实际目视确认后才写输出目录的 `browser-done`。下载、模型结果与页面显示分别判定，不互相替代。
 
+### 飞书搜索探针
+
+使用[只读探针](../scripts/lark-search-probe.py)比较指定窗口内的历史与搜索结果。私有输入和原始输出只放在隔离目录。
+
+私有输入示意（不含 Token；替换为该 CLI profile 下真实且已授权的原生 ID）：
+
+```json
+{
+  "executable": "/opt/homebrew/bin/lark-cli",
+  "profile": "cli_example",
+  "brand": "feishu",
+  "app_id": "cli_example",
+  "open_id": "ou_example",
+  "start": "2026-01-01T21:17:16+08:00",
+  "end": "2026-01-02T21:17:16+08:00",
+  "max_pages": 12,
+  "max_calls": 200,
+  "samples": [
+    {"kind": "peer", "chat_id": "oc_peer"},
+    {"kind": "bot", "chat_id": "oc_bot"},
+    {"kind": "self", "chat_id": "oc_self"},
+    {"kind": "group", "chat_id": "oc_group"},
+    {"kind": "topic", "chat_id": "oc_topic"}
+  ],
+  "observe_chat_id": "oc_group",
+  "range_chat_ids": []
+}
+```
+
+`samples` 最多 8 个，`range_chat_ids` 应填 32 个不同群 ID；不填时会显式记录未验证。`observe_chat_id` 可省略，但索引延迟会列为缺项。`observe_rounds` 默认 3，最多 12，间隔固定 30 秒。输入窗口必须带时区、结束于过去且不超过 24 小时。选择已知会话及目录属于验收准备；正式增量搜索不应等待完整目录。
+
+```sh
+python3 scripts/lark-search-probe.py --input .local/search-input.json --output .local/search-new
+TEAMX_LARK_SEARCH_PROBE_OUTPUT="$PWD/.local/search-new" go test -tags=e2e ./internal/platform/lark -run '^TestLarkSearchProbeMessageContract$' -count=1
+```
+
+输出目录必须不存在。`complete=true` 只说明有界探测已结束，还需核对 `gaps`、各查询的 `exhausted`、ID 集合差异与索引延迟。对历史可见而搜索尚缺失的消息，可在同一账号、窗口和观察群下改用全新输出目录，追加 `--observe-only --seed-output .local/search-new` 继续观察。
+
 ## Scion 对话接入验收
 
 两组都用临时数据和模拟 Scion CLI，无需真实 PAT。第一组用 Chromium 验证关页接续、Space 隔离、旧账号卡、重登录与仓库卡。第二组还需真实 DSH 和模型，会产生模型用量。请使用包含可用运行时和默认模型的配置、全新的私有输出目录以及当前版本的 TeamX CLI。
@@ -332,17 +396,17 @@ go test -tags=e2e ./internal/room -run '^TestScionRealDSHCollaboration$' -count=
 
 短引用验收不重复穷举已由 `TestCodeAcceptanceRejectsWrongEvidenceAndIdentity` 覆盖的作者自验、外部报告、失败检查、未决项和错误决策，以及 `TestCodeAcceptanceRejectsSourceDriftAndNativeGates` 覆盖的目标身份变更；短引用解析、显式 executor、版本、暂停／撤权、责任接管、远端分支变化和未知操作仍独立验证。新增入口只补它独有的解析、绑定与接线。
 
-协作状态事实使用 `TestTaskProgress*`、`TestDispatchExplanations*` 与 `TestCollaborationProgress*`：覆盖八任务双执行历史、原生／本地／模型运行状态分离、同源 view／overview、陈旧 ready、工具绑定只读及双责任诊断。命令与证据边界见 [P1 实施记录](implementation/collaboration-progress-p1.zh.md)。
+协作状态事实使用 `TestTaskProgress*`、`TestDispatchExplanations*` 与 `TestCollaborationProgress*`：覆盖八任务双执行历史、原生／本地／模型运行状态分离、同源 view／overview、陈旧 ready、工具绑定只读及双责任诊断。
 
-验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执；命令和真实验收边界见 [P2b 实施记录](implementation/collaboration-acceptance-p2b.zh.md)。
+验收闭环使用 `TestExecutionAcceptance*`、`TestExecutionTechnical*`、`TestExecutionFinish*` 和 `TestCollaborationAcceptanceTechnical*`／`TestCollaborationAcceptancePrewrite*`，覆盖准确交付结论、未验项、原成员技术准入、修订失效、完成前失败、未知写入及稳定回执。
 
-验收诊断与 Agent 纠错使用 `TestFinish*Diagnostic*`、`TestAcceptanceDiagnostic*`、`TestTechnical*Diagnostic*`、`TestCollaborationAcceptanceDiagnostic*`。真实 Lead 小专项独立通过 `TEAMX_COLLABORATION_ACCEPTANCE_REAL=1`、绝对 `TEAMX_COLLABORATION_ACCEPTANCE_CONFIG` 和全新 `TEAMX_COLLABORATION_ACCEPTANCE_OUTPUT` 运行 `go test -tags=e2e ./internal/room -run '^TestCollaborationAcceptanceRealDSH$' -count=1 -timeout=16m`；它使用实际 MemberAgent／DSH／生产 CLI／HTTP／Runner，任务源与 worker 受控，包含已有 Session 漏验收、正常完成、有效结论复用、失效结论及未知原生写入。具体证据、预算和受控平台边界见 [P3.1 实施记录](implementation/collaboration-acceptance-diagnostics-p31.zh.md)，不全部推迟到 P5，也不计为真实 Scion 验收。
+验收诊断与 Agent 纠错使用 `TestFinish*Diagnostic*`、`TestAcceptanceDiagnostic*`、`TestTechnical*Diagnostic*`、`TestCollaborationAcceptanceDiagnostic*`。真实 Lead 小专项独立通过 `TEAMX_COLLABORATION_ACCEPTANCE_REAL=1`、绝对 `TEAMX_COLLABORATION_ACCEPTANCE_CONFIG` 和全新 `TEAMX_COLLABORATION_ACCEPTANCE_OUTPUT` 运行 `go test -tags=e2e ./internal/room -run '^TestCollaborationAcceptanceRealDSH$' -count=1 -timeout=16m`；它使用实际 MemberAgent／DSH／生产 CLI／HTTP／Runner，任务源与 worker 受控，包含已有 Session 漏验收、正常完成、有效结论复用、失效结论及未知原生写入。真实 Scion 需另验。
 
-侧栏与入口统一使用 `TestCollaborationUISidebarBrowser`（`TEAMX_COLLABORATION_UI_BROWSER=1`）：实际私信来源、原 launch 接续／来源关联、桌面 400px／展开／390px 手机、页签／键盘、受限 Markdown 和草稿／目标／IME；与原单／多任务浏览器同一 opt-in。前端展示与私信可见性测试、core／Scion 资源候选的实际编译和 embed／HTTP 检查，以及证据边界见 [P3 实施记录](implementation/collaboration-sidebar-p3.zh.md)。真实模型／真实平台组合留 P5。
+侧栏与入口统一使用 `TestCollaborationUISidebarBrowser`（`TEAMX_COLLABORATION_UI_BROWSER=1`）：实际私信来源、原 launch 接续／来源关联、桌面 400px／展开／390px 手机、页签／键盘、受限 Markdown 和草稿／目标／IME；与原单／多任务浏览器同一 opt-in。另行检查私信可见性和 core／Scion 资源的实际编译、嵌入与 HTTP 响应。
 
-任务拓扑使用 `internal/web/tests/collaboration_graph_test.mjs`（无 DOM）与同一 opt-in 的 `TestCollaborationUITopologyBrowser`（真实 Chromium）：完整身份、串并行、外部依赖／环、256 项容量、缩放／拖动／触屏及详情返回。图状态与列表共用原投影；受控 Room 和只读异常／容量样本的证据边界见 [P4 实施记录](implementation/collaboration-topology-p4.zh.md)。
+任务拓扑使用 `internal/web/tests/collaboration_graph_test.mjs`（无 DOM）与同一 opt-in 的 `TestCollaborationUITopologyBrowser`（真实 Chromium）：完整身份、串并行、外部依赖／环、256 项容量、缩放／拖动／触屏及详情返回。图状态与列表共用原投影。
 
-P5 在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCION_TEST_EPIC_LEAD=1`，使用通用角色、自动 ready 派发和真实 Lead 自行核验／acceptance／finish。`TestCollaborationP5LeadEvidenceExisting` 可通过 `TEAMX_COLLABORATION_EVIDENCE_DIR` 只读复核保留的模型工具日志。隔离目标、全新目录及分层证据见 [P5 实施记录](implementation/collaboration-combination-p5.zh.md)；受控浏览器、真实模型、真实平台、资源候选及日常服务采用分别报告。
+在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCION_TEST_EPIC_LEAD=1`，使用通用角色、自动 ready 派发和真实 Lead 自行核验／acceptance／finish。`TestCollaborationP5LeadEvidenceExisting` 可通过 `TEAMX_COLLABORATION_EVIDENCE_DIR` 只读复核保留的模型工具日志。使用隔离目标和全新目录，分别报告受控浏览器、真实模型、真实平台、资源候选及日常服务采用。
 
 确定性回归不连接真实 Hub 或模型：
 
@@ -350,7 +414,7 @@ P5 在原 `TestCollaborationEpicRealCoding` 总写入开关下增加 `TEAMX_SCIO
 go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution|TestCollaboration|TestPrepared|TestCode|TestReviewed)' -count=1 -timeout=12m
 ```
 
-原生任务生命周期和所选适配器的真实探针使用独立开关，详见[输入条件与复跑命令](implementation/scion-collaboration-c0b.zh.md#运行与检查)：
+原生任务生命周期和所选适配器的[真实探针](../internal/platform/scion/tasks_real_test.go)使用独立开关。先在授权的隔离仓库运行 `go test -tags=e2e ./internal/platform/scion -run '^TestTaskRealHubPreflight$' -count=1`，再按需选择写入场景。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -366,7 +430,7 @@ go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution
 
 Review 探针另需 `TEAMX_SCION_TEST_REVIEW_HEAD`，或显式设置 `TEAMX_SCION_TEST_REVIEW_PREPARE=1` 准备合成版本。单任务真实编码／恢复入口为 `TestCollaborationRecoveryRealCoding`（`-tags=collaboration_real`），独立受 `TEAMX_SCION_TEST_CODING_RECOVERY=1` 控制；需要准确隔离仓库、私有凭据、模型配置及全新 `TEAMX_DSH_OUTPUT`，会发布任务分支，不作为普通回归执行。公共时间线浏览器夹具的可选截图目录使用 `TEAMX_COLLABORATION_SCREENSHOTS_DIR`。
 
-协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。配置、全新输出目录及证据边界见[协作发起链路组合验收](implementation/collaboration-launch-acceptance.zh.md)。
+协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。浏览器使用 `TEAMX_COLLABORATION_LAUNCH_BROWSER_OUTPUT`，模型使用 `TEAMX_COLLABORATION_LAUNCH_MODEL_CONFIG` 与 `TEAMX_COLLABORATION_LAUNCH_OUTPUT`，分别提供全新的绝对输出目录。
 
 ## Web 更新通知与自动读取
 
@@ -385,7 +449,7 @@ go test -tags=e2e ./internal/room \
   -run '^TestWebUpdates(ApplicationBrowser|ModelOutcomeBrowser|AuthenticationBrowser|BrowserSubscription)$' -count=1 -v -timeout=5m
 ```
 
-通知来源、分类、调度和多端隔离见 [Web 更新说明](implementation/web-updates.zh.md)。阅读、Inbox、Policy 与授权组合可通过以下入口复跑；实际手机与部署代理需独立验收。
+通知来源、分类、调度和多端隔离见 [页面更新与连接](server.zh.md#页面更新与连接)。阅读、Inbox、Policy 与授权组合可通过以下入口复跑；实际手机与部署代理需独立验收。
 
 Room 切换的独立浏览器检查使用隔离服务和受控 runtime，为普通 HTTP 读取增加 100ms 延迟，并拦住 Workspace 响应，验证缓存内容在 HTTP 核对前显示、发送仍禁用。另检查单轮聊天读取、全局配置复用、草稿和手机返回导航；不调用真实模型或外部平台：
 
@@ -429,7 +493,7 @@ TEAMX_WEB_UPDATES_SCOPE_OUTPUT=/tmp/teamx-web-updates-scope-long.json \
 go test -tags=e2e ./internal/room -run '^TestWebUpdatesNotificationScopeLongWindowBrowser$' -count=1 -v -timeout=3m
 ```
 
-旧轮询的 scope 对照继续保留，但 `TEAMX_WEB_UPDATES_SCOPE_BASELINE=1` 必须搭配长窗口入口，不能进入普通功能集。历史 frozen／FIFO／四工具／两工具及配对模型记录和未完成验收继续按各能力文档维护，本次没有删除其证据或加入日常门槛。package／release CI 保留核心、标准 vet、Web 和打包检查，浏览器、平台与模型验收仍显式按需运行。
+旧轮询对照的 `TEAMX_WEB_UPDATES_SCOPE_BASELINE=1` 必须搭配长窗口入口。浏览器、平台与模型验收均按需显式运行。
 
 分类、安装结果不变、summary 合并优先、成员收据与目录隔离的普通/race 回归：
 
@@ -454,23 +518,16 @@ go test -tags=e2e ./internal/room -run '^TestWebUpdatesRestartBrowser$' -count=1
 
 性能测量应在其他回归结束后单独执行，输出目录使用新路径。正式比较保留每个实际测量窗口与注入数；热缓存物理读取为零不等于没有文件读取，进程 mutex 等待也不能归因于某一把锁。
 
-全仓 fixture 数量较多时可通过 `TEST_TIMEOUT` 指定单包总时限；默认 core 为 12 分钟，integration／race 为 8 分钟，不改变单项用例的超时或断言。v0.0.5 发行检查中，core 的 3 分钟和 8 分钟预算均在新用例刚开始时耗尽，未见该轮新增断言失败，因此调至 12 分钟以容纳现有完整套件；上文历史计时记录保持原口径：
+## Agent History 生产入口
 
-```sh
-make test TEST_TIMEOUT=20m
-make test-integration TEST_TIMEOUT=20m
-make test-race TEST_TIMEOUT=30m TEST_PACKAGES='./internal/room ./internal/platform/notification ./internal/agent/dsh'
-make test-e2e-check
-```
+在 `internal/room` 下使用 `-tags=e2e -count=1`。`TEAMX_INPUT_COMPARISON_CONFIG` 指向已有模型配置，每个用例用独立的全新绝对目录 `TEAMX_DSH_OUTPUT`。测试会调用真实 DSH、ACP 和模型。
 
-
-### Agent History 生产入口
-
-History 默认工具集与旧 Room 读取 CLI 退出的证据见 [H4 实施记录](implementation/agent-history-h4.zh.md)。`TestHistoryProductionServiceRealDSH` 在显式启用时通过正常服务构造、成员调度、真实 DSH／ACP 和模型核验两种 Inbox 模式的工具发现、图文、cursor 续页与消费边界；通知和图片下载使用 fixture。它与真实平台材料验收、日常运行服务的正式切换分别记录，不进入普通 CI。复跑需要现有模型目录和新绝对输出目录，命令见该记录。
+- `TEAMX_HISTORY_SERVICE_REAL=1` 对应 `TestHistoryProductionServiceRealDSH`，核对两种 Inbox 模式下的工具发现、图文、cursor 续页与消费边界。通知和图片下载使用夹具。
+- `TEAMX_HISTORY_RECOVERY_REAL=1` 对应 `TestHistoryRealDSHRecoveryAndToolRefresh`，核对恢复和工具刷新。生产入口通过仍需单独核对部署是否已切换。
 
 ## 共享电脑
 
-本机 Docker 托管启停的显式验收为 `scripts/computer_managed_acceptance.py --run --output <新目录>`，可加 `--agent-config <配置>` 组合双真实 DSH／模型及实际请求 Schema 检查。正常回归不调用 Docker；本轮真实平台、镜像发布和失败尝试的边界见[托管启停记录](implementation/computer/docker-lifecycle.zh.md)。
+本机 Docker 托管启停的显式验收为 `scripts/computer_managed_acceptance.py --run --output <新目录>`，可加 `--agent-config <配置>` 组合双真实 DSH／模型及实际请求 Schema 检查。正常回归不调用 Docker。镜像分发条件见 [AIO 打包说明](../packaging/computer/aio/README.zh.md)。
 
 普通 Go／前端回归及 `make test-e2e-check` 不依赖运行中的 Computer。连接缺省关闭和已正常停用的无容器路径由核心测试覆盖；真实模型、供应方与浏览器始终需要显式开关，不因检测到 Docker 而自动执行。
 
@@ -483,45 +540,63 @@ python3 scripts/computer_view_acceptance.py --run --group \
   --output .local/computer-combined-new
 ```
 
-最后一个命令运行真实固定 AIO Runtime、TeamX HTTP、两个 DSH／模型 Agent 和 Chromium 接管交还，使用一次性虚构账号。省略 `--agent-config` 时 Agent 为受控后端；两种证据分别标记。`390x844` 只是移动视口模拟，不代表实际手机验收。图像任务、实际请求 Schema 卸载及无容器真实模型恢复另见[成员能力验收](implementation/computer/agent-capabilities.zh.md)。旧 `TEAMX_ENVIRONMENT_CONFIG` 裸网关验收已移除，历史证据保留。
+最后一个命令运行真实固定 AIO Runtime、TeamX HTTP、两个 DSH／模型 Agent 和 Chromium 接管交还，使用一次性虚构账号。省略 `--agent-config` 时 Agent 为受控后端；两种证据分别标记。`390x844` 只是移动视口模拟，不代表实际手机验收。图像任务、请求中是否已卸载工具及无容器时的模型恢复需分别验证。
 
 ## Space 重置
 
-个人及 Linux 多用户的行为、恢复边界和复验命令分别见[个人空间重置](implementation/space-reset-personal.zh.md)与[多用户空间重置](implementation/space-reset-hosted.zh.md)；最终归档的新装／升级及重置冒烟见[安装交付验证](implementation/space-reset-delivery.zh.md)。核心测试不读取日常凭据；真实 DSH／模型、Linux 凭证材料、Chromium 与独立进程中断均通过显式开关运行，不能用夹具结果代替真实验收。Linux 开发版已接通重置，正式发行沿用既有前置。
+使用 `go test -tags=e2e ./internal/room -run '^用例名$' -count=1` 单独运行以下用例。仅在一次性实例中验证重置，绝不将日常 Space 指定为输出。涉及真实模型或凭证材料时，先确认读取范围。
+
+| 用例 | 启用条件与核对项 |
+| --- | --- |
+| `TestSpaceResetBrowser` | `TEAMX_SPACE_RESET_BROWSER=1`，核对原页面和第二标签页。真实模型另给 `TEAMX_SPACE_RESET_REAL_CONFIG` 和全新绝对目录 `TEAMX_SPACE_RESET_OUTPUT`，验证新 Room 和代际 |
+| `TestSpaceResetProcessRestart` | `TEAMX_SPACE_RESET_PROCESS=1`，验证独立进程中断和重开 |
+| `TestSpaceResetLinuxCredentialMaterials` | Linux 下以 `TEAMX_RESET_LINUX_SOURCE_SPACE` 指定只读来源，`TEAMX_RESET_LINUX_OUTPUT` 指向全新私有目录，核对凭据隔离与清理 |
+
+归档安装和升级后的重置需另行冒烟验证。
 
 ## Gmail 通知
 
-LF3b 对话卡片、成员回执及两入口并发的复跑入口见[实施记录](implementation/gmail-lf3b.zh.md)。真实浏览器、模型、Google 均显式 opt-in；近期邮件最多 3 封，自然来信最多 1 封／10 分钟，远端写入禁止。全套历史 e2e 编译故障不由单项验收替代。
+对话卡片、成员回执及两入口并发使用 `TestGmailLabelSelectionConversationBrowser`（`-tags=integration`），指定 `TEAMX_GMAIL_SELECTION_BROWSER=1` 和全新 `TEAMX_GMAIL_SELECTION_OUTPUT`。真实只读验收使用 [TestRealGmailLabelSelectionAndBoundedNotifications](../internal/room/platform_gmail_labels_real_acceptance_test.go)，须显式指定 `TEAMX_GMAIL_FILTER_ROOT`、新 `TEAMX_GMAIL_FILTER_OUTPUT` 和 `TEAMX_GMAIL_FILTER_CONSENT=three-recent-and-one-new-readonly`。近期邮件最多 3 封，自然来信最多 1 封／10 分钟，禁止远端写入。
 
-标签设置 LF3a 的入口与证据见[实施记录](implementation/gmail-lf3a.zh.md)：`node --test internal/web/tests/web_gmail_label_filter_test.mjs` 覆盖正常表单及请求／版本围栏；`node internal/web/tests/gmail_label_filter_browser.mjs NEW_OUTPUT_DIR` 检查生产页面的桌面／手机布局与 HTTP 保存重开，使用受控 API，不访问 Google。
+`node --test internal/web/tests/web_gmail_label_filter_test.mjs` 覆盖正常表单及请求／版本围栏；`node internal/web/tests/gmail_label_filter_browser.mjs NEW_OUTPUT_DIR` 检查生产页面的桌面／手机布局与 HTTP 保存重开，使用受控 API，不访问 Google。
 
-G2 的组件、正常卡片／成员配置、持久 Inbox／确认、重开／关闭与只读真实验收见[实施记录](implementation/gmail-g2.zh.md)。真实入口 `TestRealGmailPersonalNotifications` 必须指定原隔离账号根、时间起点及最多三封的明确授权；重开用 `TEAMX_GMAIL_NOTIFICATION_REUSE=1`，禁止增加 Gmail 读取。真实历史回补、真实增量、新来信、模型和浏览器分别记证据，默认测试不访问 Google。
+真实入口 `TestRealGmailPersonalNotifications` 必须指定原隔离账号根、时间起点及最多三封的明确授权；重开用 `TEAMX_GMAIL_NOTIFICATION_REUSE=1`，禁止增加 Gmail 读取。真实历史回补、真实增量、新来信、模型和浏览器分别记证据，默认测试不访问 Google。
 
-G4 可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVATE_DIR`：四平台 16 选择、旧默认身份、原 SDK／资源摘要、代表档位归档、原 doctor／完整 smoke、实际归档重新接纳／第二版本升级／跨组合拒绝。真实大归档升级专项允许十二分钟，日常测试预算不变；运行耗时较长，不加入日常组件入口。该验收器只使用原生目标、隔离源码及临时 HOME，不访问 Google 或注册生产服务。所验组合、实际 macOS ARM64 范围、既有 Scion 失败及首次专项超时见 [G4 记录](implementation/gmail-g4.zh.md)。
+可选开发交付使用 `python3 build/gmail_delivery.py --output NEW_PRIVATE_DIR`：四平台 16 选择、旧默认身份、原 SDK／资源摘要、代表档位归档、原 doctor／完整 smoke、实际归档重新接纳／第二版本升级／跨组合拒绝。真实大归档升级专项允许十二分钟，日常测试预算不变；运行耗时较长，不加入日常组件入口。该验收器只使用原生目标、隔离源码及临时 HOME，不访问 Google 或注册生产服务。
 
-### 平台贡献接点 M3.2
+## 平台组合验证
 
-独立公开作者的完整合同补验使用 `testdata/account-platform/acceptance.py --contracts-only`；第二同型仓库的四个受控 SDK／资源代表使用同一入口的 `--contributions-only`。每次使用新私有输出目录；`--contributions-only --resume` 只复验保留的冻结源码／候选，并保留先前失败回执，不刷新实现。范围、Room integration／race 分组及实际回执见 [M3.2 实施记录](implementation/architecture/platform-modularization-m32.zh.md)。这些代表不代替 M3.2L Linux／SRT 差异或 M3.3 的最终 16 组合。
+### 独立扩展作者
 
-### 平台模块化 M3.2L Linux 差异
+独立公开作者的完整合同补验使用 `testdata/account-platform/acceptance.py --contracts-only`；第二同型仓库的四个受控 SDK／资源代表使用同一入口的 `--contributions-only`。每次使用新私有输出目录；`--contributions-only --resume` 只复验保留的冻结源码／候选，并保留先前失败回执，不刷新实现。还需单独验证 Linux 隔离与全部 16 种选择。
+
+### Linux 隔离
 
 双用户／Space 的正常账号与贡献入口使用 `TestPlatformHostedAssemblyIsolation`，补充拒绝门使用 `TestPlatformHostedDesktopAuthorizationRefused`（均为 integration）。实际 Linux／SRT 使用显式 opt-in 的 `TestPlatformHostedLinuxSRT`，由 `testdata/linux-delivery/modularization.py` 在既有隔离镜像、普通 UID 和生产 factory 下运行；仅 `restricted=true` 的组件结果不能代替该检查。验收器复用原 Linux delivery 的宿主盘点与容器合同，聚焦实际三平台组合及必要拒绝场景，不安装或升级日常服务，不进入日常测试。
 
-固定源码、SDK Build／Verify 候选、当前 Room 测试程序、既有受控 query-helper 和锁定 standard 运行依赖后，每轮使用全新私有输出，保留失败与重跑回执。场景、复验命令、输入摘要、旧 e2e 测试编译漂移及 M3.3／M4 边界见 [M3.2L 实施记录](implementation/architecture/platform-modularization-m32l.zh.md)。
+固定源码、SDK Build／Verify 候选、当前 Room 测试程序、既有受控 query-helper 和锁定 standard 运行依赖后，每轮使用全新私有输出，保留失败与重跑回执。
 
-
-### 平台模块化 M3.3 联合出口
+### 平台与资源矩阵
 
 四平台完整矩阵显式使用 `python3 testdata/platform-matrix/acceptance.py --teamx-root . --all-combinations --output OUTPUT_MATRIX`，检查报告的 expected／unique 均为 16；省略选择参数仍为原八组合。资源代表使用 `python3 build/resource_matrix.py --representatives --output OUTPUT_RESOURCES`，覆盖空、四个单选、原三平台和全部七个 SDK 候选，逐格验证实际编译输入、符号、embed／HTTP、桌面／手机浏览器及同一候选的生产打包输入接纳；不制作归档。
 
-独立作者与第二同型仓库继续使用上面的 `--contracts-only`／`--contributions-only`，每项新建私有输出目录。联合旧状态／撤权／取消结清／关闭超时与重开、race 分组、最终源码／候选／SDK 摘要及 Linux 差异证据关联见 [M3.3 冻结记录](implementation/architecture/platform-modularization-m33.zh.md)。生产输入未变化才可保留已关联的实际 Linux 收据；变化后重跑受影响差异，不能以本机通过代替 Linux。M3 完成不代表全仓／完整 e2e、真实平台／模型或 M4 的归档安装／升级／备份恢复通过。
+对同一候选检查旧状态重开、撤权、取消后的结清、关闭超时及重启。将结果关联到源码、SDK 与候选摘要。只有生产输入未变化时才可复用对应的 Linux 结果。矩阵通过不覆盖真实平台、模型或归档安装、升级与备份恢复。
 
 ## Agent 输入工作续办
 
-W1a–W4 的定向工程、真实模型任务、DSH 内部重试／故障换代／重启、桌面／手机控制及正常路径成本入口见 [W4 验收记录](implementation/agent-work-continuation-w4.zh.md)。真实验收使用隔离目录和各自 opt-in；模型、运行时与浏览器结果分别报告。成本采样需显式设置 `TEAMX_WORK_COST=1`，不会随普通核心回归默认运行。记录同时列出既有 e2e 编译限制和实际采用条件；被排除或跳过的测试不算通过。
+在 `internal/room` 中分别运行以下 `e2e` 用例，每次指定全新的绝对目录 `TEAMX_DSH_OUTPUT`。真实模型用 `TEAMX_INPUT_COMPARISON_CONFIG` 指定已授权配置，必要时用 `TEAMX_WORK_ACCEPTANCE_DSH` 指定测试用 DSH 入口。
+
+| 开关 | 用例 |
+| --- | --- |
+| `TEAMX_WORK_TASKS_REAL=1` | `TestWorkContinuationRealAgentTasks` |
+| `TEAMX_WORK_CONTEXT_REAL=1` | `TestWorkContinuationRealAgentContext` |
+| `TEAMX_WORK_RUNTIME_REAL=1` | `TestWorkContinuationRealRuntimeFailure` |
+| `TEAMX_WORK_BROWSER=1` | `TestWorkContinuationBrowser` |
+
+成本采样独立运行 `TEAMX_WORK_COST=1 go test -tags=integration ./internal/room -run '^TestWorkContinuation(Normal|Shared)PathCost$' -count=1`。区分原子替换次数与磁盘同步次数。该测量不含模型网络和 Session 启动。
 
 
-## Scion 协作 C4b 产品界面
+## Scion 协作界面
 
 多任务任务／成员视图、原问题答复、控制／并发、手机／键盘及最终交付使用显式启用的确定性 Chromium 验收：
 
@@ -531,11 +606,11 @@ TEAMX_COLLABORATION_SCREENSHOTS_DIR="$PWD/.local/c4b-ui-evidence" \
 go test -race ./internal/room -run '^TestCollaborationUI' -count=1 -timeout=6m
 ```
 
-模型及任务源为受控组件；原 HTTP／Room／成员／输入和 Runner owner 保留实际路径。`multi-report.json`、截图与日志关联同一协作、任务和 Assignment。不开启开关时浏览器跳过，不能计为通过。范围、失败修复及 core／Scion SDK 资源候选见 [C4b 实施记录](implementation/scion-collaboration-c4b.zh.md)，真实模型／Hub 和日常部署属于 C5。
+模型及任务源为受控组件；原 HTTP／Room／成员／输入和 Runner owner 保留实际路径。`multi-report.json`、截图与日志关联同一协作、任务和 Assignment。不开启开关时浏览器跳过，不能计为通过。真实模型与 Hub 另行验收。
 
 
-### 协作房间安全删除 P2
+### 协作房间安全删除
 
-人工／来源的原 end→delete、catalog 容量／schema、暂停责任释放、断开与重启恢复以及普通删除回归使用 `TestCollaborationSourceDelete`、`TestCollaborationDeletionCatalog` 和 `TestManagedDeletion`，按 integration／race 入口执行。显式 Chromium 入口为 `TEAMX_COLLABORATION_DELETION_BROWSER=1 go test -tags=e2e ./internal/room -run '^TestCollaborationDeletionBrowser$' -count=1 -v -timeout=4m`，需要 `NODE_PATH="$PWD/packaging/verifier/node_modules"`。桌面和手机视口使用隔离服务／实际 UI，模型与平台响应受控。命令、实际结果及 P3 公开门槛见 [P2 实施记录](implementation/collaboration-conversation-delete-p2.zh.md)。
+人工／来源的原 end→delete、catalog 容量／schema、暂停责任释放、断开与重启恢复以及普通删除回归使用 `TestCollaborationSourceDelete`、`TestCollaborationDeletionCatalog` 和 `TestManagedDeletion`，按 integration／race 入口执行。显式 Chromium 入口为 `TEAMX_COLLABORATION_DELETION_BROWSER=1 go test -tags=e2e ./internal/room -run '^TestCollaborationDeletionBrowser$' -count=1 -v -timeout=4m`，需要 `NODE_PATH="$PWD/packaging/verifier/node_modules"`。桌面和手机视口使用隔离服务／实际 UI，模型与平台响应受控。
 
-P3 的删除后只读查询、旧 launch 重放、重启和跨来源／Space 隔离使用 `TestCollaborationDeletedLaunch` 与 `TestCollaborationDeletionLaunch`；Chromium 同时检查两个标签页及重载。真实模型使用 `TestCollaborationLifecycleRealDSH`（`e2e`），真实平台责任释放使用 `TestCollaborationLifecycleRealPlatform`（`e2e,collaboration_real`），均须显式独立配置、输出和开关。解压包 CLI／DSH、Linux 隔离安装与日常服务边界见 [P3 实施记录](implementation/collaboration-conversation-lifecycle-p3.zh.md)。
+删除后只读查询、旧 launch 重放、重启和跨来源／Space 隔离使用 `TestCollaborationDeletedLaunch` 与 `TestCollaborationDeletionLaunch`；Chromium 同时检查两个标签页及重载。真实模型使用 `TestCollaborationLifecycleRealDSH`（`e2e`），真实平台责任释放使用 `TestCollaborationLifecycleRealPlatform`（`e2e,collaboration_real`），均须显式独立配置、输出和开关。

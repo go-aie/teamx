@@ -10,11 +10,11 @@ TeamX 服务直接运行在 macOS／Linux 宿主、Docker 已安装并运行时�
 
 仅宿主 TeamX 服务需要操作本机 Docker 的权限，socket 不进入 Computer。托管容器固定 `--init`、`restart=no`、`no-new-privileges`、1 GiB shm；默认 4 CPU／6 GiB，可在首次创建前调整。两个命名卷沿用 `/var/lib/teamx-computer` 与 `/workspace`，只发布 loopback 管理端口，端口由 Docker 分配。CPU／内存创建后暂不可改；screen 运行上限仍在 TeamX 在线管理。服务进程退出不等同于全局停用，正常停用完成后不再要求 Docker 在线。
 
-镜像与本机生命周期的当前验收、发布待办和平台限制见[实施记录](../../../docs/implementation/computer/docker-lifecycle.zh.md)。当前基线仍是 `linux/amd64`，Apple Silicon 按模拟执行记录，不宣称原生 arm64 容量。
+生命周期验证见[共享电脑测试](../../../docs/testing.zh.md#共享电脑)。当前基线为 `linux/amd64`，Apple Silicon 采用模拟执行，容量结果不能外推到原生 arm64。
 
 ### 镜像候选与发布
 
-2026-11-24 已推送固定候选 `runtime-a6ce189578019f83`，远端摘要与镜像锁一致；当前 GHCR 包仍为 private，匿名访问返回 HTTP 401，公开分发尚未就绪。发布回执、后续核验与 Linux 宿主边界见[发布记录](../../../docs/implementation/computer/docker-publication.zh.md)。
+发布后独立核对远端摘要、镜像锁和目标环境的拉取权限。历史候选曾在摘要一致时匿名拉取返回 HTTP 401，需在干净环境验证公开分发。
 
 维护者使用下列独立流程准备预构建产物；普通用户不需要本地编译或构建镜像。构建默认不会发布，也不会更新已采用的运行实例：
 
@@ -44,7 +44,7 @@ python3 scripts/computer_managed_acceptance.py --run --output .local/computer-ma
 
 ## 受管 Screen Runtime
 
-正式底座与文末的历史原型分开构建：入口为 `cmd/teamx-computer`，构建模板为 [Dockerfile.runtime](Dockerfile.runtime)，实现与恢复合同见[实施记录](../../../docs/implementation/computer/managed-runtime.zh.md)。它提供认证管理服务，原生工具仅经 TeamX 的成员身份、执行记录和准入路径发布，不向 Agent 暴露裸上游端口。
+正式底座与文末的历史原型分开构建：入口为 `cmd/teamx-computer`，构建模板为 [Dockerfile.runtime](Dockerfile.runtime)。它提供认证管理服务，原生工具仅经 TeamX 的成员身份、执行记录和准入路径发布，不向 Agent 暴露裸上游端口。
 
 默认 Go 构建／测试不需要容器。显式真实验收：
 
@@ -92,7 +92,7 @@ profile 保留在 `/var/lib/teamx-computer/profiles/<screen_id>`；停止／再�
 
 部署好 Runtime 后，在 TeamX“设置 → 电脑”填写管理地址和密钥，测试或直接保存并应用，无需修改 TOML 或重启 TeamX。全局缺省关闭。保存应用后，在成员档案打开「启用电脑」，即可经统一 MCP 使用网页／桌面工具，在右侧「电脑」观看、接管和交还。每成员独立 profile；文件交付与 MCP search 尚未提供。
 
-当前 Runtime 包含 owner inventory、member admission、控制租约、服务端只读 RFB 和输入退出 Fence 合同；应从当前源码重建受管镜像，旧二进制缺少合同会在核验时被拒绝。普通 TeamX 构建和默认回归仍不需要 Docker、镜像或辅助程序。连接替换、恢复与真实验收方法见[在线连接管理记录](../../../docs/implementation/computer/online-connection.zh.md)。
+当前 Runtime 包含 owner inventory、member admission、控制租约、服务端只读 RFB 和输入退出 Fence 合同；应从当前源码重建受管镜像，旧二进制缺少合同会在核验时被拒绝。普通 TeamX 构建和默认回归仍不需要 Docker、镜像或辅助程序。连接替换与恢复见[电脑与 MCP](../../../docs/agent-mcp.zh.md)。
 
 ## 发布与组合验收
 
@@ -108,7 +108,7 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## 历史可行性原型
 
-以下原型保留供复验，不用于日常接入。验收结论见 [历史记录](../../../docs/implementation/computer/runtime-feasibility.zh.md)。
+以下原型保留供复验，不用于日常接入。
 
 在仓库根目录显式运行：
 

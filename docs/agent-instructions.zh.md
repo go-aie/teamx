@@ -37,7 +37,7 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 使用指南只负责产品说明；接入 Skill 保留公共操作生命周期、各平台配置与固定表单；平台 Skill 负责日常处理和专业工作。GitLab 的 OAuth Workspace 网络操作使用 `workspace-git`，本地 diff／commit 仍使用 Git。读取任一 Skill 不启用工具、不更改配置、不产生定时任务，也不扩展跨会话或成员管理权限。所有资源随二进制嵌入，无需运行时访问源码目录，具体参数仍以当前 CLI 帮助和返回能力为准。
 
-完整平台设置指引与三个 topic 共用正文：程序一次组合公共边界、所需流程及恢复说明；完整读取另外包含接入、授权与平台特有配置，不要求 Agent 先读取目录或自行拼文件。选择 topic 保留创建、提交结果核对、授权接续、acknowledge、冲突／unknown 恢复及编辑入口；参数细节可直接查询对应命令帮助。实现与验证见[按场景读取平台指引](implementation/platform-skill-scenarios.zh.md)。
+完整平台设置指引与三个 topic 共用正文：程序一次组合公共边界、所需流程及恢复说明；完整读取另外包含接入、授权与平台特有配置，不要求 Agent 先读取目录或自行拼文件。选择 topic 保留创建、提交结果核对、授权接续、acknowledge、冲突／unknown 恢复及编辑入口；参数细节可直接查询对应命令帮助。
 
 ## 角色模板的职责边界
 

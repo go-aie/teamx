@@ -49,8 +49,8 @@ def digest(data):
 
 def capture():
     names = run("git", "ls-files", "-c", "-o", "--exclude-standard", "--", "cmd", "internal", "tools", "scripts").splitlines()
-    contract_paths = ["Makefile", "go.mod", "go.sum", ".github/workflows/package.yml", ".github/workflows/release.yml", "docs/ARCHITECTURE-MODULE-BOUNDARIES-ANALYSIS.zh.md", "docs/AGENT-HISTORY-PLAN.zh.md"]
-    contract_paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "docs/implementation").glob("agent-history-*")) if path.is_file()]
+    contract_paths = ["Makefile", "go.mod", "go.sum", ".github/workflows/package.yml", ".github/workflows/release.yml",
+                      "docs/room-architecture.zh.md", "docs/storage-architecture.zh.md", "docs/agent-runtime.zh.md", "docs/platform-architecture.zh.md"]
     documents = [{"path": name, "sha256": digest((ROOT / name).read_bytes())} for name in contract_paths]
     files = []
     references = {key: [] for key in CONTRACTS}
@@ -87,7 +87,7 @@ def capture():
         "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "head": run("git", "rev-parse", "HEAD").strip(),
         "head_subject": run("git", "log", "-1", "--format=%s").strip(),
-        "capture_phase": "Source snapshot with architecture guardrails; applied stages and worktree differences are described in their implementation records",
+        "capture_phase": "Source snapshot with architecture guardrails and current reference documents",
         "production_go_diff": [name for name in run("git", "diff", "HEAD", "--name-only", "--", "cmd", "internal", "tools").splitlines() if name.endswith(".go") and not name.endswith("_test.go")],
         "go": run("go", "version").strip(),
         "goenv": json.loads(run("go", "env", "-json", "GOOS", "GOARCH", "GOFLAGS", "GOWORK", "CGO_ENABLED")),

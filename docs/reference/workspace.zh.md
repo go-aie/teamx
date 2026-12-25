@@ -126,7 +126,7 @@ go test -tags=e2e -timeout=18m ./internal/room \
   -run '^TestWorkspaceFilesRealDSH$' -count=1 -v
 ```
 
-需已安装 Playwright 与 Chromium，证据目录必须全新。测试只在隔离 Room 与工作目录中写入；没有复制平台连接，也不更改日常部署。`report.json` 记录实际模型／启动器、后端二进制摘要、真实 SessionID、生成文件摘要和浏览器步骤，截图覆盖桌面、窄桌面和手机尺寸；私有目录还包含凭据与 Session 数据，不应提交或公开。可分享结果及未验项见[文件真实闭环记录](../implementation/workspace-files-real-acceptance.zh.md)。
+需已安装 Playwright 与 Chromium，证据目录必须全新。测试只在隔离 Room 与工作目录中写入；没有复制平台连接，也不更改日常部署。`report.json` 记录实际模型／启动器、后端二进制摘要、真实 SessionID、生成文件摘要和浏览器步骤，截图覆盖桌面、窄桌面和手机尺寸；私有目录还包含凭据与 Session 数据，不应提交或公开。
 
 ### 成员指定目录
 
@@ -151,7 +151,7 @@ go test -tags=e2e -timeout=20m ./internal/room \
 
 [TestWorkspaceDirectoryMountedPath](../../internal/room/workspace_directory_mount_test.go) 是独立的容器挂载门禁：传入专用已有 `TEAMX_WORKSPACE_MOUNT_PATH`，目录内准备内容为 `HOST_MOUNT_INPUT` 的 `mounted-input.txt`，在容器运行 Linux 测试二进制。它验证生产目录浏览／应用接口、真实子进程 cwd 和宿主文件可见性；`TEAMX_WORKSPACE_MOUNT_REPORT` 可指定 JSON 证据路径。该测试的模型为受控替身，不代表容器内真实 DSH／沙箱验收。
 
-桌面 Chromium 与窄屏窗口不替代真实手机或另一设备访问；设备验收、容器真实 DSH 和 Git／Scion 平台验收分别记录。当前结果及未验项见[实施记录](../implementation/agent-workspace-directories.zh.md)。
+桌面 Chromium 与窄屏窗口不替代真实手机或另一设备访问；设备验收、容器真实 DSH 和 Git／Scion 平台验收分别记录。
 
 ### 默认 GitLab 仓库
 

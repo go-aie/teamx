@@ -45,7 +45,7 @@ dsh_turn_timeout = "15m"
 # [deployment.gitlab]
 # enabled = true
 # 管理员通过 teamx access gitlab-applications 配置应用；Secret 不放进空间配置。
-# 配置及验收边界：docs/implementation/gitlab-service-applications.zh.md
+# 托管应用的配置与轮换见 docs/reference/gitlab-oauth.zh.md
 
 # DSH 安装入口；模型参数和 API Key 在启动后的网页中配置。
 [runtime.dsh]

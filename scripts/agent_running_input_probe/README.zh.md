@@ -25,7 +25,7 @@ node scripts/agent_running_input_probe/run.mjs .local/agent-running-input-l0-new
 
 `hook_probe.mjs` 只含一次 pre-step 追加和一次停止注入，不是临时业务插件。L1 应把真实更新查询接入已有 `input_bridge.mjs`；本夹具不实现输入 token 校验、Room 查询、正式消费、子 Agent／取消完整矩阵或真实模型意图评测。
 
-阶段结论及采用边界见[实施记录](../../docs/implementation/agent-running-input-l0.zh.md)。
+该探针只验证安装包能力，成员输入的交付、消费和恢复另按[测试指南](../../docs/testing.zh.md#agent-执行观察与退出边界)验证。
 
 ## L2 服务验收
 
@@ -48,7 +48,7 @@ Node 仍须满足前述安装包要求。输出目录及其 `.driver` 目录必�
 - `cli`：复用 L1 的七个检查点／故障场景，使用实际生产 CLI。核对提示的命令入口、模型可见正文、Session flush 和 received，包含证明失败不能前进、超时、token 限额及结束补查后的原调度。
 - `upgrade`：实际安装包创建并正常结清前一输入合同的 Session；真实服务启动识别不兼容，沿原安全轮换接收原输入，保留旧 backend.json。再次重启保留新 generation、已读位置、暂停和新未读；关闭前的 input token 经真实 HTTP 被拒绝。
 
-实施结果和边界见 [L2 记录](../../docs/implementation/agent-running-input-l2.zh.md)。最终安装产物及 Linux SRT 组合仍归 L3。
+最终安装产物及 Linux SRT 需另按下节复验。
 
 ## L3 最终产物与 Linux SRT
 
@@ -91,6 +91,6 @@ python3 scripts/agent_running_input_probe/linux.py \
 
 `--real-model` 也可显式用于 `service` 或 `delivery`，使用既有 `TEAMX_INPUT_COMPARISON_CONFIG` 的默认模型。`TEAMX_RUNNING_INPUT_CASE` 可选择单个检查点以定位失败；不提供时执行该模式的完整范围。所有入口仍保留公开的 Go overlay 排除清单，不代表无关的全量 e2e suite 已通过。
 
-最终证据与采用边界见 [L3 实施记录](../../docs/implementation/agent-running-input-l3.zh.md)。运行这些验收不升级日常服务。
+验收时保留归档摘要、运行配置与退出证据。运行这些验收不升级日常服务。
 
 旧运行时升级可复用 `upgrade`：额外设置 `TEAMX_RUNNING_INPUT_PREVIOUS_RELEASE` 为经摘要验证的旧归档解压目录。夹具先用旧包的 DSH／Node 正常建立并结清 Session，再由当前合同安全轮换，保留旧 backend.json 字节、原消息、暂停和重启后的未读。未设置时保留 L2 的旧合同／同安装包验收。

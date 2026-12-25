@@ -2,7 +2,7 @@
 
 > 脱敏说明：历史验收身份和目标已通用化；原始回执保留在本地私有材料。示例值不表示示例环境已经验收，原结果与限制不变。
 
-`teamx-scion` 是只依赖 Go 标准库的原生 CLI 封装，每次先核对 **scn 0.1.33**，再原样执行命令。不导入 TeamX 内部包，不调用内部协议，不重写 Review API。通过 TeamX 开发与评审的首次配置见 [Scion 使用说明](../../docs/scion.zh.md)；本文维护安装、认证与执行细节。[接入方案](../../docs/SCION-SOFTWARE-DEVELOPMENT-PLAN.zh.md)的 S1–S4 已实施，真实流程与未验项见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
+`teamx-scion` 是只依赖 Go 标准库的原生 CLI 封装，每次先核对 **scn 0.1.33**，再原样执行命令。不导入 TeamX 内部包，不调用内部协议，不重写 Review API。通过 TeamX 开发与评审的首次配置见 [Scion 使用说明](../../docs/scion.zh.md)；本文维护安装、认证与执行细节。真实流程与未验项见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
 
 ## 安装
 
@@ -61,11 +61,11 @@ bin/teamx-scion review comment --help
 
 `SCION_TOKEN` 始终被过滤，即使操作者环境中存在也不会覆盖已保存登录。其他 `SCION_*`、Git 环境、SSH agent、其他平台和模型凭据均不传入原生进程。版本探测只用空凭据和临时配置，不注入上述运行输入。原生参数保留，帮助由 scn 自己解析，不通过扫描参数中的 `--help` 改变认证或执行方式。
 
-Linux 多用户的已准入 Scion 调用由部署显式注入 SRT；缺少该能力时拒绝执行。需要额外 CA 时，部署可设置 `TEAMX_SCION_TLS_CA_FILE`，文件须已在受保护 release 的只读授权内。该隔离路径将 CA 传给 scn 的 `SCION_TLS_CA_FILE`，继续核验证书、主机名和部署批准的 origin；wrapper 的空凭据版本探测保持原规则。成员工具、账号查询、通知、服务私有 CLI 及其必要核验共用该隔离路径，见 [R1a.2 记录](../../docs/implementation/scion-execution-r1a2.zh.md)；操作者登录／检测保留原 native 路径。个人部署也仅传递服务显式配置的 `TEAMX_SCION_TLS_CA_FILE`，不继承 Agent 的原生 TLS 覆盖；证书及主机名校验保留。
+Linux 多用户的已准入 Scion 调用由部署显式注入 SRT；缺少该能力时拒绝执行。需要额外 CA 时，部署可设置 `TEAMX_SCION_TLS_CA_FILE`，文件须已在受保护 release 的只读授权内。该隔离路径将 CA 传给 scn 的 `SCION_TLS_CA_FILE`，继续核验证书、主机名和部署批准的 origin；wrapper 的空凭据版本探测保持原规则。成员工具、账号查询、通知、服务私有 CLI 及其必要核验共用该隔离路径；操作者登录／检测保留原 native 路径。个人部署也仅传递服务显式配置的 `TEAMX_SCION_TLS_CA_FILE`，不继承 Agent 的原生 TLS 覆盖；证书及主机名校验保留。
 
-Linux amd64 standard＋SRT 的新构建可将普通 Room 的已准入成员工具绑定到一个显式初始化的受管 Scion 副本，执行显式 commit、任务分支 land 与 Review 创建／更新。业务命令复核原副本的仓库身份；version／whoami 仍使用本次私有材料，同伴副本、Space 根和原 profile 不授权。成员 `-C`、clone/import 和 Git 继续拒绝。沿原部署能力选择，无新增配置、缓存或个人版迁移要求；既有服务不自动升级，见 [R3 记录](../../docs/implementation/scion-execution-r3.zh.md)。
+Linux amd64 standard＋SRT 的新构建可将普通 Room 的已准入成员工具绑定到一个显式初始化的受管 Scion 副本，执行显式 commit、任务分支 land 与 Review 创建／更新。业务命令复核原副本的仓库身份；version／whoami 仍使用本次私有材料，同伴副本、Space 根和原 profile 不授权。成员 `-C`、clone/import 和 Git 继续拒绝。沿原部署能力选择，无新增配置、缓存或个人版迁移要求；既有服务不自动升级。
 
-同一组合的新构建支持 Scion 协作的并行独立副本、准确依赖的原生 `cherry-pick`、任务分支发布、交付与退役。部署须具备真实 owner、有效 SRT、私有账号／成员目录命令及任务源必要能力，无新增用户开关。R4.1／R4.2 已通过，见 [R4.2 记录](../../docs/implementation/scion-execution-r42.zh.md)；完整代码评审／目标合入策略、正式发行及日常服务升级仍分别处理。
+同一组合的新构建支持 Scion 协作的并行独立副本、准确依赖的原生 `cherry-pick`、任务分支发布、交付与退役。部署须具备真实 owner、有效 SRT、私有账号／成员目录命令及任务源必要能力，无新增用户开关。完整代码评审、目标合入与部署验收分别核对。
 
 独立运行由操作者明确提供 endpoint、Hub 和 profile。TeamX S2 在服务端约束连接身份与凭据目的地址；独立封装本身没有成员连接上下文。工具使用账号实际权限，不构成平台权限沙箱。不要把 shell 中已有的全局配置当作成员绑定。
 
@@ -154,4 +154,4 @@ chmod 0600 "$scion_profile_root/credentials.json"
 
 服务固定 Endpoint/Hub 为所选 HTTPS origin，拒绝指向其他 origin 的全局参数或仓库 URL，不继承全局 `SCION_*`。成员入口不执行 login/logout/token/config/daemon/self-update；这些由操作者维护。常规提交明确提供 `--author`。测试与实际边界见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。
 
-协作新代码策略的 P3.2 已增加受管 `collaboration publish`、原意图只读恢复和对应 native 写入限制（隔离组件）。这一限制仅用于新代码策略，不改变普通 Room／既有协作。后续原入口、Review、返工、合入及正式收尾已在固定受限组合完成[P3.8b 联调](../../docs/implementation/scion-collaboration-code-integration-p38b.zh.md)；P4 已完成同一固定 macOS arm64 隔离组合的[综合验收](../../docs/implementation/scion-collaboration-code-acceptance-p4.zh.md)；其他实际部署组合的验收与日常服务采用仍待完成。评审期间依赖原服务持续维护同一 claim，关闭缺少成功证据时仍 unknown，不允许重放、重认领或强制解锁依赖。见[P3.2 记录](../../docs/implementation/scion-collaboration-code-publication-p32.zh.md)。
+启用受管代码策略时，`collaboration publish` 负责发布，原生写入受限。结果未知时按原意图只读核对。评审期间由原服务持续维护同一 claim，关闭缺少成功证据时保留 `unknown`，禁止重放、重新认领或强制解锁依赖。普通 Room 与其他协作沿用各自规则。范围见 [Scion 验证与待验项](../../docs/scion.zh.md#验证与待验项)。

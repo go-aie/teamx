@@ -112,7 +112,7 @@ History 与正式 Inbox 共用 Room 原生日志、成员私有分区、共享�
 
 History 不经过正式 reserve／associate／confirm，不创建 Session 消费证明或修改 Room 游标。每页文本上限为目录 64 KiB、正文 256 KiB；每回合独立累计文本 512 KiB、图片 4 张／原始字节 4 MiB，且服从更小的服务／模型限制。重复有效调用复用结果和计费；正文预算按完整记录保留连续最近后缀，后续 cursor 从实际供给边界继续。额度耗尽明确停止，已发布正文缺失或损坏沿错误路径处理。
 
-History 在正常服务路径默认提供，旧 Room 读取 CLI 已退出；部署与既有 Session 的切换边界见 [H4 实施记录](implementation/agent-history-h4.zh.md)。恢复仍自动供给原有有界 Room 预览；更多保留上下文按需读取，业务事实由原记录核验。
+History 在正常服务路径默认提供，旧 `teamx read` 入口已移除。恢复时可见的有界预览可能同时包含已消费和未消费内容。预览和 History 都不推进正式消费游标，不能据此认定任务是新任务。执行前核对原业务记录，验证方法见 [History 生产入口](testing.zh.md#agent-history-生产入口)。
 
 ## 有界回收与预览
 

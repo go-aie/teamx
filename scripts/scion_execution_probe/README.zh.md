@@ -1,6 +1,6 @@
 # Scion 命令执行短验证
 
-对应[方案 R0](../../docs/MULTI-USER-REPOSITORY-EXECUTION-PLAN.zh.md)。这是独立实验，不注册到 TeamX、不实现正式 Runner，也不修改 DSH supervisor。保留[2026-11-30 旧组合失败记录](../../docs/implementation/scion-execution-r0.zh.md)，新组合结果另见[2026-12-10 复验](../../docs/implementation/scion-execution-r0-20261210.zh.md)。
+独立探针不注册到 TeamX，不修改 DSH supervisor。记录实际 scn、Node、SRT 版本和平台。旧版 scn 0.1.13 的代理失败与 0.1.33 在 Linux amd64 上的通过结果分属不同组合，更新依赖后按锁文件重新验证。
 
 `run.py` 要求 Linux amd64、普通 UID、空 capabilities、no-new-privileges、新建的物理测试目录，以及受保护的只读 standard release 和源码快照。按当前 `scn.lock.json`、`dependencies.lock.json`、SRT runtime／npm lock 核对版本、原生 scn 摘要及完整宿主 helper 组合；按受保护的归档 inventory 核对 Node、wrapper 和 SRT 文件。源码快照、探针、基线程序与程序祖先不能由测试 UID 修改。归档本身应先由操作者核对摘要和原打包验收回执。
 
@@ -82,11 +82,11 @@ GOOS=linux GOARCH=amd64 go test -c -o /tmp/srt-workspace.test ./internal/agent/s
 
 运行 `srt-workspace.test -test.run='^TestCommandSRTPreparationRecovery$' -test.v -test.timeout=90s` 验证调用方在 running 持久化后直接退出：reaper 继续结清，新进程核对回执；仍在运行、回执损坏或临时根权限失效均拒绝。`TEAMX_COMMAND_RECOVERY_ROOT` 是该用例的内部子进程标记，操作者不要设置。另运行原 `TestCommandSRTContract` 回归退出／signal、取消／反压、后代、FD 和双 Space 合同。
 
-原 CLI／账号／通知消费者可用同一 Room 二进制的 `TestScionCommandFormalToolRead` 复核。所有入口缺少 `TEAMX_COMMAND_TEST_CONFIG` 会跳过；跳过不能算通过。结果与源码／产物摘要见 [R2.1 记录](../../docs/implementation/scion-execution-r21.zh.md)，结束后按原规则取回证据、清理本次测试树并核对日常服务未改变。
+原 CLI／账号／通知消费者可用同一 Room 二进制的 `TestScionCommandFormalToolRead` 复核。所有入口缺少 `TEAMX_COMMAND_TEST_CONFIG` 会跳过；跳过不能算通过。结束后核对源码与产物摘要，取回证据、清理本次测试树并核对日常服务未改变。
 
 ## R3 首批组合与故障入口
 
-[R3 记录](../../docs/implementation/scion-execution-r3.zh.md)区分真实 SRT 故障、合成副作用、正式多用户装配、真实平台／模型与浏览器结果。继续使用上述受保护 release、普通 UID、空 capabilities、no-new-privileges 和独立有界 unit；禁止在日常服务单元内强杀进程。`command_workload.py` 可用任意受保护文件名安装，统一由 `TEAMX_COMMAND_TEST_WORKLOAD` 指向。
+分别记录真实 SRT 故障、合成副作用、正式多用户装配、真实平台／模型与浏览器结果。继续使用上述受保护 release、普通 UID、空 capabilities、no-new-privileges 和独立有界 unit；禁止在日常服务单元内强杀进程。`command_workload.py` 可用任意受保护文件名安装，统一由 `TEAMX_COMMAND_TEST_WORKLOAD` 指向。
 
 `TestCommandSRTFaultCombinations` 覆盖双 Space 四成员、一侧取消、Node supervisor 和实际 HTTP relay 的定向 SIGKILL。HTTP relay 故障必须导致已有代理连接关闭；普通 HTTP 拒绝响应不能替代故障证据。合成写入后杀 supervisor，只读取原结果，不重放。
 

@@ -14,7 +14,7 @@ GOWORK=off go run ./cmd/teamx-build \
 
 构建使用依赖锁中的原生 Go 版本，当前为 Go 1.27.1；`-timeout` 默认 5 分钟，中断或到期由 SDK 取消。输出 JSON 包含 binary、`.build` 记录目录及二进制摘要。默认全集保留 `teamx-${version}-${target}-${profile}` 名称；自定义组合追加完整组合摘要。SDK 对 binary／记录目录进行排他创建，已有输出不会被覆盖。
 
-`recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。Gmail 是第四个可选内置平台，`recipes/gmail.json` 是仅 Gmail 的 standard／selected/v1 开发配方。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。内置平台与外部公开 Extension 工厂均可选择；P5a.2 已验原八组合及飞书＋外部工具／Skill。
+`recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。Gmail 是第四个可选内置平台，`recipes/gmail.json` 是仅 Gmail 的 standard／selected/v1 开发配方。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。内置平台与外部公开 Extension 工厂均可选择。
 
 Gmail 不增加 CLI、helper 或下载依赖。个人原生开发交付的 16 选择、默认／旧身份、实际归档与消费者兼容可独立复验：
 
@@ -23,7 +23,7 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
 ./scripts/package.sh --offline --smoke full --recipe build/recipes/gmail.json
 ```
 
-该验收器使用新隔离源码副本与临时 HOME，原打包器保持原生目标、各档位依赖及安装准入。实际支持范围与 Gmail 通知缺项见 [G4 记录](../docs/implementation/gmail-g4.zh.md)；开发归档不执行生产安装、签名或发布。
+该验收器使用新隔离源码副本与临时 HOME，原打包器保持原生目标、各档位依赖及安装准入。开发归档不执行生产安装、签名或发布。真实 Google 验收见 [Gmail 通知](../docs/testing.zh.md#gmail-通知)。
 
 `teamx_version` 固定生成 module 的 TeamX requirement；开发样例 `v0.0.0` 是显式本地源映射的名义版本，不表示下载过该版本。指定 `-source` 时必须是明确的 TeamX Git 根目录，且原 `go.mod` 不含 replace。普通构建的 SDK 映射指向这份 TeamX 源码；记录保留绝对路径、实际 HEAD、dirty、status／tracked diff 摘要、依赖锁摘要和 Go 版本，SDK 另盘点实际 Go／embed 输入及最终模块图。不能将本地映射记录当作已发布模块解析的证据。
 
@@ -44,7 +44,7 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
 }
 ```
 
-平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 仍是 core／standard／full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。P5a.3 从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影，操作见下文 P5b。
+平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 仍是 core／standard／full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。打包器从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影。
 
 每个候选的 `.build` 目录保留：
 
@@ -55,7 +55,7 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
 | `manifest-link.json` | `schema_version: 1`，关联 `composition`、`profile`、`channel`、`target`、`metadata`，以及上述两个文件的完整字节 SHA-256 和编译 binary SHA-256 |
 | `project/`、`dependencies.json`、`logs/` | 实际生成源码／module、真实产品依赖图和 SDK 全部命令输出 |
 
-发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。P5a.3 已接通发行 manifest 及归档检查；P5b.1b 已接通安装记录和升级合同，见[交付消费者记录](../docs/implementation/architecture/teamx-delivery-consumers.zh.md)。省略 `resource_variant` 继续保持 `legacy-full/v1`；显式 `selected/v1` 按同一平台集合生成资源并参与组合身份，见下文 P5b.3b。`build.programs` 分别记录编译和签名后的包内摘要；交付合同为 `delivery/v1`，安装及备份保留组合身份，同组合可更新、跨组合拒绝；自定义 selected/v1 归档与安装见下文 P5b.4。
+发行 manifest 的组合描述使用同一个 `composition` 对象；构建关联使用 `manifest-link.json` 中的摘要与元数据字段，不复制一份选择事实。省略 `resource_variant` 继续保持 `legacy-full/v1`；显式 `selected/v1` 按同一平台集合生成资源并参与组合身份，见[所选资源与打包输入](#所选资源与打包输入)。`build.programs` 分别记录编译和签名后的包内摘要；交付合同为 `delivery/v1`，安装及备份保留组合身份，同组合可更新、跨组合拒绝；自定义 selected/v1 归档与安装见[所选归档与安装](#所选归档与安装)。
 
 ## 验证
 
@@ -76,9 +76,9 @@ python3 build/acceptance.py --output .local/acceptance/teamx-build-check
 
 验收器构建一个无平台开发候选和一个干净标签发行取值夹具，检查静态命令、所有关联摘要、生成文件及本地输入、模块映射、实际编译参数和输出碰撞保护；候选静态检查使用空 HOME。它审计实际 `ImportPath`，不将 Go 输出的 `XTestImports` 当作生产依赖。成功后删除可恢复源码导出和大二进制，保留报告、生成源码、Build 记录及日志。夹具源仅导出 HEAD，不复制工作树、凭据或运行数据；它不是已发布 TeamX 版本的验收。
 
-上述 P5a.1b 验收不制作发行归档，不执行模型／平台业务或部署。实施证据见[记录](../docs/implementation/architecture/teamx-build-recipe.zh.md)。
+上述验收不制作发行归档，不执行模型／平台业务或部署。
 
-## P5a.2：矩阵与外部工具
+## 矩阵与外部工具
 
 ```sh
 python3 build/matrix.py --output .local/acceptance/teamx-build-matrix
@@ -91,9 +91,7 @@ python3 build/published.py --version v0.0.5 --output .local/acceptance/teamx-bui
 
 省略 `-source` 则解析固定已发布 TeamX module，不添加 TeamX replacement，记录模块校验和和完整来源提交。要求 Go 下载记录包含 Origin；代理可能省略该字段，因此 `published.py` 先以 `GOPROXY=direct` 在独立空缓存获取准确版本及来源，再执行同一构建器。缺版本、来源或校验和即拒绝，不回退相邻源码。固定版本验收目前使用已发布 `v0.0.5`；当前 HEAD 尚未发布，不能将该证据当作当前 HEAD 的无映射发行构建。旧版本 HTTP 不含当前 `platform_guidance` 字段，其验收限定为解析、实际编译、版本／帮助／静态扩展检查；当前行为由源码矩阵独立验证。
 
-P5a.2 的历史记录见[入口构建矩阵](../docs/implementation/architecture/teamx-build-matrix.zh.md)。
-
-## P5a.3：原流水线接纳
+## 打包流水线如何接纳候选
 
 默认 `./scripts/package.sh` 从同一配方构建候选并接纳；不再从 `cmd/teamx` 重编 TeamX。`--profile`／`--channel`／`--version` 决定自动配方，显式 `--recipe` 须与这些参数匹配。Go 辅助程序从已核验的所选平台推导，原下载、缓存、签名、归档及 smoke 继续使用。
 
@@ -116,7 +114,7 @@ P5a.2 的历史记录见[入口构建矩阵](../docs/implementation/architecture
 
 可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义归档必须显式使用 `selected/v1`，操作见下文；跨组合替换继续拒绝。
 
-默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用原三平台（`legacy-full/v1`）；产品打包器不传 `--recipe` 时采用下述各档位产品默认值，显式 selected/v1 按选择交付；旧 manifest 沿原三平台解释，未知描述版本拒绝。证据见[打包接纳记录](../docs/implementation/architecture/teamx-build-packaging.zh.md)。
+默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用原三平台（`legacy-full/v1`）；产品打包器不传 `--recipe` 时采用下述各档位产品默认值，显式 selected/v1 按选择交付；旧 manifest 沿原三平台解释，未知描述版本拒绝。
 
 可复现实际验收：
 
@@ -126,14 +124,14 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 
 该入口验证自动默认构建、已有默认 binary 的真实 standard 开发归档／完整 smoke、自定义 Scion 候选接纳及拒绝场景；不签名、安装、部署或调用真实平台／模型。
 
-## P5b.1a：依赖供应与缓存
+## 依赖供应与缓存
 
 `build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
 
-所选平台同时决定供应与资源，自定义 `selected/v1` 配方可通过原入口制作归档。交付消费者与安装升级由 P5b.1b 接通；依赖实现、矩阵反例及离线准备证据见[供应与缓存记录](../docs/implementation/architecture/teamx-delivery-dependencies.zh.md)，归档／安装联合验证见下文。
+所选平台同时决定供应与资源，自定义 `selected/v1` 配方可通过原入口制作归档。归档与安装的联合验证见下文。
 
 
-## P5b.3a：隔离资源机制预验
+## 隔离资源机制预验
 
 在同一 Build 路径显式启用构建侧资源视图（从仓库根执行）：
 
@@ -154,7 +152,7 @@ GOWORK=off go run ./cmd/teamx-build -source .. -write-default-web-embed
 
 `recipe.json.resources` 记录 `teamx.resources/v1`、规则 SHA-256、原／派生文件摘要和变换清单。原 `source` 记录不变，SDK 请求与 `localDevelopment` 如实保留派生目录的显式本地映射；固定发布源也不能伪装为未经变换的发布模块。原 SDK、recipe 及 manifest-link 摘要链继续使用。生成目录不包含 Git／日常数据，源和模块缓存不被改写；保留目录供核验，核验后可自行清理。
 
-原 `-verify-binary` 无需另传生成选项，会根据已关联的 `resources` 重新发现原输入、执行相同固定变换并逐项核对目录文件与 SDK 编译输入；原／派生漂移、额外文件、未知 Go 内容、越界路径及已有输出均拒绝。普通 `Build`、版本来源和运行时 FS 保持原合同。此 legacy v1 机制预验候选仍不进入打包接纳；selected/v1 的 v2 派生记录已由 P5b.3b 接通。
+原 `-verify-binary` 无需另传生成选项，会根据已关联的 `resources` 重新发现原输入、执行相同固定变换并逐项核对目录文件与 SDK 编译输入；原／派生漂移、额外文件、未知 Go 内容、越界路径及已有输出均拒绝。普通 `Build`、版本来源和运行时 FS 保持原合同。此 legacy v1 机制预验候选仍不进入打包接纳；打包时使用 selected/v1 的 v2 派生记录。
 
 实际预验从仓库根执行：
 
@@ -162,9 +160,9 @@ GOWORK=off go run ./cmd/teamx-build -source .. -write-default-web-embed
 python3 build/resources.py --output .local/acceptance/teamx-resource-check
 ```
 
-默认和受控差异均通过同一 SDK 构建、静态候选检查及独立核验，另重复生成验证确定性。差异样本只在隔离夹具中恢复旧通配符并增加无引用资源，核对其被派生输入及实际 binary 排除；不作为平台裁剪证据。原工作树前后比较、模块校验及失败反例包含在报告中。实现与证据见[隔离资源记录](../docs/implementation/architecture/teamx-build-resources.zh.md)。
+默认和受控差异均通过同一 SDK 构建、静态候选检查及独立核验，另重复生成验证确定性。差异样本只在隔离夹具中恢复旧通配符并增加无引用资源，核对其被派生输入及实际 binary 排除；不作为平台裁剪证据。原工作树前后比较、模块校验及失败反例包含在报告中。
 
-## P5b.3b：所选资源与打包输入
+## 所选资源与打包输入
 
 配方显式设置 `"resource_variant": "selected/v1"`，普通 Build 自动导出所选资源的隔离编译视图。例如：
 
@@ -190,13 +188,13 @@ python3 build/resources.py --output .local/acceptance/teamx-resource-check
 python3 build/resource_matrix.py --output .local/acceptance/teamx-resource-matrix
 ```
 
-按阶段定向验收可追加 `--platforms scion`、`--platforms gmail`、`--platforms gitlab gmail lark scion` 或显式空的 `--platforms`；每次使用不同且不存在的输出目录。不传 `--platforms` 仍运行原八组合及外部工具代表的资源矩阵。相同候选同时核对 M1／M2a—M2d 的原生符号、所选 API／CLI、SDK 输入、实际资源与桌面／手机浏览器和包输入接纳。完整四平台 16 组合联合出口留在 M3。
+定向验收可追加 `--platforms scion`、`--platforms gmail`、`--platforms gitlab gmail lark scion` 或显式空的 `--platforms`；每次使用不同且不存在的输出目录。不传 `--platforms` 仍运行原八组合及外部工具代表的资源矩阵。相同候选同时核对原生符号、所选 API／CLI、SDK 输入、实际资源与桌面／手机浏览器和包输入接纳。四平台 16 种选择见[平台组合验证](../docs/testing.zh.md#平台组合验证)。
 
-覆盖八平台集合与两组外部工具、实际二进制／HTTP 资源、Skill／主题、桌面手机 Chromium、普通默认编译输入对照、重复生成和打包接纳。Playwright 使用原 `packaging/verifier` 已有安装；不安装或调用真实模型／平台。完整证据及共享资源归属见[所选资源记录](../docs/implementation/architecture/teamx-selected-resources.zh.md)。
+覆盖八平台集合与两组外部工具、实际二进制／HTTP 资源、Skill／主题、桌面手机 Chromium、普通默认编译输入对照、重复生成和打包接纳。Playwright 使用原 `packaging/verifier` 已有安装；不安装或调用真实模型／平台。
 
-P5b.3b 的历史证据只覆盖候选资源及默认实际归档；自定义归档与安装由 P5b.4 联合验证。
+自定义归档与安装按下节联合验证。
 
-## P5b.4：所选归档与安装
+## 所选归档与安装
 
 将上文 `selected/v1` 配方保存为文件，从仓库根通过原打包入口制作本机归档：
 
@@ -216,7 +214,7 @@ python3 build/delivery_matrix.py --output .local/acceptance/teamx-delivery-matri
 
 八集合 standard、全集／空集合 core 均制作真实归档并完整 smoke；另制作相同空集合的新版本，验证同组合升级。standard 安装验证使用原服务 owner 和真实 launchd，随后用安装后 HTTP 资源运行桌面／手机 Chromium；保留每份归档、manifest／Build 摘要和报告。`--resume` 可重新核对已有归档；未完成安装目录须先检查停止状态并移走，避免覆盖证据。该入口不覆盖其他 OS／架构、签名、正式发行或真实模型／平台验收。
 
-本机 11 份真实归档、八组合安装／停止、16 个浏览器页面及同组合升级／恢复已通过，详见[联合交付记录](../docs/implementation/architecture/teamx-delivery-closure.zh.md)。其他正式目标、签名及正式发布保留独立门槛。
+分别验证各选择的归档、standard 安装与停止、浏览器页面、同组合升级及备份恢复。其他原生目标、签名及正式发布仍需独立验证。
 
 Linux 服务采用前优先补实际部署组合的关键差异，复用已验证的八组合选择逻辑。两份同组合 standard 归档均须先在原生 Linux 完整 smoke；再通过独立 systemd 环境验证 SRT、升级和恢复：
 
@@ -230,10 +228,10 @@ sudo python3 build/linux_delivery_matrix.py \
   --image EXISTING_SYSTEMD_IMAGE
 ```
 
-该入口不操作宿主现有 `teamx.service`。镜像、源码权限、无模型 ACP 探针和收据边界见[Linux 服务补验记录](../docs/implementation/architecture/teamx-delivery-linux.zh.md)；不要求在 Linux 无差别重复整套矩阵。
+使用独立的 systemd 容器、受保护的源码快照和普通服务账号，不挂载日常 Home，不操作宿主的 `teamx.service`。Linux 重点检查实际部署组合及必要的拒绝场景。无模型 ACP 探针只证明服务与协议可用。
 
 
-## M4 产品默认值与交付
+## 产品默认值与交付
 
 唯一静态来源 `recipe/platform-delivery.json` 的可选 `product_defaults` 描述各档位无配方产品，运行侧由 `node scripts/generate-delivery-policy.mjs` 投影。三类默认值分别处理：历史缺组合记录保持原三平台，显式配方省略平台保持原三平台，产品打包器无配方才采用产品默认值。旧策略缺该字段时所有档位回退历史产品行为；无效新值拒绝。
 

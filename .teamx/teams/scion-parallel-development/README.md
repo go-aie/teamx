@@ -19,4 +19,4 @@ architect 拆解并分配任务，developer-a、developer-b、developer-c 在独
 
 本团队用于并发编码测试，没有独立 reviewer，不自动合入目标分支、approve 或关闭 Review；原「软件开发」团队继续保持串行流程。具体职责见 [architect](prompts/architect.md) 和 [developer](prompts/developer.md)。
 
-已完成的真实运行与并发证据见[共享账号验收记录](../../../docs/implementation/scion-parallel-acceptance.zh.md)。
+并发证据、独立读回和集成核验见[测试说明](TESTING.zh.md#正式验收边界)。

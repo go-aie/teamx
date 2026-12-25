@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded, read-only Lark search contract probe; never opens TeamX state.
 
-See docs/implementation/lark-search-capabilities.zh.md for the private input
+See docs/testing.zh.md#飞书搜索探针 for the private input
 contract. API payloads stay in a new, private output directory; stdout contains
 counts only. This is acceptance tooling, not the S2 production reader.
 """
