@@ -414,7 +414,7 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	if t.page != nil && (saved == nil || saved.More || saved.Work != t.input().inputWorkID()) {
 		s := t.input()
 		s.roomThrough = s.startSeq
-		if err := t.prepareMemberInput(job, saved); err != nil {
+		if err := t.prepareMemberInput(ctx, job, saved); err != nil {
 			return err
 		}
 		// A different work item can be admitted only after the original
@@ -467,8 +467,9 @@ func (t *remoteTurn) rememberUnreleasedPage(ctx context.Context) {
 	}
 	a := state.Attempts[0]
 	binding, ok := state.Calls[p.Call]
-	if !ok || binding.Request != a.Request || a.Execution != s.execution || a.Kind != "room" || a.Phase != "settled" || !a.Received ||
-		a.Through != p.Through || len(a.Entries) != 1 || p.Work != s.inputWorkID() {
+	if !ok || binding.Request != a.Request || binding.Stream != a.Stream || a.Request.ID != p.Call ||
+		a.Execution != s.execution || a.Kind != "room" || a.Phase != "settled" || !a.Received ||
+		a.Through != p.Through || a.HasMore || len(a.Entries) == 0 || p.Work != s.inputWorkID() {
 		return
 	}
 	p.PendingOperation, p.PendingRequest, p.PendingPage = t.state.Operation, t.state.Request, a.ID
@@ -561,24 +562,69 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 	if w.CurrentExecution != v.Execution {
 		return ErrIdentity
 	}
+	_, err = s.confirmedMemberRequest(p, w, nil)
+	return err
+}
+
+// Check the native Room receipt and reconstruct the original text projection
+// from the protected Work locations, both before rotation and at dispatch.
+// The bounded Session preview cannot establish completeness or ordering.
+func (s *service) confirmedMemberRequest(p *memberCheckpoint, w workContinuation, notices []notification.View) (string, error) {
 	room, err := s.store.LoadRoom()
 	if err != nil {
-		return err
+		return "", err
 	}
-	for _, msg := range room.Messages {
-		if msg.Seq != w.Pages[0].Locations[0].Seq {
-			continue
-		}
-		// Only a negotiated selection can formally receive an intervening
-		// correction before work. Legacy transfers still require an unchanged Room.
-		if (room.LatestSeq == p.Through || p.Selecting && room.LatestSeq > p.Through) && workHumanRequest(msg) && len(msg.Attachments) == 0 {
-			if _, ok := s.workRequestPreview(msg); ok {
-				return nil
-			}
-		}
-		break
+	id, page := w.MemberIdentity, w.Pages[0]
+	proof := room.ReadProofs[id.MembershipID]
+	// Only a negotiated selection can receive an intervening correction.
+	if room.RoomIdentity != id.RoomIdentity || room.LatestSeq != p.Through && !p.Selecting ||
+		proof.Confirmation.MemberIdentity != id || proof.Confirmation.ReadReceipt != page.Evidence.Proof ||
+		proof.From != page.From || proof.Snapshot != page.Snapshot.Through || proof.Confirmation.ReadThrough != page.Through ||
+		len(proof.Entries) != len(page.Locations) || len(page.Locations) == 0 {
+		return "", errors.New("confirmed Room request changed or unavailable for transfer")
 	}
-	return errors.New("confirmed Room request changed or unavailable for transfer")
+	messages := make([]RoomMessage, 0, len(page.Locations))
+	for i, l := range page.Locations {
+		if l.Partition != page.Snapshot.Partition || l.Seq != proof.Entries[i] || l.Seq <= room.ClearedThrough || l.Seq > room.LatestSeq {
+			return "", ErrIdentity
+		}
+		m := room.Messages[l.Seq-room.ClearedThrough-1]
+		if m.Seq != l.Seq || !room.deliverable(m, id) || !plainHumanText(m) {
+			return "", errHistoryAccess
+		}
+		messages = append(messages, m)
+	}
+	content := s.roomInputContent(room, id, messages, 0)
+	body, err := marshalInputBody(projectInputBody(content))
+	if err != nil {
+		return "", err
+	}
+	result, err := json.Marshal(inputPageResult{Body: body})
+	// A selection checkpoint binds its last page, possibly a notification.
+	if err != nil || inputstream.Digest(result) != page.Evidence.ResultDigest || !p.Selecting && link.Fingerprint(string(body)) != p.Body {
+		return "", errors.New("confirmed Room request does not match the original receipt")
+	}
+	// Keep the original single-message wire representation. A batch must
+	// fit as a whole, including metadata, without preview truncation.
+	request := struct {
+		Request       *agentRoomMessage   `json:"confirmed_request,omitempty"`
+		Requests      []agentRoomMessage  `json:"confirmed_requests,omitempty"`
+		Notifications []notification.View `json:"confirmed_notifications,omitempty"`
+		Progress      string              `json:"progress"`
+	}{Notifications: notices, Progress: "Work has not started."}
+	if len(messages) == 1 {
+		if _, fits := s.workRequestPreview(messages[0]); !fits {
+			return "", ErrCapacity
+		}
+		request.Request = &content.roomEntries[0]
+	} else {
+		request.Requests = content.roomEntries
+	}
+	data, err := json.Marshal(request)
+	if len(data) > 128<<10 {
+		return "", ErrCapacity
+	}
+	return string(data), err
 }
 
 func (p *memberCheckpoint) matchesWork(w workContinuation, from string, missing bool, previousTurn uint64) bool {
@@ -590,8 +636,9 @@ func (p *memberCheckpoint) matchesWork(w workContinuation, from string, missing 
 		return false
 	}
 	page := w.Pages[0]
-	return page.ID == p.PendingPage && page.Execution == w.Origin.Execution && page.Kind == "room" && page.Stream == roomStreamRef(w.MemberIdentity) &&
-		len(page.Locations) == 1 && page.Through == p.Through && page.Snapshot.Through == p.Through && page.Evidence != nil && page.Evidence.Received
+	return page.ID == p.PendingPage && page.ID == inputstream.Ref("page_", inputMember(w.MemberIdentity), page.Execution, p.Call) &&
+		page.Execution == w.Origin.Execution && page.Kind == "room" && page.Stream == roomStreamRef(w.MemberIdentity) &&
+		len(page.Locations) > 0 && page.Through == p.Through && page.Snapshot.Through == p.Through && page.Evidence != nil && page.Evidence.Received
 }
 
 // Only a completed rotation can transfer a confirmed private request and
@@ -646,7 +693,7 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 		return ErrIdentity
 	}
 	page := w.Pages[0]
-	work, err := s.continuationContext(ctx, true)
+	work, err := s.continuationContext(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -666,21 +713,13 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 			}
 		}
 	}
-	if work == nil || work.NewHuman && !p.Selecting || work.Request == "" || work.MaterialCount != 1+len(evidence) || len(work.Preview) != 1 || work.PreviewOmitted != 0 ||
-		len(work.Preview[0].Attachments) != 0 || work.Preview[0].Seq != page.Locations[0].Seq {
+	if work == nil || work.NewHuman && !p.Selecting || work.Request == "" || work.MaterialCount != len(page.Locations)+len(evidence) {
 		return errors.New("complete confirmed Room request unavailable for a new session")
 	}
-	// Only the text member's authorized material. The new History cursor
-	// travels in the turn prompt, never in an old execution's proof.
-	data, err := json.Marshal(struct {
-		Request       agentRoomMessage    `json:"confirmed_request"`
-		Notifications []notification.View `json:"confirmed_notifications,omitempty"`
-		Progress      string              `json:"progress"`
-	}{work.Preview[0], evidence, "Work has not started."})
+	body, err := s.service.confirmedMemberRequest(p, w, evidence)
 	if err != nil {
 		return err
 	}
-	body := string(data)
 	job.Call = rand.Text()
 	var failure string
 	if missing {
@@ -691,9 +730,6 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 	job.Recovery = p.recovery(rotation.From, failure, link.Fingerprint(body))
 	s.roomThrough = s.startSeq
 	if p.Selecting {
-		if len(data) > 128<<10 {
-			return ErrCapacity
-		}
 		t.beginSelectionRecovery(job, false)
 	}
 	t.page = &agent.RoomPage{Call: job.Call, Read: func(ctx context.Context) (agent.PageContent, error) {

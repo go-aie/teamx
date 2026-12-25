@@ -117,6 +117,10 @@ func (s *inputSession) renderInputPage(a inputstream.ReadAttempt, page inputPage
 			body.Context = label
 		}
 	}
+	return marshalInputBody(body)
+}
+
+func marshalInputBody(body inputBody) (json.RawMessage, error) {
 	// Reproduce the JSON the delivery cache used to render after decoding
 	// entries. Store exactly those bytes for receipt verification and replay.
 	data, err := json.Marshal(body)

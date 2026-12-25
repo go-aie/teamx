@@ -636,7 +636,15 @@ D4d 沿用 D4a 双后端对照。测试使用同机隔离的真实 Worker、CLI 
 )
 ```
 
-D4d 的默认路径还需检查重启前后同一线程在单条、批量、单条私信之间切换，仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
+[完整单页交付与恢复](agent-runtime.zh.md#普通文本成员的输入)的第一条命令只运行受控测试。后两条在上面的隔离子 shell 内运行，会调用真实模型。D5a 在 macOS 上轮换原生、直接交付和主动读取三组，按更正、重启后追问和静默验收。D5b 覆盖 Claude Code 指定换代、轮数到限及原生历史缺失后的自动换代，保留实际退避。Codex 只核对原线程及其缺失时阻塞。可在最后一个测试名后附加 `/^claude-fresh$/^five$` 单测两种交付方式的五条消息接手。
+
+```sh
+go test -race -count=1 ./internal/room -run '^Test(CodexFormalPage|RemoteMemberRoomPageSelection|RemoteMemberConversation|RemoteMemberProofContinuation)$'
+TEAMX_REMOTE_MEMBER_REAL=d5a-pairs go test -tags=e2e -count=1 -v ./internal/room -run '^TestRoomInboxComparisons$' -timeout=45m
+TEAMX_REMOTE_MEMBER_REAL=d5b-recovery go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberBatchRecoveryReal$' -timeout=45m
+```
+
+D4d 的切换对照在同一线程的重启前后依次直接交付单条、强制主动读取两条、直接交付单条。另检查仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
 
 ```sh
 go test -tags=integration -race -count=1 ./internal/room -run '^Test(RemoteMemberConversation|RemoteMemberV1PendingSession|RemoteMemberReadConversation|RemoteMemberProofContinuation|RemoteGroupConversation|RemoteMemberPrivateSelection|RemoteMemberPrivateRecovery)$'

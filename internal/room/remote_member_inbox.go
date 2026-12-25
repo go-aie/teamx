@@ -108,7 +108,7 @@ func onlyRoomPending(d inputstream.Directory) bool {
 
 // Direct delivery uses the same bound Room read and native page proof.
 // With no other input the proof itself releases work, without a selection turn.
-func (t *remoteTurn) prepareMemberInput(job *link.Job, saved *memberCheckpoint) error {
+func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, saved *memberCheckpoint) error {
 	s := t.input()
 	if s.roomDirectory == nil {
 		return nil
@@ -133,7 +133,7 @@ func (t *remoteTurn) prepareMemberInput(job *link.Job, saved *memberCheckpoint) 
 		if !st.MemberInbox || t.state.legacyCodexThread() {
 			return nil
 		}
-		mode, err := s.roomSelection()
+		mode, err := s.roomSelection(ctx)
 		if err != nil {
 			return err
 		}
@@ -155,32 +155,48 @@ func (t *remoteTurn) prepareMemberInput(job *link.Job, saved *memberCheckpoint) 
 	return nil
 }
 
-func (s *inputSession) roomSelection() (string, error) {
-	state, err := s.storage.store.LoadRoom()
+func plainHumanText(m RoomMessage) bool {
+	return validHumanEvidence(m) && len(m.Attachments) == 0
+}
+
+// Peek has no Call, reservation or receipt. Room.Read owns both the default
+// limit and the byte budget. HasMore alone is false at the count limit.
+func (s *inputSession) roomSelection(ctx context.Context) (string, error) {
+	page, err := s.peekRoom(ctx, &s.startSeq, 0)
 	if err != nil {
 		return "", err
 	}
-	id := s.storage.id
-	for _, member := range state.Members {
-		if member.AgentID != id.AgentID || member.MembershipID != id.MembershipID {
-			continue
-		}
-		mode := link.OptionalInput
-		for _, msg := range state.Messages {
-			if msg.Seq <= member.ReadThrough || msg.Seq > s.startSeq || !state.deliverable(msg, id) {
-				continue
-			}
-			if mode != link.OptionalInput || !s.service.isDirect || !msg.ordinary() || !workHumanRequest(msg) || !validText(msg.Text) || len(msg.Attachments) != 0 {
-				return link.RequiredRoom, nil
-			}
-			if _, complete := s.service.workRequestPreview(msg); !complete {
-				return link.RequiredRoom, nil
-			}
-			mode = link.AdvanceRoom
-		}
-		return mode, nil
+	if len(page.Messages) == 0 {
+		return link.OptionalInput, nil
 	}
-	return "", ErrIdentity
+	if !s.service.isDirect || page.ScannedThrough != page.SnapshotSeq {
+		return link.RequiredRoom, nil
+	}
+	for _, msg := range page.Messages {
+		if !plainHumanText(msg) {
+			return link.RequiredRoom, nil
+		}
+	}
+	if len(page.Messages) == 1 {
+		if _, complete := s.service.workRequestPreview(page.Messages[0]); !complete {
+			return link.RequiredRoom, nil
+		}
+	} else {
+		if s.roomDirectory == nil || !onlyRoomPending(*s.roomDirectory) {
+			return link.RequiredRoom, nil
+		}
+		room, err := s.storage.store.LoadRoom()
+		if err != nil {
+			return "", err
+		}
+		// JSON escaping and metadata can expand a page of short texts.
+		content := s.service.roomInputContent(room, s.storage.id, page.Messages, 0)
+		body, err := s.renderInputPage(inputstream.ReadAttempt{Stream: roomStreamRef(s.storage.id)}, content)
+		if err != nil || len(body) > maxPageBytes {
+			return link.RequiredRoom, nil
+		}
+	}
+	return link.AdvanceRoom, nil
 }
 
 func (s *inputSession) pendingDirectory(ctx context.Context) (string, error) {

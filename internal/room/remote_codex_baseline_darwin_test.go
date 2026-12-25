@@ -70,12 +70,20 @@ func compareNativeCodex(t *testing.T, mode string, steps []memberExchange) {
 }
 
 func TestRoomInboxComparisons(t *testing.T) {
-	if os.Getenv("TEAMX_REMOTE_MEMBER_REAL") != "d4a-pairs" {
+	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
+	if mode != "d4a-pairs" && mode != "d5a-pairs" {
 		t.Skip("isolated real model comparison")
 	}
 	paths := []string{"native", "page", "inbox"}
 	for i := range 3 {
-		t.Setenv("TEAMX_R0C_CODE", rand.Text()[:7])
+		code := rand.Text()[:7]
+		t.Setenv("TEAMX_R0C_CODE", code)
+		var batches []memberExchange
+		steps := d4aDialogue(t)
+		if mode == "d5a-pairs" {
+			batches = batchDialogue(code)
+			steps = batches
+		}
 		for j := range paths {
 			path := paths[(i+j)%len(paths)]
 			for _, backend := range []string{"claude", "codex"} {
@@ -83,14 +91,14 @@ func TestRoomInboxComparisons(t *testing.T) {
 					switch path {
 					case "native":
 						if backend == "claude" {
-							compareNativeClaude(t, true)
+							compareNativeClaude(t, steps)
 						} else {
-							compareNativeCodex(t, "echo", d4aDialogue(t))
+							compareNativeCodex(t, "echo", steps)
 						}
 					case "page":
-						testRemoteMemberMode(t, "d4a-"+backend+"-page")
+						runRemoteDialogue(t, "d4a-"+backend+"-page", nil, batches)
 					case "inbox":
-						testRemoteMemberMode(t, "d4a-"+backend)
+						runRemoteDialogue(t, "d4a-"+backend, nil, batches)
 					}
 				})
 			}

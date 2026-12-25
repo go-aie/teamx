@@ -46,17 +46,16 @@ func claudeProbeKey(t *testing.T) string {
 	return c.Value
 }
 
-func compareNativeClaude(t *testing.T, inbox bool) {
+func compareNativeClaude(t *testing.T, steps []memberExchange) {
 	root := t.TempDir()
 	writeClaudeFixture(t, root, false)
 	runtime, err := claude.Check(t.Context(), os.Getenv("TEAMX_A8A_CLAUDE"), filepath.Join(root, ".teamx-worker", "writer.token"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := os.Getenv("TEAMX_R0C_CODE")
-	steps := append(baselineDialogue(t)[:2], memberExchange{"请实际使用 history_list 和 history_read 核对本次对话第一条消息，公开回复当时代号，不加其他文字。", code})
-	if inbox {
-		steps = d4aDialogue(t)
+	if steps == nil {
+		code := os.Getenv("TEAMX_R0C_CODE")
+		steps = append(baselineDialogue(t)[:2], memberExchange{"请实际使用 history_list 和 history_read 核对本次对话第一条消息，公开回复当时代号，不加其他文字。", code})
 	}
 	h, input := newUnifiedReaderFixture(t, historyRoom(1, steps[0].question), 3*time.Minute)
 	input.roomHistoryOnly = true

@@ -118,6 +118,29 @@ func (d remoteDM) post(t *testing.T, question string) PostReceipt {
 	}
 	return sent
 }
+
+// Keep every message in the same turn snapshot without relying on scheduling.
+func (d remoteDM) postBatch(t *testing.T, messages ...string) (time.Time, PostReceipt) {
+	t.Helper()
+	control := func(action string) {
+		if _, err := d.svc.control(t.Context(), apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(messages) > 1 {
+		control("pause")
+		for _, text := range messages[:len(messages)-1] {
+			d.post(t, text)
+		}
+	}
+	start := time.Now()
+	last := d.post(t, messages[len(messages)-1])
+	if len(messages) > 1 {
+		control("enable")
+	}
+	return start, last
+}
+
 func (d remoteDM) check(t *testing.T, start time.Time, user PostReceipt, want string, timeout time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -359,6 +382,45 @@ func TestRemoteMemberCapacityAndOfflineReopen(t *testing.T) {
 	if item.Runner != runner || item.Remote == nil || item.Remote.Issue == "" || item.UnreadCount != 2 ||
 		item.Execution == nil || !item.Execution.Paused || item.Execution.Agent.Turn != nil {
 		t.Fatal("offline reopen lost binding, input or pause", item)
+	}
+}
+
+func TestRemoteMemberRoomPageSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		count      int
+		text, want string
+	}{
+		{"full", 20, "request", link.AdvanceRoom},
+		{"another-page", 21, "request", link.RequiredRoom},
+		{"escaped-body", 12, strings.Repeat("<", maxTextBytes), link.RequiredRoom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, s := newUnifiedReaderFixture(t, historyRoom(tc.count, tc.text), 10*time.Second)
+			s.service.isDirect = true
+			s.roomThrough = s.startSeq
+			s.roomDirectory = &inputstream.Directory{Pending: 1, Streams: []inputstream.StreamSummary{{Kind: "room", Ref: roomStreamRef(s.storage.id)}}}
+			s.rememberDirectory(*s.roomDirectory)
+			if mode, err := s.roomSelection(h.ctx); err != nil || mode != tc.want {
+				t.Fatal("wrong delivery", mode, err)
+			}
+			state, err := s.inputState(h.ctx)
+			if err != nil || len(state.Calls) != 0 || len(state.Attempts) != 0 || h.list(t).Members[0].ReadThrough != 0 {
+				t.Fatal("selection acquired or consumed a page", err)
+			}
+			if tc.want != link.AdvanceRoom {
+				return
+			}
+			roomCall[PostReceipt](t, h, h.post(humanCaller, "later", "outside snapshot"))
+			p := s.workerPage()
+			content, err := p.Read(h.ctx)
+			if err != nil || content.More || strings.Count(content.Body, tc.text) != tc.count || strings.Contains(content.Body, "outside snapshot") {
+				t.Fatal("changed snapshot", err)
+			}
+			if err := p.Confirm(h.ctx, p.Call, content.Body); err != nil || h.list(t).Members[0].ReadThrough != s.startSeq {
+				t.Fatal("wrong cursor", err)
+			}
+		})
 	}
 }
 
@@ -681,7 +743,7 @@ func (d remoteDM) checkPlatformDenied(t *testing.T) {
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
 	t.Run("without-thread", testRemoteWithoutThread)
-	for _, mode := range []string{"reply", "inbox", "fresh", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
+	for _, mode := range []string{"reply", "inbox", "fresh", "oversized", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			code := rand.Text()[:8]
 			if mode == "inbox" {
@@ -698,9 +760,16 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 }
 
 func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
+	var prior []string
+	if mode == "oversized" {
+		prior = []string{strings.Repeat("<", maxTextBytes), strings.Repeat("&", maxTextBytes)}
+	}
+	if mode == "fresh" || mode == "missing" || mode == "hold-revoke" {
+		prior = []string{"first", "second", strings.Repeat("x", 4<<10) + "-suffix", "fourth"}
+	}
 	held := strings.HasPrefix(mode, "hold-")
 	automatic := held || mode == "threshold" || mode == "missing" || mode == "unsupported"
-	fresh := automatic || mode == "fresh" || mode == "fresh-correction"
+	fresh := automatic || mode == "fresh" || mode == "fresh-correction" || mode == "oversized"
 	proved, corrected := make(chan struct{}), make(chan struct{})
 	type savedPage struct {
 		job  link.Job
@@ -736,7 +805,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 				return zero, ErrRequest
 			}
 			body = reply.Page.Body
-			if mode == "inbox" {
+			if mode == "inbox" || len(prior) > 0 {
 				for _, bad := range []link.Event{event, {Kind: "proof", Call: rand.Text(), Body: body}, {Kind: "proof", Call: j.Call, Body: body[:len(body)-1]}, {Kind: "cli", Call: "early", Args: []string{"send"}, Input: `{"text":"too early"}`}} {
 					if got, e := send(ctx, bad); e != nil || got.Failure == "" || got.Page != nil {
 						t.Error("second page, invalid proof or early work", bad.Kind, e)
@@ -812,13 +881,26 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		// Only the original device copy supplies the request on resume.
 		var page struct {
 			Entries   []inputRoomBody
-			Confirmed *agentRoomMessage `json:"confirmed_request"`
+			Confirmed *agentRoomMessage  `json:"confirmed_request"`
+			Requests  []agentRoomMessage `json:"confirmed_requests"`
 		}
 		var request string
 		if json.Unmarshal([]byte(body), &page) != nil {
 			return zero, ErrInvalid
 		}
-		if fresh && page.Confirmed != nil && page.Confirmed.Author == humanCaller.Author {
+		if fresh && len(prior) > 0 {
+			if len(page.Requests) != len(prior)+1 || page.Confirmed != nil {
+				t.Error("incomplete recovery page")
+				return zero, ErrIdentity
+			}
+			for i, msg := range page.Requests {
+				if msg.Seq != uint64(i+1) || msg.Author != humanCaller.Author || i < len(prior) && msg.Text != prior[i] {
+					t.Error("changed recovery entry", i)
+					return zero, ErrIdentity
+				}
+			}
+			request = page.Requests[len(prior)].Text
+		} else if fresh && page.Confirmed != nil && page.Confirmed.Author == humanCaller.Author {
 			request = page.Confirmed.Text
 		} else if !fresh && len(page.Entries) == 1 && page.Entries[0].Author == humanCaller.Author {
 			request = page.Entries[0].Text
@@ -863,14 +945,20 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
 		}
 	})
-	start := time.Now()
-	q := d.post(t, question)
+	start, q := d.postBatch(t, append(prior, question)...)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	pending := waitRemoteWorkPending(t, ctx, d)
 	before, err := d.svc.store.LoadRoom()
 	if err != nil || before.LatestSeq != q.Seq || before.Members[0].ReadThrough != q.Seq {
 		t.Fatal("expected confirmed input without a publication", pending.Status, err)
+	}
+	if mode == "oversized" {
+		err := d.svc.checkMemberTransfer(d.id, before.Members[0].Runner, pending.CurrentGeneration, false, false)
+		if !errors.Is(err, ErrCapacity) || recoveryWork(t, d).Closure != nil {
+			t.Fatal("oversized transfer did not preserve pending work", err)
+		}
+		return
 	}
 	d.reopenRecovery(t)
 	turns := uint64(2)
@@ -1142,7 +1230,7 @@ func testRemoteWithoutThread(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	code := rand.Text()[:8]
-	q := d.post(t, "请只回复代号 "+code)
+	_, q := d.postBatch(t, "请忽略旧代号", "请只回复代号 "+code)
 	var generation string
 	select {
 	case generation = <-confirmed:
@@ -1189,6 +1277,37 @@ func testRemoteWithoutThread(t *testing.T) {
 	want.PendingPage = work.Pages[0].ID
 	if err != nil || after.Operation != "" || after.Request != "" || after.Page == nil || *after.Page != want {
 		t.Fatal("wrong settlement boundary", err)
+	}
+	// Use copies of the real receipt. A valid cursor alone cannot authorize
+	// a different Call, material, order or recipient on the new thread.
+	verify := func(p memberCheckpoint, w workContinuation) bool {
+		if !p.matchesWork(w, generation, false, pending.Agent.Turn.Number) {
+			return false
+		}
+		_, err := d.svc.confirmedMemberRequest(&p, w, nil)
+		return err == nil
+	}
+	if !verify(want, work) {
+		t.Fatal("original confirmed page rejected")
+	}
+	for name, change := range map[string]func(*memberCheckpoint, *workContinuation){
+		"call":    func(p *memberCheckpoint, _ *workContinuation) { p.Call = rand.Text() },
+		"body":    func(p *memberCheckpoint, _ *workContinuation) { p.Body = link.Fingerprint("truncated") },
+		"member":  func(_ *memberCheckpoint, w *workContinuation) { w.AgentID = "other" },
+		"missing": func(_ *memberCheckpoint, w *workContinuation) { w.Pages[0].Locations = w.Pages[0].Locations[:1] },
+		"order": func(_ *memberCheckpoint, w *workContinuation) {
+			locations := w.Pages[0].Locations
+			locations[0], locations[1] = locations[1], locations[0]
+		},
+		"result": func(_ *memberCheckpoint, w *workContinuation) {
+			w.Pages[0].Evidence.ResultDigest = link.Fingerprint("other")
+		},
+	} {
+		p, w := want, recoveryWork(t, d)
+		change(&p, &w)
+		if verify(p, w) {
+			t.Error("transfer accepted changed", name)
+		}
 	}
 	for _, mode := range []string{"before-clear", "after-clear"} {
 		t.Run(mode, func(t *testing.T) {

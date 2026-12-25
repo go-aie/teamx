@@ -62,7 +62,6 @@ func (s *inputSession) addRoomCatalog(c *inputstream.Catalog) error {
 	return c.AddRoom(inputstream.Snapshot{Partition: roomPartitionRef(id.RoomIdentity), Revision: state.Revision, Through: state.LatestSeq, Reclaimed: state.ClearedThrough}, summary, records)
 }
 func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadRequest, parent *inputstream.ReadAttempt) (inputstream.ReadAttempt, error) {
-	id := s.storage.id
 	limit := q.Limit
 	var snapshot *uint64
 	if s.roomThrough != 0 {
@@ -90,14 +89,16 @@ func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadReques
 		limit = parent.Remaining
 		snapshot = &parent.Snapshot.Through
 	}
-	if limit == 0 {
-		limit = 20
-	}
-	page, err := s.service.room.Call[ReadPage](ctx, ReadMessages{RoomIdentity: id.RoomIdentity, Caller: agentCallerIdentity(id), Mode: ReadUnread, Peek: true, SnapshotSeq: snapshot, Limit: limit})
+	page, err := s.peekRoom(ctx, snapshot, limit)
 	if err != nil {
 		return inputstream.ReadAttempt{}, err
 	}
 	return s.reserveRoomPage(ctx, q, page)
+}
+
+func (s *inputSession) peekRoom(ctx context.Context, snapshot *uint64, limit int) (ReadPage, error) {
+	id := s.storage.id
+	return s.service.room.Call[ReadPage](ctx, ReadMessages{RoomIdentity: id.RoomIdentity, Caller: agentCallerIdentity(id), Mode: ReadUnread, Peek: true, SnapshotSeq: snapshot, Limit: limit})
 }
 
 // The Room scan precedes the member commit. Recheck the native publication
@@ -160,37 +161,45 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 	if err != nil {
 		return err
 	}
-	page := inputPageContent{room: true, roomEntries: []agentRoomMessage{}}
+	remaining := 0
 	room, err := s.storage.store.LoadRoom()
 	if err != nil {
 		return err
 	}
 	for _, m := range room.Messages {
 		if m.Seq > a.Through && m.Seq <= a.Snapshot.Through && room.deliverable(m, s.storage.id) {
-			page.remaining++
+			remaining++
 		}
 	}
-	entries = s.service.labelMessage(ReadPage{Messages: entries}).Messages
+	page := s.service.roomInputContent(room, s.storage.id, entries, remaining)
 	notices := s.roomPageNotices(entries, a)
 	sources := map[uint64]string{}
 	for _, m := range entries {
-		page.roomEntries = append(page.roomEntries, projectRoomMessage(m))
-		if hint := room.planInputHint(m, s.storage.id, !s.service.hostTools.restricted); hint != "" {
-			if page.planHints == nil {
-				page.planHints = make(map[uint64]string)
-			}
-			page.planHints[m.Seq] = hint
-		}
 		sources[m.Seq] = fmt.Sprintf("Room #%d", m.Seq)
-	}
-	if len(entries) == 0 {
-		page.stop = "stream_empty"
 	}
 	state, err := s.inputState(ctx)
 	if err != nil {
 		return err
 	}
 	return s.prepareInputMaterials(ctx, a, page, notices, len(entries), sources, state, render)
+}
+
+func (s *service) roomInputContent(room RoomSnapshot, id MemberIdentity, entries []RoomMessage, remaining int) inputPageContent {
+	page := inputPageContent{room: true, roomEntries: []agentRoomMessage{}, remaining: remaining}
+	entries = s.labelMessage(ReadPage{Messages: entries}).Messages
+	for _, m := range entries {
+		page.roomEntries = append(page.roomEntries, projectRoomMessage(m))
+		if hint := room.planInputHint(m, id, !s.hostTools.restricted); hint != "" {
+			if page.planHints == nil {
+				page.planHints = make(map[uint64]string)
+			}
+			page.planHints[m.Seq] = hint
+		}
+	}
+	if len(entries) == 0 {
+		page.stop = "stream_empty"
+	}
+	return page
 }
 
 // ConfirmInputRead is internal trusted delivery data, never a tool argument.

@@ -680,7 +680,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			if err != nil {
 				return v, err
 			}
-			mode, err := t.input().roomSelection()
+			mode, err := t.input().roomSelection(ctx)
 			if err != nil {
 				return v, err
 			}

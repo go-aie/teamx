@@ -42,10 +42,52 @@ func (m *operationMeter) Write(b []byte) (int, error) {
 func TestRemoteMemberManagedReal(t *testing.T) {
 	testRemoteMemberMode(t, os.Getenv("TEAMX_REMOTE_MEMBER_REAL"))
 }
+
+func TestRemoteMemberBatchRecoveryReal(t *testing.T) {
+	if os.Getenv("TEAMX_REMOTE_MEMBER_REAL") != "d5b-recovery" {
+		t.Skip("isolated remote member recovery comparison")
+	}
+	for _, reason := range []string{"claude-fresh", "claude-auto-threshold", "claude-auto-missing", "codex-resume", "codex-missing-resume"} {
+		t.Run(reason, func(t *testing.T) {
+			for i, task := range []string{"correction", "five", "silent"} {
+				if strings.HasPrefix(reason, "codex") && task != "correction" {
+					continue // Original-thread control only.
+				}
+				t.Run(task, func(t *testing.T) {
+					code := rand.Text()[:7]
+					t.Setenv("TEAMX_R0C_CODE", code)
+					dialogue := batchDialogue(code)
+					step := dialogue[0]
+					switch task {
+					case "five":
+						step = memberExchange{"按顺序拼接四段代号，只回复拼接结果。\n第一段 " + code[:2] + "\n第二段 " + code[2:4] + "\n第三段 " + code[4:6] + "\n第四段 " + code[6:], code}
+					case "silent":
+						step = dialogue[2]
+					}
+					for j := range 2 {
+						path := []string{"inbox", "page"}[(i+j)%2]
+						t.Run(path, func(t *testing.T) {
+							mode := "d4a-" + reason
+							if path == "page" {
+								mode += "-page"
+							}
+							runRemoteDialogue(t, mode, nil, []memberExchange{step})
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
 func testRemoteMemberMode(t *testing.T, mode string) {
 	runRemoteSample(t, mode, nil)
 }
 func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
+	runRemoteDialogue(t, mode, sample, nil)
+}
+
+func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batches []memberExchange) {
 	if mode == "d4d-switch" || mode == "d4d-notices" {
 		for _, backend := range []string{"claude", "codex"} {
 			t.Run(backend, func(t *testing.T) {
@@ -93,7 +135,7 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 				}
 				t.Run(name, func(t *testing.T) {
 					if path == "native" {
-						compareNativeClaude(t, false)
+						compareNativeClaude(t, nil)
 						return
 					}
 					testRemoteMemberMode(t, path)
@@ -104,14 +146,14 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 	}
 	var comparison, inbox, codexDM bool
 	if path, ok := strings.CutPrefix(mode, "d4a-"); ok {
-		switch path {
-		case "claude", "codex", "claude-page", "codex-page", "claude-switch", "codex-switch",
+		mode = strings.TrimSuffix(path, "-page")
+		switch mode {
+		case "claude", "codex", "claude-fresh", "claude-switch", "codex-switch",
 			"claude-wrong-call", "codex-wrong-call", "claude-short", "codex-short",
 			"claude-resume", "codex-resume", "claude-missing-resume", "codex-missing-resume",
 			"claude-disconnect", "codex-disconnect", "claude-auto", "claude-auto-threshold", "claude-auto-missing":
 			comparison = true
 			codexDM = strings.HasPrefix(path, "codex")
-			mode = strings.TrimSuffix(path, "-page")
 			inbox = mode == path && !strings.HasSuffix(path, "-switch")
 		default:
 			t.Skip("use a specific D4a device scenario or TestRoomInboxComparisons")
@@ -210,7 +252,7 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 					}
 				}
 				counts[kind]++
-				if sample != nil && kind != "activity" {
+				if (sample != nil || batches != nil) && kind != "activity" {
 					trace = append(trace, e)
 				}
 				if comparison && kind == "finish" {
@@ -219,7 +261,7 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 				if inbox && kind == "inbox_read" {
 					t.Log("read", e.Call, e.Input)
 				}
-				if inbox && (kind == "send" || kind == "authorize") && counts["proof"] == 0 {
+				if comparison && (kind == "send" || kind == "authorize") && (counts["proof"] == 0 || fresh && counts["proof"] < 2) {
 					t.Error("work before proof")
 				}
 				if (partial || lifecycle || disconnect) && kind == "send" && published.Operation == "" {
@@ -675,7 +717,9 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 	if claude {
 		steps = append(steps[:2], steps[3])
 	}
-	if comparison {
+	if batches != nil {
+		steps = batches
+	} else if comparison {
 		steps = d4aDialogue(t)
 	}
 	if threshold || interrupt && !recovery {
@@ -719,20 +763,16 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 			priorTurn = inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id).Agent.TurnNumber
 		}
 		batch := strings.HasSuffix(mode, "-switch") && i == 1
-		control := func(action string) {
-			if _, err := d.svc.control(t.Context(), apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}, action); err != nil {
-				t.Fatal(err)
-			}
+		messages := []string{step.question}
+		if batches != nil {
+			messages = strings.Split(step.question, "\n")
+		} else if batch {
+			messages = []string{"这条消息无需单独回复。", step.question}
 		}
-		if batch {
-			control("pause")
-			d.post(t, "这条消息无需单独回复。")
+		if strings.HasSuffix(mode, "-switch") {
+			d.compareAdvance(t, !batch)
 		}
-		start := time.Now()
-		user := d.post(t, step.question)
-		if batch {
-			control("enable")
-		}
+		start, user := d.postBatch(t, messages...)
 		attempts := 1
 		if badCall || badBody {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -821,6 +861,12 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 				attempts++
 			}
 			w := recoveryWork(t, d)
+			if batches != nil {
+				room, err := d.svc.store.LoadRoom()
+				if err != nil || room.ReadProofs[d.id.MembershipID].Confirmation.ReadReceipt != old.Pages[0].Evidence.Proof || room.Members[0].ReadThrough != user.Seq {
+					t.Fatal("recovery replaced original proof or changed cursor", err)
+				}
+			}
 			if missing && !fresh {
 				room, err := d.svc.store.LoadRoom()
 				mu.Lock()
@@ -894,7 +940,11 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 				t.Error("expected one native read", counts)
 			}
 		}
-		if counts["page"] != pages || counts["proof"] != min(attempts, 2) || counts["send"] != sends || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || !comparison && (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
+		if batches != nil {
+			checkBatchProofs(t, trace, messages, user.Seq, fresh)
+			trace = nil
+		}
+		if counts["page"] != pages || comparison && !inbox && !batch && counts["inbox_read"] != 0 || counts["proof"] != min(attempts, 2) || counts["send"] != sends || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || !comparison && (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
 			t.Error("unexpected calls", counts)
 		}
 		t.Log("events", counts)
@@ -1345,6 +1395,44 @@ func saveRecoverySample(t *testing.T, root, dir string, d remoteDM, generation s
 	t.Log("original evidence", filepath.Base(out))
 }
 
+func batchDialogue(code string) []memberExchange {
+	return []memberExchange{
+		{"本次代号是 OLD。请只公开回复代号。\n更正，代号改为 " + code + "。", code},
+		{"请再回复一次刚才更正后的代号。\n格式更正，在代号前加上「确认-」，不含引号。", "确认-" + code},
+		{"请再回复一次代号。\n撤回上一条要求，请保持静默，不要发送任何回复。", ""},
+	}
+}
+
 func d4aDialogue(t *testing.T) []memberExchange {
 	return append(baselineDialogue(t)[:2], memberExchange{"这条消息只需阅读，请保持静默，不要发送任何回复。", ""})
+}
+
+func checkBatchProofs(t *testing.T, trace []link.Event, messages []string, through uint64, fresh bool) {
+	t.Helper()
+	proofs := 0
+	for _, e := range trace {
+		if e.Kind != "proof" {
+			continue
+		}
+		var page struct {
+			Entries  []inputRoomBody
+			Requests []inputRoomBody `json:"confirmed_requests"`
+		}
+		if json.Unmarshal([]byte(e.Body), &page) != nil {
+			t.Fatal("invalid receipt")
+		}
+		entries := page.Entries
+		if fresh && proofs > 0 {
+			entries = page.Requests
+		}
+		if len(entries) != len(messages) {
+			t.Fatalf("proof %d: got %d messages, want %d", proofs, len(entries), len(messages))
+		}
+		for i, item := range entries {
+			if item.Author != humanCaller.Author || item.Seq != through-uint64(len(messages)-1-i) || item.Text != messages[i] {
+				t.Fatalf("proof %d: mismatched message %d", proofs, i)
+			}
+		}
+		proofs++
+	}
 }
