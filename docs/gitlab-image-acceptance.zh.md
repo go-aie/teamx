@@ -4,39 +4,29 @@
 
 ## 配置与运行边界
 
-对实际支持图片的精确模型配置：
+使用隔离 Room 和支持图片的实际模型，设置 `input_modalities = ["text", "image"]`。材料和独立像素测试使用 `openai-completions`，`max_tokens` 控制模型输出长度。图片数量、大小和准备时限由服务的 [`server.image_materials`](../.teamx/config.example.toml) 控制。保留旧 Session 的 `backend.json` 和恢复指纹。
 
-```toml
-[runtime.model]
-protocol = "openai-completions"
-base_url = "https://ai.space.opencsg.com/v1"
-model_id = "qwen3.8-flash"
-api_key_env = "OPENAI_API_KEY"
-input_modalities = ["text", "image"]
-max_tokens = 8192
-```
-
-上例是本次实测路由，不承诺其他部署或网关持续可用。`max_tokens` 是验收使用的输出预算：1536 的首次真实截图测试已能读出错误，但两次以 `max_tokens` 截断；8192 下相同截图的历史验收正常结束。它不是图片预算，不保证所有任务都够用。配置按实际团队／Room 的生效来源设置；已有 Room 保留冻结配置，新建隔离 Room 验收，不修改旧 `backend.json` 或恢复指纹。
-
-缺省模态保持纯文本，发现图片时告知未读并且不下载；显式图片配置在 ACP 握手能力缺失时停止开启 Session。启用模态不能替代真实网关请求。服务级 `[server.image_materials]` 的默认值和可调项见[配置示例](../.teamx/config.example.toml)，不进入 Room 模型指纹。
+缺省纯文本模式会标明图片未读，且不下载图片。显式启用图片后，ACP 握手缺少图片能力时不启动 Session。仍需用真实模型确认网关接收和识别结果。
 
 只使用固定当前回合范围内已保存的 GitLab 通知文字和完整图片引用。正文实际截断时保留“正文已截断，内容可能不完整”；不重新抓取原评论，不猜测被截断的图片地址，也不保证发现截断之外的图片。Todos 的目标摘要不能当成完整评论。预算、权限、格式和超时导致的未读状态随文字一起提交；不承诺下一轮自动补齐。
 
 材料预览不确认 Room 已读、不消费 Inbox、不创建或完成 matters，不授予 GitLab 操作权限。TeamX 在有界内存中准备图片，页面下载和模型输入复用来源与凭据校验；图片提交后由 DSH 的私有 Session 附件机制持久保存。验收目录也可能保留私有 Session、模型输出和测试图片，应按私有数据管理，不提交到仓库。
 
-## 共同准备
+## 按验收项准备
 
-从已有 AgentInbox 中明确选择一条含图通知，传入它的绝对 JSON 文件路径。测试只读该文件；在临时新 Room 中建立真实验证的测试连接与项目订阅，复制选中通知的正文和原来源，并替换为隔离订阅 ID。不会修改原 Room、原通知或远端评论，不启动 Events 轮询器。
+从仓库根目录运行，每次指定一个尚不存在的绝对输出目录。调用模型的项目按 [DSH 真实验收](agent-runtime.zh.md#真实验收)准备安装程序、`MODEL_BASE_URL`、`MODEL_ID` 和模型密钥。独立像素挑战无需 GitLab。下载、覆盖和浏览器预览无需模型。
+
+涉及 GitLab 的项目使用[专用 OAuth 测试连接](testing.zh.md#gitlab-测试账号与写入范围)。从获准使用的私有收件箱中选一条带完整图片引用的 GitLab Events 通知，实例和项目必须与测试账号可访问的目标一致。若要送入模型，先确认该模型可以接收这份私有材料。
 
 ```sh
-export TEAMX_GITLAB_IMAGE_NOTICE=/absolute/data/rooms/ROOM/inboxes/MEMBERSHIP/00000000000000000015.json
-export TEAMX_DSH_ENV_FILE=/absolute/private/.env
-export TEAMX_DSH_BINARY_PATH=/absolute/installed/bin/dsh
-export MODEL_BASE_URL=https://ai.space.opencsg.com/v1
-export MODEL_ID=qwen3.8-flash
+export TEAMX_REAL_OAUTH_SNAPSHOT=/absolute/private/platform-connections.json
+export TEAMX_REAL_OAUTH_CONNECTION=TEST_CONNECTION_ID
+export TEAMX_GITLAB_IMAGE_NOTICE=/absolute/private/gitlab-event.json
 ```
 
-凭据可直接来自环境，也可由显式 `TEAMX_DSH_ENV_FILE` 通过 Node dotenv 解析；需要 `GITLAB_PAT` 和模型密钥（缺省 `OPENAI_API_KEY`，可用 `TEAMX_DSH_API_KEY_ENV` 指定名称）。生产服务仍不自动读取 `.env`。命令中的输出目录必须尚不存在且为绝对路径，防止覆盖旧失败或恢复证据。不要在日志或命令行填 PAT／密钥。
+[`TEAMX_GITLAB_IMAGE_NOTICE` 的读取入口](../internal/room/dsh_image_real_test.go)要求文件中只有一条 [`InboxEntry`](../internal/room/inbox_protocol.go) JSON，保留原 `item.source` 和 `item.text`。当前[收件箱存储](storage-architecture.zh.md#磁盘布局)使用分段 JSONL。若从一致备份制备样本，选取分区已发布范围内的单条 `StoredRecord`，通过 [`gitlab.InputCapability().DecodeStoredInput`](../internal/platform/gitlab/input_stream.go) 还原通知，将结果放入 `InboxEntry.Item` 并单独序列化。不要直接传入分段文件、页面预览或 Todos 摘要。
+
+夹具只读样本，在临时 Room 中核验账号和项目，替换订阅 ID 与投递目标。它不会修改原通知或远端评论，也不启动 Events 轮询。
 
 ## 各项入口
 
@@ -58,7 +48,7 @@ export MODEL_ID=qwen3.8-flash
    go test -tags e2e ./internal/room -run '^TestRealGitLabImageMaterials$' -count=1 -v -timeout 10m
    ```
 
-   从隔离成员的 Inbox 准备图片材料。下载不使用浏览器 Cookie；报告同时记录无凭据状态、PAT 请求的状态／耗时、图片字节数和摘要。无凭据对照须返回 401／403／404；公开附件或未知服务器故障不计为私有图片验收。纯文本准备不发起下载。检查前后 Room／Agent／Inbox 状态一致，且没有创建 matters。
+   从隔离成员的 Inbox 准备图片材料。下载不使用浏览器 Cookie；报告同时记录无凭据状态、OAuth 请求的状态／耗时、图片字节数和摘要。无凭据对照须返回 401／403／404；公开附件或未知服务器故障不计为私有图片验收。纯文本准备不发起下载。检查前后 Room／Agent／Inbox 状态一致，且没有创建 matters。
 
 3. 真实模型识别：在上条命令增加 `TEAMX_GITLAB_IMAGE_MODEL=1`，并设置 `TEAMX_GITLAB_IMAGE_EXPECT` 为 JSON 字符串数组，例如 `'["只出现在选中截图像素中的完整错误句"]'`。期待值仅供测试核对，绝不放入模型 prompt；应先人工看图，选择正文与来源标题没有泄露的内容。
 
@@ -66,7 +56,7 @@ export MODEL_ID=qwen3.8-flash
 
    增加 `TEAMX_GITLAB_IMAGE_VARIANT=partial` 可对只有一张真实图片的通知构造本地截断／缺图变体：原图片与正文仍在，新增带真实截断提示的测试文字，以及原附件目录下不存在的测试文件名。远端评论不变。模型必须同时承认正文截断和图片未读。
 
-   增加 `TEAMX_GITLAB_IMAGE_RESUME=1` 可在正常回答后关闭、恢复同一 DSH Session，随后仅发送文本追问截图错误和标注颜色。核对 Session ID、错误、标注以及无工具调用，不重新发图；报告中的 `after_resume` 和 `resume_status` 单独判断。这个检查不覆盖整个 TeamX 服务重启或调度恢复。
+   选择带英文错误和红色标注的截图，增加 `TEAMX_GITLAB_IMAGE_RESUME=1` 可在正常回答后关闭、恢复同一 DSH Session，随后仅发送文本追问截图错误和标注颜色。核对 Session ID、错误、标注以及无工具调用，不重新发图；报告中的 `after_resume` 和 `resume_status` 单独判断。这个检查不覆盖整个 TeamX 服务重启或调度恢复。
 
    这些入口明确设置固定运行回合和通知范围，验证“已保存交付→材料→ACP→模型”；没有验收 Events 自动到达、调度器唤醒或工具业务闭环。临时 Room／凭据存储自动清理，DSH 证据单独保留；测试的组件开启观察点仅调整证据目录，实际调用仍是 `dsh.Open`。
 
@@ -90,10 +80,8 @@ export MODEL_ID=qwen3.8-flash
 
    测试将真实页面和附件 handler 暴露在临时 loopback 服务，写出 `browser-ready.json`，其中有页面和 Inbox 图片地址。浏览器驱动打开页面和图片地址，确认真实图片显示并保留截图后，才在证据目录写入 `browser-done`。三分钟内没有确认即失败；该文件只是驱动确认，仍须检查截图，不能把程序退出成功当成视觉验收。不要在浏览器不可用时创建确认文件。
 
-## 报告判读与待补项
+## 判读结果与正式收件
 
-每个目录的 `report.json` 独立判读，保留失败目录，不覆盖、不修改恢复证据。模型报告包括安装版本／摘要、精确路由、ACP 图片能力、提交块的字节／MIME／SHA-256、实际回答、终态及关闭状态；原 `backend.json` 记录 ACP 身份。DSH 附件对象摘要可能因其缩放处理而与 TeamX 提交字节不同，不混用两者。
+按目录检查 `report.json`，保留失败报告。对照模型路由、ACP 图片能力、实际提交的图像块、回答和终态。DSH 可能缩放附件，原图、提交字节与 Session 附件的摘要要分别核对。模型描述不能作为尺寸或摘要的依据。限流、误读、输出截断和未执行的恢复检查分别记录。
 
-判读时区分网络失败、识别错误与未执行项。既有样本验证过真实私有截图识别和缺图提示，也出现过 HTTP 429 和随机短码误读一位。只有模型准确读出像素中的独立短码，且正常结束，才算该项通过。请求被限流时，后续恢复步骤仍属未验。
-
-浏览器预览、原 Session 正常恢复、同 Room 换代后重新送图、预算超限时的判断和当前 MCP 正式收件分别验证。附件尺寸与摘要以原始字节和解码结果为准，不能引用模型描述作为元数据。
+验收正式收件时，另在实际成员回合核对 [`inbox_read` 的输出和确认](storage-architecture.zh.md#正式读取与确认)。记录匹配的流、页和调用，检查 MCP 结果中的图片块或逐图未读原因，再核对 Session 的完整接收证明和对应消费进度。材料准备、浏览器预览或模型识别成功都不能单独证明这条链路已完成。

@@ -31,6 +31,9 @@ __pycache__/
 /docs/*-ANALYSIS.zh.md
 /docs/implementation/
 /docs/gitlab-oauth-g5-acceptance.zh.md
+/docs/gitlab-oauth-simplification.zh.md
+/docs/reference-followups-acceptance.zh.md
+/docs/MACOS-DISK-CLEANUP-REFERENCE.zh.md
 
 # Root editor swap may contain private working text.
 /.swp

@@ -7,12 +7,14 @@
 | 你要做什么 | 文档 |
 | --- | --- |
 | 安装服务、登录、配置模型、远程访问、备份和升级 | [安装与运行](installation.zh.md) |
+| 清空当前空间前，核对哪些数据会被删除或保留 | [重置此空间](installation.zh.md#重置此空间) |
 | 在 Linux 从源码打包、准备 HTTPS／SRT、部署和升级服务器 | [Linux 打包、部署与升级](linux-deployment.zh.md) |
 | 使用个人助理、创建房间、查看提及、控制执行 | [会话使用](conversations.zh.md) |
 | 理解团队、成员、上下文、工作区和平台连接 | [核心概念](concepts.zh.md) |
 | 接入 GitLab，接收待办或开展开发评审 | [GitLab 使用指南](gitlab.zh.md) |
 | 接入飞书 / Lark，关注会话和持续跟进 | [飞书使用指南](lark.zh.md) |
-| 使用 Scion 仓库与 Review | [Scion 使用指南](scion.zh.md) |
+| 接收 Scion 新建 Issue 通知，使用仓库与 Review | [Scion 使用指南](scion.zh.md) |
+| 连接个人 Gmail、搜索邮件、按标签接收新邮件 | [Gmail 使用指南](gmail.zh.md) |
 | 设置通知、查看收件箱、保存长期规则和跟进事务 | [平台通知与跟进](notifications.zh.md) |
 
 ## 自定义与配置

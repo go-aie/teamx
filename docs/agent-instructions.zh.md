@@ -29,11 +29,11 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 | 需求 | 入口 | 前置条件 |
 | --- | --- | --- |
 | TeamX 界面、配置前提与执行控制 | `"$TEAMX_CLI" skill usage` | 当前绑定的 Agent 身份；无需平台或工具绑定 |
-| 飞书／GitLab／Scion 通知总开关 | `"$TEAMX_CLI" platforms skill --topic notifications` | 当前成员及真实用户指令；Scion 首次接收转完整配置 |
-| 三平台自身工具开关、首次配置与权限调整 | `"$TEAMX_CLI" platforms skill --topic tools` | 当前成员及真实用户意图；连接／授权修复有完整指引入口 |
-| 账号／群／项目／仓库卡片及结果接续 | `"$TEAMX_CLI" platforms skill --topic selection` | 当前成员及真实用户指令；选择不等于保存配置 |
+| 已选平台的通知开关 | `"$TEAMX_CLI" platforms skill --topic notifications` | 当前成员及真实用户指令；Scion 首次接收转完整配置 |
+| 平台工具开关、首次配置与权限调整 | `"$TEAMX_CLI" platforms skill --topic tools` | 当前成员及真实用户意图；连接／授权修复有完整指引入口 |
+| 账号、群、项目、仓库或 Gmail 标签选择卡片与结果接续 | `"$TEAMX_CLI" platforms skill --topic selection` | 当前成员及真实用户指令；选择不等于保存配置 |
 | 平台接入、授权修复和复杂来源配置 | `"$TEAMX_CLI" platforms skill` | 一次返回完整指引；已提供的流程无需重复读取 topic |
-| GitLab、飞书或 Scion 的实际平台工作 | `"$TEAMX_CLI" tools skill ENTRY` | 当前成员已绑定的准确平台入口；命令与可执行能力另行核对 |
+| 使用成员已绑定的平台工具 | `"$TEAMX_CLI" tools skill ENTRY` | 当前成员已绑定的准确平台入口；命令与可执行能力另行核对 |
 
 使用指南只负责产品说明；接入 Skill 保留公共操作生命周期、各平台配置与固定表单；平台 Skill 负责日常处理和专业工作。GitLab 的 OAuth Workspace 网络操作使用 `workspace-git`，本地 diff／commit 仍使用 Git。读取任一 Skill 不启用工具、不更改配置、不产生定时任务，也不扩展跨会话或成员管理权限。所有资源随二进制嵌入，无需运行时访问源码目录，具体参数仍以当前 CLI 帮助和返回能力为准。
 

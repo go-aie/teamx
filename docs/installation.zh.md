@@ -64,7 +64,7 @@ curl -fsSL https://github.com/go-aie/teamx/releases/download/vX.Y.Z/install.sh |
 2. 打开 TeamX 网页「设置 → 协作」，点击 ＋ 添加设备。展开「如何安装 TeamX Worker？」，复制在线安装命令，在目标电脑的终端运行。目标电脑无法访问 GitHub 时，展开「离线安装」。准备期间不计时。
 3. 点击「开始配对」，复制连接命令并在同一终端运行。在 5 分钟内把终端显示的配对码填回网页，核对设备并确认绑定。若已过期，点击「重新配对」并运行新命令。协作期间保持终端运行。
 
-已有绑定的电脑不会生成新的配对码。若终端提示原设备授权已过期，请[为原设备续期并重连](scion.zh.md#添加私有-worker)，无需重新安装。
+已有绑定的电脑不会生成新的配对码。若终端提示原设备授权已过期，请[为原设备续期并重连](https://github.com/go-aie/teamx/blob/main/docs/scion.zh.md#添加私有-worker)，无需重新安装。
 
 安装脚本自动选择系统和架构，用脚本内的 SHA-256 校验归档，核对版本和架构后安装到 `~/.local/bin/teamx-worker`。无需 sudo。重新安装会替换该文件，保留设备数据。若终端找不到命令，按安装提示设置 PATH，再运行 `teamx-worker version`。
 
@@ -102,7 +102,7 @@ backend = "claude"
 
 默认凭据文件名为 `<id>.token`。不要配置 `home` 或 `model_reasoning_effort`。运行 `teamx-worker doctor` 检查本地版本和凭据文件。只有 `doctor --full` 会向各启用实例的模型发送测试请求并检查恢复，消耗额度。修改配置后重启 Worker，用原地址连接，确认设备已获成员授权。在「新建私信」选择设备和实例，核对接收文本、历史与指令的模型服务后创建。已有助理可以加入多个文本房间。
 
-清单列出这台设备要启用的全部实例。可同时保留[命名 Codex 实例](scion.zh.md#同一设备使用多个-codex-实例)，共用设备名额。没有配置文件时仍使用原单实例 Codex。命名实例不能接管旧单实例会话。停用或换凭据前先暂停并核对未结清的工作。更换令牌请使用新 ID，保留原目录和原凭据供旧会话恢复。写入 `agents = []` 可停止接收新工作并继续核对原回执。
+清单列出这台设备要启用的全部实例。可同时保留[命名 Codex 实例](https://github.com/go-aie/teamx/blob/main/docs/scion.zh.md#同一设备使用多个-codex-实例)，共用设备名额。没有配置文件时仍使用原单实例 Codex。命名实例不能接管旧单实例会话。停用或换凭据前先暂停并核对未结清的工作。更换令牌请使用新 ID，保留原目录和原凭据供旧会话恢复。写入 `agents = []` 可停止接收新工作并继续核对原回执。
 
 ## 下载与校验
 
@@ -120,9 +120,9 @@ bash ./install-offline.sh
 | --- | --- |
 | `standard`（安装脚本使用） | 默认保留 GitLab、飞书、Scion，以及 Node／DSH、模板和所需平台 CLI；Git Workspace 仍需自行安装 Git |
 | `core` | 默认只提供无平台的基础协作、Node／DSH 和模板；不带平台业务、专属资源、helper 或平台 CLI，不用于常驻安装脚本 |
-| `full` | standard 加完整 Git；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
+| `full` | 默认在 standard 基础上增加完整 Git 和 Gmail（仅个人部署）；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
 
-新的 core 默认不含平台，Gmail 仍需通过显式配方选择。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，已有 standard 的安装与同组合升级不受影响。
+表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，已有 standard 的安装与同组合升级不受影响。
 
 模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.2.3-alpha.4` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
@@ -265,7 +265,7 @@ token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 C
 
 「设置 → 模型」维护条目和默认引用，成员可跟随默认或固定模型。执行配置或 Key 变化会等待当前回合结束后分别切换，**私有上下文会重置**；成员身份、Workspace 和暂停意图保留。配置保存与全部成员实际生效分别查看，等待或部分失败按原操作显式重试；删除被引用模型须选择替代条目，模板固定引用须先修正。Key 历史版本需随备份保留，以便旧 Session 恢复。
 
-平台账号、成员工具和通知由使用者显式连接和启用。服务使用固定 `HOME/USER/LOGNAME/PATH/LANG`，不加载 shell 配置，不继承终端中 export 的 Key 或代理。平台登录和 CLI 配置属于**实际部署账号**，优先按 [GitLab](https://github.com/go-aie/teamx/blob/main/docs/gitlab.zh.md)、[飞书](https://github.com/go-aie/teamx/blob/main/docs/lark.zh.md)或 [Scion](https://github.com/go-aie/teamx/blob/main/docs/scion.zh.md)指南在网页接入；GitLab 使用 TeamX 管理的 OAuth 授权，不复用操作者的全局 glab 登录。GitLab 回调地址须匹配当前入口，并在原浏览器完成授权。需要出口代理或额外 CA 时先验证系统与工具支持，不直接修改生成 unit 绕过登记校验。
+平台账号、成员工具和通知由使用者显式连接和启用。服务使用固定 `HOME/USER/LOGNAME/PATH/LANG`，不加载 shell 配置，不继承终端中 export 的 Key 或代理。平台登录和 CLI 配置属于**实际部署账号**，优先按 [GitLab](https://github.com/go-aie/teamx/blob/main/docs/gitlab.zh.md)、[飞书](https://github.com/go-aie/teamx/blob/main/docs/lark.zh.md)、[Scion](https://github.com/go-aie/teamx/blob/main/docs/scion.zh.md) 或 [Gmail](https://github.com/go-aie/teamx/blob/main/docs/gmail.zh.md) 指南在网页接入；GitLab 使用 TeamX 管理的 OAuth 授权，不复用操作者的全局 glab 登录。GitLab 回调地址须匹配当前入口，并在原浏览器完成授权。需要出口代理或额外 CA 时先验证系统与工具支持，不直接修改生成 unit 绕过登记校验。
 
 Linux `lark-cli 1.0.99` 使用官方加密文件后端和部署账号私有主密钥；macOS 使用官方 Keychain。Linux 固定账号发送仍受 `account_pinning_unavailable` 阻断；凭据保存不代表自动续期或全部平台动作可用。macOS 重启后的 Keychain 解锁和真实账号续期仍需实测。
 
@@ -310,6 +310,18 @@ teamx service uninstall
 统一使用 `teamx service logs` 查看最近 100 行，`--lines 200` 调整行数，`--follow` 持续查看，Ctrl-C 退出日志查看。Linux 加 sudo，底层使用 journald，保留策略沿用主机设置；包内 `share/teamx/service/journald.conf.example` 是主机级容量参考，安装不会修改日志策略。macOS 日志在 `~/Library/Logs/TeamX/server.log`，10 MiB 轮换，保留 5 份历史。故障重试有界，耗尽后排查并显式 start；模型／平台降级不是重启理由。留意磁盘余量。
 
 关闭浏览器不会停止 Agent 或后台采集；平台授权成功、通知入 Inbox、助理处理和外部提醒送达分别确认。断线或响应未知时，先查询原操作，不用新 ID 重发。当前没有离线发送队列、Web Push 或原生 App；浏览器与手机的实际测试范围见对应版本说明，手机视口模拟不等于真机验收。
+
+### 重置此空间
+
+**重置无法撤销。** 如果只是想暂时收起空间，可在空间切换器的「管理空间」中归档，之后可以恢复。只需清空一次讨论时，在对应会话中选择「重新开始」。要让整个空间回到首次使用状态，先[备份](#备份与升级)，核对当前空间名称，再到「设置 → 通用」底部选择「重置此空间」。
+
+| 范围 | 重置后的结果 |
+| --- | --- |
+| 当前空间的聊天、私有上下文、附件、通知与待办、定时任务、规则、模型配置、平台连接和默认工作目录 | 清空。需要保留的默认目录文件应事先另存 |
+| 空间身份、名称和所属用户 | 保留，继续使用原空间 |
+| 指定的已有目录文件、Computer、系统登录及其他空间 | 保留。重置不会撤销远端平台授权 |
+
+提交后，服务依次停止任务、清理并初始化。若页面中断，返回同一空间核对进度，按提示重试原操作。显示重置已完成但启动失败时，选择「重试启动」。提示设置模型时，完成模型设置即可，无需再次重置。
 
 ## 备份与升级
 

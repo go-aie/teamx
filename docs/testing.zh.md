@@ -5,7 +5,7 @@
 | 需要验证的行为 | 入口 |
 | --- | --- |
 | 会话与执行 | [计划修订](#普通私信中的计划修订与启动)、[外部成员](#外部成员)、[History](#agent-history-生产入口)、[工作续办](#agent-输入工作续办) |
-| 平台接入与交付 | [GitLab OAuth](reference/gitlab-oauth.zh.md)、[图片](gitlab-image-acceptance.zh.md)、[飞书](#飞书真实验收)、[Gmail](#gmail-通知)、[Scion](#scion-真实验收)、[协作界面](#scion-协作界面) |
+| 平台接入与交付 | [GitLab OAuth](reference/gitlab-oauth.zh.md)、[图片](gitlab-image-acceptance.zh.md)、[引用与跟进](#稳定引用与对象跟进)、[飞书](#飞书真实验收)、[Gmail](#gmail-通知)、[Scion](#scion-真实验收)、[协作界面](#scion-协作界面) |
 | 服务与客户端 | [安装后恢复](#安装后会话恢复)、[Space 重置](#space-重置)、[页面更新](#web-更新通知与自动读取)、[共享电脑](#共享电脑)、[平台组合](#平台组合验证) |
 
 ## 日常入口
@@ -261,6 +261,32 @@ go test -tags=e2e ./internal/room -run '^TestRealDSHRoom$' -count=1 -timeout=25m
 1. 在容器内准备 `/acceptance/allow-installed-fixture`，内容为 `session-runtime-stage3` 加换行。私有 `/acceptance/input.json` 提供模型 `Entry` 和 `Key`。服务监听 `127.0.0.1:18098`，测试 origin 为 `https://runtime-acceptance.example`。
 2. 停服后用登记账号运行 `TEAMX_SESSION_RUNTIME_INSTALLED_USERS=seed go test -tags=e2e ./internal/room -run '^TestSessionRuntimeInstalledUsers$' -count=1`。启动后运行 `python3 scripts/session-runtime-installed-acceptance.py remember`，等待两位用户的回合持久完成。已受理的请求用 `--continue-accepted` 继续观察，不重发。
 3. 按[部署手册](linux-deployment.zh.md)一致备份，脚本使用 `snapshot --label before` 保留原 Session 与代际。分别在升级、重启、原路径恢复后运行 `verify` 和带独立标签的 `recall`，核对跨用户拒绝、本人私有标记、原身份与回合计数。仅 HTTP 身份校验通过不能证明 ACP 已续接。
+
+## 稳定引用与对象跟进
+
+按[通知技术参考](reference/notifications.zh.md)区分来源、对象、原生讨论和动作回执。以下用例在 macOS 或 Linux 上从仓库根目录逐项执行。每次只启用所选项，输出目录须为尚不存在的绝对路径。目录可能包含真实通知、登录材料或原始回答，按私有数据保存。
+
+| 要核对的行为 | 用例与开关 | 准备和判定 |
+| --- | --- | --- |
+| 已保存来源能否重新解析 | [TestReferenceInternalRealSources](../internal/room/platform_internal_real_test.go) · `TEAMX_INTERNAL_REAL=1` | 指定含 `rooms.json` 的绝对数据目录 `TEAMX_INTERNAL_DATA`、房间 ID `TEAMX_INTERNAL_ROOM` 和成员关系 ID `TEAMX_INTERNAL_MEMBER`。须有对象尚未核实的跟进来源。用保存的成员绑定真实读取，在隔离副本核对来源身份、去重、消费位置和重开结果。原 Session 恢复另验 |
+| 真实模型能否提问并依据答复办理 | [TestReferenceFollowupsRealDSH](../internal/room/followups_dsh_real_test.go) · `TEAMX_REFERENCE_DSH_REAL=1` | 按 [DSH 真实验收](agent-runtime.zh.md#真实验收)准备模型和密钥。检查提问、授权和操作次数。平台动作由测试适配器模拟 |
+| 页面能否正确关联讨论与回复 | [TestReferenceFollowupsBrowser](../internal/room/followups_browser_test.go) · `TEAMX_REFERENCE_BROWSER=1` | 在 15 分钟内打开 `browser-ready.json` 中的地址，核对来源和讨论，就地回复「浏览器已核对」，修改并撤销规则 `browser-preference`。实际检查通过后才写 `browser-done.json`，内容为 `{"status":"passed"}`。夹具另查回复引用和撤销记录 |
+| 已授权的 GitLab 评论或讨论回复是否真正发布 | [TestReferenceFollowupsRealGitLab](../internal/room/followups_gitlab_real_test.go) · `TEAMX_REFERENCE_GITLAB_REAL=1` | **会真实写入**。按下文准备获准的目标和正文。用独立 GET 核验远端作者、目标和正文，另查本地回执。此项不调用模型 |
+
+以浏览器为例，替换用例名和对应开关即可单独运行其他项。DSH 用例将输出变量换为 `TEAMX_DSH_OUTPUT`。
+
+```sh
+TEAMX_REFERENCE_BROWSER=1 TEAMX_REFERENCE_OUTPUT=/absolute/new-browser-evidence \
+  go test -tags=e2e ./internal/room -run '^TestReferenceFollowupsBrowser$' -count=1 -v -timeout=20m
+```
+
+### GitLab 测试账号与写入范围
+
+使用专门授权的测试账号，先通过 TeamX 登录。将 `TEAMX_REAL_OAUTH_SNAPSHOT` 指向该测试安装的 `platform-connections.json`（绝对路径、普通文件、权限 `0600`）。核对实例和账号，使用 `TEAMX_REAL_OAUTH_CONNECTION` 指定连接 ID，尤其是同一实例有多个账号时。[夹具](../internal/room/oauth_real_fixture_test.go)只选择当前格式的有效 OAuth 授权。如果测试允许刷新令牌，须先停止提供快照的测试服务。刷新可能轮换同一份远端授权。
+
+仅运行真实写入用例时，设置 `TEAMX_REFERENCE_MR` 为获准的完整 HTTPS MR 地址。普通评论用 `TEAMX_REFERENCE_COMMENT_BODY` 指定准确正文。讨论回复用 `TEAMX_REFERENCE_DISCUSSION` 指定同一 MR 下带 `#note_<ID>` 的原生讨论链接，另设 `TEAMX_REFERENCE_REPLY_BODY`。未授权的分支保持未设置。独立评论无法作为该用例的讨论目标。只有另获准创建测试讨论时，才用 `TEAMX_REFERENCE_CREATE_DISCUSSION=1` 和 `TEAMX_REFERENCE_DISCUSSION_BODY` 替代已有讨论链接，这会额外发布一条讨论。
+
+发送结果未知或同样正文已经存在时，保留原目录、意图和回执，先核对 GitLab，禁止换目录重发。
 
 ## 飞书真实验收
 

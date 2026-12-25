@@ -12,6 +12,7 @@ Room 时间线保存一份公共正文，每名成员独立确认自己的读取
 | 共享按流检查点、跳过和同页证明 | 各成员的 MemberInputActor | `agents/<membership-id>/shared-input/project.json` |
 | 平台按流检查点、跳过和同页证明 | 同一个 MemberInputActor | provider 的 `consumption.json` |
 | 输入执行、额度、固定页、结果及恢复状态 | MemberInputActor | `input-state.json` 和 `input-results/`；`agent.json` 仅保存引用 |
+| 当前工作的输入范围、页引用和续办进度 | MemberInputActor | 成员的 `continuation.json`，关联原回合和当前尝试 |
 | 来源订阅、待投递与来源确认 | 每 Room 的 NotificationActor | `notifications/` 下各订阅快照 |
 | 来源关联、跟进、授权和动作结果 | 原业务模块 | 成员的跟进目录；不以输入消费推断业务办结 |
 
@@ -40,6 +41,7 @@ agents/<membership-id>/
   capacity.json                            # 跨平台容量与未结清追加预留
   input-state.json                         # generation/turn/call/page 和额度
   input-results/<page-id>.json              # 可重新交付的文字及原生图片结果
+  continuation.json                        # 统一输入的工作身份、页引用、重试与关闭记录
   input-preferences.json                   # 来源关注度与目录曝光
 input-upgrade.json                         # 旧输入自动升级进度（发生升级时）
 input-upgrade/<id>/backup/                  # 转换前文件与备份清单对应的备份树
@@ -103,6 +105,12 @@ Room 的确认和平台确认复用物理页范围及检查点比较原语，成
 正式页保存 `reserved → prepared → awaiting_confirmation → settled`。准备时固定快照、检查点起点和实际位置，保存来源关联与可重供结果；首次对外输出前先持久记录 handoff。HTTP 或 stdout 写出只完成交接，匹配的持久 Session 工具结果证明才允许确认。
 
 平台确认原子保存该流的检查点与同页证明，再结清成员页。Room 确认通过 Room Actor 保存原生游标和证明，成员协调器随后结清；如果后一应答丢失，重开凭原生证明补结清。未匹配的执行、流、页或结果不能推进检查点；Session 轮换保留正文和平台消费。
+
+### 续办期间的正文保护
+
+[续办记录](../internal/room/work_continuation.go)在模型执行前建立。正式页交付前先保存准确的页、快照和正文位置，保护本次工作所需的 Room、私有及共享输入。已保存的候选页只能证明准备过这次交付。确认接收仍需原执行、页和结果相匹配的证据，不能根据游标已经越过该页推断接收成功。
+
+成员重开时[核对工作与回合](../internal/room/work_continuation_lifecycle.go)，先恢复未关闭工作的正文保护。若原回合终态已保存，只补记关闭。关闭后解除这一层保护，正文仍须满足原有消费、授权与回收条件。保留引用不会延长共享读取授权，也不证明外部动作已经成功。调度与停止见[中断工作续办](room-architecture.zh.md#中断工作续办)。
 
 ## 历史只读视图
 

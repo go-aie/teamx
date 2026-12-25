@@ -67,7 +67,8 @@ curl -fsSL https://github.com/go-aie/teamx/releases/latest/download/install.sh |
 | --- | --- | --- |
 | GitLab | 接收项目活动与个人待办，开发、评审和处理事务 | [GitLab 使用指南](docs/gitlab.zh.md) |
 | 飞书 / Lark | 接收私聊和群消息，按规则跟进，回复或向指定群发送消息 | [飞书使用指南](docs/lark.zh.md) |
-| Scion | 使用原生仓库开发、创建 Review 和独立评审 | [Scion 使用指南](docs/scion.zh.md) |
+| Scion | 接收新建 Issue 通知，使用原生仓库开发、创建 Review 和独立评审 | [Scion 使用指南](docs/scion.zh.md) |
+| Gmail（选入该平台的个人部署） | 搜索和读取邮件，按标签接收收件箱新邮件 | [Gmail 使用指南](docs/gmail.zh.md) |
 
 例如，在个人助理中说「连接飞书，关注产品讨论群，以后需要我处理时在这里提醒我」，按对话提示完成授权和选择。平台可用动作及限制见对应指南。
 
