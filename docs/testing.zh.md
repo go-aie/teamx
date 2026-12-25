@@ -661,6 +661,20 @@ go test -tags=integration -race -count=1 -v ./internal/room -run '^TestRemoteMem
 TEAMX_REMOTE_MEMBER_REAL=d4c go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateRecoveryReal$' -timeout=60m
 ```
 
+**[A10b 飞书群消息](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。
+
+```sh
+go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkScope$'
+TEAMX_REMOTE_MEMBER_REAL=a10b-fixture-claude TEAMX_A10B_SINGLE=1 go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
+TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
+```
+
+- 本地夹具省略 `TEAMX_A10B_SINGLE` 时用两个群。真实模式按私有 JSON 中的群列表决定范围。沿用本机 `/opt/homebrew/bin/lark-cli`，仅查询指定群。无需发送、回复、私聊或修改日常服务配置。
+- 文件提供 `profile`、`brand`（`feishu`）、`app_id`、`tenant_key`、`open_id`，以及 `backend`、`model` 和 `allow_local_worker_model_and_room`。只有本人批准样本及所选去向后才设为 `true`。每个后端独立选取测试消息，禁用真实业务任务。不要把凭据放入文件。
+- `chats`、`names`、`message_ids`、`texts` 为按群对应的数组。选一或两个群，每群一条可区分的单行纯文本，第一群为目标。优先使用“本次代号是 ABC123”这类专用样本，其余文本按原文核对。单群不证明跨群选择。仅本人发送的样本不证明他人消息行为。
+- `start` 和 `end` 为历史 Unix 秒，窗口为 11～300 秒。将样本放入首轮搜索范围（至 `end - 10`）。混合选读和受控测试首轮每页一条。其余场景及补查至 `end` 的请求沿用正式批量大小。两轮合计必须覆盖全部样本并有重复命中，核对原生标识、归属和正文后才允许交付。
+- 串行运行真实搜索。若飞书拒绝请求，保留失败轮次、是否翻页及原生错误码。确认未发生交付后，可用 `-run '^TestRemoteMemberLarkReal$/^mixed$'` 这种形式只补测未完成的场景。不要提交配置、原生记录或未脱敏日志。
+
 在 `internal/room` 中分别运行以下 `e2e` 用例，每次指定全新的绝对目录 `TEAMX_DSH_OUTPUT`。真实模型用 `TEAMX_INPUT_COMPARISON_CONFIG` 指定已授权配置，必要时用 `TEAMX_WORK_ACCEPTANCE_DSH` 指定测试用 DSH 入口。
 
 | 开关 | 用例 |

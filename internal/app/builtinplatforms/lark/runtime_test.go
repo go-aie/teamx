@@ -37,6 +37,9 @@ func TestMessagesRuntimeBindsWithoutReadingAndFencesAccountAndCredentials(t *tes
 	if err != nil || host.reads != 0 || unbound.Reader != nil || runtime.Source == unbound || runtime.Source.Schema() != lark.SearchSchema {
 		t.Fatal("runtime binding changed static source or accessed runtime state", err, host.reads)
 	}
+	if runtime.SupportsRemoteText != nil {
+		t.Fatal("production Feishu subscriptions must not enable remote text delivery")
+	}
 	saved := lark.State{RoomIdentity: owner, Binding: binding}
 	wantError := errors.New("account unavailable")
 	for _, tc := range []struct {

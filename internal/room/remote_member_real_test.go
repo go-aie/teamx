@@ -410,6 +410,9 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 			mu.Lock()
 			defer mu.Unlock()
 			sample.save(t, d, dir, claude, trace, jobs)
+			if sample.collect != nil && !t.Failed() {
+				sample.auditLark(t, d, dir, claude, trace, counts, jobs)
+			}
 		}()
 		if sample.question == "" {
 			// The model may read or decline. No human request, no reply.
@@ -423,7 +426,7 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 			if err != nil || room.LatestSeq != 0 || room.Members[0].ReadThrough != 0 || done.Error != "" || len(jobs) != 1 || jobs[0].Selection != link.OptionalInput || jobs[0].Inbox == nil || strings.Contains(*jobs[0].Inbox, `"kind":"room"`) || counts["inbox_done"] != 1 || counts["proof"] != counts["inbox_read"] || counts["send"] != 0 || counts["page"]+counts["inbox_page"] != 0 || counts["finish"] != 1 {
 				t.Fatal("notification wake", err, done.Error)
 			}
-			sample.verify(t, d, 2-counts["proof"])
+			sample.verify(t, d, sample.groupCount()-counts["proof"])
 			return
 		}
 		if sample.fault != "" {
@@ -450,6 +453,13 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 				}
 			}
 			sample.recover(t, &d, func() {
+				// A new operation replaces the previous exit for this member.
+				mu.Lock()
+				first := jobs[0]
+				mu.Unlock()
+				if !d.proxy.Status().CompletedMember(first.ID, first.Member, first.Binding.Generation, link.Digest(first)) {
+					t.Fatal("missing interrupted device exit")
+				}
 				if disconnect {
 					return
 				}
@@ -472,11 +482,13 @@ func runRemoteSample(t *testing.T, mode string, sample *selectionSample) {
 			}, q)
 			mu.Lock()
 			defer mu.Unlock()
-			sample.auditRecovery(t, d, dir, claude, trace, counts, jobs)
+			if sample.fault != "disable" {
+				sample.auditRecovery(t, d, dir, claude, trace, counts, jobs)
+			}
 			return
 		}
 		d.check(t, start, q, sample.code, 2*time.Minute)
-		sample.verify(t, d, 1)
+		sample.verify(t, d, sample.groupCount()-1)
 		mu.Lock()
 		defer mu.Unlock()
 		sample.audit(t, dir, claude, trace, counts, jobs)

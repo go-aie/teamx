@@ -209,7 +209,7 @@ func (m *roomManager) commitPlatformNotification(ctx context.Context, meta notif
 	owner := meta.Key.Owner
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(owner)
-	if _, ok := m.notificationAdapters[meta.Key.Source].Source.(remoteTextSource); ok {
+	if m.notificationAdapters[meta.Key.Source].SupportsRemoteText != nil {
 		if item.Route.Target != meta.Target || item.Source.SubscriptionID != meta.Key.SubscriptionID || item.Source.Provider != meta.Key.Source.Provider || item.Source.Channel != meta.Key.Source.Channel || m.checkSourceTargetLocked(ctx, owner, meta.Target, meta.Key.Source, meta.PlatformID) != nil {
 			m.mu.Unlock()
 			return notification.ErrIdentity

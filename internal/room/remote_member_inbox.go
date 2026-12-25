@@ -12,10 +12,9 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-// Only sources explicitly composed for remote text delivery may participate.
-// No production source opts in. A device offer alone grants no access.
-type remoteTextSource interface {
-	allowsRemoteText(MemberIdentity, string) bool
+func (m *roomManager) supportsRemoteText(id MemberIdentity, source notification.SourceID, platformID string) bool {
+	supports := m.notificationAdapters[source].SupportsRemoteText
+	return supports != nil && platformID != "" && supports(id.RoomIdentity, platformMemberTarget(id), platformID)
 }
 
 func (m *roomManager) privateRecipient(id MemberIdentity, source notification.SourceID, platformID string) func(MemberState) bool {
@@ -23,8 +22,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 		if canReceiveNotifications(v) {
 			return true
 		}
-		src, ok := m.notificationAdapters[source].Source.(remoteTextSource)
-		if !ok || platformID == "" || !src.allowsRemoteText(id, platformID) || !m.remoteDirectEnabled() ||
+		if !m.supportsRemoteText(id, source, platformID) || !m.remoteDirectEnabled() ||
 			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads {
 			return false
 		}
@@ -69,10 +67,9 @@ func (f *remoteFactory) privateAccess() (*privateInboxAccess, error) {
 			continue
 		}
 		source := meta.Key.Source
-		src, ok := m.notificationAdapters[source].Source.(remoteTextSource)
 		// One exact private subscription is supported. Never silently
 		// choose between subscriptions or drop one on capability loss.
-		if access != nil || !ok || !src.allowsRemoteText(f.member, meta.PlatformID) || !f.canSelect() {
+		if access != nil || !m.supportsRemoteText(f.member, source, meta.PlatformID) || !f.canSelect() {
 			return nil, link.ErrAuthorization
 		}
 		sub, err := m.currentRangeObservationLocked(f.member.RoomIdentity, source, meta.PlatformID, target)

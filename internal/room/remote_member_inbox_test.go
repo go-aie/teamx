@@ -24,18 +24,6 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-// Only this synthetic source admits the test member. Neither a real
-// provider nor another conversation on the same device inherits access.
-type syntheticTextSource struct {
-	notification.Source
-	member   MemberIdentity
-	platform string
-}
-
-func (s syntheticTextSource) allowsRemoteText(id MemberIdentity, platform string) bool {
-	return id == s.member && platform == s.platform
-}
-
 // Only comparisons substitute the delivery policy. Eligibility, visibility
 // and recovery are always evaluated by the ordinary member implementation.
 func (d remoteDM) compareAdvance(t *testing.T, advance bool) {
@@ -52,6 +40,15 @@ type selectionSample struct {
 	question, code, other       string
 	advance, reverse, ambiguous bool
 	readNotice                  bool
+	collect                     func(*testing.T, remoteDM, []MemberState) lark.State
+	labels                      []string
+}
+
+func (s selectionSample) groupCount() int {
+	if len(s.labels) > 0 {
+		return len(s.labels)
+	}
+	return 2
 }
 
 func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt) {
@@ -61,28 +58,82 @@ func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt
 			t.Fatal(action, err)
 		}
 	}
-	control("pause")
+	// One notification can wake a running member directly. Pause only to
+	// assemble competing inputs before the first directory observation.
+	wake := s.groupCount() == 1 && s.question == ""
+	if !wake {
+		control("pause")
+	}
 	room, err := d.svc.store.LoadRoom()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if s.advance {
+		d.compareAdvance(t, true)
+	}
+	collect := s.collect
+	if collect == nil {
+		collect = s.synthetic
+	}
+	state := collect(t, d, room.Members)
+	var posted PostReceipt
+	start := time.Now()
+	for i := range len(state.Inbox) {
+		if err = d.m.notifications.Deliver(t.Context(), state.Metadata().Key, state.SubscriptionVersion); err != nil {
+			t.Fatal("source delivery", err)
+		}
+		if i == 0 && s.collect != nil && s.question != "" {
+			posted = d.post(t, s.question)
+		}
+	}
+	h := &larkHarness{t: t, m: d.m, room: roomSummary{RoomIdentity: d.id.RoomIdentity}}
+	if len(h.state().Inbox) != 0 {
+		t.Fatal("pending delivery")
+	}
+	before, err := d.svc.inputStatus(t.Context(), d.id)
+	if err != nil || !wake && before.Pending != len(state.Inbox) {
+		t.Fatal("delivery", before, err)
+	}
+	if s.collect != nil {
+		checkPrivateDelivery(t, d, state)
+	} else if s.question != "" {
+		start = time.Now()
+		posted = d.post(t, s.question)
+	}
+	if !wake {
+		control("enable")
+	}
+	return start, posted
+}
+
+func (s selectionSample) synthetic(t *testing.T, d remoteDM, members []MemberState) lark.State {
+	h := s.fixture(t, d, members)
+	cfg := privateSubscription(t, d, h, []string{"oc_release", "oc_duty"})
+	searchConfigHTTP(t, h, nil, cfg)
+	h.clock.add(3 * time.Second)
+	state := finishLarkSearch(t, h, 101)
+	want := 2
+	if s.fault == "cross" {
+		want++
+	}
+	if len(state.Inbox) != want {
+		t.Fatal("captured", len(state.Inbox))
+	}
+	return state
+}
+
+func (s selectionSample) fixture(t *testing.T, d remoteDM, members []MemberState) *larkHarness {
 	dir := t.TempDir()
 	name := "'发布验证群' if path.endswith('/oc_release') else '值班验证群'"
 	if s.ambiguous {
 		name = "'发布验证群'"
 	}
 	script := strings.Replace(larkFixtureScript(), "'脱敏会话'", name, 1)
-	if err = os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	h := newLarkHarnessForRoomCLI(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity, IsDirect: true}, d.svc, room.Members, dir)
+	h := newLarkHarnessForRoomCLI(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity, IsDirect: true}, d.svc, members, dir)
 	composeLarkSearch(h)
-	adapter := d.m.notificationAdapters[lark.MessagesSourceID]
-	adapter.Source = syntheticTextSource{adapter.Source, d.id, h.c.ID}
-	d.m.notificationAdapters[lark.MessagesSourceID] = adapter
-	if s.advance {
-		d.compareAdvance(t, true)
-	}
 	ids := []string{"oc_release", "oc_duty"}
 	codes := []string{s.code, s.other}
 	if s.reverse {
@@ -102,9 +153,20 @@ func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt
 		messages = append(messages, next)
 	}
 	raw, _ := json.Marshal(messages)
-	if err = os.WriteFile(filepath.Join(dir, "messages.json"), raw, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "messages.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	return h
+}
+
+func privateSubscription(t *testing.T, d remoteDM, h *larkHarness, ids []string) lark.Config {
+	t.Helper()
+	adapter := d.m.notificationAdapters[lark.MessagesSourceID]
+	member, connection := d.id, h.c.ID
+	adapter.SupportsRemoteText = func(owner RoomIdentity, target notification.Target, platformID string) bool {
+		return owner == member.RoomIdentity && target == platformMemberTarget(member) && platformID == connection
+	}
+	d.m.notificationAdapters[lark.MessagesSourceID] = adapter
 	cfg := lark.DefaultConfig(h.c.ID)
 	cfg.Target = inboxTarget(d.id)
 	cfg.Private.Enabled = false
@@ -113,40 +175,49 @@ func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt
 	wrong := d.m.checkSourceTargetLocked(t.Context(), d.id.RoomIdentity, cfg.Target, lark.MessagesSourceID, "another-platform")
 	unscoped := d.m.checkNotificationTargetLocked(t.Context(), d.id.RoomIdentity, cfg.Target)
 	d.m.mu.Unlock()
-	if wrong == nil || unscoped == nil || canUseTools(room.Members[0]) || canReceiveNotifications(room.Members[0]) {
+	if wrong == nil || unscoped == nil || canUseTools(h.members[0]) || canReceiveNotifications(h.members[0]) {
 		t.Fatal("private grant escaped its scope")
 	}
-	s.checkPeer(t, d, h.c.ID, room.Members[0].Runner)
-	searchConfigHTTP(t, h, nil, cfg)
-	h.clock.add(3 * time.Second)
-	state := finishLarkSearch(t, h, 101)
-	if len(state.Inbox) != len(messages) {
-		t.Fatal("captured", len(state.Inbox))
+	checkPrivatePeer(t, d, h.c.ID, h.members[0].Runner)
+	return cfg
+}
+
+// Compare the durable member log with the pre-delivery source snapshot.
+// The source's own queue has already acknowledged each delivery.
+func checkPrivateDelivery(t *testing.T, d remoteDM, state lark.State) {
+	p, err := d.svc.inputStorage(d.id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range messages {
-		if err = h.deliver(); err != nil {
+	p.store.mu.Lock()
+	defer p.store.mu.Unlock()
+	var locs []inputstream.Location
+	for _, snap := range p.repository.ExistingSnapshots() {
+		entries, err := p.repository.Scan(snap)
+		if err != nil {
 			t.Fatal(err)
 		}
+		locs = append(locs, entries...)
 	}
-	if len(h.state().Inbox) != 0 {
-		t.Fatal("pending delivery")
+	if len(locs) != len(state.Inbox) {
+		t.Fatal("unexpected member log length")
 	}
-	before, err := d.svc.inputStatus(t.Context(), d.id)
-	if err != nil || before.Pending != len(messages) {
-		t.Fatal("delivery", before, err)
+	seen := map[string]bool{}
+	for _, l := range locs {
+		e, err := p.store.businessInputLocked(d.id, 0, &l)
+		item := e.Item
+		expected, ok := state.Inbox[item.Key]
+		if err != nil || !ok || seen[item.Key] || e.MemberIdentity != d.id || item.Source != expected.Item.Source ||
+			item.DeliveryID != expected.Item.DeliveryID || item.Route != expected.Item.Route || item.Text != expected.Item.Text {
+			t.Fatal("source and member receipt differ")
+		}
+		seen[item.Key] = true
 	}
-	var posted PostReceipt
-	start := time.Now()
-	if s.question != "" {
-		posted = d.post(t, s.question)
-	}
-	control("enable")
-	return start, posted
 }
 
 // The second direct conversation has the same role and device, but no
 // subscription. Its log and consumption owner must remain untouched.
-func (s selectionSample) checkPeer(t *testing.T, d remoteDM, platform string, runner RunnerConfig) {
+func checkPrivatePeer(t *testing.T, d remoteDM, platform string, runner RunnerConfig) {
 	sel := directSelection("selection-peer")
 	sel.MemberDevice = runner.Device
 	sel.MemberChoice = reportedChoice(d.proxy.Status().ForRuntime(runner.Runtime))
@@ -187,7 +258,7 @@ func (s selectionSample) verify(t *testing.T, d remoteDM, wantPending int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages := 2 - wantPending
+	pages := s.groupCount() - wantPending
 	if s.question != "" {
 		pages++
 	}
@@ -397,7 +468,7 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 			if proof.Next == nil || json.Unmarshal([]byte(proof.Next.Directory), &dir) != nil {
 				return fail("proof " + proof.Failure)
 			}
-			if s.fault == "room" {
+			if s.fault == "room" || s.fault == "disable" {
 				prior <- delivered{j, call, r.Page.Body}
 				return zero, link.ErrMemberWorkPending
 			}
@@ -464,7 +535,7 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 }
 
 func (s selectionSample) cut() int {
-	if s.fault == "room" {
+	if s.fault == "room" || s.fault == "disable" {
 		return 1
 	}
 	return 2
@@ -483,10 +554,20 @@ func (s selectionSample) recover(t *testing.T, d *remoteDM, restart func(), q Po
 			t.Fatal("missing receipt")
 		}
 	}
+	if s.fault == "disable" {
+		h := &larkHarness{t: t, m: d.m, room: roomSummary{RoomIdentity: d.id.RoomIdentity}}
+		current := h.state()
+		cfg := current.Config
+		cfg.Enabled = false
+		saved := searchConfigHTTP(t, h, &current, cfg)
+		if saved.Config.Enabled || saved.SubscriptionVersion <= current.SubscriptionVersion {
+			t.Fatal("subscription still active")
+		}
+	}
 	start := time.Now()
 	restart()
 	d.reopenRecovery(t)
-	remaining := 3 - s.cut()
+	remaining := s.groupCount() + 1 - s.cut()
 	if s.fault == "cross" {
 		remaining++
 	}
@@ -507,12 +588,17 @@ func (s selectionSample) recover(t *testing.T, d *remoteDM, restart func(), q Po
 	}
 	done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber >= 2 })
 	after := recoveryWork(t, *d)
-	if s.fault == "missing" {
+	if s.fault == "missing" || s.fault == "disable" {
 		r, err := d.svc.store.LoadRoom()
 		if err != nil || r.LatestSeq != q.Seq || r.Members[0].ReadThrough != q.Seq || done.WorkContinuation == nil || done.WorkContinuation.State != "blocked" || after.WorkID != w.WorkID || after.Closure != nil || !reflect.DeepEqual(w.Pages, after.Pages) || d.proxy.Status().Capacity != 1 {
-			t.Fatal("lost history did not block", done.Error)
+			t.Fatal("recovery did not block", s.fault, done.Error)
 		}
-		t.Log("missing history", done.Status, done.Error)
+		if s.fault == "disable" {
+			if in, err := d.svc.inputStatus(ctx, d.id); err != nil || in.Pending != remaining {
+				t.Fatal("consumption after disable", err)
+			}
+		}
+		t.Log(s.fault, done.Status, done.Error)
 		return
 	}
 	if done.WorkContinuation != nil || done.Agent.Turn.EndKind != "end_turn" || after.WorkID != w.WorkID || after.Closure == nil || (after.CurrentExecution.Generation != w.CurrentExecution.Generation) != s.fresh || after.CurrentExecution.Turn != 2 || d.proxy.Status().Capacity != 1 {
@@ -529,23 +615,23 @@ func (s selectionSample) recover(t *testing.T, d *remoteDM, restart func(), q Po
 	} else {
 		d.check(t, start, q, s.code, time.Second)
 	}
-	s.verify(t, *d, 1)
+	s.verify(t, *d, s.groupCount()-1)
 	d.reopenRecovery(t)
 	closed := recoveryWork(t, *d)
 	if !reflect.DeepEqual(after, closed) {
 		t.Fatal("terminal work reopened")
 	}
 	status, err := d.svc.inputStatus(ctx, d.id)
-	if err != nil || status.Pending != 1 || status.Ready || status.Recovery != nil {
+	if err != nil || status.Pending != s.groupCount()-1 || status.Ready || status.Recovery != nil {
 		t.Fatal("unselected stream rescheduled", status, err)
 	}
 	t.Log("recovery_ms", time.Since(start).Milliseconds())
 }
 
 func TestRemoteMemberPrivateRecovery(t *testing.T) {
-	for _, fault := range []string{"room", "target", "cross", "cancel", "unproved", "changed", "revoke", "stop"} {
+	for _, fault := range []string{"room", "target", "cross", "cancel", "disable", "unproved", "changed", "revoke", "stop"} {
 		t.Run(fault, func(t *testing.T) {
-			s := selectionSample{question: privateQuestion, code: rand.Text()[:8], other: rand.Text()[:8], fault: fault, advance: fault != "room", fresh: fault == "target" || fault == "cancel"}
+			s := selectionSample{question: privateQuestion, code: rand.Text()[:8], other: rand.Text()[:8], fault: fault, advance: fault != "room" && fault != "disable", fresh: fault == "target" || fault == "cancel"}
 			runtime := ""
 			if s.fresh {
 				runtime = "writer"
@@ -560,7 +646,7 @@ func TestRemoteMemberPrivateRecovery(t *testing.T) {
 				}
 			})
 			_, q := s.start(t, d)
-			if fault == "room" || fault == "cross" || fault == "target" || fault == "cancel" {
+			if fault == "room" || fault == "cross" || fault == "target" || fault == "cancel" || fault == "disable" {
 				s.recover(t, &d, func() {}, q)
 				return
 			}
@@ -592,7 +678,7 @@ func TestRemoteMemberPrivateRecovery(t *testing.T) {
 				}
 				if fault == "revoke" {
 					adapter := d.m.notificationAdapters[lark.MessagesSourceID]
-					adapter.Source = adapter.Source.(syntheticTextSource).Source
+					adapter.SupportsRemoteText = nil
 					d.m.notificationAdapters[lark.MessagesSourceID] = adapter
 				} else {
 					// A different version of the same subscription must not

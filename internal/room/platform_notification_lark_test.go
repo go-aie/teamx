@@ -192,7 +192,8 @@ if path=='/open-apis/im/v1/messages/search':
   if f.get('from_ids') and m['sender']['id'] not in f['from_ids']:continue
   if f.get('is_at_me') and not m.get('mentions'):continue
   items.append({'id':m['message_id'],'meta_data':{'message_id':m['message_id'],'chat_id':m['chat_id'],'from_id':m['sender']['id'],'create_time':datetime.fromtimestamp(int(m['create_time'])/1000,timezone.utc).isoformat(),'is_p2p_chat':p2p}})
- print(json.dumps({'ok':True,'identity':'user','data':{'items':items,'has_more':False}}));sys.exit()
+ params=json.loads(a[4]);offset=int(params.get('page_token','0'));size=params['page_size'];more=len(items)>offset+size
+ print(json.dumps({'ok':True,'identity':'user','data':{'items':items[offset:offset+size],'has_more':more,'page_token':str(offset+size) if more else ''}}));sys.exit()
 if path=='/open-apis/im/v1/messages/mget':
  ids=json.loads(a[4])['message_ids'];items=[m for m in json.load(open(base+'/messages.json')) if m['message_id'] in ids]
  print(json.dumps({'ok':True,'identity':'user','data':{'items':items}}));sys.exit()

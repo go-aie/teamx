@@ -46,12 +46,12 @@ func (s selectionSample) audit(t *testing.T, dir string, claude bool, trace []li
 		t.Fatal("expected one fresh job")
 	}
 	raw, _ := json.Marshal(jobs[0])
-	if strings.Contains(string(raw), s.code) || strings.Contains(string(raw), s.other) || strings.Contains(string(raw), s.question) {
+	if strings.Contains(string(raw), s.code) || s.other != "" && strings.Contains(string(raw), s.other) || strings.Contains(string(raw), s.question) {
 		t.Fatal("body leaked into initial job")
 	}
 	index := strings.Index(*jobs[0].Inbox, "发布验证群")
 	other := strings.Index(*jobs[0].Inbox, "值班验证群")
-	if index < 0 || other < 0 || (index > other) != s.reverse {
+	if s.collect == nil && (index < 0 || other < 0 || (index > other) != s.reverse) {
 		t.Fatal("directory order")
 	}
 	t.Helper()
@@ -98,8 +98,17 @@ func (s selectionSample) auditNative(t *testing.T, dir string, claude bool, proo
 		}
 		data = append(data, raw...)
 	}
-	if strings.Contains(string(data), s.other) {
-		t.Fatal("unselected body")
+	for _, code := range []string{s.code, s.other} {
+		if code == "" {
+			continue
+		}
+		selected := strings.Contains(strings.Join(proofs, ""), code)
+		if (s.fault == "disable" || s.question != "" && code == s.other) && selected {
+			t.Fatal("unexpected private proof")
+		}
+		if strings.Contains(string(data), code) != selected {
+			t.Fatal("native history differs from confirmed selection")
+		}
 	}
 	// Count model-facing records only. Native queues and diagnostic events
 	// also mirror results, but are not deliveries to the model.
@@ -170,7 +179,13 @@ func (s selectionSample) auditNative(t *testing.T, dir string, claude bool, proo
 			logClaudeUsage(t, filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file)))))
 		}
 	} else {
-		logMemberCodexUsage(t, dir, reads+2)
+		turns := reads + 2
+		if s.question == "" && reads == 0 {
+			turns = 1 // Declining all streams closes selection without a work turn.
+		} else if s.fault == "disable" {
+			turns = reads
+		}
+		logMemberCodexUsage(t, dir, turns)
 	}
 }
 func (s selectionSample) save(t *testing.T, d remoteDM, dir string, claude bool, trace []link.Event, jobs []link.Job) {
@@ -251,7 +266,7 @@ func (s selectionSample) auditRecovery(t *testing.T, d remoteDM, dir string, cla
 		t.Fatal("wrong execution or exit")
 	}
 	raw, _ := json.Marshal(jobs)
-	if strings.Contains(string(raw), s.question) || strings.Contains(string(raw), s.other) || strings.Contains(string(raw), s.code) {
+	if strings.Contains(string(raw), s.question) || s.other != "" && strings.Contains(string(raw), s.other) || strings.Contains(string(raw), s.code) {
 		t.Fatal("premature body")
 	}
 	if s.fault == "missing" {

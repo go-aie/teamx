@@ -1332,8 +1332,10 @@ func (d *remoteDM) reopenRecovery(t *testing.T) {
 	d.m.config, d.m.workers = old.config, old.workers
 	// Synthetic notifications must age on the same clock after restart.
 	d.m.notifications.Clock = old.notifications.Clock
-	for source, adapter := range old.notificationAdapters {
-		if _, ok := adapter.Source.(remoteTextSource); ok {
+	// Keep the new manager's source and host bindings on restart.
+	for source, adapter := range d.m.notificationAdapters {
+		if supports := old.notificationAdapters[source].SupportsRemoteText; supports != nil {
+			adapter.SupportsRemoteText = supports
 			d.m.notificationAdapters[source] = adapter
 		}
 	}
