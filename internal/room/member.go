@@ -280,6 +280,8 @@ func (m *MemberAgent) status() MemberStatus {
 				v.State = "running"
 			} else if m.userStop != nil && m.userStop.WorkID == v.WorkID {
 				v.State, v.Reason = "blocked", "waiting_for_stop_settlement"
+			} else if m.remoteReleaseUnknown(v) {
+				v.State, v.Reason = "blocked", "remote_work_release_unknown"
 			} else if m.awaitingReceiptRecovery(v) {
 				result.Status = "recovering"
 			} else if m.state.Turn != nil && m.state.Turn.EndKind == "" && !m.continuationReady(v) && !m.canRecoverSession() && (m.state.Turn.Status == "failed" || m.state.Turn.Status == "interrupted") {
@@ -605,8 +607,12 @@ func (m *MemberAgent) roomReady() bool {
 	}
 	// This backend confirms at most one page per attempt. The remaining
 	// messages were in the original offer, so no newer wake-up is required.
+	return m.remoteMember() && m.state.Turn != nil && m.state.Turn.Status == "completed"
+}
+
+func (m *MemberAgent) remoteMember() bool {
 	b, ok := m.Backend.(interface{ memberRemote() bool })
-	return ok && b.memberRemote() && m.state.Turn != nil && m.state.Turn.Status == "completed"
+	return ok && b.memberRemote()
 }
 
 func (m *MemberAgent) inboxReady() bool {

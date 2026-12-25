@@ -3,6 +3,7 @@ package room
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -324,21 +326,42 @@ func TestWorkContinuationSuccessCheckpointReconciliation(t *testing.T) {
 }
 
 func TestWorkContinuationCandidateDoesNotProveDelivery(t *testing.T) {
-	h, s := unifiedReaderFixture(t, 1)
+	request := "请只回复代号 " + rand.Text()[:8]
+	h, s := newUnifiedReaderFixture(t, historyRoom(1, request), 10*time.Second)
 	s = admitContinuationTest(t, h, s, false)
-	readInputStream(t, s, "not-received", roomStreamRef(s.storage.id), 1, false)
+	page := s.workerPage()
+	content, err := page.Read(h.ctx)
+	if err != nil || content.More || !strings.Contains(content.Body, request) {
+		t.Fatal("missing original request", err)
+	}
+	if err := page.Confirm(h.ctx, rand.Text(), content.Body); !errors.Is(err, ErrIdentity) {
+		t.Fatal("same body with a different call", err)
+	}
 	w := inspectContinuation(t, s)
 	if len(w.Pages) != 1 || w.Pages[0].Evidence != nil || h.list(t).Members[0].ReadThrough != 0 {
 		t.Fatal("candidate was treated as consumed", w)
 	}
+	cursor, err := s.continuationHistoryCursor(h.ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := recoveryDirectory(t, s, cursor, "pending"); len(d.Streams) != 0 || d.Next != "" {
+		t.Fatal("candidate exposed as received history", d)
+	}
 	if err := finishContinuationTest(h, s, "failed"); err != nil {
 		t.Fatal(err)
 	}
-	w = inspectContinuation(t, s)
-	if w.Pages[0].Evidence != nil {
-		t.Fatal("failure fabricated evidence")
+	s = reopenContinuation(t, h, s)
+	reopened := inspectContinuation(t, s)
+	if reopened.WorkID != w.WorkID || !reflect.DeepEqual(reopened.Pages, w.Pages) || h.list(t).Members[0].ReadThrough != 0 {
+		t.Fatal("failure or reopen changed unconfirmed input", reopened)
 	}
-	if _, err := s.storage.prepareContinuation(h.ctx, inputstream.Execution{Generation: "blocked", Turn: s.execution.Turn + 1}, w.WorkID, w.Revision); !errors.Is(err, inputstream.ErrBusy) {
+	state, err := s.inputState(h.ctx)
+	if err != nil || len(state.Attempts) != 1 || state.Attempts[0].ID != w.Pages[0].ID || state.Attempts[0].Phase != "awaiting_confirmation" || state.Attempts[0].Received {
+		t.Fatal("lost pending receipt", state, err)
+	}
+	next := inputstream.Execution{Generation: "blocked", Turn: s.execution.Turn + 1}
+	if _, err := s.storage.prepareContinuation(h.ctx, next, reopened.WorkID, reopened.Revision); !errors.Is(err, inputstream.ErrBusy) {
 		t.Fatal("unconfirmed page did not block new execution", err)
 	}
 	if got := inspectContinuation(t, s); got.CurrentExecution != s.execution {

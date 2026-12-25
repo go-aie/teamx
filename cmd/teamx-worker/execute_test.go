@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -353,4 +354,75 @@ func TestSlowTerminalDoesNotBlockWorker(t *testing.T) {
 		}
 		flush()
 	})
+}
+
+// This device loses the proof response before releasing work. It never
+// creates a native Session or holds onto the page for the next operation.
+type interruptedPageDevice struct {
+	agent.PageComponent
+	opens int
+}
+
+func (d *interruptedPageDevice) Open(context.Context, agent.Launch, bool) (agent.Component, error) {
+	d.opens++
+	return d, nil
+}
+
+func (*interruptedPageDevice) Close(context.Context) error { return nil }
+
+func (*interruptedPageDevice) RunPage(ctx context.Context, _ []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
+	content, err := page.Read(ctx)
+	if err != nil || content.More || !errors.Is(page.Confirm(ctx, page.Call, content.Body), io.ErrUnexpectedEOF) {
+		return agent.TurnResult{}, link.ErrProtocol
+	}
+	return agent.TurnResult{}, codex.ErrMemberWorkPending
+}
+
+func TestMemberPendingReceiptWithoutSession(t *testing.T) {
+	scope := link.Scope{Account: "user", Space: "space", Execution: true, Members: true}
+	b := agent.ExecutionBinding{UserID: scope.Account, SpaceID: scope.Space, Generation: "gen",
+		MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "room", RoomInstance: "instance"}, AgentID: "agent", MembershipID: "member"}}
+	job := link.Job{ID: rand.Text(), Member: link.MemberOwner(b), Binding: b, Call: rand.Text(), Instructions: "role", BriefActivity: true}
+	d := &interruptedPageDevice{}
+	executor := func(dir string) link.Executor {
+		return deviceExecutor(dir, progress{quiet: true, emit: func(string) {}}, scope, func(link.Job) (turnFactory, error) {
+			return func(deviceTurn, string) opener { return d }, nil
+		})
+	}
+	root := t.TempDir()
+	_, err := executor(root)(t.Context(), job, func(_ context.Context, e link.Event) (link.Reply, error) {
+		if e.Call == job.Call && e.Kind == "page" {
+			return link.Reply{Page: &agent.PageContent{Body: "request"}}, nil
+		}
+		if e.Call == job.Call && e.Kind == "proof" && e.Body == "request" {
+			return link.Reply{}, io.ErrUnexpectedEOF
+		}
+		return link.Reply{}, link.ErrProtocol
+	})
+	if !errors.Is(err, link.ErrMemberWorkPending) {
+		t.Fatal("missing work outcome", err)
+	}
+	turn := link.Turn{ID: job.ID, Member: job.Member, Generation: b.Generation, Request: link.Digest(job)}
+	if _, err := recoverMember(root, job.Member, turn, ""); err == nil || link.TurnFailure(err) != "member_work_pending" {
+		t.Fatal("lost original exit receipt", err)
+	}
+
+	// A new operation writes its own receipt. Preserve the original evidence.
+	retry := t.TempDir()
+	owner := link.Fingerprint(job.Member)
+	if err := link.PrivateDirectory(filepath.Join(retry, owner)); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(owner, "receipt.json")
+	data, err := os.ReadFile(filepath.Join(root, log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(retry, log), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	job.ID, job.Resume = rand.Text(), true
+	if _, err := executor(retry)(t.Context(), job, nil); !errors.Is(err, link.ErrSource) || d.opens != 1 {
+		t.Fatal("missing native session must stop before Open", err, d.opens)
+	}
 }

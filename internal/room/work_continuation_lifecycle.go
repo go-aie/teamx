@@ -20,6 +20,7 @@ type workContinuationView struct {
 	NextAt             time.Time             `json:"next_at,omitempty"`
 	RetryGrants        uint64                `json:"retry_grants,omitempty"`
 	Reason             string                `json:"reason,omitempty"`
+	confirmedRoomEnd   bool
 }
 
 func (p *platformInputStorage) publishContinuation(v workContinuation) {
@@ -30,6 +31,9 @@ func (p *platformInputStorage) publishContinuation(v workContinuation) {
 	view := &workContinuationView{WorkID: v.WorkID, Revision: v.Revision, Execution: v.CurrentExecution, State: "pending", AutoResumeAttempts: v.AutoResumeAttempts, NextAt: v.NextAt, RetryGrants: v.RetryGrants}
 	locations := map[inputstream.Location]bool{}
 	for _, page := range v.Pages {
+		if page.Kind == "room" && page.Evidence != nil && page.Evidence.Received && page.Through == page.Snapshot.Through {
+			view.confirmedRoomEnd = true
+		}
 		for _, l := range page.Locations {
 			locations[l] = true
 		}

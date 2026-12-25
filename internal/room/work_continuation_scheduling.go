@@ -91,12 +91,21 @@ func (m *MemberAgent) continuationRotated(v *workContinuationView) bool {
 	return r != nil && r.Phase == "completed" && r.From == v.Execution.Generation && r.To == m.currentGeneration
 }
 
+// A joined device operation and a confirmed last page do not establish
+// whether work started. A crash can lose the outcome before TurnRecord
+// commits it, even if the original Session is still resumable.
+func (m *MemberAgent) remoteReleaseUnknown(v *workContinuationView) bool {
+	t := m.state.Turn
+	return v.confirmedRoomEnd && t != nil && t.EndKind == "service_interrupted" &&
+		t.WorkID == v.WorkID && workExecution(t) == v.Execution && m.remoteMember()
+}
+
 // Shared by Prompt admission and backend preparation. A pending root must not
 // rotate a backend during backoff, after exhaustion, or through an input gate.
 // Backend settlement and business outcome checks remain in the original owners.
 func (m *MemberAgent) continuationEligible(v *workContinuationView) bool {
 	t := m.state.Turn
-	return m.enabled && v.State != "blocked" && v.AutoResumeAttempts < 3 && !m.now().Before(v.NextAt) &&
+	return m.enabled && v.State != "blocked" && !m.remoteReleaseUnknown(v) && v.AutoResumeAttempts < 3 && !m.now().Before(v.NextAt) &&
 		!m.inboxPolling && m.inputStatus != nil && m.inputStatus.Blocked == "" &&
 		(m.sessionRecovery == nil || !m.sessionRecovery.Blocked &&
 			(!(m.RecoveryPending || m.sessionRecovery.Stage != "backend") || !m.now().Before(m.sessionRecovery.NextAt))) &&

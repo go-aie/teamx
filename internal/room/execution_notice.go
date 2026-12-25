@@ -96,6 +96,9 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 		return notice
 	}
 	if s.Status == "work_blocked" {
+		if w := s.WorkContinuation; w != nil && w.Reason == "remote_work_release_unknown" {
+			return &ExecutionNotice{Code: "work_blocked", Message: "设备已确认接收消息，但无法核实中断前是否已开始工作。已暂停续办，请先核对原操作和回复记录。"}
+		}
 		return &ExecutionNotice{Code: "work_blocked", Message: "本次处理受阻，输入材料已保留。请查看诊断详情，处理原因后重试。"}
 	}
 	if s.Error == "" {

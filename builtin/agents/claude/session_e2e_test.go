@@ -98,6 +98,20 @@ func TestClaudeReceiptLifecycle(t *testing.T) {
 			if !errors.Is(err, ErrWorkPending) || exit == nil {
 				t.Fatal("lost pending work", err, exit)
 			}
+			// The adapter checkpoint alone cannot restore the original thread.
+			// Keep the complete session untouched for the next iteration.
+			checkpoint, err := os.ReadFile(filepath.Join(l.StateDir, "claude.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			partial := l
+			partial.StateDir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(partial.StateDir, "claude.json"), checkpoint, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Open(t.Context(), partial, true); !errors.Is(err, errProof) {
+				t.Fatal("resumed without native history", err)
+			}
 		} else if err != nil || r.StopReason != "end_turn" || r.Text != "" || exit != nil {
 			t.Fatal(r, err, exit)
 		}
