@@ -593,7 +593,11 @@ func (s *dshSession) currentActivity() *backendDiagnostic {
 }
 
 func checkSessionGenerationSettled(path string) error {
-	return errors.Join(checkComputerFence(filepath.Join(filepath.Dir(path), "computer-execution.json"), filepath.Base(path)), savedFactory(path).CheckReset(path))
+	return checkGenerationExit(path, savedFactory(path))
+}
+
+func checkGenerationExit(path string, factory agent.Factory) error {
+	return errors.Join(checkComputerFence(filepath.Join(filepath.Dir(path), "computer-execution.json"), filepath.Base(path)), factory.CheckReset(path))
 }
 func isSessionGenerationEntry(name string) bool {
 	return name == "session.json.dsh" || strings.HasPrefix(name, "session.json.dsh-")

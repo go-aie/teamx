@@ -845,8 +845,8 @@ func TestRuntimeReconciliation(t *testing.T) {
 			t.Fatal("unverified replacement or lost receipt", err)
 		}
 	}
-	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true})
-	if code != 200 || report(s, list) != 200 || !p.Status().MemberRecovery {
+	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: link.MemberOffer{MemberRecovery: true}})
+	if code != 200 || report(s, list) != 200 || !p.Status().ForRuntime("writer").MemberInput().Transfer {
 		t.Fatal("recovery negotiation")
 	}
 	reject()
@@ -855,11 +855,11 @@ func TestRuntimeReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err = Open(p.path, scope)
-	if err != nil || p.Status().MemberRecovery || !p.current.Turns[job.ID].unreleased(job.Member, job.Runtime, *fresh.Recovery) {
+	if err != nil || p.Status().ForRuntime("writer").MemberInput().Transfer || !p.current.Turns[job.ID].unreleased(job.Member, job.Runtime, *fresh.Recovery) {
 		t.Fatal("restart must retain only the exit evidence", err)
 	}
-	s, code = p.handle(ctx, id, "connect", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true})
-	if code != 200 || report(s, list) != 200 || !p.Status().MemberRecovery {
+	s, code = p.handle(ctx, id, "connect", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: link.MemberOffer{MemberRecovery: true}})
+	if code != 200 || report(s, list) != 200 || !p.Status().ForRuntime("writer").MemberInput().Transfer {
 		t.Fatal("recovery renegotiation")
 	}
 	// After reconnect the old offer must reject both a bound resume
@@ -875,23 +875,98 @@ func TestRuntimeReconciliation(t *testing.T) {
 	// permits continuing a mixed operation on an older endpoint.
 	fresh.Recovery.PreviousFailure = link.ErrMemberWorkPending.Error()
 	fresh.Inbox, fresh.Selection = new(string), link.AdvanceRoom
-	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberRecovery: true, MemberResume: true, MemberInbox: true, MemberSelection: true})
-	if code != 200 || report(s, list) != 200 || !h.ExecutionScope().AllowsJob(fresh) || p.Status().SelectionRecovery {
+	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: link.MemberOffer{MemberRecovery: true, MemberResume: true, MemberInbox: true, MemberSelection: true}})
+	if code != 200 || report(s, list) != 200 || !h.ExecutionScope().AllowsJob(fresh) || p.Status().ForRuntime("writer").MemberInput().SelectionRecovery {
 		t.Fatal("private negotiation")
 	}
 	reject()
 	codex := fresh
-	codex.Backend, codex.Model = "", ""
+	codex.Runtime, codex.Backend, codex.Model, codex.Effort = "a", "", r.Model, r.Effort
 	if h.ExecutionScope().AllowsJob(codex) {
-		t.Fatal("fresh Codex inherited Claude transfer")
+		t.Fatal("fresh Codex inherited Claude selection transfer")
+	}
+	// The connection offers recovery even for a device with both runtimes.
+	// Removing selection must not grant single-page transfer to Codex.
+	codex.Inbox, codex.Selection = nil, ""
+	if status := p.Status().ForRuntime("writer").MemberInput(); !status.Transfer || !status.BoundResume {
+		t.Fatal("missing recovery offer on mixed device")
+	}
+	if h.ExecutionScope().AllowsJob(codex) {
+		t.Fatal("fresh Codex inherited Claude single-page transfer")
+	}
+	codex.Recovery = nil
+	if !h.ExecutionScope().AllowsJob(codex) {
+		t.Fatal("ordinary Codex job rejected")
+	}
+	// One connection, two Codex versions and a Claude member. Restrict
+	// each operation independently even when all headers are present.
+	offer := link.MemberOffer{MemberInbox: true, MemberSelection: true, SelectionRecovery: true, RunningInput: true}
+	syncOffer := func() {
+		t.Helper()
+		s, code := p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: offer})
+		if code != 200 || report(s, list) != 200 {
+			t.Fatal("runtime sync", code)
+		}
+	}
+	newer := r
+	newer.Version = "0.179.0"
+	list["a"] = newer
+	syncOffer()
+	reject() // Selection recovery alone cannot transfer even on Claude.
+	offer.MemberRecovery, offer.MemberResume = true, true
+	syncOffer()
+	status := p.Status()
+	writer := status.ForRuntime("writer").MemberInput()
+	a, b := status.ForRuntime("a").MemberInput(), status.ForRuntime("b").MemberInput()
+	if !writer.CanTransfer(true, true) || writer.RunningInput || !a.RunningInput || b.RunningInput ||
+		a.Transfer || a.BoundResume || !a.SelectionRecovery || !b.SelectionRecovery || !p.offers(fresh) {
+		t.Fatal("cross-runtime input capability", writer, a, b)
+	}
+	for _, name := range []string{"", "bad", "paused", "missing"} {
+		if status.ForRuntime(name).MemberInput() != (link.MemberInput{}) {
+			t.Fatal("unavailable runtime inherited offer", name)
+		}
+	}
+	codex.RunningInput = true
+	if !p.offers(codex) {
+		t.Fatal("verified instance lost running input")
+	}
+	codex.Runtime = "b"
+	if !h.ExecutionScope().AllowsJob(codex) || p.offers(codex) {
+		t.Fatal("older runtime inherited running input")
 	}
 	fresh.Inbox, fresh.Selection = nil, ""
 	fresh.Recovery.PreviousFailure = ""
 	fresh.Recovery.Request = link.Digest("changed")
 	reject()
 	fresh.Recovery.Request = link.Digest(job)
-	if _, code := connect(true); code != 200 || p.Status().MemberRecovery {
+	if _, code := connect(true); code != 200 || p.Status().ForRuntime("writer").MemberInput().Transfer {
 		t.Fatal("old worker inherited recovery")
 	}
 	reject()
+
+	// A changed report fences even a repeated claim. Still settle the
+	// original operation and leave the other member's receipt intact.
+	previous := job
+	job = codex
+	job.Runtime, job.Binding.MembershipID = "a", "second"
+	job.Member = link.MemberOwner(job.Binding)
+	syncOffer()
+	revision = p.Status().Revision
+	go func() {
+		_, err := p.RunMember(ctx, id, job, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil })
+		done <- err
+	}()
+	s, code = p.handle(ctx, id, "wait", link.Request{Session: c.Session, Revision: revision})
+	if code != 200 || len(s.Turns) != 1 || event("claim", "a", "") != 200 {
+		t.Fatal("running input claim", s)
+	}
+	list["a"] = r
+	syncOffer()
+	if event("claim", "a", "") != 409 || event("finish", "a", link.Digest(job)) != 200 {
+		t.Fatal("invalid execution or settlement after changed report")
+	}
+	if err := <-done; err != nil || p.Status().Capacity != 1 || !p.Status().CompletedMember(previous.ID, previous.Member, previous.Binding.Generation, link.Digest(previous)) {
+		t.Fatal("lost slot or unrelated exit", err)
+	}
 }

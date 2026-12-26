@@ -172,7 +172,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		if checked == nil {
 			return nil, codex.ErrRuntime
 		}
-		if j.Backend != "" || j.Member != "" && factory == nil || j.RunningInput && checked.Version() != codex.RunningInputVersion {
+		if j.Backend != "" || j.Member != "" && factory == nil || j.RunningInput && !codex.SupportsRunningInput(checked.Version()) {
 			return nil, link.ErrProtocol
 		}
 		target := codex.Selection{Model: j.Model, Effort: j.Effort}

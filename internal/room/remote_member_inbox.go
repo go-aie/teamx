@@ -9,7 +9,6 @@ import (
 	"strconv"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -43,7 +42,7 @@ func (f *remoteFactory) canSelect() bool {
 		return false
 	}
 	st := f.status()
-	return st.MemberInbox && st.MemberSelection && f.accepts(st)
+	return st.MemberInput().Selection && f.accepts(st)
 }
 
 // This is an observation, never an independent grant. Recheck the saved
@@ -101,27 +100,19 @@ func (a *privateInboxAccess) allows(e InboxEntry, rec inputstream.StoredRecord) 
 		rec.Group.Precision == "context" && rec.Group.Subscription == a.subscription
 }
 
-func (v remoteSession) legacyCodexThread() bool {
-	return v.Started && v.Choice.Backend == "" && !v.CodexInbox
-}
-
 func onlyRoomPending(d inputstream.Directory) bool {
 	return d.Pending == 1 && len(d.Streams) == 1 && d.Streams[0].Kind == "room"
 }
 
 // Direct delivery uses the same bound Room read and native page proof.
 // With no other input the proof itself releases work, without a selection turn.
-func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, saved *memberCheckpoint) error {
+func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, saved *memberCheckpoint, caps link.MemberInput) error {
 	s := t.input()
 	if s.roomDirectory == nil {
 		return nil
 	}
-	st := t.status()
 	mixed := s.private != nil && !onlyRoomPending(*s.roomDirectory)
-	if t.state.Choice.Backend == "" && !job.Resume {
-		t.state.CodexInbox = st.MemberInbox
-	}
-	if mixed && (!st.MemberSelection || !st.MemberInbox || t.state.legacyCodexThread()) {
+	if mixed && !caps.Selection {
 		return link.ErrAuthorization
 	}
 	if saved != nil && saved.More {
@@ -129,11 +120,11 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		if !saved.Inbox {
 			return nil
 		}
-		if !st.MemberInbox {
+		if !caps.Inbox {
 			return link.ErrAuthorization
 		}
 	} else {
-		if !st.MemberInbox || t.state.legacyCodexThread() {
+		if !caps.Inbox {
 			return nil
 		}
 		mode, err := s.roomSelection(ctx)
@@ -143,7 +134,7 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		if mode == link.AdvanceRoom && (t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
 			mode = link.RequiredRoom
 		}
-		if st.RunningInput && st.Report != nil && st.Report.Version == codex.RunningInputVersion && t.state.Choice.Backend == "" &&
+		if caps.RunningInput &&
 			s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
 			job.RunningInput, t.runningInput = true, true
 		}
@@ -348,9 +339,9 @@ func (p memberCheckpoint) matchesSelection(w workContinuation, a *privateInboxAc
 	return true
 }
 
-func (t *remoteTurn) resumeSelection(ctx context.Context, job *link.Job, p *memberCheckpoint) error {
+func (t *remoteTurn) resumeSelection(ctx context.Context, job *link.Job, p *memberCheckpoint, caps link.MemberInput) error {
 	s := t.input()
-	if !job.Resume || p.PendingOperation == "" || !t.status().SelectionRecovery || s.private == nil || p.Work != s.inputWorkID() {
+	if !job.Resume || p.PendingOperation == "" || !caps.SelectionRecovery || s.private == nil || p.Work != s.inputWorkID() {
 		return errors.New("private input selection interrupted; reconcile the original operation before continuing")
 	}
 	store := s.storage.store
@@ -365,9 +356,6 @@ func (t *remoteTurn) resumeSelection(ctx context.Context, job *link.Job, p *memb
 	}
 	job.Call = p.Call
 	job.Recovery = p.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), p.Body)
-	if !t.status().MemberExitMatches(job.Member, *job.Recovery) {
-		return link.ErrAuthorization
-	}
 	t.beginSelectionRecovery(job, p.Inbox)
 	t.requested = true
 	t.more = p.More
@@ -424,7 +412,7 @@ func (s *inputSession) privateHistoryEntry(l inputstream.Location) (InboxEntry, 
 	return entry, nil
 }
 
-// A fresh Claude session may adopt one complete text request and its
+// A replacement session may adopt one complete text request and its
 // confirmed private notifications. Never infer a transfer from missing
 // history, a partially read page, or a previous recovery attempt.
 func (p memberCheckpoint) transferableSelection(w workContinuation, a *privateInboxAccess, from string, missing bool, turn uint64) bool {

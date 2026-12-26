@@ -14,7 +14,7 @@ import (
 func TestMemberLifecycleBackendBoundary(t *testing.T) {
 	for _, name := range []string{
 		"session.go", "member.go", "rotation.go", "rotation_state.go",
-		"recovery.go", "automatic_recovery.go", "automatic_rotation.go",
+		"recovery.go", "automatic_recovery.go", "automatic_rotation.go", "model_recovery.go", "dsh_input_recovery.go",
 		"scheduling_state.go", "runtime_recovery.go", "model_apply.go",
 		"execution_notice.go", "ui_http.go", "turn_execution.go", "default_assistant.go",
 	} {

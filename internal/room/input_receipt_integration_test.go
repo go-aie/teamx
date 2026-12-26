@@ -34,18 +34,26 @@ type receiptTarget struct {
 
 func (r receiptTarget) call() string { return "mcp-" + r.NativeCall }
 
+// Zero for local delivery. The remote experiment retains the original
+// operation on the Server independently of the receiver's reply.
+type receiptRoute struct {
+	Device, Runtime, Operation, Request string
+}
+
 type receiverInput struct {
+	Route  receiptRoute
 	Target receiptTarget
 	Result mcp.CallToolResult
 }
 
 type receiverRecord struct {
+	Route         receiptRoute
 	Target        receiptTarget
 	Stage, Digest string
 }
 
-// The receiver owns the final transformation and acceptance. Only its
-// operation record survives exit. No Session, message, image or answer is saved.
+// The receiver owns final transformation and acceptance. Only the native
+// control retains content. Other durable records contain no text or images.
 func runInputReceiver(t *testing.T, dir string, wire []byte, mode string, transform func(*receiverInput)) (receiverRecord, string) {
 	t.Helper()
 	var in receiverInput
@@ -55,7 +63,7 @@ func runInputReceiver(t *testing.T, dir string, wire []byte, mode string, transf
 	if transform != nil {
 		transform(&in)
 	}
-	record := receiverRecord{Target: in.Target, Digest: inputstream.Digest(mustJSON(t, in.Result.Content))}
+	record := receiverRecord{Route: in.Route, Target: in.Target, Digest: inputstream.Digest(mustJSON(t, in.Result.Content))}
 	save := func(stage string) {
 		record.Stage = stage
 		if err := persistence.NewWriter(persistence.DefaultOperations()).Save(filepath.Join(dir, "receipt.json"), record, 4096); err != nil {
@@ -83,6 +91,38 @@ func runInputReceiver(t *testing.T, dir string, wire []byte, mode string, transf
 	switch mode {
 	case "answer":
 		return receiverRecord{}, answer
+	case "continue":
+		// A scripted consumer gets only the actual tool output. It has no
+		// previous Session or expected answer. The last instruction wins.
+		last := page.Entries[len(page.Entries)-1].Text
+		if _, tail, ok := strings.Cut(last, "\n"); ok {
+			last = tail
+		}
+		var reply string
+		if last != "撤回，不要回复。" {
+			var ok bool
+			if reply, ok = strings.CutPrefix(last, "请只回复代号 "); !ok || reply == "" {
+				t.Fatal("missing final instruction")
+			}
+		}
+		record.Stage = "accepted"
+		if err := json.NewEncoder(os.Stdout).Encode(continuationDecision{record, reply}); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(42)
+	case "native":
+		// Control only. Retain the actual final result at the consumer,
+		// and crash before any receipt reaches the Worker.
+		if err := persistence.NewWriter(persistence.DefaultOperations()).Save(filepath.Join(dir, "native.json"), in, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(42)
+	case "live":
+		record.Stage = "accepted"
+		if err := json.NewEncoder(os.Stdout).Encode(record); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(42)
 	case "before":
 		os.Exit(42)
 	case "accept", "after":
@@ -100,15 +140,23 @@ func runInputReceiver(t *testing.T, dir string, wire []byte, mode string, transf
 // itself and is never available to the verifier.
 func interruptInputReceiver(t *testing.T, dir string, wire []byte, mode string) error {
 	t.Helper()
+	if out := runReceiverProcess(t, dir, wire, mode); len(out) != 0 {
+		t.Fatalf("expected lost response, got %s", out)
+	}
+	return context.DeadlineExceeded
+}
+
+func runReceiverProcess(t *testing.T, dir string, wire []byte, mode string) []byte {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInputReceiptIndependentRecovery$")
 	cmd.Env = append(os.Environ(), "TEAMX_TEST_RECEIVER="+mode, "TEAMX_TEST_RECEIVER_DIR="+dir)
 	cmd.Stdin = bytes.NewReader(wire)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 42 || len(out) != 0 {
+	if !errors.As(err, &exit) || exit.ExitCode() != 42 {
 		t.Fatalf("receiver did not stop at %s: %v %s", mode, err, out)
 	}
-	return context.DeadlineExceeded
+	return out
 }
 
 // The only evidence source is the independently reopened receiver. A missing
@@ -118,16 +166,27 @@ func reconcileInputReceipt(ctx context.Context, s *inputSession, dir string) err
 	if err := readSnapshot(filepath.Join(dir, "receipt.json"), &record, 4096); err != nil {
 		return err
 	}
+	return verifyInputReceipt(ctx, s, record, receiptRoute{})
+}
+
+func verifyInputReceipt(ctx context.Context, s *inputSession, record receiverRecord, route receiptRoute) error {
+	if err := checkInputReceipt(ctx, s, record, route); err != nil {
+		return err
+	}
+	return s.receiveCall(ctx, record.Target.call())
+}
+
+func checkInputReceipt(ctx context.Context, s *inputSession, record receiverRecord, route receiptRoute) error {
 	// Recover the original operation from the Room coordinator. Neither the
 	// sender's in-memory copy nor a call chosen by the receiver is authoritative.
 	state, err := s.inputState(ctx)
 	if err != nil {
 		return err
 	}
-	if len(state.Attempts) != 1 || len(state.Calls) != 1 {
+	if len(state.Attempts) == 0 || len(state.Calls) != len(state.Attempts) || record.Route != route {
 		return ErrIdentity
 	}
-	a := state.Attempts[0]
+	a := state.Attempts[len(state.Attempts)-1]
 	native, ok := strings.CutPrefix(a.Request.ID, "mcp-")
 	want := receiptTarget{s.storage.id, s.execution, s.inputWorkID(), native}
 	if !ok || native == "" || record.Target != want || record.Stage != "accepted" ||
@@ -154,7 +213,7 @@ func reconcileInputReceipt(ctx context.Context, s *inputSession, dir string) err
 	if inputstream.Digest(blocks) != record.Digest {
 		return ErrRequest
 	}
-	return s.receiveCall(ctx, want.call())
+	return nil
 }
 
 func receiptTool(t *testing.T, s *inputSession, id, tool string, args any) *mcp.CallToolResult {
@@ -193,11 +252,25 @@ func readReceiptInput(t *testing.T, h *roomHarness, s *inputSession, code string
 		if stream.Kind == "room" && stream.Ref != "" {
 			target := receiptTarget{s.storage.id, s.execution, s.inputWorkID(), "read-1"}
 			result := receiptTool(t, s, target.call(), "inbox_read", inputstream.StreamReadRequest{Stream: stream.Ref})
-			return receiverInput{target, *result}
+			return receiverInput{Target: target, Result: *result}
 		}
 	}
 	t.Fatal("no Room in directory")
 	return receiverInput{}
+}
+
+func reopenReceiptTurn(t *testing.T, h *roomHarness, s *inputSession) *inputSession {
+	t.Helper()
+	s = reopenContinuation(t, h, s)
+	agent, err := h.store.LoadAgent(s.storage.id)
+	if err != nil || agent.Turn == nil || agent.Turn.Status != "running" {
+		t.Fatal("lost original running turn", err)
+	}
+	s, err = newInputSession(h.ctx, s.service, s.storage, agent.Turn.WorkGeneration, agent.Turn.Number, false, func(ctx context.Context) error { return ctx.Err() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 func TestInputReceiptIndependentRecovery(t *testing.T) {
@@ -281,15 +354,7 @@ func TestInputReceiptIndependentRecovery(t *testing.T) {
 				}
 			}
 			if mode == "request" || mode == "before" || mode == "after" {
-				s = reopenContinuation(t, h, s)
-				agent, err := h.store.LoadAgent(s.storage.id)
-				if err != nil || agent.Turn == nil || agent.Turn.Status != "running" {
-					t.Fatal("lost original running turn", err)
-				}
-				s, err = newInputSession(h.ctx, s.service, s.storage, agent.Turn.WorkGeneration, agent.Turn.Number, false, func(ctx context.Context) error { return ctx.Err() })
-				if err != nil {
-					t.Fatal(err)
-				}
+				s = reopenReceiptTurn(t, h, s)
 				checkPending(t)
 			}
 			err := reconcileInputReceipt(h.ctx, s, dir)

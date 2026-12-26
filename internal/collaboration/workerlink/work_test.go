@@ -33,7 +33,7 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -103,9 +103,47 @@ func TestDeviceRejectsDuplicateAndExcessTurns(t *testing.T) {
 	c := Connector{Hello: Hello{MaxWorkers: 2}, Execute: func(context.Context, Job, Send) (agent.TurnResult, error) { return agent.TurnResult{}, nil }}
 	a, b, d := Turn{ID: rand.Text(), Assignment: "first"}, Turn{ID: rand.Text(), Assignment: "second"}, Turn{ID: rand.Text(), Assignment: "third"}
 	for _, turns := range [][]Turn{{a, a}, {a, {ID: b.ID, Assignment: a.Assignment}}, {a, b, d}} {
-		if err := jobs.update(t.Context(), &c, turns); !errors.Is(err, ErrProtocol) || len(jobs) != 0 {
+		if err := jobs.update(t.Context(), &c, turns, nil); !errors.Is(err, ErrProtocol) || len(jobs) != 0 {
 			t.Fatal("invalid claims started", err)
 		}
+	}
+}
+
+// A matching request digest cannot make an older runtime
+// execute another instance's running input protocol.
+func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
+	b := agent.ExecutionBinding{UserID: "u", SpaceID: "s", Generation: "g",
+		MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "room", RoomInstance: "one"}, AgentID: "agent", MembershipID: "m"}}
+	j := Job{Runtime: "old", ID: rand.Text(), Member: MemberOwner(b), Binding: b, Instructions: "role", BriefActivity: true, Call: rand.Text(), RunningInput: true}
+	turn := Turn{ID: j.ID, Runtime: j.Runtime, Member: j.Member, Generation: b.Generation, Request: Digest(j)}
+	c := Connector{Origin: "https://example.org", Hello: Hello{MemberTools: MemberTools, Scope: Scope{Account: "u", Space: "s", Execution: true, Members: true}}}
+	c.MemberInbox, c.RunningInput = true, true
+	c.Runtimes = map[string]Runtime{"old": {Execute: func(context.Context, Job, Send) (agent.TurnResult, error) {
+		t.Fatal("unsupported job reached executor")
+		return agent.TurnResult{}, nil
+	}}}
+	finished := false
+	c.Client = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		var e Event
+		if json.NewDecoder(req.Body).Decode(&e) != nil || e.Runtime != turn.Runtime || e.Operation != turn.ID {
+			t.Fatal("wrong operation")
+		}
+		w := httptest.NewRecorder()
+		switch e.Kind {
+		case "claim":
+			json.NewEncoder(w).Encode(Reply{Job: &j})
+		case "finish":
+			finished = e.Request == turn.Request && e.Failure == TurnFailure(ErrProtocol)
+			json.NewEncoder(w).Encode(Reply{})
+		default:
+			t.Fatal(e.Kind)
+		}
+		return w.Result(), nil
+	})}
+	c.runJob(t.Context(), turn, Report{Agent: "codex", Version: "0.178.0"})
+	if !finished {
+		t.Fatal("rejected claim did not settle")
 	}
 }
 
@@ -259,7 +297,7 @@ func TestSourceRetry(t *testing.T) {
 						t.Fatal(turn, confirmed)
 					}
 				}
-				c.runJob(ctx, Turn{ID: job.ID})
+				c.runJob(ctx, Turn{ID: job.ID}, Report{})
 				wantFinish := 1
 				if lostFinish {
 					wantFinish++
@@ -337,7 +375,7 @@ func TestReconcileLostReceipt(t *testing.T) {
 			}
 			acknowledged++
 		}
-		c.runJob(ctx, turn)
+		c.runJob(ctx, turn, Report{})
 		if recovered != 1 || sent != 2 || acknowledged != 1 {
 			t.Fatal(recovered, sent, acknowledged)
 		}

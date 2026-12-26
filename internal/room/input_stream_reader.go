@@ -17,12 +17,15 @@ type inputSourceUnavailable struct{ Reason string }
 func (e *inputSourceUnavailable) Error() string { return e.Reason }
 
 func (s *inputSession) entries(a inputstream.ReadAttempt) ([]InboxEntry, error) {
-	return inputOwnerValue(context.Background(), s.storage, "read_entries", func(ctx context.Context) ([]InboxEntry, error) { return s.entriesOwned(a) })
-}
-func (s *inputSession) entriesOwned(a inputstream.ReadAttempt) ([]InboxEntry, error) {
 	p := s.storage
-	p.store.mu.Lock()
-	defer p.store.mu.Unlock()
+	return inputOwnerValue(context.Background(), p, "read_entries", func(context.Context) ([]InboxEntry, error) {
+		p.store.mu.Lock()
+		defer p.store.mu.Unlock()
+		return p.admittedEntriesLocked(a)
+	})
+}
+
+func (p *platformInputStorage) admittedEntriesLocked(a inputstream.ReadAttempt) ([]InboxEntry, error) {
 	if err := p.checkLocked(); err != nil {
 		return nil, err
 	}

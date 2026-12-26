@@ -101,6 +101,22 @@ func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agen
 	}
 	return agent.RuntimeIdentity{Version: s.Report.Version}, ctx.Err()
 }
+
+// Only the legacy Codex wire encoding fixes Inbox registrations at thread
+// creation. Never infer registration on an existing thread from a new report.
+func (v remoteSession) legacyCodexThread() bool {
+	return v.Started && v.Choice.Backend == "" && !v.CodexInbox
+}
+
+func (v *remoteSession) threadInput(caps link.MemberInput) link.MemberInput {
+	if v.legacyCodexThread() {
+		caps.Inbox, caps.Selection, caps.SelectionRecovery, caps.RunningInput = false, false, false, false
+	} else if !v.Started && v.Choice.Backend == "" && v.Tools == link.MemberTools {
+		v.CodexInbox = caps.Inbox
+	}
+	return caps
+}
+
 func readRemote(dir string) (remoteSession, error) {
 	var v remoteSession
 	err := persistence.ReadJSON(filepath.Join(dir, "remote.json"), &v, 128<<10)
@@ -433,6 +449,11 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	} else if c.state.Choice != (remoteChoice{}) {
 		return zero, errors.New("请升级原设备的 TeamX Worker，以核对已有会话的模型和推理强度")
 	}
+	// Reject a changed runtime or missing exit before clearing the original
+	// association. The proxy checks again under its reservation lock.
+	if !s.AllowsMemberInput(job) {
+		return zero, link.ErrAuthorization
+	}
 	// Keep the original association only in this invocation while the
 	// bound resume is running. A crash cannot inherit its release decision.
 	var pendingPage string
@@ -475,21 +496,28 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if t.confirmed && page != nil {
 		c.state.Started = true
 	}
-	if settled := c.proxy.Status(); !settled.Pending(job.ID) {
+	if settled := c.status(); !settled.Pending(job.ID) {
 		completed := c.state.completed(settled)
+		before, after := s.MemberInput(), settled.MemberInput()
+		exitMatches := func(failure error) bool {
+			return settled.MemberExitMatches(job.Member, link.MemberRecovery{
+				Operation: job.ID, Request: c.state.Request, Generation: job.Binding.Generation, PreviousFailure: failure.Error(),
+			})
+		}
 		if err == link.ErrMemberHistoryMissing && !job.SelectionRecovery() && job.Resume && job.Recovery != nil && pendingPage != "" &&
-			completed && !t.confirmed && !t.usedTool && ctx.Err() == nil && c.state.Page != nil {
+			completed && exitMatches(err) &&
+			!t.confirmed && !t.usedTool && ctx.Err() == nil && c.state.Page != nil {
 			p := c.state.Page
 			p.PendingOperation, p.PendingRequest, p.PendingPage = job.ID, c.state.Request, pendingPage
 			err = errMemberHistoryMissing
 		}
 		if t.selection != "" && err == link.ErrMemberWorkPending && completed && !t.usedTool && ctx.Err() == nil &&
-			job.Recovery == nil && s.SelectionRecovery && settled.SelectionRecovery && c.state.Page != nil &&
-			c.status().MemberExitMatches(job.Member, link.MemberRecovery{Operation: job.ID, Request: c.state.Request, Generation: job.Binding.Generation}) && t.rememberSelection(ctx) {
+			job.Recovery == nil && before.SelectionRecovery && after.SelectionRecovery && c.state.Page != nil &&
+			exitMatches(err) && t.rememberSelection(ctx) {
 			err = &memberWorkPending{err}
 		}
 		if t.selection == "" && err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
-			if s.MemberRecovery && settled.MemberRecovery && job.Backend == link.Claude && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
+			if before.Transfer && after.Transfer && exitMatches(err) && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
 				t.rememberUnreleasedPage(ctx)
 			}
 			err = &memberWorkPending{err}
@@ -714,7 +742,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		return v, ErrIdentity
 	}
 	if t.state.Member != "" {
-		if e.Kind == "authorize" && t.page != nil && (e.Call == t.page.Call && t.selection == "" || e.Call == t.rootCall) && t.state.Choice.Backend == link.Claude {
+		if e.Kind == "authorize" && t.page != nil && (e.Call == t.page.Call && t.selection == "" || e.Call == t.rootCall) {
 			return v, nil // Proxy checked the live grant under the operation lock.
 		}
 		t.usedTool = true

@@ -24,6 +24,18 @@ func savedFactory(dir string) agent.Factory {
 }
 
 var defaultBackendFactory = dshfactory.NewFactory()
+var errBackendPaused = dshfactory.ErrMemberPaused
+var errBackendDisabled = dshfactory.ErrBackendDisabled
+
+// The host owns the private snapshot. Only the selected checker can interpret
+// it as corroboration, and it gets no access to live activity or the Store.
+func savedToolDiagnostic(dir string) (agent.ToolDiagnostic, bool) {
+	var d backendDiagnostic
+	if readSnapshot(filepath.Join(dir, "dsh-turn.json"), &d, maxPrivateFileBytes) != nil {
+		return agent.ToolDiagnostic{}, false
+	}
+	return agent.ToolDiagnostic{Turn: d.TurnNumber, Error: d.Error, Tools: d.Result.Tools}, true
+}
 
 // A value view of the assembled profile. Read it after bindAssignment for
 // the generation's tools. Neither the binding nor a device report grants access.

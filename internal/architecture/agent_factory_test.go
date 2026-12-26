@@ -59,7 +59,7 @@ func TestAgentFactoryDependencyBoundary(t *testing.T) {
 					return true
 				}
 				switch sel.Sel.Name {
-				case "Open", "Resume", "CheckResume", "CheckReset", "CheckResumeConfig", "InspectRuntime":
+				case "Open", "Resume", "CheckResume", "CheckReset", "CheckResumeConfig", "InspectRuntime", "LastSingleToolResult", "LastModelRejection":
 					t.Errorf("%s: %s bypasses the selected backend factory", name, sel.Sel.Name)
 				}
 				return true

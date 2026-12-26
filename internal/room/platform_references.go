@@ -119,6 +119,25 @@ func (m *roomManager) bindPlatformReferences(svc *service) {
 		}
 		return resolve(ctx, svc, source)
 	}
+	svc.authorizeReceipt = func(id MemberIdentity, entries []InboxEntry) (func(), error) {
+		// The input owner already holds Store.mu. Never wait for a manager
+		// that may be waiting on this Room or its actors.
+		if !m.mu.TryLock() {
+			return nil, ErrBusy
+		}
+		current, _ := m.runtimeServiceLocked(id.RoomIdentity)
+		if current != svc || m.closing || svc.closing.Load() || svc.restarting.Load() {
+			m.mu.Unlock()
+			return nil, ErrIdentity
+		}
+		for _, entry := range entries {
+			if err := m.checkInboxSourceLocked(id.RoomIdentity, entry.Item.Source); err != nil {
+				m.mu.Unlock()
+				return nil, err
+			}
+		}
+		return m.mu.Unlock, nil
+	}
 	svc.materialAttachments = svc.roomMaterialAttachments(&materialAttachments{download: m.downloadAttachment, check: m.checkMaterialAttachments, checkInbox: m.checkMCPInboxSources})
 	svc.beginPlatformMemberChange = func(ctx context.Context, id MemberIdentity) (func(), error) {
 		return m.beginPlatformMemberChange(ctx, svc, id)

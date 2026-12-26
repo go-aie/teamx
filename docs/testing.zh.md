@@ -610,6 +610,14 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Agent 输入工作续办
 
+本地验证实例能力和旧端回退时，先跑 WorkerLink 两端，再跑 Room 的混合设备与恢复场景。夹具在同一连接上提供 Claude Code 和两个 Codex 版本，覆盖重连、预检变化、错实例、退出结清、旧线程、停止与撤权。DSH 用本地装配单独复核。以下命令无需模型账号。
+
+```sh
+go test -race -count=1 ./internal/collaboration/workerlink/... ./cmd/teamx-worker
+go test -race -tags=integration -count=1 ./internal/room -run '^Test(RemoteMember|RemoteGroupConversation|InputReceiptCorrectionDisconnect|InputUpdates)'
+go test -race -tags=integration -count=1 ./internal/agent/dsh ./builtin/agents/dsh -run '^Test(InputBridge|RunningInput|BootSettlement|CloseExitDeterminesResumeEligibility|FailedSession|ProviderFailureAllows|Resume|NormalResume|Factory)'
+```
+
 Claude Code 私信用上文[外部成员](#外部成员)的 CLI 和模型配置。以下命令会调用真实模型。`claude-auto-pairs` 交替三组比较原生、正常 Worker、指定复用、手动轮换、自动复用及复用失败后自动换代。自动路径保留实际退避，耗时包含首次等待 15 秒及复用失败后的 1 分钟。`claude-auto-threshold` 单独验证轮数到限。`claude-recovery-faults` 核对旧协议下的原生记录缺失、已发布后中断、发布回包丢失和退出回执未确认。只复验原有四组对照可使用 `claude-recovery-pairs`。可将 `TEAMX_D3A_OUTPUT` 指向私有目录，保留首次中断时的原生会话和检查点，其中包含测试消息。
 
 ```sh
@@ -664,6 +672,26 @@ done
 for mode in d6a-claude-page d6a-claude d6a-codex-page d6a-codex; do
   TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
 done
+```
+
+**接收证明与更正恢复（D2b～D2d）** [更正对照](../internal/room/input_receipt_correction_integration_test.go)覆盖回执丢失、Room 已提交但协调器未结清、WorkerLink 丢回包以及清空旧页缓存后的两种续办路径。先检查 DSH 同文异调用不能补证、混合设备的换代声明不能给 Codex 单页接手授权。DSH 需要[锁定的探针依赖和 Node](../scripts/agent_running_input_probe/README.zh.md)。两项 CLI 对照使用隔离目录和本地固定响应，无需模型账号。分别指定 Codex 0.179.0 和 Claude Code 2.1.132。
+
+```sh
+go test -race -count=1 -v ./internal/room ./internal/collaboration/workerlink/server -run '^Test(InputReceiptRecoveryFromSettledHistory|RoomConfirmationReopensSamePageProof|RuntimeReconciliation)$'
+go test -tags=integration -count=3 -v ./internal/room -run '^Test(InputReceiptIndependent(Recovery|Integrity)|WorkContinuationRecoveryPaths|InputReceiptCorrectionRecovery)$'
+go test -race -tags=integration -count=3 -v ./internal/room -run '^TestInputReceiptCorrection(Windows|Disconnect)$'
+node --test scripts/agent_running_input_probe/receipt.test.mjs internal/agent/dsh/input_bridge_test.mjs
+TEAMX_D2B_CODEX="$HOME/.codex/packages/app-server-daemon/current/bin/codex" go test -race -tags=e2e -count=3 -v ./builtin/agents/codex -run '^TestCodexInboxObservation$'
+TEAMX_A8A_CLAUDE="$HOME/.local/bin/claude" go test -race -tags=e2e -count=3 -v ./builtin/agents/claude -run '^TestClaude(InboxObservation|ReceiptLifecycle)$'
+```
+
+[Codex 探针](../builtin/agents/codex/inbox_observation_e2e_test.go)的 `adapter-short-write` 模拟交付前少传一个字节。`long` 和 `multi` 发送完整页，用例通过表示复现了接收后工具输出中间被省略。预算和 JSON 转义只在探针里调整。[Claude Code 探针](../builtin/agents/claude/inbox_observation_e2e_test.go)对照受限读取、同批额外调用、直接交付及用户消息回显，确认后撤权。长页另核对 MCP 原始结果和会话文件引用。两端的 `long-compact` 保持原文不变，只关闭 HTML 转义。查看每个子用例及 SKIP，区分实时回显、原生证明和工作放行。
+
+**DSH 退出后的补证与模型修复（D2e）** 使用旧格式记录和替换后端分别验证两项[只读检查](../agent/recovery.go)。核对错误调用、缺失诊断、未退出、用户停止、Work 变化及来源撤权均保留未确认页。普通 ACP 错误或已调用工具的回合不能获得额外重试。使用本地夹具，无需模型账号。
+
+```sh
+go test -race -tags=integration -count=1 -v ./internal/room -run '^Test(InputReceiptRecovery|ModelRejection|ModelRepairAfterFailedDirectShutdown|ModelRotationRenewsOnlyRejectedWork|PlatformAttachmentTodosAndRetiredSubscription)'
+go test ./internal/architecture
 ```
 
 **Codex 工作中收到更正（D6b）** 受控测试核对当前线程及原生工作回合、结束竞争、断线、追加页与工作权限。真实对照在上述 D4a 隔离子 shell 内运行，需 Codex 0.179.0 和有效的 ChatGPT 登录。沿用 D6a 的历史查询触发点。D6a 组移除新能力声明，要求两次 TeamX 执行。D6b 组要求同一次执行的两个不同 Call 分别证明原页与追加页，追加页必须由 `inbox_read` 读取，最终只发布一次 NEW。对照时固定模型和推理档位，保留所有失败和未触发样本。

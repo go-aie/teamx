@@ -9,18 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/klauspost/compress/zstd"
 )
 
-func saveRejectedModelTurn(t *testing.T, dir string, id MemberIdentity, turn uint64) {
+func saveModelFailure(t *testing.T, dir string, id MemberIdentity, turn uint64, status int, tool bool) {
 	t.Helper()
 	policy, _ := json.Marshal(policyContext{MemberIdentity: id, CurrentTurn: turn})
+	var call string
+	seq := 2
+	if tool {
+		call = `{"seq":2,"type":"tool/call","data":{"turn":1,"step":1,"callId":"call","name":"send","arguments":"{}"}}` + "\n"
+		seq++
+	}
 	data := fmt.Sprintf(`{"type":"session","id":"original","cwd":"workspace","version":4}
 {"seq":0,"type":"turn/start","data":{"turn":1}}
 {"seq":1,"type":"user/message","data":{"role":"user","content":[{"type":"text","text":%q}]}}
-{"seq":2,"type":"turn/end","data":{"turn":1,"reason":{"kind":"error","error":{"status":401}}}}
-`, "Member policy context (JSON):\n"+string(policy)+"\n")
+%s{"seq":%d,"type":"turn/end","data":{"turn":1,"reason":{"kind":"error","error":{"status":%d}}}}
+`, "Member policy context (JSON):\n"+string(policy)+"\n", call, seq, status)
 	path := filepath.Join(dir, "home", "sessions", "workspace", "original", "session.v4.jsonl.zstd")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -66,11 +73,24 @@ func TestModelRotationRenewsOnlyRejectedWork(t *testing.T) {
 	generation := filepath.Join(dir, s.CurrentGeneration)
 	target := testModelTarget(t, f.id, credentials)
 	r := &rotationRecord{MemberIdentity: f.id, Reason: "model_change", ModelTarget: &target, From: s.CurrentGeneration}
-	saveRejectedModelTurn(t, generation, f.id, 3)
+	saveModelFailure(t, generation, f.id, 3, 401, false)
 	if modelRejection(dir, s.Agent.Turn, r) != "" {
 		t.Fatal("accepted stale provider failure")
 	}
-	saveRejectedModelTurn(t, generation, f.id, 4)
+	saveModelFailure(t, generation, f.id, 4, 0, false)
+	if modelRejection(dir, s.Agent.Turn, r) != "" {
+		t.Fatal("generic ACP failure authorized repair")
+	}
+	saveModelFailure(t, generation, f.id, 4, 401, true)
+	if modelRejection(dir, s.Agent.Turn, r) != "" {
+		t.Fatal("model error after a tool call authorized repair")
+	}
+	saveModelFailure(t, generation, f.id, 4, 401, false)
+	unrelated := *s.Agent.Turn
+	unrelated.Error += "\nadditional close failure"
+	if modelRejection(dir, &unrelated, r) != "" {
+		t.Fatal("unrelated shutdown failure authorized repair")
+	}
 	if modelRejection(dir, s.Agent.Turn, r) == "" {
 		t.Fatalf("rejection not recognized: %+v", s.Agent.Turn)
 	}
@@ -121,7 +141,7 @@ func TestModelRepairAfterFailedDirectShutdown(t *testing.T) {
 	}
 	opts := adapterOptions(store, id)
 	dir := filepath.Join(filepath.Dir(opts.StatePath), s.CurrentGeneration)
-	saveRejectedModelTurn(t, dir, id, agent.TurnNumber)
+	saveModelFailure(t, dir, id, agent.TurnNumber, 401, false)
 	state, err := store.loadScheduling(id)
 	if err != nil {
 		t.Fatal(err)
@@ -190,5 +210,43 @@ func TestModelRepairAfterFailedDirectShutdown(t *testing.T) {
 	}
 	if store.repairedDirectShutdown(room, failure) {
 		t.Fatal("explicit pause overridden")
+	}
+}
+
+type modelCheckFactory struct {
+	agent.Factory
+	want agent.FailedTurn
+}
+
+func (f modelCheckFactory) RejectedModelShutdown(turn agent.FailedTurn) string {
+	if turn != f.want {
+		return ""
+	}
+	return "original shutdown"
+}
+
+func TestModelRejectionUsesOriginalGeneration(t *testing.T) {
+	dir := t.TempDir()
+	id := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "r", RoomInstance: "i"}, MembershipID: "m", AgentID: "a"}
+	r := rotationRecord{MemberIdentity: id, ModelTarget: &modelSessionSnapshot{}, Reason: "model_change", From: initialSessionGeneration(SessionOptions{StatePath: "session.json"}), To: "replacement"}
+	turn := TurnRecord{WorkID: "work", WorkGeneration: r.From, Number: 2, Status: "failed", StopIntent: stopIntentNone, Error: "request rejected"}
+	original := defaultBackendFactory
+	defer func() { defaultBackendFactory = original }()
+	defaultBackendFactory = struct{ agent.Factory }{original}
+	if modelRejection(dir, &turn, &r) != "" {
+		t.Fatal("missing check authorized repair")
+	}
+	defaultBackendFactory = modelCheckFactory{original, agent.FailedTurn{MemberIdentity: id, StateDir: filepath.Join(dir, r.From), Turn: turn.Number, Failure: turn.Error}}
+	if modelRejection(dir, &turn, &r) != "original shutdown" {
+		t.Fatal("lost original rejection")
+	}
+	stopped := turn
+	stopped.StopIntent = stopIntentUser
+	different := turn
+	different.WorkGeneration = r.To
+	manual := r
+	manual.Reason = "manual"
+	if modelRejection(dir, &stopped, &r) != "" || modelRejection(dir, &different, &r) != "" || modelRejection(dir, &turn, &manual) != "" {
+		t.Fatal("backend evidence bypassed repair eligibility")
 	}
 }

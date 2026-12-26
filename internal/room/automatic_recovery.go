@@ -147,7 +147,9 @@ func (s *service) checkSessionRecovery(id MemberIdentity) error {
 				return p.continuationBarrierLocked(v)
 			})
 			if errors.Is(err, inputstream.ErrBusy) {
-				err = p.run(context.Background(), "recover_receipt", p.recoverInputReceipt)
+				err = p.run(context.Background(), "recover_receipt", func(context.Context) error {
+					return p.recoverInputReceipt(s.authorizeReceipt)
+				})
 			}
 			if err != nil {
 				return fmt.Errorf("input work delivery requires settlement: %w", err)

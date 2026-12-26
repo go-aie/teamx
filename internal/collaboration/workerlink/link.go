@@ -131,20 +131,21 @@ const CodexRunningInput = "codex-room/v1"
 const RoomInbox = "room-inbox/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
+// MemberOffer contains only connection headers. Never serialize these in
+// a v1 request, persist them on a device grant, or treat them as authority.
+type MemberOffer struct {
+	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
+	MemberResume, MemberRecovery, MemberRead                      bool
+}
+
 type Request struct {
-	RunningInput      bool              `json:"-"`
-	SelectionRecovery bool              `json:"-"`
-	MemberSelection   bool              `json:"-"`
-	MemberInbox       bool              `json:"-"`
-	MemberResume      bool              `json:"-"`
-	MemberRecovery    bool              `json:"-"`
-	RuntimeList       bool              `json:"-"`
-	Runtimes          map[string]Report `json:",omitzero"`
-	MemberRead        bool              `json:"-"`
-	Session           string
-	Hello             *Hello `json:",omitempty"`
-	Revision          string
-	Report            *Report `json:",omitempty"`
+	MemberOffer `json:"-"`
+	RuntimeList bool              `json:"-"`
+	Runtimes    map[string]Report `json:",omitzero"`
+	Session     string
+	Hello       *Hello `json:",omitempty"`
+	Revision    string
+	Report      *Report `json:",omitempty"`
 }
 type Turn struct {
 	Runtime        string `json:",omitempty"`
@@ -167,15 +168,9 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
-	RunningInput         bool
-	SelectionRecovery    bool
-	MemberSelection      bool
-	MemberInbox          bool
-	MemberResume         bool
+	MemberOffer
 	Runtimes             map[string]Runtime
 	OnIncompatible       func()
-	MemberRecovery       bool
-	MemberRead           bool
 	OnConnection         func(online bool)
 	OnReceipt            func(Turn, bool)
 	Execute              Executor
@@ -401,7 +396,11 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 			}
 			if err == nil {
 				connection(true)
-				if err = active.update(ctx, c, s.Turns); err != nil {
+				reports := probes.reports
+				if receipt.Report != nil && c.Runtimes == nil {
+					reports = map[string]Report{"": *receipt.Report}
+				}
+				if err = active.update(ctx, c, s.Turns, reports); err != nil {
 					return err
 				}
 				delay = time.Second

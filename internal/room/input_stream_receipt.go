@@ -1,35 +1,18 @@
 package room
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
-// The client hashes the final rendered business body. Canonicalization ignores
-// object key order/whitespace while preserving all values and array order.
 func inputBodyDigest(data []byte) (string, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var body any
-	if err := decoder.Decode(&body); err != nil {
-		return "", err
-	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(body); err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(bytes.TrimSuffix(buffer.Bytes(), []byte("\n")))
-	return hex.EncodeToString(sum[:]), nil
+	return inputstream.BodyDigest(data)
 }
 
 // A client timeout can precede server preparation cleanup. Close admission and

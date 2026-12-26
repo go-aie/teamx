@@ -422,21 +422,30 @@ func connectNamed(t *testing.T, ts *httptest.Server, p *server.Proxy, key string
 }
 func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report, names ...string) func() {
 	t.Helper()
+	var reports map[string]link.Report
+	if names != nil {
+		reports = make(map[string]link.Report, len(names))
+		for _, name := range names {
+			reports[name] = report
+		}
+	}
+	return connectInventoryExecutor(t, ts, p, key, session, scope, limit, execute, report, reports)
+}
+func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report, reports map[string]link.Report) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context, link.State) link.Report { return report }}
 	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
 		c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
-		c.RunningInput = report.Agent == "codex"
-		c.MemberRead = true
-		c.MemberRecovery = report.Agent == link.Claude
-		c.MemberResume = c.MemberRecovery
+		// Production offers all supported protocols on the connection.
+		c.RunningInput, c.MemberRead, c.MemberRecovery, c.MemberResume = true, true, true, true
 	}
 	c.Execute = execute
-	if names != nil {
+	if reports != nil {
 		c.Runtimes = map[string]link.Runtime{}
-		for _, name := range names {
+		for name, report := range reports {
 			c.Runtimes[name] = link.Runtime{Backend: report.Agent, Probe: func(context.Context) link.Report { return report }, Execute: execute}
 		}
 	}
@@ -445,10 +454,10 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 	deadline := time.Now().Add(4 * time.Second)
 	for {
 		s := p.Status()
-		if names != nil && len(s.Runtimes) == len(names) && !slices.ContainsFunc(names, func(name string) bool { return s.Runtimes[name] != report }) {
+		if reports != nil && maps.Equal(s.Runtimes, reports) {
 			break
 		}
-		if names == nil && s.Capacity > 0 && s.Report != nil && *s.Report == report {
+		if reports == nil && s.Capacity > 0 && s.Report != nil && *s.Report == report {
 			break
 		}
 		if time.Now().After(deadline) {

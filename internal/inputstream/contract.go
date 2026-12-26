@@ -43,6 +43,25 @@ func Ref(prefix string, values ...any) string {
 	return prefix + hex.EncodeToString(h[:])
 }
 func Digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// BodyDigest hashes the final rendered business body. Canonicalization ignores
+// object key order/whitespace while preserving all values and array order.
+func BodyDigest(data []byte) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var body any
+	if err := decoder.Decode(&body); err != nil {
+		return "", err
+	}
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(body); err != nil {
+		return "", err
+	}
+	return Digest(bytes.TrimSuffix(buffer.Bytes(), []byte("\n"))), nil
+}
+
 func validKey(s string) bool {
 	return s != "" && len(s) <= 4096 && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }

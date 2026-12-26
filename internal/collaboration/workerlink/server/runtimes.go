@@ -66,6 +66,15 @@ func (v Status) ForRuntime(id string) Status {
 	return v
 }
 
+func (v Status) MemberInput() link.MemberInput {
+	return v.offer.MemberInput(v.Report)
+}
+
+func (v Status) AllowsMemberInput(j link.Job) bool {
+	return j.Runtime == v.Runtime && v.offer.AllowsInput(v.Report, j) &&
+		(j.Recovery == nil || v.MemberExitMatches(j.Member, *j.Recovery))
+}
+
 func (v Status) MatchesRequest(operation, runtime, request string) bool {
 	t, ok := v.turns[operation]
 	return ok && t.Runtime == runtime && t.Request == request

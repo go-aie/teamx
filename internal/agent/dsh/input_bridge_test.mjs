@@ -95,15 +95,24 @@ test('final body proof excludes replaced MCP output and unsuccessful or truncate
     // canonical value must not manufacture evidence of final body reception.
     events.get('tools/result')(exec,{isError:false,content:[{type:'text',text:'output withheld'}],value:{content:[{type:'text',text:'{"entries":[1],"remaining_entries":0}'}]}});
     await events.get('agent/request')({agent},async()=>{});assert.deepEqual(receipts,[]);
-    for(const value of [
-      {kind:'foreground',exitCode:1,stdout:{text:'',truncated:false}},
-      {kind:'foreground',exitCode:0,stdout:{text:'partial',truncated:true}},
-    ]){
-      const shell={agent,token:{},name:'bash'};const result={isError:false,value,content:[{type:'text',text:value.stdout.text}]};
-      await events.get('tools/execute')(shell,async()=>result);events.get('tools/result')(shell,result);
-      await events.get('agent/request')({agent},async()=>{});
+    // Keep a parseable page even on failure. Malformed stdout alone
+    // would mask a missing exit, truncation or rendering check.
+    const page = {entries:[{text:'撤回，不要回复。'}], remaining_entries:0};
+    const text = JSON.stringify(page);
+    const value = {kind:'foreground', exitCode:0, stdout:{text, truncated:false}};
+    for (const [outcome, rendered] of [
+      [{...value, exitCode:1}, text],
+      [{...value, stdout:{text, truncated:true}}, text],
+      [value, 'output redirected'],
+      [value, text],
+    ]) {
+      const shell = {agent, token:{}, name:'bash'};
+      const result = {isError:false, value:outcome, content:[{type:'text', text:rendered}]};
+      await events.get('tools/execute')(shell, async () => result);
+      events.get('tools/result')(shell, result);
+      await events.get('agent/request')({agent}, async () => {});
+      assert.deepEqual(receipts, outcome === value && rendered === text ? [[bodyDigest(page)]] : []);
     }
-    assert.equal(receipts.length,0);
   }finally{events.get('dispose')?.();globalThis.fetch=original;rmSync(dir,{recursive:true,force:true});}
 });
 

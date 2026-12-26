@@ -264,7 +264,7 @@ func (c *remoteComponent) memberAuthorized(ctx context.Context) error {
 		return link.ErrAuthorization
 	}
 	s := c.input()
-	if c.state.Binding.MemberIdentity != c.member || c.state.Tools != c.memberToolSet() || c.state.Choice.Runtime != c.choice.Runtime || c.state.Device != c.device || c.state.Host != c.host {
+	if c.state.Binding.MemberIdentity != c.member || c.state.Tools != c.memberToolSet() || !c.state.matchesChoice(c.choice) || c.state.Device != c.device || c.state.Host != c.host {
 		return ErrIdentity
 	}
 	if s == nil || s.storage.id != c.member || s.execution.Generation != c.state.Binding.Generation || !s.roomHistoryOnly {
@@ -396,9 +396,14 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	if err := t.memberAuthorized(ctx); err != nil {
 		return err
 	}
+	status := t.status()
+	if job.Runtime != t.state.Choice.Runtime || !t.accepts(status) {
+		return link.ErrAuthorization
+	}
+	caps := t.state.threadInput(status.MemberInput())
 	saved := t.state.Page
 	if saved != nil && saved.Selecting {
-		return t.resumeSelection(ctx, job, saved)
+		return t.resumeSelection(ctx, job, saved, caps)
 	}
 	if saved != nil && !saved.Confirmed {
 		return errors.New("original Room page awaits proof; restore the original session")
@@ -408,18 +413,18 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		// request into an ordinary first delivery on a replacement thread.
 		if v := t.input().storage.store.continuationStatus(t.member); v != nil && v.confirmedRoomEnd {
 			if t.input().private != nil {
-				return t.prepareMemberRecovery(ctx, job)
+				return t.prepareMemberRecovery(ctx, job, caps)
 			}
 			return errors.New("confirmed Room work requires reconciliation before reading new input on a new session")
 		}
 	}
 	if t.page == nil && saved == nil {
-		return t.prepareMemberRecovery(ctx, job)
+		return t.prepareMemberRecovery(ctx, job, caps)
 	}
 	if t.page != nil && (saved == nil || saved.More || saved.Work != t.input().inputWorkID()) {
 		s := t.input()
 		s.roomThrough = s.startSeq
-		if err := t.prepareMemberInput(ctx, job, saved); err != nil {
+		if err := t.prepareMemberInput(ctx, job, saved, caps); err != nil {
 			return err
 		}
 		// A different work item can be admitted only after the original
@@ -441,16 +446,30 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	}
 	job.Call = saved.Call
 	if saved.Inbox {
-		if !job.Resume || !t.status().MemberInbox {
+		if !job.Resume || !caps.Inbox {
 			return link.ErrAuthorization
 		}
 		job.Inbox = new(string)
 	}
-	if saved.PendingOperation != "" && t.status().MemberResume {
+	if saved.PendingOperation != "" {
 		if !job.Resume || saved.Through != t.input().startSeq {
 			return errors.New("original Room work requires reconciliation before processing new input")
 		}
-		job.Recovery = saved.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), saved.Body)
+		original := saved.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), saved.Body)
+		s := t.input()
+		s.storage.store.mu.Lock()
+		w, err := s.storage.loadContinuationLocked()
+		s.storage.store.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if !status.MemberExitMatches(job.Member, *original) || w.CurrentExecution != s.execution ||
+			!saved.matchesWork(w, job.Binding.Generation, false, s.execution.Turn-1) {
+			return link.ErrAuthorization
+		}
+		if caps.BoundResume {
+			job.Recovery = original
+		}
 	}
 	t.requested = true
 	t.page = &agent.RoomPage{Call: saved.Call, Confirm: func(ctx context.Context, call, body string) error {
@@ -518,14 +537,14 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 	}
 	b := s.memberBackend(runner)
 	f := b.profile.remote
-	if !s.isDirect || !b.matchesRemoteMember(id) || f.choice.Backend != link.Claude || f.memberReads || f.proxy == nil {
+	if !s.isDirect || !b.matchesRemoteMember(id) || f.memberReads || f.proxy == nil {
 		return errors.New("confirmed Room work requires the original device session")
 	}
 	status := f.status()
 	if issue := memberDeviceIssue(status); issue != "" {
 		return errors.New(issue)
 	}
-	if !status.MemberRecovery || automatic && !status.MemberResume || !f.accepts(status) {
+	if !f.accepts(status) {
 		return errors.New("original device is not authorized for confirmed Room work transfer")
 	}
 	a, err := s.store.LoadAgent(id)
@@ -550,6 +569,9 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 		p == nil || p.PendingOperation == "" || p.Work != v.WorkID || !status.MemberExitMatches(old.Member, *p.recovery(from, turn.EndKind, p.Body)) {
 		return errors.New("original device, configuration or pre-release receipt does not match confirmed Room work")
 	}
+	if !status.MemberInput().CanTransfer(p.Selecting, automatic) {
+		return errors.New("original instance does not support confirmed Room work transfer")
+	}
 	s.store.mu.Lock()
 	w, err := s.store.loadMemberContinuationLocked(id)
 	s.store.mu.Unlock()
@@ -558,7 +580,7 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 	}
 	if p.Selecting {
 		access, err := f.privateAccess()
-		if err != nil || !status.SelectionRecovery || !p.transferableSelection(w, access, from, missing, v.Execution.Turn) {
+		if err != nil || !p.transferableSelection(w, access, from, missing, v.Execution.Turn) {
 			return link.ErrAuthorization
 		}
 	} else if !p.matchesWork(w, from, missing, v.Execution.Turn) {
@@ -649,9 +671,9 @@ func (p *memberCheckpoint) matchesWork(w workContinuation, from string, missing 
 // Only a completed rotation can transfer a confirmed private request and
 // its exact Work evidence. The new session proves its own projection.
 // Any newer human input still goes through normal Inbox consumption.
-func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) error {
+func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job, caps link.MemberInput) error {
 	s := t.input()
-	if job.Resume || t.state.Choice.Backend != link.Claude || t.state.Tools != link.MemberTools || !s.service.isDirect || !t.status().MemberRecovery {
+	if job.Resume || t.state.Tools != link.MemberTools || !s.service.isDirect {
 		return ErrIdentity
 	}
 	store := s.storage.store
@@ -685,16 +707,18 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job) e
 	if err != nil {
 		return err
 	}
+	if !caps.CanTransfer(p.Selecting, rotation.Automatic) {
+		return link.ErrAuthorization
+	}
 	missing := rotation.Recovery
 	if p.Selecting {
-		if !t.status().SelectionRecovery || !p.transferableSelection(w, s.private, rotation.From, missing, s.execution.Turn-1) {
+		if !p.transferableSelection(w, s.private, rotation.From, missing, s.execution.Turn-1) {
 			return link.ErrAuthorization
 		}
 	} else if s.private != nil || !p.matchesWork(w, rotation.From, missing, s.execution.Turn-1) {
 		return ErrIdentity
 	}
-	if w.CurrentExecution != s.execution ||
-		rotation.Automatic && !t.status().MemberResume {
+	if w.CurrentExecution != s.execution {
 		return ErrIdentity
 	}
 	page := w.Pages[0]

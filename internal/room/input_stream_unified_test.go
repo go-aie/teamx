@@ -29,7 +29,9 @@ func unifiedReaderFixtureWithTimeout(t *testing.T, n int, timeout time.Duration,
 func newUnifiedReaderFixture(t *testing.T, state RoomSnapshot, timeout time.Duration, configure ...func(*Room, *Store)) (*roomHarness, *inputSession) {
 	t.Helper()
 	state.InputLog = &roomLogRoot{Version: 1}
-	state.Members = append(state.Members, MemberState{AgentID: "B", MembershipID: "generation-B", Runner: state.Members[0].Runner})
+	if !state.IsDirect {
+		state.Members = append(state.Members, MemberState{AgentID: "B", MembershipID: "generation-B", Runner: state.Members[0].Runner})
+	}
 	h := newRoomHarnessWithTimeout(t, state, func(r *Room, store *Store) {
 		for _, setup := range configure {
 			setup(r, store)
@@ -44,7 +46,7 @@ func newUnifiedReaderFixture(t *testing.T, state RoomSnapshot, timeout time.Dura
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &service{unifiedInputs: true, inputAdapters: storageAdapters(), store: h.store, info: ServiceInfo{RoomIdentity: h.id, ServiceEpoch: "fixture"}, room: h.addr}
+	svc := &service{isDirect: state.IsDirect, unifiedInputs: true, inputAdapters: storageAdapters(), store: h.store, info: ServiceInfo{RoomIdentity: h.id, ServiceEpoch: "fixture"}, room: h.addr}
 	s, err := newInputSession(h.ctx, svc, p, "fixture-session", 1, false, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil {
 		t.Fatal(err)

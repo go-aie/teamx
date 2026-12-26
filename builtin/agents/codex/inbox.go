@@ -81,7 +81,8 @@ func (w *worker) receiveInbox(ctx context.Context, s *server, inbox *agent.RoomI
 	return nil
 }
 
-// Match the model-facing output, not the dynamic tool completion event.
+// Match the persisted tool output in the completed receive turn. Codex
+// may separately truncate that output when building a model request.
 // The same native ID elsewhere or any later work before release is fatal.
 func (r inboxReceipt) body(src io.Reader, thread, version string, audit bool) (string, error) {
 	if thread == "" || version == "" || r.Turn == "" || r.NativeCall == "" || r.Args.Stream == "" {

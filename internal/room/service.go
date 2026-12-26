@@ -175,6 +175,7 @@ type service struct {
 	maintainInbox             atomic.Pointer[inboxMaintenance]
 	materialAttachments       *materialAttachments
 	referenceResolver         followupResolver
+	authorizeReceipt          receiptAuthorization
 	resolveInboxAdmission     func(context.Context, platform.SourceRef) (json.RawMessage, error)
 	inboxAdmissionMu          sync.Mutex
 	inboxAdmissionRetry       map[string]time.Time

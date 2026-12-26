@@ -4,18 +4,25 @@ import (
 	"context"
 	"path/filepath"
 	"time"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 // Only an exact failed model request on the replaced generation qualifies.
-// In particular, a generic ACP failure or a joined settlement error is not
-// evidence that a new credential can help.
 func modelRejection(dir string, t *TurnRecord, r *rotationRecord) string {
 	if r == nil || r.ModelTarget == nil || r.Reason != "model_change" ||
 		t == nil || t.Status != "failed" || t.WorkID == "" || t.WorkGeneration != r.From ||
 		t.StopIntent != stopIntentNone || t.EndKind != "" {
 		return ""
 	}
-	return rejectedModelShutdown(filepath.Join(dir, r.From), r.MemberIdentity, t)
+	generation := filepath.Join(dir, r.From)
+	checker, ok := savedFactory(generation).(agent.ModelRejectionChecker)
+	if !ok {
+		return ""
+	}
+	return checker.RejectedModelShutdown(agent.FailedTurn{
+		MemberIdentity: r.MemberIdentity, StateDir: generation, Turn: t.Number, Failure: t.Error,
+	})
 }
 
 func modelWorkMatches(t *TurnRecord, v *workContinuationView) bool {

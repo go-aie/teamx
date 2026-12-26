@@ -1,0 +1,60 @@
+package workerlink
+
+import "github.com/go-aie/teamx/builtin/agents/codex"
+
+// MemberInput is the intersection of the current connection's protocols
+// and one checked runtime. It grants no access to a member or a prior exit.
+type MemberInput struct {
+	Inbox, Selection, SelectionRecovery bool
+	Transfer, BoundResume, RunningInput bool
+}
+
+// MemberInput uses the selected report, never a partially constructed Job.
+// The Claude recovery headers identify a protocol implemented only by the
+// named, preflight-checked Claude adapter. Both adapters can reprove a
+// selection in place. Only Codex has a verified running input protocol.
+func (q MemberOffer) MemberInput(r *Report) MemberInput {
+	if r == nil || r.Failure != "" || r.Version == "" {
+		return MemberInput{}
+	}
+	var c MemberInput
+	switch r.Agent {
+	case Claude:
+		c.Transfer = q.MemberRecovery
+		c.BoundResume = c.Transfer && q.MemberResume
+	case "codex":
+		c.RunningInput = q.MemberInbox && q.RunningInput && codex.SupportsRunningInput(r.Version)
+	default:
+		return MemberInput{}
+	}
+	c.Inbox = q.MemberInbox
+	c.Selection = c.Inbox && q.MemberSelection
+	c.SelectionRecovery = c.Selection && q.SelectionRecovery
+	return c
+}
+
+func (c MemberInput) CanTransfer(selection, automatic bool) bool {
+	return c.Transfer && (!automatic || c.BoundResume) && (!selection || c.SelectionRecovery)
+}
+
+// AllowsInput is checked on reservation, on live callbacks and before the
+// Worker invokes its executor. Reconciliation needs only the original exit.
+func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
+	if j.Member == "" {
+		return true
+	}
+	if r == nil || r.Failure != "" || !(r.Agent == "codex" && j.Backend == "" || r.Agent == Claude && j.Backend == Claude) {
+		return false
+	}
+	c := q.MemberInput(r)
+	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
+		return false
+	}
+	if j.Recovery == nil {
+		return true
+	}
+	if j.SelectionRecovery() {
+		return c.SelectionRecovery && (j.Resume || c.Transfer)
+	}
+	return c.CanTransfer(false, j.Recovery.PreviousFailure != "")
+}

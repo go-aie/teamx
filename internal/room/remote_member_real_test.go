@@ -603,7 +603,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		return
 	}
 	if inbox {
-		if !d.proxy.Status().MemberInbox {
+		if !d.proxy.Status().ForRuntime(runtime).MemberInput().Inbox {
 			t.Fatal("missing Room Inbox capability")
 		}
 		d.compareAdvance(t, false)

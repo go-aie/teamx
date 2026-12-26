@@ -203,7 +203,8 @@ func TestRemoteMemberV1PendingSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !v.legacyCodexThread() || v.Operation != job.ID || v.Request != link.Digest(job) {
+	caps := v.threadInput(link.MemberInput{Inbox: true, Selection: true, SelectionRecovery: true, RunningInput: true})
+	if caps != (link.MemberInput{}) || !v.legacyCodexThread() || v.Operation != job.ID || v.Request != link.Digest(job) {
 		t.Fatalf("pending operation or request changed: %s %s", job.ID, link.Digest(job))
 	}
 	if v.Page == nil || !v.Page.Confirmed || v.Page.Call != job.Call || v.Page.Body != link.Fingerprint("original page") {
@@ -500,8 +501,8 @@ func TestRemoteMemberConversation(t *testing.T) {
 			}
 		}
 		if strings.Contains(page.Page.Body, "obsolete") {
-			if j.Inbox != nil {
-				return fail("offered Inbox to a page-only device")
+			if j.Inbox != nil || j.RunningInput {
+				return fail("offered Inbox or running input to a page-only device")
 			}
 			close(stale)
 			select {
@@ -653,7 +654,7 @@ func TestRemoteMemberConversation(t *testing.T) {
 			t.Fatalf("collaboration chose %q want %q", got, choice)
 		}
 	}
-	if d.proxy.Status().MemberInbox {
+	if d.proxy.Status().MemberInput().Inbox {
 		t.Fatal("retained capability after reconnect")
 	}
 	d.post(t, "obsolete"+strings.Repeat("x", 4<<10))
@@ -745,6 +746,16 @@ func (d remoteDM) checkPlatformDenied(t *testing.T) {
 	}
 }
 
+func connectMixedMember(t *testing.T, ts *httptest.Server, p *server.Proxy, key string, scope link.Scope, execute link.Executor) {
+	t.Helper()
+	reports := map[string]link.Report{
+		"writer":  {Agent: link.Claude, Version: "test", Model: "text"},
+		"current": {Agent: "codex", Version: "0.179.0", Model: codex.Model, Effort: codex.DefaultEffort},
+		"older":   {Agent: "codex", Version: "0.178.0", Model: codex.Model, Effort: codex.DefaultEffort},
+	}
+	t.Cleanup(connectInventoryExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{}, reports))
+}
+
 // Simulate losing the proof response before the native work gate opened.
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
@@ -791,7 +802,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			event := link.Event{Kind: "page", Call: j.Call}
 			if mode == "inbox" {
 				var directory inputstream.Directory
-				if j.Inbox == nil || json.Unmarshal([]byte(*j.Inbox), &directory) != nil || len(directory.Streams) != 1 || directory.Streams[0].Kind != "room" || strings.Contains(*j.Inbox, question) || strings.Contains(j.Prompt[0].Text, question) {
+				if j.Runtime != "older" || j.RunningInput || j.Inbox == nil || json.Unmarshal([]byte(*j.Inbox), &directory) != nil || len(directory.Streams) != 1 || directory.Streams[0].Kind != "room" || strings.Contains(*j.Inbox, question) || strings.Contains(j.Prompt[0].Text, question) {
 					t.Error("invalid directory or early body")
 					return zero, ErrIdentity
 				}
@@ -851,7 +862,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			default:
 				return zero, ErrIdentity
 			}
-			if (j.Inbox != nil) != (mode == "inbox") || j.Inbox != nil && *j.Inbox != "" || old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
+			if mode == "inbox" && j.Recovery != nil || (j.Inbox != nil) != (mode == "inbox") || j.Inbox != nil && *j.Inbox != "" || old.job.ID == j.ID || j.Binding != old.job.Binding || j.Call != old.job.Call || j.Previous != nil {
 				t.Error("wrong continuation")
 				return zero, ErrIdentity
 			}
@@ -931,6 +942,8 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 	runtime := ""
 	if fresh {
 		runtime = "writer"
+	} else if mode == "inbox" {
+		runtime = "older"
 	}
 	var limit uint64
 	if automatic && mode != "missing" {
@@ -945,8 +958,8 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 			p.ServeHTTP(w, r)
 		}))
 		t.Cleanup(ts.Close)
-		if fresh {
-			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
+		if runtime != "" {
+			connectMixedMember(t, ts, p, key, scope, execute)
 		} else {
 			t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
 		}
@@ -958,6 +971,11 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 	before, err := d.svc.store.LoadRoom()
 	if err != nil || before.LatestSeq != q.Seq || before.Members[0].ReadThrough != q.Seq {
 		t.Fatal("expected confirmed input without a publication", pending.Status, err)
+	}
+	if mode == "inbox" {
+		if d.svc.checkMemberTransfer(d.id, before.Members[0].Runner, pending.CurrentGeneration, false, false) == nil {
+			t.Fatal("older instance inherited running input or transfer")
+		}
 	}
 	if mode == "oversized" {
 		err := d.svc.checkMemberTransfer(d.id, before.Members[0].Runner, pending.CurrentGeneration, false, false)
@@ -1488,6 +1506,11 @@ func (d remoteDM) rotateRecovery(t *testing.T, generation string) {
 }
 
 func TestRemoteMemberRunningInput(t *testing.T) {
+	runRemoteMemberRunningInput(t, httptest.NewTLSServer)
+}
+
+func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptest.Server) {
+	t.Helper()
 	var d remoteDM
 	ready, resume := make(chan struct{}), make(chan struct{})
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
@@ -1502,7 +1525,7 @@ func TestRemoteMemberRunningInput(t *testing.T) {
 			}
 			return v
 		}
-		if !j.RunningInput || j.Resume || j.Inbox != nil {
+		if j.Runtime != "current" || !j.RunningInput || j.Resume || j.Inbox != nil {
 			return fail("wrong contract")
 		}
 		check := link.Event{Kind: "input_update", Call: j.Call}
@@ -1561,10 +1584,10 @@ func TestRemoteMemberRunningInput(t *testing.T) {
 		event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"NEW"}`}, true)
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
-	d = newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
-		ts := httptest.NewTLSServer(p)
+	d = newRemoteInstance(t, false, "current", func(p *server.Proxy, key string, scope link.Scope) {
+		ts := serve(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		connectMixedMember(t, ts, p, key, scope, execute)
 	})
 	d.post(t, "original")
 	select {

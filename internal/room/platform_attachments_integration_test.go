@@ -136,6 +136,13 @@ func TestPlatformAttachmentTodosAndRetiredSubscription(t *testing.T) {
 	if w := attachmentHTTP(h.m, query); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	h.m.bindPlatformReferences(svc)
+	entries := []InboxEntry{{MemberIdentity: id, Item: item}}
+	release, err := svc.authorizeReceipt(id, entries)
+	if err != nil {
+		t.Fatal("current source unavailable for receipt recovery", err)
+	}
+	release()
 	// Losing the admitted subscription while the body is being read revokes it.
 	h.m.platformHTTP = workspaceHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		h.m.mu.Lock()
@@ -152,5 +159,9 @@ func TestPlatformAttachmentTodosAndRetiredSubscription(t *testing.T) {
 	})
 	if w := attachmentHTTP(h.m, query); w.Code == 200 || bytes.Contains(w.Body.Bytes(), data) {
 		t.Fatal("retired subscription returned image", w.Code)
+	}
+	if release, err := svc.authorizeReceipt(id, entries); err == nil {
+		release()
+		t.Fatal("retired subscription authorized receipt recovery")
 	}
 }

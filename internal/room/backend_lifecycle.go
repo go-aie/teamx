@@ -33,10 +33,6 @@ type storedBackend interface {
 
 type sessionReference = agent.Reference
 
-// Keep historical diagnostic text so persisted error recognition remains valid.
-var errBackendPaused = errors.New("DSH member paused; inspect backend failure before continuing")
-var errBackendDisabled = errors.New("DSH backend disabled; replacement execution is forbidden")
-
 // A launcher probe failed before a business Session was admitted. Keep this
 // distinct from transport/provider failures: explicit enable may rotate through
 // the normal settlement gates, but automatic retries cannot repair an install.

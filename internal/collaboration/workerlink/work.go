@@ -181,18 +181,6 @@ type InboxStep struct {
 
 func (j Job) SelectionRecovery() bool { return j.Selection != "" && j.Recovery != nil }
 
-// RecoveryOffered keeps the single-Room and mixed-input contracts distinct.
-// Check both admission and subsequent syncs against the same offer.
-func (j Job) RecoveryOffered(member, resume, selection bool) bool {
-	if j.Recovery == nil {
-		return true
-	}
-	if j.SelectionRecovery() {
-		return selection
-	}
-	return member && (j.Recovery.PreviousFailure == "" || resume)
-}
-
 type Job struct {
 	RunningInput bool   `json:",omitempty"`
 	Selection    string `json:",omitempty"`
@@ -330,7 +318,7 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	}
 	return v, nil
 }
-func (c *Connector) runJob(ctx context.Context, t Turn) {
+func (c *Connector) runJob(ctx context.Context, t Turn, report Report) {
 	id := t.ID
 	send := func(ctx context.Context, e Event) (Reply, error) {
 		e.Runtime = t.Runtime
@@ -361,13 +349,10 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.RunningInput && (!c.RunningInput || !c.MemberInbox) || v.Job.Selection != "" && !c.MemberSelection || v.Job.Inbox != nil && !c.MemberInbox || !v.Job.RecoveryOffered(c.MemberRecovery, c.MemberResume, c.SelectionRecovery) || v.Job.Tools != "" && !c.MemberRead {
-			return
-		}
 		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
 			return
 		}
-		if (c.Runtimes[t.Runtime].Backend == Claude) != (v.Job.Backend == Claude) {
+		if (c.Runtimes[t.Runtime].Backend == Claude) != (v.Job.Backend == Claude) || !c.AllowsInput(&report, *v.Job) {
 			err = ErrProtocol
 		} else {
 			result, err = c.executor(t.Runtime)(ctx, *v.Job, send)
@@ -410,7 +395,7 @@ func (jobs activeJobs) stop() {
 	}
 }
 
-func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) error {
+func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn, reports map[string]Report) error {
 	wanted := make(map[string]Turn, len(turns))
 	assignments := make(map[string]bool, len(turns))
 	if len(turns) > MaxWorkers {
@@ -458,7 +443,9 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 		use, cancel := context.WithCancel(ctx)
 		a := &activeJob{turn: t, cancel: cancel, done: make(chan struct{}), timer: time.AfterFunc(20*time.Second, cancel)}
 		jobs[id] = a
-		go func() { defer close(a.done); c.runJob(use, t) }()
+		// Copy before launching. Only the heartbeat owns the mutable inventory.
+		report := reports[t.Runtime]
+		go func() { defer close(a.done); c.runJob(use, t, report) }()
 	}
 	return nil
 }

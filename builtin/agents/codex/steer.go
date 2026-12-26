@@ -14,6 +14,8 @@ import (
 // verified for a restricted receive following turn/steer.
 const RunningInputVersion = "0.179.0"
 
+func SupportsRunningInput(version string) bool { return version == RunningInputVersion }
+
 type RoomUpdate struct {
 	Page    *agent.RoomPage
 	Stream  string

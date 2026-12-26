@@ -60,22 +60,16 @@ type snapshot struct {
 	Report            *workerlink.Report
 }
 type Proxy struct {
-	memberResume      bool
-	runtimeList       bool
-	memberRecovery    bool
-	selectionRecovery bool
-	memberSelection   bool
-	memberInbox       bool
-	runningInput      bool
-	memberRead        bool // only the current authenticated session
-	work              map[string]*operation
-	mu                sync.Mutex
-	current           snapshot
-	path              string
-	writer            *persistence.Writer
-	changed           chan struct{}
-	lastSync          time.Time
-	wait              time.Duration
+	runtimeList bool
+	offer       workerlink.MemberOffer // negotiated headers only, never persisted
+	work        map[string]*operation
+	mu          sync.Mutex
+	current     snapshot
+	path        string
+	writer      *persistence.Writer
+	changed     chan struct{}
+	lastSync    time.Time
+	wait        time.Duration
 }
 
 // GrantIdentity reads the routing fields without recovering or changing turns.
@@ -308,14 +302,9 @@ func (s snapshot) canRecheck() bool {
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
 type Status struct {
-	SelectionRecovery  bool
-	MemberSelection    bool
-	MemberInbox        bool
-	RunningInput       bool
-	MemberResume       bool
+	offer              workerlink.MemberOffer
 	Runtimes           map[string]workerlink.Report
 	Runtime            string
-	MemberRecovery     bool
 	MemberRead         bool
 	Scope              workerlink.Scope
 	Name               string
@@ -380,7 +369,7 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{RunningInput: p.runningInput, SelectionRecovery: p.selectionRecovery, MemberSelection: p.memberSelection, MemberInbox: p.memberInbox, MemberResume: p.memberResume, MemberRecovery: p.memberRecovery, MemberRead: p.memberRead,
+	v := Status{offer: p.offer, MemberRead: p.offer.MemberRead,
 		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
@@ -512,13 +501,11 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 				return result, 426
 			}
 			p.runtimeList = q.RuntimeList && h.Scope.Execution && h.Scope.Member == ""
-			p.memberRecovery = q.MemberRecovery && p.runtimeList && h.ExecutionScope().Members
-			p.memberResume = p.memberRecovery && q.MemberResume
-			p.memberInbox = q.MemberInbox && h.ExecutionScope().Members
-			p.runningInput = p.memberInbox && q.RunningInput
-			p.memberSelection = p.memberInbox && q.MemberSelection
-			p.selectionRecovery = p.memberSelection && q.SelectionRecovery
-			p.memberRead = q.MemberRead && h.ExecutionScope().Members
+			p.offer = workerlink.MemberOffer{}
+			if h.ExecutionScope().Members {
+				p.offer = q.MemberOffer
+				p.offer.MemberRecovery = q.MemberRecovery && p.runtimeList
+			}
 			p.lastSync = time.Now()
 		case "recheck":
 			// A job may have been admitted since the device last synchronized.

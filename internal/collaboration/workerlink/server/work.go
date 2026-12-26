@@ -65,8 +65,7 @@ func (p *Proxy) RunMember(ctx context.Context, device string, job link.Job, hand
 	return p.run(ctx, device, job, handle, authorize)
 }
 func (p *Proxy) offers(job link.Job) bool {
-	return (!job.RunningInput || p.runningInput) && (job.Selection == "" || p.memberSelection) && (job.Inbox == nil || p.memberInbox) &&
-		(job.Tools == "" || p.memberRead) && job.RecoveryOffered(p.memberRecovery, p.memberResume, p.selectionRecovery)
+	return p.offer.AllowsInput(p.current.report(job.Runtime), job)
 }
 
 func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Handler, authorize func(context.Context) error) (agent.TurnResult, error) {
