@@ -369,13 +369,30 @@ func TestMCPInboxDSHInjectsAndRevokesOnNewResumeAndFailedOpen(t *testing.T) {
 			opts.CLIEnv[i] = "TEAMX_SERVICE_EPOCH=epoch-test"
 		}
 	}
+	const role = `Preserve the example "$TEAMX_CLI" inbox read verbatim.`
+	rule := policyRule()
+	rule.Text, rule.SourceText = "保留 inbox read 原文", "请逐字引用 inbox read"
+	if _, err := h.store.changePolicy(h.id, humanCaller, rule); err != nil {
+		t.Fatal(err)
+	}
+	inboxCall[InboxReceipt](t, h, h.receive("one"))
+	inboxRunning(t, h, 1, 1)
 	var tokens []string
-	b := dshBackend{store: h.store, access: a, inboxMCP: svc, open: func(_ context.Context, options dsh.Options) (dshComponent, error) {
-		if len(options.MCPServers) != 1 || options.MCPServers[0].Name != "teamx" || !strings.Contains(options.Instructions, mcpInboxContract) || strings.Contains(options.Instructions, "inbox read") {
+	b := dshBackend{store: h.store, access: a, inboxMCP: svc, profile: dshProfile{Instructions: role}, open: func(_ context.Context, options dsh.Options) (dshComponent, error) {
+		if len(options.MCPServers) != 1 || options.MCPServers[0].Name != "teamx" || !strings.Contains(options.Instructions, mcpInboxContract) {
 			t.Error("missing MCP session identity/guidance")
 		}
+		if !strings.Contains(options.Instructions, "## Member role\n\n"+role) || strings.Count(options.Instructions, "inbox read") != 1 {
+			t.Error("MCP transport changed the saved role")
+		}
 		tokens = append(tokens, options.MCPServers[0].Headers[0].Value)
-		return &adapterComponent{}, nil
+		return &adapterComponent{run: func(_ context.Context, prompt string) (dsh.TurnResult, error) {
+			var rules []PolicyRevision
+			if err := json.Unmarshal(suppliedPolicy(t, prompt)["effective"], &rules); err != nil || len(rules) != 1 || rules[0].Text != rule.Text || rules[0].Source.Text != rule.SourceText {
+				t.Error("MCP transport changed the policy or its source", rules, err)
+			}
+			return dsh.TurnResult{}, nil
+		}}, nil
 	}}
 	for _, resume := range []bool{false, true} {
 		b.recover = resume
@@ -385,6 +402,11 @@ func TestMCPInboxDSHInjectsAndRevokesOnNewResumeAndFailedOpen(t *testing.T) {
 		}
 		if len(a.mcpExecutions) != 1 {
 			t.Fatal("no MCP credential")
+		}
+		if !resume {
+			if err := session.Run(h.ctx, materialInput(h.id, 0, 1)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := session.Close(h.ctx); err != nil {
 			t.Fatal(err)

@@ -6,13 +6,13 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 | 内容 | 来源 | 用途 |
 | --- | --- | --- |
-| 公共指引 | [`agent-guide.md`](../internal/room/prompts/agent-guide.md)，通过 `go:embed` 编入 TeamX | 所有成员通用的参与、阅读、授权、规则维护、动作与工具协议 |
+| 公共指引 | [`agent-guide.md`](../internal/room/prompts/agent-guide.md)，通过 `go:embed` 编入 TeamX | 使用业务工具的 DSH 成员的参与、阅读、授权、规则维护、动作与工具协议 |
 | 角色指令 | 团队成员的 `instructions`／`instructions_file` 或二进制内置角色，创建会话时保存文本 | 角色职责、介入条件、业务流程及交付要求 |
 | Session 身份 | Go 根据当前 Room、Agent、Membership 和操作者生成 | 明确执行身份及提问时应提及谁 |
 | 轮换状态 | Go 根据当前 Session 目录代际生成 | 标明私有上下文已重置；如何恢复共享上下文由公共指引说明 |
 | 本轮上下文 | 当前轮次、长期规则上下文、未读数量、Inbox 状态和可用图片材料 | 本轮需要处理的状态与事实 |
 
-公共指引说明“如何使用 TeamX”，角色指令说明“这个成员负责什么”。角色的权限和任务条件仍须满足，拥有工具能力不等于获得业务授权。按需读取的 CLI `--help` 和 `tools skill` 负责字段、平台细节与原生工作流程，不另行拼入固定指令。
+公共指引说明“如何使用 TeamX”，角色指令说明“这个成员负责什么”。[Session 组装](../internal/room/dsh.go)按后端和工具范围选择指引。只读成员、远程文本成员、Codex 和受管执行者各自使用匹配的指引。角色的权限和任务条件仍须满足，拥有工具能力不等于获得业务授权。
 
 协作 Room 默认使用程序内置的通用负责人／执行者指引，创建时与模型／身份一起冻结；无需团队文件。任务交接提供具体职责、依赖和验收条件；用户显式选择自定义团队时才使用其角色文本。来源原始人类请求只作为负责人的限定上下文保存，不复制旧 Session 或其全部权限。
 
@@ -24,7 +24,11 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 从私信选入普通房间的助理使用[讨论角色](../internal/room/teams.go)，不会带入个人助理指令。Session 身份采用房间内的成员 ID。显示名与 ID 不同时，[本轮上下文](../internal/room/dsh_host.go)提供当前显示名，便于识别消息中的提及。改名不改变授权身份。
 
-按需指引统一使用英文，由 Agent 按用户语言解释。入口按任务区分：
+### 如何选择按需指引
+
+公共指引要让成员在第一次调用前就能区分相近的请求，知道可以做什么、需要什么授权、该从哪个入口开始。例如“只接收这个群”需要修改来源范围，“关闭全部通知”才走总开关。收到同一批消息时，先按后续更正和撤回确定仍然有效的请求，再决定是否公开发言。
+
+单条命令的参数、示例和恢复方法放在对应子命令的 `--help`。跨命令流程和平台知识放在 Skill。已知主题直接读对应章节，已有完整指引就复用。操作结果提供实际状态和下一步，参数错误在拒绝处指出缺项和需要保留的原请求信息。按需指引由 Agent 按用户语言解释。
 
 | 需求 | 入口 | 前置条件 |
 | --- | --- | --- |
@@ -32,8 +36,11 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 | 已选平台的通知开关 | `"$TEAMX_CLI" platforms skill --topic notifications` | 当前成员及真实用户指令；Scion 首次接收转完整配置 |
 | 平台工具开关、首次配置与权限调整 | `"$TEAMX_CLI" platforms skill --topic tools` | 当前成员及真实用户意图；连接／授权修复有完整指引入口 |
 | 账号、群、项目、仓库或 Gmail 标签选择卡片与结果接续 | `"$TEAMX_CLI" platforms skill --topic selection` | 当前成员及真实用户指令；选择不等于保存配置 |
-| 平台接入、授权修复和复杂来源配置 | `"$TEAMX_CLI" platforms skill` | 一次返回完整指引；已提供的流程无需重复读取 topic |
-| 使用成员已绑定的平台工具 | `"$TEAMX_CLI" tools skill ENTRY` | 当前成员已绑定的准确平台入口；命令与可执行能力另行核对 |
+| 接入、修复授权、调整来源范围或接续连接结果 | `"$TEAMX_CLI" platforms skill --provider PROVIDER --topic configuration` | 平台未知时用 `platforms skill` 查共享流程和可选平台 |
+| 已绑定工具的参数或工作流程 | `tools run ENTRY --help` 或 `tools skill ENTRY --topic TOPIC` | 入口未知才用 `tools list`。仅使用该入口声明的 Skill 和主题 |
+| 分析已有任务、关联链接、管理会话草稿 | `collaboration plan`、`collaboration link`、`collaboration tasks --help` | 前两者保留原链接与消息。三种请求都不授权启动 |
+| 启动协作或查已有启动结果 | `collaboration launch --help` 或 `collaboration launch-status` | 启动需明确请求。查已有结果沿用原启动 ID 或原消息序号 |
+| 修改日程、领取到期执行、发布执行报告 | `calendar update --help`、`calendar claim --help`、`calendar finish --help` | 私信中先核对最新意图。到期执行沿用给定的 `run_id`，报告仅由 finish 发布 |
 
 使用指南只负责产品说明；接入 Skill 保留公共操作生命周期、各平台配置与固定表单；平台 Skill 负责日常处理和专业工作。GitLab 的 OAuth Workspace 网络操作使用 `workspace-git`，本地 diff／commit 仍使用 Git。读取任一 Skill 不启用工具、不更改配置、不产生定时任务，也不扩展跨会话或成员管理权限。所有资源随二进制嵌入，无需运行时访问源码目录，具体参数仍以当前 CLI 帮助和返回能力为准。
 
@@ -70,6 +77,8 @@ team.json 的 instructions / instructions_file
 
 `componentOptions` 按“公共指引 → Session 身份 → 角色指令”的顺序组装，已轮换的 Session 另附状态提示。源码分开维护，运行时只有一份合成 Instructions；`AGENTS.md` 是其生成产物，不是另一套需要人工同步的指令。不要用段落顺序处理互相矛盾的协议，应修正源文件中的重复或过时说明。
 
+选择 Inbox 传输方式只调整 TeamX 生成的调用说明。角色、用户规则和恢复材料可能逐字引用 `inbox read` 等命令，组装后保留原文。
+
 旧单房间模式从 `--dsh-config` 中指定 profile 的 `instructions` 取得角色文本，后续组装相同。
 
 主要实现位置：
@@ -93,8 +102,8 @@ team.json 的 instructions / instructions_file
 
 - 修改公共指引需要重新编译 TeamX；公共指引没有额外的部署文件依赖。
 - 修改团队角色模板，重启加载后只影响后续新建房间；已有房间继续使用保存的角色文本。单纯轮换 Session 不会重新读取最新团队模板。
-- 合成 Instructions 参与 DSH 配置指纹。公共指引、角色文本或其他固定内容变化后，旧 Session 配置不匹配时沿用现有拒绝恢复机制，不自动修改生成文件、替换 Session 或重放旧操作。需要通过现有显式轮换流程建立新 Session；轮换保留公共历史、Workspace 和身份，重置私有上下文。
-- 本次将公共指引从每轮 prompt 移入固定 Instructions，会改变旧版 Session 的指纹；不会自动迁移已保存的角色文本。采用清理后的模板需新建房间，不能将轮换误当成模板更新。
+- 合成 Instructions 参与 DSH 配置指纹。TeamX 恢复已有 DSH Session 时读取该代冻结的指令，仍校验完整配置指纹。更新公共指引后，新建或轮换的 Session 才使用新版。轮换保留公共历史、Workspace 和身份，重置私有上下文。
+- 冻结指令无法读取或配置不匹配时拒绝恢复。程序不会自动改写生成文件、替换 Session 或重放旧操作。
 
 操作入口见[运行手册](../internal/room/README.zh.md)，配置来源见[团队配置](../.teamx/teams/README.md)。
 

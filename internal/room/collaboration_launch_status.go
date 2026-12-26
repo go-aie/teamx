@@ -254,7 +254,7 @@ func (m *roomManager) collaborationLaunchViewLocked(e roomIndexEntry, c managedR
 		}
 	}
 	if v.Status == "dispatch_enabled" {
-		v.NextAction = "Report that collaboration started and send room_link verbatim now, then finish the source turn. The linked Room lead owns worker startup and progress. Do not sleep, poll or inspect native workbench to wait for a worker. Dispatch admission does not establish task completion."
+		v.NextAction = "If the startup confirmation is still due, use \"$TEAMX_CLI\" send once with room_link verbatim, then finish the source turn. Final text is private. The linked Room lead owns worker startup and progress. Do not sleep, poll or inspect native workbench to wait for a worker. Dispatch admission does not establish task completion."
 		if v.Lead != nil && v.Lead.Blocker != "" {
 			v.Blocker = v.Lead.Blocker
 			v.NextAction = "Dispatch was enabled, but the lead tool now requires explicit repair through member platform configuration. Launch replay never restores revoked tools."

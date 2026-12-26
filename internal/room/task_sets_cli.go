@@ -25,7 +25,7 @@ teamx collaboration tasks create` + taskDraftExample
 const taskDraftExample = ` --input - <<'JSON'
 {"title":"Export","tasks":[{"key":"api","title":"API","body":"Generate CSV.","acceptance":"Preserve column order."},{"key":"verify","title":"Check CSV","body":"Verify headers.","depends_on":["api"],"acceptance":"Empty results include headers."}]}
 JSON
-List each task once. Preserve source keys and acceptance criteria. Put all direct prerequisites in depends_on (A → B means B lists A). Omit for independent tasks.
+List each task once. Preserve source keys. Put acceptance criteria in the acceptance string. Put all direct prerequisites in depends_on (A → B means B lists A). Omit for independent tasks.
 The receipt confirms the private card. No lookup or repost needed.
 `
 const taskReadHelp = `Original private conversation only. Use the follow-up message sequence.
@@ -192,6 +192,9 @@ func taskSetCLI(ctx context.Context, args []string, stdin io.Reader, out, stderr
 			q.ZIP = data
 		} else {
 			if err := decodeRequestJSON(string(data), &q.Plan); err != nil {
+				if q.Action == "create" && q.SourceSeq != 0 {
+					return fmt.Errorf("%w. No create request sent. Correct only the plan JSON using tasks create --help. Keep the original --source-seq %d and --id if supplied", err, q.SourceSeq)
+				}
 				return err
 			}
 		}

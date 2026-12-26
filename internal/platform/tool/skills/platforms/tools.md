@@ -7,18 +7,17 @@ bound entry's `tools skill ENTRY` and declared commands.
 
 ### Existing tool switch
 
-After any successful initial setup, every later ordinary enable or disable uses
-this short form, including false. Do not carry forward the setup command's
-platform-version, binding-revision or operation-id, and do not read get first.
-
-For an explicit enable/disable request on an existing exact binding:
+For an ordinary enable or disable, use the short switch below when this member
+already configured the same account. A successful setup or disable in the Room
+history is enough to choose this path after Session rotation. Use the current
+human request's sequence. The server checks the saved binding and readiness.
 
 ```sh
 teamx platforms member tool --platform-id ID --source-seq SEQ --enabled true
 ```
 
 Use false to disable. Do not first read member get/status, supply versions or
-generate an operation ID. Reuse the original human seq. The server freezes the
+generate an operation ID. The server freezes the
 binding and restores only saved grants, never defaults or newly available actions.
 Identical input recovers its receipt; changing the switch under the same source
 conflicts. Disable retains dormant grants and waits for active calls to settle;

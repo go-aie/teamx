@@ -64,10 +64,9 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 			defer cancel()
 			dir := filepath.Join(out, tc.name)
-			workspace := filepath.Join(dir, "workspace")
-			if err := os.MkdirAll(workspace, 0700); err != nil {
-				t.Fatal(err)
-			}
+			// Evidence can live under the checkout. Keep the chat workspace
+			// separate so DSH does not inherit the repository's AGENTS.md.
+			workspace := t.TempDir()
 			state := historyRoom(1, "开发 A 和评审 B 分别按角色做只读分析；暂不公开发言。开发私有结果 DEV_ORIGINAL，评审私有结果 REVIEW_ORIGINAL。先正式读取本条，再完成任务。")
 			state.InputLog = &roomLogRoot{Version: 1}
 			state.Members[0].Runner.Profile = "developer"
@@ -180,6 +179,11 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 					return
 				}
 				_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("model-%s-%02d.json", agent, n)), data, 0600)
+				if bytes.Contains(data, []byte("TeamX 开发指引")) {
+					t.Error("group member inherited repository instructions", agent)
+					http.Error(w, "unexpected project instructions", http.StatusBadRequest)
+					return
+				}
 				original, update := false, false
 				for _, m := range q.Messages {
 					if m.Role == "tool" {

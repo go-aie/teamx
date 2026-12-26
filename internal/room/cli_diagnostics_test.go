@@ -125,6 +125,19 @@ func TestAgentJSONDiagnosticsDoNotSendMalformedRequests(t *testing.T) {
 			}
 		})
 	}
+	t.Run("tasks/create preserves the original request", func(t *testing.T) {
+		args := []string{"create", "--source-seq", "42", "--id", "draft", "--input", "-", "--endpoint", server.URL}
+		input := strings.NewReader(`{"tasks":[{"acceptance_criteria":"private-test-secret"}]}`)
+		err := taskSetCLI(t.Context(), args, input, io.Discard, io.Discard, func(string) string { return "" })
+		if !errors.Is(err, ErrRequest) || strings.Contains(err.Error(), "private-test-secret") {
+			t.Fatal(err)
+		}
+		for _, part := range []string{"tasks[0].acceptance_criteria", "No create request sent", "--source-seq 42", "--id"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Fatalf("missing %q in %v", part, err)
+			}
+		}
+	})
 	if calls.Load() != 0 {
 		t.Fatal("malformed request reached HTTP", calls.Load())
 	}

@@ -352,6 +352,10 @@ func (b dshBackend) sessionGuides(lead bool) (string, string) {
 	guide := dshAgentGuide
 	if b.inputService != nil {
 		guide = unifiedAgentGuide()
+	} else if b.inboxMCP != nil {
+		// Adapt only the legacy host guide. A saved role can quote the CLI literally.
+		guide = strings.Replace(guide, `"$TEAMX_CLI" inbox read`, "the discovered inbox_read MCP tool", 1)
+		guide = strings.Replace(guide, "Complete output is confirmed by the CLI", "Complete Room output is confirmed by the CLI; complete Inbox output is confirmed by the MCP service", 1)
 	}
 	if lead {
 		return guide, "Coordinate Room members through TeamX collaboration message. End the turn while waiting for delivery or human input. TeamX will wake you when action is needed."
@@ -384,8 +388,6 @@ func (b dshBackend) sessionInstructions(opts SessionOptions, ref sessionReferenc
 		}
 	}
 	if b.inboxMCP != nil && b.inputService == nil {
-		instructions = strings.ReplaceAll(instructions, `"$TEAMX_CLI" inbox read`, "the discovered inbox_read MCP tool")
-		instructions = strings.ReplaceAll(instructions, "Complete output is confirmed by the CLI", "Complete Room output is confirmed by the CLI; complete Inbox output is confirmed by the MCP service")
 		instructions += "\n\nInbox entry mode: " + mcpInboxContract + ". Use the discovered inbox_read MCP tool with turn_number=current_turn. Omit cursor to retry the first page; pass next_cursor to continue until has_more=false. Consumption confirms complete server output, independently of business success. Missing images remain unverified. The consumption CLI is disabled for this turn. On an Inbox recovery wake, read first and check existing matters/action receipts before continuing; never repeat confirmed actions or resend unknown outcomes."
 	}
 	if ref.Directory != "" && ref.Directory != filepath.Base(dshStateDir(opts.StatePath)) {

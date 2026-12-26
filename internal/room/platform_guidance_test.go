@@ -55,13 +55,29 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 			if err := session.Close(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			// A directory with the right commands but swapped destinations would
+			// still pass a presence check. Keep each choice next to its entry.
+			for _, route := range []struct{ intent, entry string }{
+				{"notifications", `"$TEAMX_CLI" platforms skill --topic notifications`},
+				{"grants", `"$TEAMX_CLI" platforms skill --topic tools`},
+				{"platforms/selection/ID", `"$TEAMX_CLI" platforms skill --topic selection`},
+				{"platforms/connect/ID", `"$TEAMX_CLI" platforms skill --provider PROVIDER --topic configuration`},
+				{"关联到本会话", "collaboration link --source-seq"},
+				{"Start collaboration", "collaboration launch --help"},
+				{"reschedule", "calendar update --help"},
+				{"calendar_due", "calendar claim --help"},
+				{"calendar_due", "calendar finish --help"},
+			} {
+				before, _, found := strings.Cut(delivered, route.entry)
+				if !found || !strings.Contains(before[strings.LastIndexByte(before, '\n')+1:], route.intent) {
+					t.Fatalf("missing route from %q to %q (transport=%s)", route.intent, route.entry, transport)
+				}
+			}
 			for _, contract := range []string{
 				`"$TEAMX_CLI" platforms skill`,
-				`"$TEAMX_CLI" platforms skill --topic notifications`,
-				`"$TEAMX_CLI" platforms skill --topic tools`,
-				`"$TEAMX_CLI" platforms skill --topic selection`,
-				"platforms/selection/ID",
-				"platforms/connect/ID",
+				`"$TEAMX_CLI" tools run ENTRY --help`,
+				`"$TEAMX_CLI" tools skill ENTRY --topic TOPIC`,
+				`"$TEAMX_CLI" policy update --help`,
 				"--message \"GUIDANCE\"",
 				"Reuse guidance already available",
 				"Read the chosen workflow completely without head/tail filters",
@@ -108,9 +124,9 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 			}
 			// Workflow mechanics belong to the directly routed resources; check
 			// the final factory delivery, including saved roles and both transports.
-			for _, detail := range []string{"platforms member notifications --platform-id", "selection start directly", "Feishu availability expires after 60 seconds", "Application gaps, user OAuth gaps"} {
+			for _, detail := range []string{"platforms member notifications --platform-id", "selection start directly", "Feishu availability expires after 60 seconds", "Application gaps, user OAuth gaps", "subtask_merge_mode=auto", "calendar --help"} {
 				if strings.Contains(delivered, detail) {
-					t.Fatalf("on-demand platform procedure remained in fixed instructions: %q", detail)
+					t.Fatalf("unexpected procedure or directory in fixed instructions: %q", detail)
 				}
 			}
 			t.Logf("transport=%s role_bytes=%d final_instructions_bytes=%d", transport, len(role), len(delivered))

@@ -412,7 +412,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 		if len(work) > 0 {
 			b, _ := json.Marshal(work)
-			notification += "\nPending Calendar work (JSON):\n" + string(b) + "\nRead latest human intent, then read \"$TEAMX_CLI\" calendar --help and use calendar claim/finish with --turn current_turn. Claim at most one; never also send the report."
+			notification += "\nPending Calendar work (JSON):\n" + string(b) + "\nFollow the Calendar instructions. Claim at most one run and use --turn current_turn for claim and finish."
 		}
 	}
 	capabilityDigest := ""
@@ -497,11 +497,6 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 	if materials != nil {
 		if err := materials.check(ctx); err != nil {
 			return nil, dshFailure(err)
-		}
-	}
-	if s.inbox != nil && (s.backend.inputService == nil || s.backend.inputService.inboxMode != "cli") {
-		for i := range prompt {
-			prompt[i].Text = strings.ReplaceAll(prompt[i].Text, "inbox read", "the discovered inbox_read MCP tool")
 		}
 	}
 	if err := ctx.Err(); err != nil {
