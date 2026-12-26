@@ -16,10 +16,12 @@ import (
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/hostboot"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
 type deviceTurn struct {
+	updates  codex.CheckRoomUpdate
 	tools    string
 	progress *turnProgress
 	base     link.Manifest
@@ -170,7 +172,7 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		if checked == nil {
 			return nil, codex.ErrRuntime
 		}
-		if j.Backend != "" || j.Member != "" && factory == nil {
+		if j.Backend != "" || j.Member != "" && factory == nil || j.RunningInput && checked.Version() != codex.RunningInputVersion {
 			return nil, link.ErrProtocol
 		}
 		target := codex.Selection{Model: j.Model, Effort: j.Effort}
@@ -183,6 +185,9 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		bound := checked.ForSession(target)
 		return func(t deviceTurn, request string) opener {
 			if j.Member != "" {
+				if j.RunningInput {
+					t.updates = t.roomUpdates(j)
+				}
 				return factory(&bound, t, request)
 			}
 			return bound.Factory(func(agent.Launch) codex.CLI { return t.cli })
@@ -410,6 +415,17 @@ func (t deviceTurn) memberPage(j link.Job, call string, directory *string, selec
 		id := call
 		switch name {
 		case "inbox_list", "inbox_read":
+			if j.RunningInput && call != j.Call && name == "inbox_list" {
+				q, err := inputstream.DecodeList([]byte(args))
+				if err != nil || q.Cursor != "" {
+					return agent.PageContent{}, link.ErrProtocol
+				}
+				v, err := t.call(ctx, link.Event{Kind: "input_update", Call: j.Call})
+				if err != nil || v.Update == nil || v.Update.Call != call {
+					return agent.PageContent{}, link.ErrAuthorization
+				}
+				return agent.PageContent{Body: *directory}, nil
+			}
 		case "inbox_authorize":
 			id = j.Call
 		default:

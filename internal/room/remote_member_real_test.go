@@ -144,6 +144,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	// Reuse the ordinary single-DM controls and the selection trace recorder.
+	running := mode == "d6b-codex" || mode == "d6b-codex-page"
+	var historyReady chan bool
+	var updated chan struct{}
+	switch mode {
+	case "d6b-codex", "d6b-codex-page", "d6a-claude", "d6a-claude-page", "d6a-codex", "d6a-codex-page":
+		historyReady, updated = make(chan bool, 1), make(chan struct{})
+		sample = &selectionSample{question: "先调用 history_list 核对历史目录，等结果返回后只回复代号 OLD。"}
+		mode = "d4a-" + mode[4:]
+	}
 	var comparison, inbox, codexDM bool
 	if path, ok := strings.CutPrefix(mode, "d4a-"); ok {
 		mode = strings.TrimSuffix(path, "-page")
@@ -209,6 +219,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	}
 	d := newRemoteInstanceLimit(t, reads, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if historyReady != nil && !running {
+				r.Header.Del(link.RunningInputHeader)
+			}
 			if recovery && !auto {
 				// Pin the original v1 path for the specified controls.
 				r.Header.Del(link.MemberResumeHeader)
@@ -299,6 +312,10 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					}
 					counts["read_"+operation]++
 				}
+				holdHistory := historyReady != nil && kind == "history_list" && counts[kind] == 1
+				if historyReady != nil && kind == "finish" && counts[kind] == 1 && counts["history_list"] == 0 {
+					historyReady <- false // The model skipped the required tool.
+				}
 				loseReply := (partial || lifecycle) && kind == "send" && counts[kind] == 1
 				loseProof := interrupt && (!recovery || len(jobs) == 1) && kind == "proof" && counts[kind] == 1
 				if sample != nil && sample.fault == "target" && kind == "send" {
@@ -314,6 +331,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					var reply link.Reply
 					if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Failure != "" {
 						t.Log("event rejected", kind, out.Code, reply.Failure)
+					}
+					if holdHistory {
+						// The real operation has completed. Keep its response in flight
+						// until the Room commits the correction.
+						historyReady <- out.Code == 200 && reply.Output != "" && reply.Failure == ""
+						select {
+						case <-updated:
+						case <-r.Context().Done():
+							return
+						}
 					}
 					if reply.Job != nil {
 						mu.Lock()
@@ -446,6 +473,45 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
+	if historyReady != nil {
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			sample.save(t, d, dir, claude, trace, jobs)
+		}()
+		if inbox {
+			d.compareAdvance(t, false)
+		}
+		const correction = "更正，取消旧代号。请只回复新代号 NEW。"
+		start, user := func() (time.Time, PostReceipt) {
+			defer close(updated)
+			d.post(t, sample.question)
+			select {
+			case ready := <-historyReady:
+				if !ready {
+					t.Fatal("history_list skipped or rejected before correction")
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("work did not reach history_list")
+			}
+			start := time.Now()
+			user := d.post(t, correction)
+			room, err := d.svc.store.LoadRoom()
+			if err != nil || user.Seq != 2 || room.Members[0].ReadThrough != 1 || room.LatestSeq != 2 {
+				t.Fatal("correction must remain unread while work is in flight", err)
+			}
+			return start, user
+		}()
+		d.check(t, start, user, "NEW", 2*time.Minute)
+		mu.Lock()
+		defer mu.Unlock()
+		if running {
+			checkRunningRead(t, d, dir, inbox, *sample, correction, trace, jobs)
+		} else {
+			checkRunningFallback(t, d, dir, claude, inbox, *sample, correction, trace, jobs)
+		}
+		return
+	}
 	if sample != nil {
 		start, q := sample.start(t, d)
 		defer func() {
@@ -1435,4 +1501,101 @@ func checkBatchProofs(t *testing.T, trace []link.Event, messages []string, throu
 		}
 		proofs++
 	}
+}
+
+// Each operation must prove its own page. Reusing the native session
+// must not make a later delivery look like an in-turn read.
+func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
+	t.Helper()
+	status := inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id)
+	if status.Agent.TurnNumber != 2 || status.WorkContinuation != nil || status.Agent.Turn.EndKind != "end_turn" || len(jobs) != 2 {
+		t.Fatal("expected two settled turns", status.Agent.TurnNumber, len(jobs))
+	}
+	first, next := jobs[0], jobs[1]
+	if first.Resume || !next.Resume || first.ID == next.ID || first.Call == next.Call || first.Member != next.Member || first.Binding != next.Binding || first.Runtime != next.Runtime || !d.proxy.Status().CompletedMember(next.ID, next.Member, next.Binding.Generation, link.Digest(next)) {
+		t.Fatal("wrong operation, session or exit receipt")
+	}
+	want, reads := "page", 0
+	if inbox {
+		want, reads = "inbox_read", 2
+	}
+	var proofs []string
+	for i, question := range []string{sample.question, correction} {
+		job := jobs[i]
+		end := slices.IndexFunc(trace, func(e link.Event) bool { return e.Kind == "finish" })
+		if end < 0 || trace[end].Failure != "" {
+			t.Fatal("missing successful exit", i+1)
+		}
+		events := trace[:end+1]
+		trace = trace[end+1:]
+		counts := map[string]int{}
+		for _, e := range events {
+			if e.Operation != job.ID {
+				t.Fatal("overlapping operations")
+			}
+			if e.Kind == "page" || e.Kind == "inbox_read" || e.Kind == "proof" {
+				if e.Call != job.Call {
+					t.Fatal("wrong page Call")
+				}
+			}
+			if e.Kind == "proof" {
+				proofs = append(proofs, e.Body)
+			}
+			counts[e.Kind]++
+		}
+		t.Log("operation", i+1, counts)
+		if counts[want] != 1 || counts["page"]+counts["inbox_read"] != 1 || counts["proof"] != 1 {
+			t.Fatal("wrong delivery or proof count")
+		}
+		checkBatchProofs(t, events, []string{question}, uint64(i+1), false)
+	}
+	if len(trace) != 0 {
+		t.Fatal("extra events after exit")
+	}
+	sample.auditNative(t, dir, claude, proofs, reads)
+}
+
+func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
+	t.Helper()
+	status := inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id)
+	if status.Agent.TurnNumber != 1 || status.WorkContinuation != nil || status.Agent.Turn.EndKind != "end_turn" || len(jobs) != 1 {
+		t.Fatal("expected a single settled turn", status.Agent.TurnNumber, len(jobs))
+	}
+	j := jobs[0]
+	if !j.RunningInput || j.Resume || (j.Inbox != nil) != inbox || !d.proxy.Status().CompletedMember(j.ID, j.Member, j.Binding.Generation, link.Digest(j)) {
+		t.Fatal("wrong job or exit")
+	}
+	first, reads := "page", 1
+	if inbox {
+		first, reads = "inbox_read", 2
+	}
+	var proofs, kinds []string
+	var call string
+	for _, e := range trace {
+		if e.Operation != j.ID || e.Failure != "" {
+			t.Fatal("wrong operation or failure")
+		}
+		kind := e.Kind
+		if kind == "cli" {
+			kind = e.Args[0]
+		}
+		kinds = append(kinds, kind)
+		switch kind {
+		case "page", "inbox_read":
+			if (len(proofs) == 0) != (e.Call == j.Call) {
+				t.Fatal("wrong page call")
+			}
+			call = e.Call
+		case "proof":
+			if call == "" || e.Call != call || len(proofs) >= 2 {
+				t.Fatal("wrong proof call")
+			}
+			checkBatchProofs(t, []link.Event{e}, []string{[]string{sample.question, correction}[len(proofs)]}, uint64(len(proofs)+1), false)
+			proofs = append(proofs, e.Body)
+		}
+	}
+	if !slices.Equal(kinds, []string{"claim", first, "proof", "history_list", "input_update", "inbox_read", "proof", "send", "finish"}) {
+		t.Fatal("unexpected events", kinds)
+	}
+	sample.auditNative(t, dir, false, proofs, reads)
 }

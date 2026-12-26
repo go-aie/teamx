@@ -368,6 +368,8 @@ func (p memberPublication) committed(room RoomSnapshot, id MemberIdentity) bool 
 // An original-thread retry must prove that same page. For a negotiated
 // pre-release exit retain the receipt identity when clearing the active job.
 type memberCheckpoint struct {
+	// A supplemental page must never qualify for pre-release recovery.
+	AfterWork        bool   `json:",omitempty"`
 	Inbox            bool   `json:",omitempty"`
 	SelectionDigest  string `json:",omitempty"`
 	Selecting        bool   `json:",omitempty"`
@@ -380,6 +382,9 @@ type memberCheckpoint struct {
 }
 
 func (p memberCheckpoint) valid() bool {
+	if p.AfterWork && (!p.Inbox || p.Selecting || p.PendingOperation != "" || p.Work == "" || p.More) {
+		return false
+	}
 	if p.PendingOperation != "" || p.PendingRequest != "" || p.PendingPage != "" {
 		if !p.Confirmed || p.More && !p.Selecting || p.Selecting && !validWorkerID(p.SelectionDigest) || p.Work == "" || p.PendingPage == "" || len(p.PendingOperation) != 26 || !validWorkerID(p.PendingRequest) {
 			return false
@@ -431,7 +436,7 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		}
 		return nil
 	}
-	if saved == nil || !saved.Confirmed || saved.More || saved.Work == "" || saved.Work != t.input().inputWorkID() {
+	if saved == nil || saved.AfterWork || !saved.Confirmed || saved.More || saved.Work == "" || saved.Work != t.input().inputWorkID() {
 		return ErrIdentity
 	}
 	job.Call = saved.Call

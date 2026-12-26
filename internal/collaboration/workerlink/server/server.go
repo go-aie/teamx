@@ -66,6 +66,7 @@ type Proxy struct {
 	selectionRecovery bool
 	memberSelection   bool
 	memberInbox       bool
+	runningInput      bool
 	memberRead        bool // only the current authenticated session
 	work              map[string]*operation
 	mu                sync.Mutex
@@ -310,6 +311,7 @@ type Status struct {
 	SelectionRecovery  bool
 	MemberSelection    bool
 	MemberInbox        bool
+	RunningInput       bool
 	MemberResume       bool
 	Runtimes           map[string]workerlink.Report
 	Runtime            string
@@ -378,7 +380,7 @@ func (p *Proxy) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.current
-	v := Status{SelectionRecovery: p.selectionRecovery, MemberSelection: p.memberSelection, MemberInbox: p.memberInbox, MemberResume: p.memberResume, MemberRecovery: p.memberRecovery, MemberRead: p.memberRead,
+	v := Status{RunningInput: p.runningInput, SelectionRecovery: p.selectionRecovery, MemberSelection: p.memberSelection, MemberInbox: p.memberInbox, MemberResume: p.memberResume, MemberRecovery: p.memberRecovery, MemberRead: p.memberRead,
 		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
@@ -436,6 +438,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 	q.MemberRecovery = r.Header.Get(workerlink.MemberRecoveryHeader) == workerlink.ClaudeRecovery
 	q.SelectionRecovery = r.Header.Get(workerlink.SelectionRecoveryHeader) == workerlink.PrivateRecovery
 	q.MemberSelection = r.Header.Get(workerlink.SelectionHeader) == workerlink.PrivateInbox
+	q.RunningInput = r.Header.Get(workerlink.RunningInputHeader) == workerlink.CodexRunningInput
 	q.MemberInbox = r.Header.Get(workerlink.MemberInboxHeader) == workerlink.RoomInbox
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
 	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)
@@ -512,6 +515,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			p.memberRecovery = q.MemberRecovery && p.runtimeList && h.ExecutionScope().Members
 			p.memberResume = p.memberRecovery && q.MemberResume
 			p.memberInbox = q.MemberInbox && h.ExecutionScope().Members
+			p.runningInput = p.memberInbox && q.RunningInput
 			p.memberSelection = p.memberInbox && q.MemberSelection
 			p.selectionRecovery = p.memberSelection && q.SelectionRecovery
 			p.memberRead = q.MemberRead && h.ExecutionScope().Members

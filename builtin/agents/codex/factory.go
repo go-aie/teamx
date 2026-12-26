@@ -52,6 +52,7 @@ type factory struct {
 	choice, required Selection
 	tools            []membertools.Definition
 	tool             MemberTool
+	updates          CheckRoomUpdate
 	inject, reuse    bool
 	request          string // Optional digest for a minimal member exit receipt.
 	send             func(context.Context, string, string) (string, error)
@@ -396,6 +397,8 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 	settings = w.v.selection().config(settings)
 	if w.inbox {
 		settings = strings.Replace(settings, "[features]", "[features]\nshell_tool=false\nunified_exec=false\nimage_generation=false\nview_image=false", 1)
+	}
+	if w.inbox || w.updates != nil {
 		settings += "\n[features.code_mode]\nenabled=true\ndirect_only_tool_namespaces=[\"" + inboxNamespace + "\"]\n"
 	}
 	env := appServerEnv(ctx, w.dir, home)

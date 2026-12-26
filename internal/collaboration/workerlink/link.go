@@ -126,10 +126,13 @@ const PrivateRecovery = "private-recovery/v1"
 const SelectionHeader = "X-TeamX-Member-Selection"
 const PrivateInbox = "private-inbox/v1"
 const MemberInboxHeader = "X-TeamX-Member-Inbox"
+const RunningInputHeader = "X-TeamX-Running-Input"
+const CodexRunningInput = "codex-room/v1"
 const RoomInbox = "room-inbox/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 type Request struct {
+	RunningInput      bool              `json:"-"`
 	SelectionRecovery bool              `json:"-"`
 	MemberSelection   bool              `json:"-"`
 	MemberInbox       bool              `json:"-"`
@@ -164,6 +167,7 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	RunningInput         bool
 	SelectionRecovery    bool
 	MemberSelection      bool
 	MemberInbox          bool
@@ -217,6 +221,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 			}
 			if c.MemberInbox {
 				req.Header.Set(MemberInboxHeader, RoomInbox)
+				if c.RunningInput {
+					req.Header.Set(RunningInputHeader, CodexRunningInput)
+				}
 			}
 			if c.MemberRead {
 				req.Header.Set(MemberReadHeader, MemberReadTools)

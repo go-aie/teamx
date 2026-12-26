@@ -15,7 +15,7 @@ const [mode,destination,...flags]=process.argv.slice(2);
 assert.ok(['group','cli','upgrade','service','delivery'].includes(mode)&&destination&&flags.every(f=>f==='--real-model'||f==='--compile-only'),'service.mjs group|cli|upgrade|service|delivery NEW_OUTPUT_DIRECTORY [--real-model|--compile-only]');
 const real=flags.includes('--real-model'),compileOnly=flags.includes('--compile-only');
 if(compileOnly)assert.ok(path.isAbsolute(process.env.TEAMX_RUNNING_INPUT_TEST_BINARY??''),'Set absolute TEAMX_RUNNING_INPUT_TEST_BINARY');
-assert.ok(!real||mode==='group'||mode==='delivery'||mode==='service','Real-model acceptance is available for group, service and delivery; CLI/upgrade use controlled models');
+assert.ok(!real||mode!=='upgrade','Upgrade uses a controlled model');
 if(real)assert.ok(path.isAbsolute(process.env.TEAMX_INPUT_COMPARISON_CONFIG??''),'Set absolute TEAMX_INPUT_COMPARISON_CONFIG; credentials use existing model storage');
 const output=path.resolve(destination),driver=output+'.driver';
 assert.ok(!fs.existsSync(output),'Evidence directory must be new');

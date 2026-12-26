@@ -535,7 +535,8 @@ type remoteTurn struct {
 	base                                 link.Snapshot
 	parent, manifest                     string
 	page                                 *agent.RoomPage
-	inbox                                bool
+	inbox, runningInput                  bool
+	update                               *link.RoomUpdate
 	selection, rootCall, remainingStream string
 	selected                             bool
 	requested, more, confirmed, usedTool bool
@@ -552,7 +553,7 @@ func (t *remoteTurn) workEnabled() bool {
 }
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
 	if t.state.Member != "" {
-		if e.Operation != t.state.Operation || !e.ValidForJob(t.state.Tools, t.inbox, t.selection != "") {
+		if e.Operation != t.state.Operation || !e.ValidForJob(t.state.Tools, t.inbox, t.selection != "", t.runningInput) {
 			return v, link.ErrAuthorization
 		}
 	}
@@ -593,6 +594,8 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		}
 		v.Source = &t.base
 		return v, nil
+	case "input_update":
+		return t.roomUpdate(ctx, e.Call)
 	case "inbox_done":
 		if t.remainingStream != "" || t.selection != link.OptionalInput || t.selected || t.requested || t.page == nil || t.page.Call != e.Call {
 			return v, ErrIdentity
@@ -626,11 +629,12 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		v.Output = string(b)
 		return v, err
 	case "page", "inbox_read", "inbox_page":
-		if t.selected || (e.Kind != "page") != t.inbox || (e.Kind == "inbox_page") != (t.selection == link.AdvanceRoom) {
+		additional := e.Kind == "inbox_read" && t.update != nil && e.Call == t.update.Call
+		if t.selected || !additional && (e.Kind != "page") != t.inbox || (e.Kind == "inbox_page") != (t.selection == link.AdvanceRoom) {
 			return v, ErrIdentity
 		}
 		// Retransmissions with the same event ID reuse the operation receipt.
-		if t.page == nil || t.requested || e.Call != t.page.Call {
+		if !additional && (t.page == nil || t.requested || e.Call != t.page.Call) {
 			return v, ErrIdentity
 		}
 		if e.Kind == "inbox_read" {
@@ -640,6 +644,15 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			}
 			if t.remainingStream != "" && q.Stream != t.remainingStream || t.selection != "" && (q.Stream == roomStreamRef(t.member)) != (t.selection == link.RequiredRoom) {
 				return v, ErrIdentity
+			}
+			if additional {
+				if q.Stream != t.update.Stream || !t.canReadUpdate() {
+					return v, ErrIdentity
+				}
+				// The first page stays confirmed. Withhold tools for the
+				// additional handoff until the new Call is independently proven.
+				t.confirmed = false
+				t.input().roomThrough = t.update.Through
 			}
 			t.page = t.input().workerStreamPage(e.Call, q)
 			if t.selection == link.OptionalInput {
@@ -653,7 +666,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 			return v, err
 		}
 		if t.state.Member != "" {
-			t.state.Page = &memberCheckpoint{Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			t.state.Page = &memberCheckpoint{AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
 			t.state.Started = true
 			if err = t.save(); err != nil {
 				t.page = nil

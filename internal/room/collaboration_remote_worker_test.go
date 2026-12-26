@@ -428,6 +428,7 @@ func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy,
 	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
 		c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
+		c.RunningInput = report.Agent == "codex"
 		c.MemberRead = true
 		c.MemberRecovery = report.Agent == link.Claude
 		c.MemberResume = c.MemberRecovery

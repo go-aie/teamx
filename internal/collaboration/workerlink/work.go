@@ -87,6 +87,9 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
+	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend != "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
+		return false
+	}
 	if j.SelectionRecovery() {
 		// The first step only reproves the previous page or receives a
 		// new, separately bound Claude projection. No unread body in Job.
@@ -191,7 +194,8 @@ func (j Job) RecoveryOffered(member, resume, selection bool) bool {
 }
 
 type Job struct {
-	Selection string `json:",omitempty"`
+	RunningInput bool   `json:",omitempty"`
+	Selection    string `json:",omitempty"`
 	// An empty directory withholds discovery until the original thread
 	// reproves the page or a fresh Claude session proves its projection.
 	// Legacy jobs omit Inbox entirely and retain their original digest.
@@ -237,7 +241,14 @@ type Delivery struct {
 	Finish func()
 	Check  func(context.Context) (context.Context, func(), error)
 }
+
+// RoomUpdate identifies one offered read. No content or receipt travels here.
+type RoomUpdate struct {
+	Call, Stream string
+	Through      uint64
+}
 type Reply struct {
+	Update          *RoomUpdate        `json:",omitempty"`
 	Next            *InboxStep         `json:",omitempty"`
 	Delivery        *Delivery          `json:"-"`
 	Page            *agent.PageContent `json:",omitempty"`
@@ -330,7 +341,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 				return Reply{}, err
 			}
 			v, err := c.send(ctx, e)
-			if e.Kind == "activity" || err != errRetry || e.Kind == "source" && attempt >= sourceAttempts {
+			if e.Kind == "activity" || e.Kind == "input_update" || err != errRetry || e.Kind == "source" && attempt >= sourceAttempts {
 				return v, err
 			}
 			select {
@@ -350,7 +361,7 @@ func (c *Connector) runJob(ctx context.Context, t Turn) {
 			return
 		}
 		scope := c.Hello.ExecutionScope()
-		if v.Job.Selection != "" && !c.MemberSelection || v.Job.Inbox != nil && !c.MemberInbox || !v.Job.RecoveryOffered(c.MemberRecovery, c.MemberResume, c.SelectionRecovery) || v.Job.Tools != "" && !c.MemberRead {
+		if v.Job.RunningInput && (!c.RunningInput || !c.MemberInbox) || v.Job.Selection != "" && !c.MemberSelection || v.Job.Inbox != nil && !c.MemberInbox || !v.Job.RecoveryOffered(c.MemberRecovery, c.MemberResume, c.SelectionRecovery) || v.Job.Tools != "" && !c.MemberRead {
 			return
 		}
 		if !scope.AllowsJob(*v.Job) || (c.Hello.Scope.Member != "" || t.Member != "" || t.Runtime != "") && Digest(*v.Job) != t.Request || scope.Members && (v.Job.Member != t.Member || t.Member != "" && (v.Job.Binding.Generation != t.Generation || c.Hello.MemberTools != MemberTools)) {
@@ -455,9 +466,9 @@ func (jobs activeJobs) update(ctx context.Context, c *Connector, turns []Turn) e
 // Reject cross-purpose payloads before looking up a cached response.
 func (e Event) ValidMemberEvent() bool { return e.ValidForTools(MemberTools) }
 func (e Event) ValidForTools(tools string) bool {
-	return e.ValidForJob(tools, false, false)
+	return e.ValidForJob(tools, false, false, false)
 }
-func (e Event) ValidForJob(tools string, inbox, selection bool) bool {
+func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
 	if e.Delta != nil || e.Checked != "" || e.Revision != 0 || e.Output != "" || e.Exit != 0 || len(e.Call) > 256 {
 		return false
 	}
@@ -467,11 +478,14 @@ func (e Event) ValidForJob(tools string, inbox, selection bool) bool {
 	if e.Kind != "activity" && e.Kind != "finish" && Digest(e.Result) != Digest(agent.TurnResult{}) {
 		return false
 	}
+	if e.Kind == "input_update" {
+		return running && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
+	}
 	if e.Kind == "inbox_done" || e.Kind == "inbox_page" {
 		return selection && inbox && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
 	}
 	if e.Kind == "inbox_read" || e.Kind == "inbox_list" || e.Kind == "inbox_authorize" {
-		return inbox && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
+		return (inbox || running && e.Kind == "inbox_read") && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
 	}
 	if inbox && e.Kind == "page" {
 		return false

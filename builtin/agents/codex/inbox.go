@@ -13,7 +13,11 @@ import (
 
 const inboxNamespace = "teamx_inbox"
 
+func (v state) afterWork() bool { return v.Inbox != nil && v.Inbox.WorkTurn != "" }
+
 type inboxReceipt struct {
+	// The completed work turn immediately before a supplemental receive.
+	WorkTurn         string `json:",omitempty"`
 	Turn, NativeCall string
 	Args             inputstream.StreamReadRequest
 }
@@ -52,7 +56,7 @@ func (w *worker) receiveInbox(ctx context.Context, s *server, inbox *agent.RoomI
 		if input.Body == "" {
 			return "", errProof
 		}
-		read := &inboxReceipt{Turn: q.TurnID, NativeCall: q.CallID, Args: args}
+		read := &inboxReceipt{WorkTurn: input.workTurn, Turn: q.TurnID, NativeCall: q.CallID, Args: args}
 		if err = w.bindPage(input.call, input.PageContent, read); err != nil {
 			return "", err
 		}
@@ -67,7 +71,7 @@ func (w *worker) receiveInbox(ctx context.Context, s *server, inbox *agent.RoomI
 	if err != nil {
 		return err
 	}
-	if input.Body == "" && inbox.End != nil {
+	if input.Body == "" && (inbox.End != nil || input.workTurn != "") {
 		input.skipped, input.turn = true, turn
 		return nil
 	}
@@ -84,7 +88,7 @@ func (r inboxReceipt) body(src io.Reader, thread, version string, audit bool) (s
 		return "", errProof
 	}
 	lines := rolloutLines(src)
-	var body string
+	var body, preceding, completed string
 	header, started, called, complete := false, false, false, false
 	for lines.Scan() {
 		var row struct {
@@ -121,9 +125,14 @@ func (r inboxReceipt) body(src io.Reader, thread, version string, audit bool) (s
 					return "", errProof
 				}
 				if p.Turn == r.Turn {
+					if r.WorkTurn != "" && (preceding != r.WorkTurn || completed != r.WorkTurn || r.WorkTurn == r.Turn) {
+						return "", errProof
+					}
 					started = true
 				}
+				preceding, completed = p.Turn, ""
 			case "task_complete":
+				completed = p.Turn
 				if started && !complete {
 					if p.Turn != r.Turn || body == "" {
 						return "", errProof

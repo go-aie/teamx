@@ -22,6 +22,9 @@ func (w *worker) RunPrompt(ctx context.Context, p []agent.ContentBlock) (agent.T
 // In that case Confirm checks the full native body against the host's saved
 // page. Read must not deliver the page again.
 func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agent.RoomPage) (r agent.TurnResult, err error) {
+	if w.updates != nil && (page == nil || !w.inject || !w.reuse || w.tool == nil || page.Inbox != nil && (page.Inbox.End != nil || page.Inbox.Directory == "")) {
+		return r, errProof
+	}
 	if page != nil && page.Inbox != nil && !w.inject {
 		return r, errProof
 	}
@@ -86,7 +89,7 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 				}
 			}
 			saveErr := w.save()
-			if err != nil && saveErr == nil && w.tool != nil && page != nil && page.Call == w.v.Call && w.v.hasMemberPage() && (!w.v.More || page.Inbox != nil && page.Inbox.End != nil) && !w.v.Ready && (w.v.PendingWork || w.v.AwaitingProof) && w.v.HistorySHA256 != "" {
+			if err != nil && saveErr == nil && !w.v.afterWork() && w.tool != nil && page != nil && page.Call == w.v.Call && w.v.hasMemberPage() && (!w.v.More || page.Inbox != nil && page.Inbox.End != nil) && !w.v.Ready && (w.v.PendingWork || w.v.AwaitingProof) && w.v.HistorySHA256 != "" {
 				// The Server must independently verify confirmation. The next
 				// attempt must still prove this exact page on this thread.
 				err = errors.Join(ErrMemberWorkPending, err)
@@ -173,6 +176,43 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		if e := w.checkServer(ctx, s); e != nil {
 			return e
 		}
+		s.steer.check = w.updates
+		if e := work(s); e != nil || s.steer.workTurn == "" {
+			return e
+		}
+		// Same execution, server, deadline and thread. Never hand the
+		// body to a working tool or trust a nested code-mode result.
+		next, workTurn := s.steer.update.Page, s.steer.workTurn
+		s.steer, s.memberTool, s.publish = steering{}, nil, nil
+		if e := s.unsubscribe(w.v.Thread); e != nil {
+			return e
+		}
+		if next == nil || next.Call == "" || next.Call == page.Call || next.Inbox == nil || next.Inbox.Call == nil || next.Inbox.Advance || next.Inbox.End != nil || next.Confirm == nil {
+			return errProof
+		}
+		prior, original := w.v, page
+		page, input = next, receivedPage{workTurn: workTurn}
+		if e := w.receivePage(ctx, s, page, &input); e != nil {
+			return e
+		}
+		if e := s.unsubscribe(w.v.Thread); e != nil {
+			return e
+		}
+		if e := w.checkServer(ctx, s); e != nil {
+			return e
+		}
+		reader := worker{dir: w.dir, v: prior}
+		if body, e := reader.rolloutBody(prior.Call, true); e != nil || hashText(body) != prior.BodySHA256 || input.More {
+			return errProof
+		}
+		if input.skipped {
+			// A clean receive without handoff leaves this update unread.
+			page = original
+			return w.checkSelectionEnd(input.turn, false)
+		}
+		if e := w.confirmDelivery(ctx, page, &input); e != nil {
+			return e
+		}
 		return work(s)
 	})
 	if err != nil || w.reuse {
@@ -190,6 +230,7 @@ type receivedPage struct {
 	agent.PageContent
 	call, turn string
 	skipped    bool
+	workTurn   string
 }
 
 func (w *worker) receivePage(ctx context.Context, s *server, page *agent.RoomPage, input *receivedPage) error {

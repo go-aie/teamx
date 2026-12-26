@@ -644,6 +644,45 @@ TEAMX_REMOTE_MEMBER_REAL=d5a-pairs go test -tags=e2e -count=1 -v ./internal/room
 TEAMX_REMOTE_MEMBER_REAL=d5b-recovery go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberBatchRecoveryReal$' -timeout=45m
 ```
 
+**运行中输入与未读回退（D6a）** 复用[锁定的 DSH 安装和服务夹具](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)。先按夹具说明准备 Node 和 npm 依赖。第一组用受控上游，第二组使用真实模型。输出根目录须为新建的私有目录。检查日志中实际执行的子用例及各自的 `report.json`。
+
+```sh
+mkdir -p .local
+out=$(mktemp -d "$PWD/.local/d6a-XXXXXXXX")
+for mode in service cli; do
+  node scripts/agent_running_input_probe/service.mjs "$mode" "$out/$mode"
+done
+for mode in service cli; do
+  TEAMX_INPUT_COMPARISON_CONFIG="$PWD/.teamx/config.toml" \
+    node scripts/agent_running_input_probe/service.mjs "$mode" "$out/$mode-real" --real-model
+done
+```
+
+以下远程用例放在上面的 D4a 隔离子 shell 内运行，使用真实 Worker、CLI 和模型。可设置 `TEAMX_D4B_OUTPUT` 指向已有私有绝对目录，保留每例操作、Room、输入状态及原生记录。带 `-page` 的用例走默认直接交付，另一组强制主动读取。首个 `history_list` 执行后、回包前追加更正。跳过该工具的样本算触发失败。测试核对两次执行分别取证，最终只发布更正后的回复。原生能力探针与正式回退分开判定。
+
+```sh
+for mode in d6a-claude-page d6a-claude d6a-codex-page d6a-codex; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+done
+```
+
+**Codex 工作中收到更正（D6b）** 受控测试核对当前线程及原生工作回合、结束竞争、断线、追加页与工作权限。真实对照在上述 D4a 隔离子 shell 内运行，需 Codex 0.179.0 和有效的 ChatGPT 登录。沿用 D6a 的历史查询触发点。D6a 组移除新能力声明，要求两次 TeamX 执行。D6b 组要求同一次执行的两个不同 Call 分别证明原页与追加页，追加页必须由 `inbox_read` 读取，最终只发布一次 NEW。对照时固定模型和推理档位，保留所有失败和未触发样本。
+
+```sh
+go test -race -count=1 ./builtin/agents/codex ./internal/collaboration/workerlink/... ./cmd/teamx-worker
+go test -race -count=1 ./internal/room -run '^TestRemoteMember(RunningInput|Conversation|ProofContinuation|V1PendingSession)$'
+
+# 以下命令调用真实模型
+export TEAMX_D4B_OUTPUT="$(mktemp -d "$PWD/.local/d6b-XXXXXXXX")"
+for round in 1 2 3; do
+  for mode in d6a-codex d6b-codex d6a-codex-page d6b-codex-page; do
+    TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+  done
+done
+```
+
+另验 D6b 进程重启时，隔离 Server、Worker、设备授权和 Room 数据目录，重启沿用同一监听地址及原持久状态。在追加页的第二次 `proof` 到达时，分别在处理前、确认落盘后但回包前中断。分别重启 Server、Worker，再按两种顺序停止双方后重启。核对进程号、原生读取结果、两页接收状态、同一 Work 的进度、发布次数、原操作退出回执及名额。退出结清与工作完成分开计数。使用固定模型响应时单列为进程验收，不能计入真实模型样本。
+
 D4d 的切换对照在同一线程的重启前后依次直接交付单条、强制主动读取两条、直接交付单条。另检查仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
 
 ```sh

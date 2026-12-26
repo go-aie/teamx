@@ -196,7 +196,7 @@ func AuditMemberPage(dir string, b agent.ExecutionBinding, call, body string, re
 	if err != nil {
 		return "", err
 	}
-	if !v.hasMemberPage() || v.Binding != b || v.Assignment != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || (v.PendingWork && released) {
+	if !v.hasMemberPage() || v.Binding != b || v.Assignment != "" || v.Call != call || v.BodySHA256 != hashText(body) || v.Ready != released || v.afterWork() && !released || (v.PendingWork && released) {
 		return "", errProof
 	}
 	w := worker{dir: dir, v: v}
@@ -237,7 +237,7 @@ func (v state) admitInjection(call string, previous *agent.ClosedPage) error {
 		}
 		return nil
 	}
-	if v.Ready {
+	if v.Ready || v.afterWork() {
 		return ErrWorkReleased
 	}
 	if !v.hasMemberPage() || !v.AwaitingProof && !v.PendingWork {

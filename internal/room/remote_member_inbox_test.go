@@ -527,6 +527,13 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 		if invoke("cli", `{"text":"early"}`, "").Failure == "" || invoke("inbox_done", "", "").Failure != "" {
 			return fail("finish selection")
 		}
+		// A finished selection cannot consume the remaining stream, even
+		// with the exact Call that was just valid for selection.
+		if s.question != "" && !read {
+			if late := choose(dir.Streams[0].Ref); late.Failure == "" || late.Page != nil {
+				return fail("read after selection ended")
+			}
+		}
 		if read && s.question != "" && invoke("cli", fmt.Sprintf(`{"text":%q}`, s.code), "").Failure != "" {
 			return fail("publish")
 		}

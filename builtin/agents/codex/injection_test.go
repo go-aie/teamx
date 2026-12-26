@@ -116,6 +116,25 @@ func TestInboxReceipt(t *testing.T) {
 			t.Fatal("released work without an isolated selection end")
 		}
 	}
+	r.WorkTurn = "work"
+	startWork := strings.Replace(startChoice, "choice", "work", 1)
+	endWork := strings.Replace(endChoice, "choice", "work", 1)
+	header, _, _ := strings.Cut(head, "\n")
+	header += "\n"
+	if !verify(header+startWork+endWork+strings.TrimPrefix(log, header), false) {
+		t.Fatal("rejected adjacent work and read")
+	}
+	for _, prefix := range []string{"", startWork, startChoice + endChoice, startWork + endWork + startChoice + endChoice} {
+		if verify(header+prefix+strings.TrimPrefix(log, header), false) {
+			t.Fatal("accepted unrelated working turn")
+		}
+	}
+	v.Call = "read"
+	v.PendingWork = true
+	if v.admitInjection("read", nil) != ErrWorkReleased {
+		t.Fatal("reopened work as an unreleased input")
+	}
+	r.WorkTurn = ""
 	other := strings.Replace(result, "native", "other", 1)
 	for _, bad := range []string{
 		head + use + end, head + result + use + end, head + use + result + result + end,

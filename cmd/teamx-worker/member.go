@@ -2,21 +2,24 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
 func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) agent.Factory {
-	return v.RoomMemberFactory(request, t.definitions(), t.memberTool)
+	return v.RoomMemberFactory(request, t.definitions(), t.memberTool, t.updates)
 }
 
 func (t deviceTurn) definitions() []membertools.Definition {
@@ -109,4 +112,30 @@ func recoverMember(root, member string, turn link.Turn, reaped string) (agent.Tu
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
 	return rec.outcome()
+}
+
+// The operation and original Call are fixed by the claimed job. A hint
+// offers a distinct restricted receive, never a body or a work grant.
+func (t deviceTurn) roomUpdates(j link.Job) codex.CheckRoomUpdate {
+	return func(ctx context.Context) (*codex.RoomUpdate, error) {
+		check, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		reply, err := t.call(check, link.Event{Kind: "input_update", Call: j.Call})
+		if errors.Is(err, link.ErrAuthorization) {
+			return nil, membertools.ErrChannel
+		}
+		u := reply.Update
+		if err != nil || u == nil {
+			return nil, err
+		}
+		if len(u.Call) != 26 || u.Call == j.Call || u.Stream == "" || len(u.Stream) > 128 || u.Through == 0 {
+			return nil, link.ErrProtocol
+		}
+		dir, err := json.Marshal(inputstream.Directory{Pending: 1, Streams: []inputstream.StreamSummary{{Ref: u.Stream, Kind: "room", Label: "当前 Room", Pending: 1}}})
+		if err != nil {
+			return nil, err
+		}
+		page := t.memberPage(j, u.Call, new(string(dir)), "")
+		return &codex.RoomUpdate{Page: page, Stream: u.Stream, Through: u.Through}, nil
+	}
 }

@@ -65,7 +65,7 @@ func (p *Proxy) RunMember(ctx context.Context, device string, job link.Job, hand
 	return p.run(ctx, device, job, handle, authorize)
 }
 func (p *Proxy) offers(job link.Job) bool {
-	return (job.Selection == "" || p.memberSelection) && (job.Inbox == nil || p.memberInbox) &&
+	return (!job.RunningInput || p.runningInput) && (job.Selection == "" || p.memberSelection) && (job.Inbox == nil || p.memberInbox) &&
 		(job.Tools == "" || p.memberRead) && job.RecoveryOffered(p.memberRecovery, p.memberResume, p.selectionRecovery)
 }
 
@@ -277,7 +277,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	if op != nil {
 		tools = op.job.Tools
 	}
-	if s.Turns[e.Operation].Member != "" && !e.ValidForJob(tools, op != nil && op.job.Inbox != nil, op != nil && op.job.Selection != "") {
+	if s.Turns[e.Operation].Member != "" && !e.ValidForJob(tools, op != nil && op.job.Inbox != nil, op != nil && op.job.Selection != "", op != nil && op.job.RunningInput) {
 		p.mu.Unlock()
 		w.WriteHeader(400)
 		return
@@ -373,6 +373,18 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 			w.WriteHeader(409)
 			return
 		}
+	case "input_update":
+		// Read-only. Never cache or spend a business receipt on a hint.
+		if !op.job.RunningInput || op.authorize == nil || e.Call != op.job.Call {
+			w.WriteHeader(409)
+			return
+		}
+		v, err := op.handle(op.ctx, e)
+		if err != nil {
+			w.WriteHeader(409)
+			return
+		}
+		reply = v
 	case "authorize", "inbox_authorize":
 		// op.authorize ran under the operation lock. This check has no
 		// side effects and must never reuse a previous authorization.

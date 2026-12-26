@@ -17,6 +17,7 @@ import (
 
 type object = map[string]any
 type server struct {
+	steer        steering
 	inbox        func(toolRequest) (string, error)
 	memberTitles map[string]string
 	memberTool   MemberTool
@@ -191,12 +192,26 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		if s.observeTurn != nil {
 			s.observeTurn(m, id, turn)
 		}
+		if m.ID != nil && m.Method == "" {
+			if err := s.steer.response(m, turn); err != nil {
+				return turn, r, err
+			}
+			continue
+		}
 		if m.ID != nil {
 			var q toolRequest
 			if profile != "worker" && s.inbox == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
 				return turn, r, errors.New("unauthorized Codex tool request")
 			}
 			seen[q.CallID] = true
+			if s.steer.update != nil {
+				// Even a parallel request issued before the reminder must
+				// not run while the new input is being received.
+				if err = s.send(object{"id": m.ID, "result": object{"success": false, "contentItems": []object{{"type": "inputText", "text": "Work paused. End this step privately for host input delivery."}}}}); err != nil {
+					return turn, r, err
+				}
+				continue
+			}
 			if s.inbox != nil {
 				text, e := s.inbox(q)
 				if e != nil {
@@ -229,6 +244,11 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 				text, e = s.memberTool(ctx, q.CallID, q.Tool, string(q.Arguments))
 				if errors.Is(e, ErrMemberChannel) {
 					return turn, r, e
+				}
+				if q.Tool != membertools.Send || e != nil {
+					if err := s.checkUpdate(ctx, id, turn); err != nil {
+						return turn, r, err
+					}
 				}
 			case s.publish != nil && cli == nil && q.Tool == membertools.Send:
 				var args map[string]string

@@ -29,7 +29,7 @@ node scripts/agent_running_input_probe/run.mjs .local/agent-running-input-l0-new
 
 ## L2 服务验收
 
-`service.mjs` 使用同一锁定安装包，运行实际 TeamX 服务、MemberAgent 调度、生产输入桥和正式 Inbox。默认模型上游为确定性夹具；只在 `group --real-model` 显式使用已有配置中的默认模型。所有 Room／Workspace／Session 独立，公开消息仅写入夹具 Room。
+`service.mjs` 使用同一锁定安装包，运行实际 TeamX 服务、MemberAgent 调度、生产输入桥和正式 Inbox。默认使用受控上游。`group`、`service` 和 `cli` 可通过 `--real-model` 显式使用已有配置中的默认模型。所有 Room／Workspace／Session 独立，公开消息仅写入夹具 Room。
 
 ```sh
 node scripts/agent_running_input_probe/service.mjs group .local/running-input-group-new
@@ -89,7 +89,7 @@ python3 scripts/agent_running_input_probe/linux.py \
 
 可选 `--model-config /absolute/private-model-directory` 只接受本次选定模型的 `config.toml` 和该 credential_ref 对应的私有 `model-credentials` 文件。加入该参数会给监督进程开放容器 bridge 网络，并在同一最终 SRT 组合执行一条有界真实模型纠偏；DSH 子进程仍只获准连接本次的两个本地 endpoint，模型凭据不交给子进程。该临时模型目录须归容器普通 UID、目录 `0700`、文件 `0600`，完成后删除。报告只保存模型请求、诊断及来源摘要，不保存 Authorization header。
 
-`--real-model` 也可显式用于 `service` 或 `delivery`，使用既有 `TEAMX_INPUT_COMPARISON_CONFIG` 的默认模型。`TEAMX_RUNNING_INPUT_CASE` 可选择单个检查点以定位失败；不提供时执行该模式的完整范围。所有入口仍保留公开的 Go overlay 排除清单，不代表无关的全量 e2e suite 已通过。
+`--real-model` 也可显式用于 `service`、`cli` 或 `delivery`，使用既有 `TEAMX_INPUT_COMPARISON_CONFIG` 的默认模型。`service` 和 `cli` 的真实模型用例只运行步骤开始前和正常结束前两个检查点，完整七例使用受控上游。`TEAMX_RUNNING_INPUT_CASE` 可选择单个检查点以定位失败；不提供时执行该模式的完整范围。所有入口仍保留公开的 Go overlay 排除清单，不代表无关的全量 e2e suite 已通过。
 
 验收时保留归档摘要、运行配置与退出证据。运行这些验收不升级日常服务。
 

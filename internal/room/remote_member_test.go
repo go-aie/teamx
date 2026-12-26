@@ -519,6 +519,12 @@ func TestRemoteMemberConversation(t *testing.T) {
 		if json.Unmarshal([]byte(listed.Output), &history) != nil || len(history.Streams) != 1 {
 			return fail("list", listed.Failure)
 		}
+		if j.Inbox != nil {
+			// The original read Call cannot be reopened after work starts.
+			if late, err := send(ctx, event); err != nil || late.Failure == "" || late.Page != nil {
+				return fail("read after work release", err, late.Failure)
+			}
+		}
 		read := tool("read", "history_read", fmt.Sprintf(`{"stream_ref":%q}`, history.Streams[0].Ref))
 		if !strings.Contains(read.Output, "question") || tool("cross", "history_read", `{"stream_ref":"other"}`).Failure == "" {
 			return fail("history", read.Failure)
@@ -1478,5 +1484,100 @@ func (d remoteDM) rotateRecovery(t *testing.T, generation string) {
 	_, err := d.svc.rotateSession(t.Context(), apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, OperationID: strings.Repeat("a", 32), FromGeneration: generation})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteMemberRunningInput(t *testing.T) {
+	var d remoteDM
+	ready, resume := make(chan struct{}), make(chan struct{})
+	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
+		fail := func(v ...any) (agent.TurnResult, error) { t.Error(v...); return agent.TurnResult{}, ErrRequest }
+		event := func(e link.Event, ok bool) link.Reply {
+			v, err := send(ctx, e)
+			if !ok && e.Kind == "input_update" && errors.Is(err, link.ErrAuthorization) {
+				return v
+			}
+			if err != nil || (v.Failure == "") != ok {
+				t.Error(e.Kind, err, v.Failure)
+			}
+			return v
+		}
+		if !j.RunningInput || j.Resume || j.Inbox != nil {
+			return fail("wrong contract")
+		}
+		check := link.Event{Kind: "input_update", Call: j.Call}
+		event(check, false)
+		first := event(link.Event{Kind: "page", Call: j.Call}, true)
+		if first.Page == nil {
+			return fail("missing first page")
+		}
+		event(link.Event{Kind: "proof", Call: j.Call, Body: first.Page.Body}, true)
+		event(check, false)
+		history := link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"history_list"}, Input: "{}"}
+		event(history, true)
+		if event(check, true).Update != nil {
+			return fail("unexpected reminder")
+		}
+		close(ready)
+		select {
+		case <-ctx.Done():
+			return agent.TurnResult{}, ctx.Err()
+		case <-resume:
+		}
+		u := event(check, true).Update
+		if u == nil || u.Stream != roomStreamRef(d.id) || u.Through != 2 || u.Call == j.Call {
+			return fail("wrong update", u)
+		}
+		if again := event(check, true).Update; again == nil || *again != *u {
+			return fail("changed offer")
+		}
+		read := link.Event{Kind: "inbox_read", Call: u.Call, Input: `{"stream_ref":"other"}`}
+		event(read, false)
+		read.Input = fmt.Sprintf(`{"stream_ref":%q}`, u.Stream)
+		second := event(read, true)
+		if second.Page == nil || second.Page.More || !strings.Contains(second.Page.Body, "correction") {
+			return fail("missing correction")
+		}
+		event(read, false)
+		history.Call = rand.Text()
+		event(history, false)
+		proof := link.Event{Kind: "proof", Call: u.Call, Body: first.Page.Body}
+		event(proof, false)
+		proof.Call, proof.Body = j.Call, second.Page.Body
+		event(proof, false)
+		room, err := d.svc.store.LoadRoom()
+		if err != nil || room.Members[0].ReadThrough != 1 {
+			return fail("early consumption", err)
+		}
+		d.svc.store.mu.Lock()
+		w, err := d.svc.store.loadMemberContinuationLocked(d.id)
+		d.svc.store.mu.Unlock()
+		if err != nil || w.Closure != nil || len(w.Pages) != 2 || w.Pages[0].Execution != w.Pages[1].Execution || w.Pages[0].Through != 1 || w.Pages[1].Through != 2 {
+			return fail("lost original work or changed execution", err)
+		}
+		proof.Call = u.Call
+		event(proof, true)
+		event(read, false)
+		event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"NEW"}`}, true)
+		return agent.TurnResult{StopReason: "end_turn"}, nil
+	}
+	d = newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+		ts := httptest.NewTLSServer(p)
+		t.Cleanup(ts.Close)
+		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+	})
+	d.post(t, "original")
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("work not started")
+	}
+	first := recoveryWork(t, d)
+	user := d.post(t, "correction")
+	close(resume)
+	d.check(t, time.Now(), user, "NEW", 5*time.Second)
+	w := recoveryWork(t, d)
+	if w.WorkID != first.WorkID || w.Closure == nil || w.Closure.Execution != first.CurrentExecution || w.Closure.EndKind != "end_turn" || len(first.Pages) != 1 {
+		t.Fatal("lost original work or changed execution")
 	}
 }

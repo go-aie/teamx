@@ -179,7 +179,7 @@ func TestMemberToolsRoomTextV1(t *testing.T) {
 	defs := membertools.RoomTextV1()
 	f := CheckedRuntime{}.RoomMemberFactory("request", defs, func(context.Context, string, string, string) (string, error) {
 		return "", errProof
-	})
+	}, nil)
 	defs[0].Name = "changed"
 	if membertools.AllowsRoomTextV1("changed") || membertools.RoomTextV1()[0].Name != "send" {
 		t.Fatal("mutating one registration changed the protocol")
@@ -216,7 +216,7 @@ func TestMemberToolsRoomTextV1(t *testing.T) {
 	if err != nil || !bytes.Equal(business, compact.Bytes()) {
 		t.Fatalf("room-text/v1 registration changed: %s", req.Params.DynamicTools)
 	}
-	read := CheckedRuntime{}.RoomMemberFactory("request", membertools.RoomReadV1(), w.tool).(factory)
+	read := CheckedRuntime{}.RoomMemberFactory("request", membertools.RoomReadV1(), w.tool, nil).(factory)
 	original := state{RoomTools: true}
 	extended := state{RoomTools: true, ToolDigest: read.toolDigest()}
 	if w.checkDelivery(original) != nil || read.checkDelivery(extended) != nil || w.checkDelivery(extended) == nil || read.checkDelivery(original) == nil {
@@ -229,7 +229,7 @@ func TestMemberToolsRoomTextV1(t *testing.T) {
 	// A conflicting declaration must fail before any native request.
 	for _, name := range []string{"history_read", "collaboration", ""} {
 		defs[0].Name = name
-		bad := CheckedRuntime{}.RoomMemberFactory("request", defs, w.tool)
+		bad := CheckedRuntime{}.RoomMemberFactory("request", defs, w.tool, nil)
 		invalid := worker{factory: bad.(factory)}
 		out.Reset()
 		if _, err := invalid.attach(&s, "receive"); err == nil || out.Len() != 0 {
@@ -339,7 +339,7 @@ func TestMemberToolCallbacks(t *testing.T) {
 					t.Fatal("changed native request", call, name, args)
 				}
 				return "ok", nil
-			})
+			}, nil)
 			w := worker{factory: f.(factory)}
 			w.v.Workspace = "."
 			w.v.Model = Model
@@ -432,5 +432,51 @@ func TestMemberCommandExit(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestWorkSteering(t *testing.T) {
+	const start = `{"id":1,"result":{"turn":{"id":"work"}}}
+{"id":20,"method":"item/tool/call","params":{"threadId":"thread","turnId":"work","callId":"c","tool":"history_list","arguments":{}}}
+`
+	const ack = `{"id":2,"result":{"turnId":"work"}}
+`
+	const done = `{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"work","status":"completed"}}}
+`
+	const parallel = `{"id":21,"method":"item/tool/call","params":{"threadId":"thread","turnId":"work","callId":"c2","tool":"send","arguments":{}}}
+`
+	for _, tc := range []struct {
+		name, packets   string
+		accepted, fails bool
+	}{
+		{"accepted", parallel + ack + done, true, false},
+		{"completed-first", done + ack, false, false},
+		{"rejected", "{\"id\":2,\"error\":{\"code\":-32600}}\n" + done, false, false},
+		{"wrong-ack", strings.Replace(ack, "work", "other", 1) + done, false, true},
+		{"disconnect-before-ack", "", false, true},
+		{"disconnect-after-ack", ack, true, true},
+		{"replaced", ack + strings.Replace(done, "thread\"", "replacement\"", 1), true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(start + tc.packets)), activity: new(turnActivity), memberTitles: map[string]string{"history_list": "history", "send": "send"}}
+			s.memberTool = func(_ context.Context, call, tool, args string) (string, error) {
+				if tool != "history_list" {
+					t.Fatal("work after reminder", tool)
+				}
+				return "ok", nil
+			}
+			s.steer.check = func(context.Context) (*RoomUpdate, error) {
+				return &RoomUpdate{Stream: "stream_abc", Through: 42, Page: &agent.RoomPage{Call: "private-call"}}, nil
+			}
+			_, _, err := s.run(t.Context(), "thread", "worker", "call", "work", nil)
+			if (err != nil) != tc.fails || (s.steer.workTurn == "work") != tc.accepted {
+				t.Fatal(err, s.steer)
+			}
+			raw := out.String()
+			if strings.Count(raw, "turn/steer") != 1 || !strings.Contains(raw, "#42") || !strings.Contains(raw, "stream_abc") || !strings.Contains(raw, `"expectedTurnId":"work"`) || strings.Count(raw, `"threadId":"thread"`) != 2 || strings.Contains(raw, "private-call") {
+				t.Fatal(raw)
+			}
+		})
 	}
 }

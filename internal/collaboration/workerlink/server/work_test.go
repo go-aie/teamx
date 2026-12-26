@@ -533,6 +533,19 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	if _, err := p.RunMember(t.Context(), device, inbox, func(context.Context, link.Event) (link.Reply, error) { return link.Reply{}, nil }, func(context.Context) error { return nil }); !errors.Is(err, link.ErrAuthorization) {
 		t.Fatal("Inbox on old worker", err)
 	}
+	running := inbox
+	running.RunningInput = true
+	if !h.ExecutionScope().AllowsJob(running) || link.Digest(running) == link.Digest(inbox) || p.offers(running) {
+		t.Fatal("running input must be negotiated per operation")
+	}
+	running.Inbox = nil
+	if !h.ExecutionScope().AllowsJob(running) || p.offers(running) {
+		t.Fatal("direct delivery bypassed negotiation")
+	}
+	running.Tools = link.MemberReadTools
+	if h.ExecutionScope().AllowsJob(running) {
+		t.Fatal("running input mixed with platform access")
+	}
 	inbox.Inbox = new(string)
 	if h.ExecutionScope().AllowsJob(inbox) {
 		t.Fatal("Inbox reproof without original thread")

@@ -175,9 +175,9 @@ type MemberTool = membertools.Call
 
 var ErrMemberChannel = membertools.ErrChannel
 
-func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.Definition, tool MemberTool) agent.Factory {
+func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.Definition, tool MemberTool, updates CheckRoomUpdate) agent.Factory {
 	f := r.MemberFactory(nil).(factory)
-	f.request, f.tools, f.tool = request, slices.Clone(tools), tool
+	f.request, f.tools, f.tool, f.updates = request, slices.Clone(tools), tool, updates
 	return f
 }
 

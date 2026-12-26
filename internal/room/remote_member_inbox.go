@@ -2,11 +2,14 @@ package room
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/notification"
@@ -139,6 +142,10 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		}
 		if mode == link.AdvanceRoom && (t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
 			mode = link.RequiredRoom
+		}
+		if st.RunningInput && st.Report != nil && st.Report.Version == codex.RunningInputVersion && t.state.Choice.Backend == "" &&
+			s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
+			job.RunningInput, t.runningInput = true, true
 		}
 		if mixed {
 			job.Selection, t.selection, t.rootCall = mode, mode, job.Call
@@ -449,4 +456,46 @@ func (s *inputSession) limitPrivateSelection(ctx context.Context) error {
 		}
 		return r.LimitSelection(s.execution, w.Origin.Private)
 	})
+}
+
+// Only a completed initial receipt and an actual working tool boundary
+// qualify. A second update or a later arrival stays with normal scheduling.
+func (t *remoteTurn) canReadUpdate() bool {
+	p := t.state.Page
+	return t.runningInput && t.usedTool && t.workEnabled() && t.page != nil && p != nil && p.Confirmed &&
+		!p.More && p.Call == t.page.Call && !p.AfterWork && p.Work == t.input().inputWorkID() && p.Through == t.input().startSeq
+}
+
+func (t *remoteTurn) roomUpdate(ctx context.Context, call string) (link.Reply, error) {
+	var v link.Reply
+	if !t.canReadUpdate() || call != t.page.Call {
+		return v, ErrIdentity
+	}
+	if t.update == nil {
+		s := t.input()
+		state, err := s.storage.store.LoadRoom()
+		if err != nil {
+			return v, err
+		}
+		u, err := s.inputUpdates(state, s.roomThrough)
+		if err != nil || u.Status != "updated" {
+			return v, err
+		}
+		through, err := strconv.ParseUint(u.Through, 10, 64)
+		if err != nil {
+			return v, err
+		}
+		// This contract covers a single plain-text DM. Never skip an
+		// intervening entry, expand History or move a platform snapshot.
+		page, err := s.peekRoom(ctx, &through, 0)
+		if err != nil || len(page.Messages) != 1 || page.Messages[0].Seq != through || !plainHumanText(page.Messages[0]) {
+			return v, err
+		}
+		t.update = &link.RoomUpdate{Call: rand.Text(), Stream: u.Stream, Through: through}
+	}
+	if err := t.memberAuthorized(ctx); err != nil {
+		return v, err
+	}
+	v.Update = t.update
+	return v, nil
 }
