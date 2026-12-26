@@ -419,7 +419,7 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 			}
 			for _, row := range memberRows {
 				m := row.(map[string]any)
-				hints, starts, ends := runningInputSessionEvidence(t, ctx, installation.BinaryPath, m["runtime_dir"].(string))
+				hints, starts, ends := runningInputSessionEvidence(t, m["runtime_dir"].(string))
 				if hints != 1 || starts != 1 || ends != 1 {
 					t.Fatal("unexpected durable hints/turns", m["agent"], hints, starts, ends)
 				}

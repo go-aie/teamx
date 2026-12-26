@@ -37,7 +37,7 @@ type launchAcceptanceWriter struct {
 // Input-file preparation is permitted by --input FILE as well as stdin. Keep
 // the acceptance sandbox bounded without requiring the model to combine file
 // creation and the authenticated CLI request into one shell command.
-func launchAcceptanceInputPreparation(command, runDir string, seq uint64) bool {
+func launchAcceptanceInputPreparation(command, workspace string, seq uint64) bool {
 	header, rest, ok := strings.Cut(command, "\n")
 	if !ok || !strings.HasPrefix(header, "cat > ") {
 		return false
@@ -48,11 +48,11 @@ func launchAcceptanceInputPreparation(command, runDir string, seq uint64) bool {
 	}
 	name := strings.Trim(strings.TrimSpace(target), "\"'")
 	if strings.HasPrefix(name, "$PWD/") {
-		name = filepath.Join(runDir, strings.TrimPrefix(name, "$PWD/"))
+		name = filepath.Join(workspace, strings.TrimPrefix(name, "$PWD/"))
 	} else if !filepath.IsAbs(name) {
-		name = filepath.Join(runDir, name)
+		name = filepath.Join(workspace, name)
 	}
-	if !strings.HasPrefix(filepath.Clean(name), runDir+string(filepath.Separator)) {
+	if !strings.HasPrefix(filepath.Clean(name), workspace+string(filepath.Separator)) {
 		return false
 	}
 	payload, tail, ok := strings.Cut(rest, "\nJSON")
@@ -163,7 +163,11 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 		for repeat := 1; repeat <= 3; repeat++ {
 			t.Run(fmt.Sprintf("%s/%d", mode, repeat), func(t *testing.T) {
 				runDir := filepath.Join(out, fmt.Sprintf("%s-%d", mode, repeat))
+				workspace := filepath.Join(runDir, "workspace")
 				if err := os.Mkdir(runDir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(workspace, 0700); err != nil {
 					t.Fatal(err)
 				}
 				report := map[string]any{"status": "failed", "model": entry.ModelID, "scenario": mode, "repeat": repeat, "platform": "synthetic Scion subprocess and HTTP", "real_dsh": true, "remote_business_writes": 0, "runtime": cfg.Runtime.DSH}
@@ -193,7 +197,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(nativeDir, "mode"), []byte(nativeMode), 0600); err != nil {
 					t.Fatal(err)
 				}
-				opts := dsh.Options{BinaryPath: cfg.Runtime.DSH.BinaryPath, BinaryArgs: cfg.Runtime.DSH.BinaryArgs, Artifact: cfg.Runtime.DSH.Artifact, Workspace: runDir, StateDir: filepath.Join(runDir, "session"), Model: entry.materialize(), Credential: credential, ExecutionToken: env("TEAMX_EXECUTION_TOKEN"), Limits: dsh.Limits{TurnTimeout: 2 * time.Minute}, ToolEnv: map[string]string{"TEAMX_CLI": binary}}
+				opts := dsh.Options{BinaryPath: cfg.Runtime.DSH.BinaryPath, BinaryArgs: cfg.Runtime.DSH.BinaryArgs, Artifact: cfg.Runtime.DSH.Artifact, Workspace: workspace, StateDir: filepath.Join(runDir, "session"), Model: entry.materialize(), Credential: credential, ExecutionToken: env("TEAMX_EXECUTION_TOKEN"), Limits: dsh.Limits{TurnTimeout: 2 * time.Minute}, ToolEnv: map[string]string{"TEAMX_CLI": binary}}
 				for _, k := range []string{"TEAMX_ENDPOINT", "TEAMX_ROOM_ID", "TEAMX_ROOM_INSTANCE", "TEAMX_SERVICE_EPOCH", "TEAMX_AGENT_ID", "TEAMX_MEMBERSHIP_ID"} {
 					opts.ToolEnv[k] = env(k)
 				}
@@ -352,12 +356,12 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 						// paths resolve in the same isolated Workspace as shell.
 						file := input.FilePath
 						if file != "" && !filepath.IsAbs(file) {
-							file = filepath.Join(runDir, file)
+							file = filepath.Join(workspace, file)
 						}
 						var launchInput struct {
 							SourceSeq uint64 `json:"source_seq"`
 						}
-						if strings.HasPrefix(filepath.Clean(file), runDir+string(filepath.Separator)) && len(input.Content) <= 8<<10 && (json.Unmarshal([]byte(input.Content), &launchInput) == nil && launchInput.SourceSeq == in.SourceSeq || filepath.Ext(file) == ".txt" && input.Content != "") {
+						if strings.HasPrefix(filepath.Clean(file), workspace+string(filepath.Separator)) && len(input.Content) <= 8<<10 && (json.Unmarshal([]byte(input.Content), &launchInput) == nil && launchInput.SourceSeq == in.SourceSeq || filepath.Ext(file) == ".txt" && input.Content != "") {
 							continue
 						}
 						t.Fatalf("unexpected non-shell tool: %s", tool.Title)
@@ -370,7 +374,7 @@ func TestCollaborationLaunchRealDSH(t *testing.T) {
 					}
 					// Listing the isolated current directory reads no private file
 					// contents. Keep explicit paths and other shell reads forbidden.
-					if !strings.Contains(command, "TEAMX_CLI") && !launchAcceptanceInputPreparation(command, runDir, in.SourceSeq) && strings.TrimSpace(command) != "ls -la" {
+					if !strings.Contains(command, "TEAMX_CLI") && !launchAcceptanceInputPreparation(command, workspace, in.SourceSeq) && strings.TrimSpace(command) != "ls -la" {
 						t.Fatal("unrelated shell operation")
 					}
 				}

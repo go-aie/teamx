@@ -130,6 +130,8 @@ func TestDSHConversationContextUsesSavedRoomType(t *testing.T) {
 							if strings.Count(options.Instructions, "Current conversation: ") != 1 ||
 								!strings.Contains(options.Instructions, "Current conversation: "+conversation+".") ||
 								strings.Count(options.Instructions, "In direct conversations,") != 1 ||
+								!strings.Contains(options.Instructions, "collaboration launch --help") ||
+								strings.Contains(options.Instructions, "submit_delivery --help") ||
 								!strings.Contains(options.Instructions, "## Member role\n\n"+role) {
 								t.Fatalf("missing or duplicated conversation context/rules (mode=%s, generation=%s): %s", mode, generation, options.Instructions)
 							}
@@ -584,7 +586,8 @@ func TestCollaborationLeadDisablesSubagents(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, effective := range []dsh.Options{opts, componentOptions(launchOptions(opts))} {
-				if strings.Contains(effective.Instructions, "subagent_fork") != (role != "lead") ||
+				if strings.Contains(effective.Instructions, strings.TrimSpace(collaborationGuide)) != (role != "ordinary") ||
+					strings.Contains(effective.Instructions, "subagent_fork") != (role != "lead") ||
 					strings.Contains(effective.Instructions, "Coordinate Room members through TeamX collaboration message") != (role == "lead") ||
 					effective.DisableSubagents != (role == "lead") {
 					t.Fatal("role restriction lost", role)

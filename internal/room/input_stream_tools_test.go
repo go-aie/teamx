@@ -17,6 +17,12 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
+// Fixtures that bypass Session assembly use the ordinary Room guide by
+// default. Assignment fixtures explicitly supply the collaboration guide.
+func unifiedAgentGuide() string {
+	return withStreamInput(dshAgentGuide)
+}
+
 func marshalMCPToolDefinitions(t *testing.T, h *mcpHTTP) []byte {
 	return marshalMCPToolsWithPrefix(t, h, "")
 }

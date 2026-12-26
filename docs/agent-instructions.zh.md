@@ -7,12 +7,15 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 | 内容 | 来源 | 用途 |
 | --- | --- | --- |
 | 公共指引 | [`agent-guide.md`](../internal/room/prompts/agent-guide.md)，通过 `go:embed` 编入 TeamX | 使用业务工具的 DSH 成员的参与、阅读、授权、规则维护、动作与工具协议 |
+| 协作执行指引 | [`collaboration-guide.md`](../internal/room/prompts/collaboration-guide.md)，通过 `go:embed` 编入 TeamX | 仅在协作 Room 的公共指引后追加，说明分派、交付、验收、合入和负责人提醒 |
 | 角色指令 | 团队成员的 `instructions`／`instructions_file` 或二进制内置角色，创建会话时保存文本 | 角色职责、介入条件、业务流程及交付要求 |
 | Session 身份 | Go 根据当前 Room、Agent、Membership 和操作者生成 | 明确执行身份及提问时应提及谁 |
 | 轮换状态 | Go 根据当前 Session 目录代际生成 | 标明私有上下文已重置；如何恢复共享上下文由公共指引说明 |
 | 本轮上下文 | 当前轮次、长期规则上下文、未读数量、Inbox 状态和可用图片材料 | 本轮需要处理的状态与事实 |
 
 公共指引说明“如何使用 TeamX”，角色指令说明“这个成员负责什么”。[Session 组装](../internal/room/dsh.go)按后端和工具范围选择指引。只读成员、远程文本成员、Codex 和受管执行者各自使用匹配的指引。角色的权限和任务条件仍须满足，拥有工具能力不等于获得业务授权。
+
+使用公共指引的 DSH 成员按 Room 选择协作说明。普通私信和普通群聊保留任务分析、关联、建稿、启动与确认、查询、结束和删除的入口与授权边界。协作 Room 的负责人和执行者还会收到分派、交付、独立验收、合入和负责人提醒的执行说明。[启动装配](../internal/room/runtime_assembly.go)从已保存的协作定义取得负责人身份，因此自定义角色也能按所在 Room 获得相同的协作流程。
 
 协作 Room 默认使用程序内置的通用负责人／执行者指引，创建时与模型／身份一起冻结；无需团队文件。任务交接提供具体职责、依赖和验收条件；用户显式选择自定义团队时才使用其角色文本。来源原始人类请求只作为负责人的限定上下文保存，不复制旧 Session 或其全部权限。
 
@@ -67,7 +70,7 @@ team.json 的 instructions / instructions_file
   → 创建房间时保存角色文本与资源快照
   → runtime_assembly.go 从房间配置建立 dshProfile.Instructions
                                       ┐
-嵌入的 agent-guide.md                  ├→ dshBackend.componentOptions
+公共指引及按需追加的协作执行指引       ├→ dshBackend.componentOptions
 当前成员身份与必要的轮换状态           ┘    → dsh.Options.Instructions
                                            → DSH Session 的 home/AGENTS.md
 
@@ -75,7 +78,7 @@ team.json 的 instructions / instructions_file
   → session/prompt（沿用同一个 Session）
 ```
 
-`componentOptions` 按“公共指引 → Session 身份 → 角色指令”的顺序组装，已轮换的 Session 另附状态提示。源码分开维护，运行时只有一份合成 Instructions；`AGENTS.md` 是其生成产物，不是另一套需要人工同步的指令。不要用段落顺序处理互相矛盾的协议，应修正源文件中的重复或过时说明。
+`componentOptions` 按“公共指引及适用的协作执行指引 → 后端指引 → Session 身份 → 角色指令”的顺序组装，已轮换的 Session 另附状态提示。源码分开维护，运行时只有一份合成 Instructions；`AGENTS.md` 是其生成产物，不是另一套需要人工同步的指令。不要用段落顺序处理互相矛盾的协议，应修正源文件中的重复或过时说明。
 
 选择 Inbox 传输方式只调整 TeamX 生成的调用说明。角色、用户规则和恢复材料可能逐字引用 `inbox read` 等命令，组装后保留原文。
 
@@ -109,7 +112,7 @@ team.json 的 instructions / instructions_file
 
 ## 维护与后续改进
 
-1. 公共规则只维护在 `agent-guide.md`；角色文件保留特有职责、参与条件和业务流程，避免复制 CLI 字段或公共安全约束。
+1. 启动授权、原请求保护、通用验证和未知结果处理等共享规则放在 `agent-guide.md`。仅协作 Room 执行任务需要的规则放在 `collaboration-guide.md`。角色文件保留特有职责、参与条件和业务流程，避免复制 CLI 字段或公共安全约束。
 2. 平台命令、JSON 字段、可用动作和重试细节由当前帮助、动作解析结果及工具 skill 说明；协议变化时同步检查这些按需入口。
 3. 本地检查应覆盖固定指引只进入 Session、连续回合不重复注入、角色与身份保持隔离，以及规则上下文和图片材料仍按原协议供给。
 4. 固定指令在真实 DSH 恢复及上下文压缩后的可见性、有效性专项验收留待后续。本次沿用现有 Instructions / AGENTS.md 机制，不新增首轮标记、压缩回调或补注入策略。

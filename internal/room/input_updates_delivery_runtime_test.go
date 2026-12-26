@@ -39,7 +39,7 @@ func TestRunningInputDeliveryRuntime(t *testing.T) {
 	if isolated && os.Geteuid() == 0 {
 		t.Fatal("ordinary UID required")
 	}
-	binary, node := filepath.Join(release, "bin/teamx"), filepath.Join(release, "runtime/node/bin/node")
+	binary := filepath.Join(release, "bin/teamx")
 	report := map[string]any{"status": "failed", "release": release, "srt": isolated, "uid": os.Geteuid(), "real_model": false, "external_writes": 0}
 	defer runningInputReport(t, out, report)
 	data, err := os.ReadFile(binary)
@@ -350,7 +350,7 @@ func TestRunningInputDeliveryRuntime(t *testing.T) {
 				t.Fatal(e)
 			}
 			runtimeDir := filepath.Join(roomDir, "agents", id.MembershipID, ref.Directory)
-			logged, starts, ends := runningInputSessionEvidence(t, ctx, node, runtimeDir)
+			logged, starts, ends := runningInputSessionEvidence(t, runtimeDir)
 			expected := 1
 			if mode == "stop" {
 				expected = 0

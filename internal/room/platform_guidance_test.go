@@ -12,8 +12,8 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
-// Exercise the assembled backend instructions so saved/custom roles receive the
-// same shared guidance under both input contracts, without rewriting their role.
+// Exercise the assembled backend instructions across input contracts. The
+// Room determines the execution guidance independently of the saved role.
 func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 	// Actual pre-P3 role snapshots, rather than today's templates, exercise
 	// the common boundaries inherited by existing Rooms and new generations.
@@ -30,7 +30,18 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 	}
 	for _, transport := range []string{"legacy", "cli", "http"} {
 		unified := transport != "legacy"
-		for _, role := range []string{assistantInstructions, collaborationLeadInstructions, collaborationWorkerInstructions, "Saved custom role: review changes only when requested.", saved["Lead"], saved["Worker"]} {
+		for _, tc := range []struct {
+			role          string
+			collaboration bool
+		}{
+			{assistantInstructions, false},
+			{collaborationLeadInstructions, true},
+			{collaborationWorkerInstructions, true},
+			{"Saved custom role: review changes only when requested.", false},
+			{saved["Lead"], true},
+			{saved["Worker"], true},
+		} {
+			role := tc.role
 			dir, id := recoveryFixture(t)
 			store := openTestStore(t, dir)
 			var delivered string
@@ -39,6 +50,9 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 					delivered = options.Instructions
 					return &adapterComponent{}, nil
 				}}
+			if tc.collaboration {
+				b.collaborationLead = MemberIdentity{RoomIdentity: id.RoomIdentity, AgentID: "other", MembershipID: "other-lead"}
+			}
 			if unified {
 				b.inputService = &service{store: store, info: ServiceInfo{RoomIdentity: id.RoomIdentity, ServiceEpoch: "current-service"}}
 				b.access, _, _ = accessFixture(t)
@@ -87,6 +101,11 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"If sending guidance is missing and ENTRY is unknown, discover it once with tools list; never guess an entry",
 				"Submit each new intent once with one stable ID and complete content",
 				"Latest explicit corrections or revocations win",
+				"A later correction or withdrawal supersedes the affected request even within the same batch",
+				"Keep the startup card by default",
+				"Only an explicit immediate platform start",
+				"collaboration launch-status",
+				"end grants no deletion",
 				"History do not consume",
 				"Keep lasting constraints, important progress, verified results and next steps",
 				"Use Markdown for all user-visible messages",
@@ -107,10 +126,6 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 				"A successful internal send_message does not establish Room publication",
 				"do not assume they inherit your complete instructions",
 				"## Member role\n\n" + strings.TrimSpace(role),
-				"message --help",
-				"question --help and publish_question --help",
-				"original author, returned refs and exact Assignment",
-				"Independent checks use the exact version in your own legal Workspace",
 				"every unresolved requirement",
 				"Technical conclusions grant no merge, deployment, tool or control authority",
 				"Never replay unknown writes, repeat unchanged rejections or bypass pause/stop/revocation",
@@ -120,6 +135,18 @@ func TestSharedGuidanceInEffectiveSessionInstructions(t *testing.T) {
 			} {
 				if !strings.Contains(delivered, contract) {
 					t.Fatalf("missing shared guidance %q (transport=%s)", contract, transport)
+				}
+			}
+			for _, detail := range []string{
+				"message --help",
+				"question --help and publish_question --help",
+				"original author, returned refs and exact Assignment",
+				"Independent checks use the exact version in your own legal Workspace",
+				"submit_delivery --help",
+				"collaboration_attention_required",
+			} {
+				if strings.Contains(delivered, detail) != tc.collaboration {
+					t.Fatalf("wrong collaboration guidance %q (collaboration=%t)", detail, tc.collaboration)
 				}
 			}
 			// Workflow mechanics belong to the directly routed resources; check

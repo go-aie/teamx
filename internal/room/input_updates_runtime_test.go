@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/go-aie/teamx/internal/testutil"
+	"github.com/klauspost/compress/zstd"
 )
 
 // The production service owns Room commits, scheduling, execution metadata and
@@ -455,7 +455,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 					t.Fatal("failed receipt lost its recovery/settlement gate")
 				}
 			}
-			logged, starts, ends := runningInputSessionEvidence(t, ctx, installation.BinaryPath, runtimeDir)
+			logged, starts, ends := runningInputSessionEvidence(t, runtimeDir)
 			expectedHints := 1
 			if noUpdate || mode == "max-tokens" || mode == "late" {
 				expectedHints = 0
@@ -480,7 +480,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 	report["status"] = "passed"
 }
 
-func runningInputSessionEvidence(t *testing.T, ctx context.Context, node, dir string) (reminders, starts, ends int) {
+func runningInputSessionEvidence(t *testing.T, dir string) (reminders, starts, ends int) {
 	t.Helper()
 	err := filepath.WalkDir(filepath.Join(dir, "home", "sessions"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -489,11 +489,19 @@ func runningInputSessionEvidence(t *testing.T, ctx context.Context, node, dir st
 		if entry.IsDir() || !strings.HasSuffix(path, ".jsonl.zstd") {
 			return nil
 		}
-		data, err := exec.CommandContext(ctx, node, "--input-type=module", "-e", `import fs from 'node:fs';import {zstdDecompressSync} from 'node:zlib';process.stdout.write(zstdDecompressSync(fs.readFileSync(process.argv[1])));`, path).Output()
+		// DSH appends separate zstd frames. Some Node versions decode only
+		// the header frame, hiding the turn and input-update events.
+		file, err := os.Open(path)
 		if err != nil {
 			return err
 		}
-		scanner := bufio.NewScanner(bytes.NewReader(data))
+		defer file.Close()
+		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
+		if err != nil {
+			return err
+		}
+		defer decoder.Close()
+		scanner := bufio.NewScanner(decoder)
 		scanner.Buffer(make([]byte, 4096), 2<<20)
 		for scanner.Scan() {
 			var event struct {

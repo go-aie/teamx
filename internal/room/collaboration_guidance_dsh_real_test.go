@@ -113,7 +113,7 @@ func TestCollaborationGuidanceRealDSH(t *testing.T) {
 					_, _ = w.Write(recorder.Body.Bytes())
 				})
 			})
-			instructions := unifiedAgentGuide() + "\n" + collaborationLeadInstructions + "\nThis is isolated interface acceptance with controlled task evidence. Use only TEAMX_CLI collaboration commands and their offline help, and temporary JSON files in this Workspace. Do not inspect other files, credentials, environment, native commands or network, delegate or operate another Assignment. End privately with the actual result or blocker."
+			instructions := withStreamInput(collaborationAgentGuide) + "\n" + collaborationLeadInstructions + "\nThis is isolated interface acceptance with controlled task evidence. Use only TEAMX_CLI collaboration commands and their offline help, and temporary JSON files in this Workspace. Do not inspect other files, credentials, environment, native commands or network, delegate or operate another Assignment. End privately with the actual result or blocker."
 			opts := dsh.Options{BinaryPath: profile.BinaryPath, BinaryArgs: profile.BinaryArgs, Artifact: profile.Artifact, Workspace: dir, StateDir: filepath.Join(dir, "session"), Model: profile.Model, Instructions: instructions, ExecutionToken: env["TEAMX_EXECUTION_TOKEN"], ToolEnv: env, Limits: dsh.Limits{TurnTimeout: 2 * time.Minute}}
 			opts.ToolEnv["TEAMX_CLI"] = binary
 			delete(opts.ToolEnv, "TEAMX_EXECUTION_TOKEN") // DSH binds the reserved credential through ExecutionToken.

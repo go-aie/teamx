@@ -191,7 +191,7 @@ func TestCollaborationAcceptanceRealDSH(t *testing.T) {
 						// Simulate an already-open preceding Session with only this
 						// phase's new common paragraph absent. Never rewrite its role.
 						if mode == "existing-missing" {
-							for _, p := range strings.Split(dshAgentGuide, "\n\n") {
+							for _, p := range strings.Split(collaborationAgentGuide, "\n\n") {
 								if strings.HasPrefix(p, "For technical acceptance, read") {
 									opts.Instructions = strings.Replace(opts.Instructions, p, "", 1)
 								}

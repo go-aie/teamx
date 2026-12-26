@@ -138,7 +138,7 @@ func journeySession(t *testing.T, lead bool, comparison string) func(*roomManage
 		env["TEAMX_CLI"] = binary
 		token := env["TEAMX_EXECUTION_TOKEN"]
 		delete(env, "TEAMX_EXECUTION_TOKEN")
-		instructions = unifiedAgentGuide() + "\n" + instructions + "\nIsolated controlled platform. Only use TEAMX_CLI collaboration" + allowed + "and offline help, workspace JSON, and the supplied independent check. No other files, network, credentials or delegation. Use only the supplied Assignment. End privately when waiting for the service."
+		instructions = withStreamInput(collaborationAgentGuide) + "\n" + instructions + "\nIsolated controlled platform. Only use TEAMX_CLI collaboration" + allowed + "and offline help, workspace JSON, and the supplied independent check. No other files, network, credentials or delegation. Use only the supplied Assignment. End privately when waiting for the service."
 		if lead {
 			const script = `#!/bin/sh
 set -eu
@@ -160,7 +160,7 @@ echo "fixture://$stage/$1"
 				env["TEAMX_ASSIGNMENT_ID"] = svc.collaborationRun.AssignmentID()
 				instructions = managedWorkerGuide + "\n" + managedWorkerInstructions
 			} else {
-				instructions = unifiedAgentGuide() + "\n" + collaborationWorkerInstructions
+				instructions = withStreamInput(collaborationAgentGuide) + "\n" + collaborationWorkerInstructions
 			}
 			instructions += "\nControlled test. The complete formal input is already supplied. No Inbox, git or platform tools. Work only on the supplied files, local tests, and TEAMX_CLI collaboration" + allowed + ". Do not inspect environment variables, other files, network or credentials. No delegation."
 		}

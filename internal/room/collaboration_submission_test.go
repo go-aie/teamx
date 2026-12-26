@@ -143,7 +143,7 @@ func TestCollaborationSubmissionWireAndOfflineHelp(t *testing.T) {
 			t.Fatal("missing guidance", text)
 		}
 	}
-	if !strings.Contains(collaborationWorkerInstructions, "submit_delivery --help") || !strings.Contains(unifiedAgentGuide(), "submit_delivery --help") {
+	if !strings.Contains(collaborationWorkerInstructions, "submit_delivery --help") || !strings.Contains(withStreamInput(collaborationAgentGuide), "submit_delivery --help") {
 		t.Fatal("new normal entry missing")
 	}
 	for _, bad := range []string{

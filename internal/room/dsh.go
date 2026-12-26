@@ -350,8 +350,13 @@ func (b dshBackend) sessionGuides(lead bool) (string, string) {
 		return managedWorkerGuide, "Use the assigned working directory. Your collaboration CLI is bound to this assignment."
 	}
 	guide := dshAgentGuide
+	// Workers and custom roles in the same collaboration Room need the
+	// execution protocol too. Only the backend guidance below is lead-specific.
+	if b.collaborationLead != (MemberIdentity{}) {
+		guide = collaborationAgentGuide
+	}
 	if b.inputService != nil {
-		guide = unifiedAgentGuide()
+		guide = withStreamInput(guide)
 	} else if b.inboxMCP != nil {
 		// Adapt only the legacy host guide. A saved role can quote the CLI literally.
 		guide = strings.Replace(guide, `"$TEAMX_CLI" inbox read`, "the discovered inbox_read MCP tool", 1)
@@ -499,6 +504,11 @@ func (b dshBackend) settledCancellation(err error) bool {
 //
 //go:embed prompts/agent-guide.md
 var dshAgentGuide string
+
+//go:embed prompts/collaboration-guide.md
+var collaborationGuide string
+
+var collaborationAgentGuide = strings.TrimSpace(dshAgentGuide) + "\n\n" + collaborationGuide
 
 //go:embed prompts/dsh-guide.md
 var dshBackendGuide string
