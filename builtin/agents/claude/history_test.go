@@ -101,6 +101,50 @@ func TestNativeEvidence(t *testing.T) {
 		}
 	})
 	const call = `[{"type":"tool_use","name":"mcp__teamx__send","id":"native","input":{"text":"hello"}}]`
+	t.Run("parallel history", func(t *testing.T) {
+		calls := line("list", "p2", "assistant", `[{"type":"tool_use","name":"mcp__teamx__history_list","id":"one"}]`) +
+			line("read", "list", "assistant", `[{"type":"tool_use","name":"mcp__teamx__history_read","id":"two"}]`)
+		calls = data + strings.ReplaceAll(calls, `"ID":""`, `"ID":"batch"`)
+		first := line("a", "list", "user", `[{"type":"tool_result","tool_use_id":"one","content":"directory"}]`)
+		second := line("b", "read", "user", `[{"type":"tool_result","tool_use_id":"two","content":"entry"}]`)
+		log := calls + first + second
+		if _, err := s.parse([]byte(log)); err != nil {
+			t.Fatal(err)
+		}
+		for _, invalid := range []string{calls + first, strings.Replace(log, "history_read", "send", 1),
+			strings.Replace(log, "batch", "foreign", 1), strings.ReplaceAll(log, `"two"`, `"one"`),
+			calls + first + strings.Replace(second, "two", "one", 1), calls + first + strings.Replace(second, "read", "list", 1)} {
+			if _, err := s.parse([]byte(invalid)); err == nil {
+				t.Error("accepted mismatched history batch")
+			}
+		}
+	})
+	t.Run("interrupted send", func(t *testing.T) {
+		resume := session{checkpoint: s.checkpoint}
+		resume.Pages = append(resume.Pages, page{UUID: "resume", Call: "projection", Body: digest("remaining"), ResumeFrom: "send"})
+		head := data + line("work", "p2", "user", `"start"`) +
+			strings.Replace(line("send", "work", "assistant", call), `"ID":""`, `"ID":"message"`, 1)
+		marker := strings.Replace(line("marker", "work", "assistant", `[{"type":"text","text":"No response requested."}]`), Model, "<synthetic>", 1)
+		projection := line("resume", "marker", "user", `"remaining"`)
+		log := head + marker + projection
+		rows, err := resume.parse([]byte(log))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resume.proof(rows); err != nil {
+			t.Fatal(err)
+		}
+		for _, invalid := range []string{head + marker, head + strings.Replace(marker, "work", "p2", 1) + projection,
+			strings.Replace(log, "resume", "foreign", 1), strings.Replace(log, "No response requested.", "OK", 1),
+			strings.Replace(log, "__send", "__inbox_read", 1), strings.ReplaceAll(log, `"UUID":"send"`, `"UUID":"other"`)} {
+			if _, err := resume.parse([]byte(invalid)); err == nil {
+				t.Error("accepted unrelated branch")
+			}
+		}
+		if _, err := s.parse([]byte(log)); err == nil {
+			t.Error("accepted an unbound recovery projection")
+		}
+	})
 	data += line("work", "p2", "user", `"start"`) + line("a", "work", "assistant", call)
 	rows, err = s.parse([]byte(data))
 	args := []byte(`{"text":"hello"}`)

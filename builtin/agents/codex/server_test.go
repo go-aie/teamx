@@ -466,8 +466,8 @@ func TestWorkSteering(t *testing.T) {
 				}
 				return "ok", nil
 			}
-			s.steer.check = func(context.Context) (*RoomUpdate, error) {
-				return &RoomUpdate{Stream: "stream_abc", Through: 42, Page: &agent.RoomPage{Call: "private-call"}}, nil
+			s.steer.check = func(context.Context) (*agent.RoomUpdate, error) {
+				return &agent.RoomUpdate{Stream: "stream_abc", Through: 42, Page: &agent.RoomPage{Call: "private-call"}}, nil
 			}
 			_, _, err := s.run(t.Context(), "thread", "worker", "call", "work", nil)
 			if (err != nil) != tc.fails || (s.steer.workTurn == "work") != tc.accepted {

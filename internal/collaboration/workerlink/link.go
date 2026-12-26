@@ -131,6 +131,8 @@ const MemberInboxHeader = "X-TeamX-Member-Inbox"
 const WorkRecoveryHeader = "X-TeamX-Work-Recovery"
 const RoomWorkRecovery = "room-text/v1"
 const RunningInputHeader = "X-TeamX-Running-Input"
+const ClaudeRunningInputHeader = "X-TeamX-Claude-Running-Input"
+const ClaudeRunningInput = "claude-room/v1"
 const CodexRunningInput = "codex-room/v1"
 const RoomInbox = "room-inbox/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
@@ -138,7 +140,7 @@ const MemberReadHeader = "X-TeamX-Member-Read"
 // MemberOffer contains only connection headers. Never serialize these in
 // a v1 request, persist them on a device grant, or treat them as authority.
 type MemberOffer struct {
-	WorkRecovery                                                  bool
+	WorkRecovery, ClaudeRunning                                   bool
 	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
 	CodexRecovery, MemberResume, MemberRecovery, MemberRead       bool
 }
@@ -226,6 +228,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 				req.Header.Set(MemberInboxHeader, RoomInbox)
 				if c.CodexRecovery {
 					req.Header.Set(CodexRecoveryHeader, CodexRecovery)
+				}
+				if c.ClaudeRunning {
+					req.Header.Set(ClaudeRunningInputHeader, ClaudeRunningInput)
 				}
 				if c.RunningInput {
 					req.Header.Set(RunningInputHeader, CodexRunningInput)

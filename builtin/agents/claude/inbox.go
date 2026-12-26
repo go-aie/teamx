@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/go-aie/teamx/agent"
@@ -46,7 +47,7 @@ func (s *session) inboxReceiver(p *agent.RoomPage, id string) *session {
 			return "", errors.Join(err, membertools.ErrChannel)
 		}
 		s.Pages = append(s.Pages, page{UUID: id, Call: p.Call, Body: digest(input.Body), Read: &nativeRead{ID: native, Args: q}})
-		s.More, s.Released, s.History, s.ExitedRequest = input.More, false, "", ""
+		s.More, s.Released, s.History, s.ExitedRequest = input.More, s.PendingUpdate, "", ""
 		if err := s.save(); err != nil {
 			return "", errors.Join(err, membertools.ErrChannel)
 		}
@@ -55,11 +56,16 @@ func (s *session) inboxReceiver(p *agent.RoomPage, id string) *session {
 	return &receiver
 }
 
-func (s *session) receiveInbox(ctx context.Context, p *agent.RoomPage) error {
+func (s *session) receiveInbox(ctx context.Context, p *agent.RoomPage, update *agent.RoomUpdate) error {
 	id := uuid()
 	receiver := s.inboxReceiver(p, id)
 	prompt := membertools.InboxPrompt(p.Inbox.Directory)
-	if p.Inbox.End != nil {
+	if update != nil {
+		// Recheck the original operation before every upstream request.
+		// The actual read and its proof use the separate offered Call.
+		receiver.Authorize = s.Authorize
+		prompt = fmt.Sprintf("Room stream %q updated through #%d.\n", update.Stream, update.Through) + prompt
+	} else if p.Inbox.End != nil {
 		prompt = membertools.SelectionPrompt(p.Inbox.Directory)
 	}
 	var prior []string
@@ -76,8 +82,13 @@ func (s *session) receiveInbox(ctx context.Context, p *agent.RoomPage) error {
 	if err := receiver.run(ctx, id, prompt, append(prior, prompt), s.History != ""); err != nil {
 		return err
 	}
-	if len(s.Pages) == len(receiver.Pages) && p.Inbox.End != nil && !receiver.localAck.Load() {
-		return p.Inbox.End(ctx)
+	if len(s.Pages) == len(receiver.Pages) && !receiver.localAck.Load() {
+		if update != nil {
+			return nil
+		}
+		if p.Inbox.End != nil {
+			return p.Inbox.End(ctx)
+		}
 	}
 	if len(s.Pages) != len(receiver.Pages)+1 {
 		return errProof
@@ -169,22 +180,3 @@ func (s *session) inboxResults(rows []record, native bool) (map[string]string, e
 }
 
 const extraRead = "Input page awaiting confirmation. This call did not read any input."
-
-func inboxSibling(use, result record, first bool) bool {
-	if use.Type != "assistant" || use.Message.Model != Model || result.Type != "user" || result.ParentUUID != use.UUID {
-		return false
-	}
-	var calls, results []block
-	if json.Unmarshal(use.Message.Content, &calls) != nil || len(calls) != 1 || json.Unmarshal(result.Message.Content, &results) != nil || len(results) != 1 {
-		return false
-	}
-	c, r := calls[0], results[0]
-	if c.Type != "tool_use" || c.Name != "mcp__teamx__inbox_read" || c.ID == "" || r.Type != "tool_result" || r.ToolID != c.ID || r.IsError == first {
-		return false
-	}
-	if first {
-		return r.resultText() != ""
-	}
-	var text string
-	return json.Unmarshal(r.Content, &text) == nil && text == extraRead
-}

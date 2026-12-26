@@ -68,6 +68,8 @@ func (s *session) parse(data []byte) ([]record, error) {
 	ids := map[string]bool{}
 	parent := ""
 	var batch []record
+	var historyBatch bool
+	var projection string
 	for line := range bytes.Lines(data) {
 		var r record
 		if json.Unmarshal(line, &r) != nil || r.SessionID != s.Thread {
@@ -79,10 +81,19 @@ func (s *session) parse(data []byte) ([]record, error) {
 		if r.Cwd != s.Workspace || r.Version != Version || r.IsSidechain || r.UUID == "" || ids[r.UUID] || r.Type != r.Message.Role || (r.Type != "user" && r.Type != "assistant") {
 			return nil, errProof
 		}
-		if r.ParentUUID != parent || len(batch) > 0 {
+		if projection != "" {
+			if r.UUID != projection || r.ParentUUID != parent || r.text() == "" {
+				return nil, errProof
+			}
+			projection = ""
+		}
+		if r.ParentUUID != parent && len(batch) == 0 {
+			projection = s.interruptedSend(rows, r)
+		}
+		if r.ParentUUID != parent && projection == "" || len(batch) > 0 {
 			// Claude links parallel MCP results to their own tool_use
 			// records instead of the preceding result. Only accept a
-			// complete, ordered Inbox batch with all extra reads rejected.
+			// complete, ordered batch of history queries or Inbox reads.
 			first := len(batch) == 0
 			if first {
 				i := slices.IndexFunc(rows, func(row record) bool { return row.UUID == r.ParentUUID })
@@ -90,8 +101,9 @@ func (s *session) parse(data []byte) ([]record, error) {
 					return nil, errProof
 				}
 				batch = rows[i:]
+				historyBatch = parallelHistory(batch)
 			}
-			if !inboxSibling(batch[0], r, first) || batch[0].Message.ID == "" || batch[0].Message.ID != batch[len(batch)-1].Message.ID {
+			if !validSibling(batch[0], r, first, historyBatch) || batch[0].Message.ID == "" || batch[0].Message.ID != batch[len(batch)-1].Message.ID {
 				return nil, errProof
 			}
 			batch = batch[1:]
@@ -100,7 +112,7 @@ func (s *session) parse(data []byte) ([]record, error) {
 		parent = r.UUID
 		rows = append(rows, r)
 	}
-	if len(rows) == 0 || len(batch) > 0 {
+	if len(rows) == 0 || len(batch) > 0 || projection != "" {
 		return nil, errProof
 	}
 	return rows, nil
@@ -182,4 +194,79 @@ func pendingCall(rows []record, work, name string, args []byte) (string, error) 
 		return "", errNotFlushed
 	}
 	return id, nil
+}
+
+// When --resume finds an unanswered send, Claude 2.1.132 may attach a
+// synthetic assistant to the preceding user message. Admit that fork only
+// at the saved tail immediately before the bound recovery projection.
+// It is never a tool result or evidence that a publication succeeded.
+func (s *session) interruptedSend(rows []record, marker record) string {
+	if len(rows) < 2 || marker.Type != "assistant" || marker.Message.Model != "<synthetic>" {
+		return ""
+	}
+	if b := marker.singleBlock(); b.Type != "text" || b.Text != "No response requested." {
+		return ""
+	}
+	last := rows[len(rows)-1]
+	if b := last.singleBlock(); last.Message.ID == "" || b.Type != "tool_use" || b.Name != "mcp__teamx__send" || b.ID == "" {
+		return ""
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		r := rows[i]
+		if r.Type == "user" && r.UUID == marker.ParentUUID {
+			for _, p := range s.Pages {
+				if p.ResumeFrom == last.UUID && p.Read == nil {
+					return p.UUID
+				}
+			}
+			break
+		}
+		if r.Type != "assistant" || r.Message.Model != Model || r.Message.ID != last.Message.ID {
+			break
+		}
+	}
+	return ""
+}
+
+func (r record) singleBlock() block {
+	var parts []block
+	if json.Unmarshal(r.Message.Content, &parts) != nil || len(parts) != 1 {
+		return block{}
+	}
+	return parts[0]
+}
+
+// Both read-only queries can share one assistant response. Require
+// distinct native calls; a send or an Inbox read cannot join this batch.
+func parallelHistory(batch []record) bool {
+	seen := map[string]bool{}
+	for _, r := range batch {
+		b := r.singleBlock()
+		if b.Type != "tool_use" || b.Name != "mcp__teamx__history_list" && b.Name != "mcp__teamx__history_read" || seen[b.ID] {
+			return false
+		}
+		seen[b.ID] = true
+	}
+	return true
+}
+
+func validSibling(use, result record, first, history bool) bool {
+	if use.Type != "assistant" || use.Message.Model != Model || result.Type != "user" || result.ParentUUID != use.UUID {
+		return false
+	}
+	c, r := use.singleBlock(), result.singleBlock()
+	if c.Type != "tool_use" || c.ID == "" || r.Type != "tool_result" || r.ToolID != c.ID {
+		return false
+	}
+	if history {
+		return r.resultText() != ""
+	}
+	if c.Name != "mcp__teamx__inbox_read" || r.IsError == first {
+		return false
+	}
+	if first {
+		return r.resultText() != ""
+	}
+	var text string
+	return json.Unmarshal(r.Content, &text) == nil && text == extraRead
 }

@@ -149,6 +149,16 @@ type ClosedPage struct {
 	Call, BodySHA256 string
 }
 
+// RoomUpdate offers a restricted receive at a work step boundary.
+// It carries no input body or permission to continue working.
+type RoomUpdate struct {
+	Page    *RoomPage
+	Stream  string
+	Through uint64
+}
+
+type CheckRoomUpdate func(context.Context) (*RoomUpdate, error)
+
 // RoomPage binds a single receipt. For direct delivery, call Read once just
 // before handing the body to the native session. Active delivery binds the
 // body through Inbox.Call instead. Both require independent native evidence

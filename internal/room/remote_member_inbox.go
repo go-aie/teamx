@@ -136,6 +136,11 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		}
 		if s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
 			job.RunningInput, t.runningInput = caps.RunningInput, caps.RunningInput
+			if job.RunningInput {
+				// Live model authorization stays bound to the original job
+				// even after the supplemental page gets its own receipt Call.
+				t.rootCall = job.Call
+			}
 			if caps.WorkRecovery {
 				job.Work = s.inputWorkID()
 			}

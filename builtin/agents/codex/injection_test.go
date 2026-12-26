@@ -139,8 +139,13 @@ func TestInboxReceipt(t *testing.T) {
 	// A completed dynamic tool or an outer exec can contain the full
 	// text without a direct, completed model-facing read.
 	nested := strings.Replace(other, "function_call_output", "custom_tool_call_output", 1)
+	// With the direct namespace enabled, a working turn can contain a
+	// genuine Inbox call and full output alongside unrelated local work.
+	// Even a normal task_complete cannot make that an isolated receipt.
+	const work = `{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"other","internal_chat_message_metadata_passthrough":{"turn_id":"turn"}}}` + "\n"
 	aborted := strings.Replace(end, "task_complete", "turn_aborted", 1)
 	for _, bad := range []string{
+		head + work + nested + use + result + end, head + use + result + work + nested + end,
 		head + use + nested + end, head + use + result + aborted, head + use + result + other + end,
 		head + use + end, head + result + use + end, head + use + result + result + end,
 		strings.TrimSuffix(log, "\n"), log + use, head + use + other + end,

@@ -90,7 +90,7 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
 		return false
 	}
-	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend != "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
+	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend == Claude && j.Work == "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
 		return false
 	}
 	if j.SelectionRecovery() {
@@ -123,7 +123,7 @@ func (s Scope) AllowsJob(j Job) bool {
 		// A bound resume or automatic transfer names its required exit.
 		if r.Released {
 			if !s.Members || j.Member == "" || !j.BriefActivity || j.Selection != "" || j.Inbox != nil || j.Call == r.Call ||
-				!r.WorkExit().valid() || !validDigest(r.OriginalRole) || r.Supplemental && j.Backend != "" ||
+				!r.WorkExit().valid() || !validDigest(r.OriginalRole) ||
 				r.PreviousFailure != WorkInterrupted && (j.Resume || r.PreviousFailure != ErrMemberHistoryMissing.Error()) {
 				return false
 			}

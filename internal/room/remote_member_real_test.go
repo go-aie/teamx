@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	claudeagent "github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
@@ -152,13 +153,35 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		return
 	}
 	// Reuse the ordinary single-DM controls and the selection trace recorder.
-	running := mode == "d6b-codex" || mode == "d6b-codex-page"
+	late := mode == "d6c-claude-finish"
+	withdraw := mode == "d6c-claude-withdraw"
+	if late || withdraw {
+		mode = "d6c-claude-page"
+	}
+	var cutProof, cutSend chan bool
+	dropHistory := strings.HasSuffix(mode, "-restart-missing")
+	switch strings.TrimSuffix(mode, "-missing") {
+	case "d6c-claude-publish-restart":
+		cutSend = make(chan bool, 1)
+		sample = &selectionSample{question: "请分两条消息依次发送 FIRST 和 NEW，等第一条发送成功后再发第二条。"}
+		mode = "d4a-claude-page"
+	case "d6b-codex-restart", "d6c-claude-restart":
+		cutProof = make(chan bool, 1)
+		mode = strings.TrimSuffix(strings.TrimSuffix(mode, "-missing"), "-restart") + "-page"
+	}
+	running := strings.HasPrefix(mode, "d6b-") || strings.HasPrefix(mode, "d6c-")
 	var historyReady chan bool
 	var updated chan struct{}
 	switch mode {
-	case "d6b-codex", "d6b-codex-page", "d6a-claude", "d6a-claude-page", "d6a-codex", "d6a-codex-page":
+	case "d6c-claude", "d6c-claude-page", "d6b-codex", "d6b-codex-page", "d6a-claude", "d6a-claude-page", "d6a-codex", "d6a-codex-page":
 		historyReady, updated = make(chan bool, 1), make(chan struct{})
 		sample = &selectionSample{question: "先调用 history_list 核对历史目录，等结果返回后只回复代号 OLD。"}
+		if late {
+			sample.question = "本条消息无需回复，也无需查询。请静默结束。"
+		}
+		if cutProof != nil {
+			sample.question = "先单独发送 FIRST，再调用 history_list 核对历史目录，等结果返回后单独发送 OLD。"
+		}
 		mode = "d4a-" + mode[4:]
 	}
 	var comparison, inbox, codexDM bool
@@ -220,13 +243,15 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	var published memberPublication
 	var sendEvent string
 	var restart func()
+	var heldHistory string
 	var limit uint64
 	if threshold {
 		limit = 1
 	}
 	d := newRemoteInstanceLimit(t, reads, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if historyReady != nil && !running {
+			if historyReady != nil && !running || cutSend != nil {
+				r.Header.Del(link.ClaudeRunningInputHeader)
 				r.Header.Del(link.RunningInputHeader)
 			}
 			if mode == "codex-resume" || mode == "codex-missing-resume" {
@@ -322,8 +347,17 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					}
 					counts["read_"+operation]++
 				}
-				holdHistory := historyReady != nil && kind == "history_list" && counts[kind] == 1
-				if historyReady != nil && kind == "finish" && counts[kind] == 1 && counts["history_list"] == 0 {
+				holdHistory := historyReady != nil && !late && kind == "history_list" && counts[kind] == 1
+				holdSend := cutSend != nil && kind == "send" && counts[kind] == 1 && len(jobs) == 1
+				if cutSend != nil && kind == "finish" && counts[kind] == 1 && counts["send"] == 0 {
+					cutSend <- false
+				}
+				holdProof := cutProof != nil && kind == "proof" && counts[kind] == 2 && len(jobs) == 1
+				if cutProof != nil && kind == "finish" && counts[kind] == 1 && counts["proof"] < 2 {
+					cutProof <- false
+				}
+				holdFinish := late && kind == "finish" && counts[kind] == 1
+				if historyReady != nil && !late && kind == "finish" && counts[kind] == 1 && counts["history_list"] == 0 {
 					historyReady <- false // The model skipped the required tool.
 				}
 				loseReply := (partial || lifecycle) && kind == "send" && counts[kind] == 1
@@ -335,12 +369,39 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					loseProof = counts[kind] == sample.cut()
 				}
 				mu.Unlock()
+				if holdFinish {
+					// The CLI has exited without a tool step. Post while
+					// the successful exit has yet to reach the scheduler.
+					historyReady <- e.Failure == "" && e.Result.StopReason == "end_turn"
+					select {
+					case <-updated:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				// Hold the original HTTP request across Worker shutdown. Cover
+				// both sides of the Room commit without fabricating an exit.
+				if holdProof && !dropHistory {
+					cutProof <- true
+					<-r.Context().Done()
+					return
+				}
 				if sample != nil && kind != "activity" {
 					out := httptest.NewRecorder()
 					p.ServeDevice(out, r, "http://"+r.Host)
 					var reply link.Reply
 					if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Failure != "" {
 						t.Log("event rejected", kind, out.Code, reply.Failure)
+					}
+					if holdSend {
+						cutSend <- out.Code == 200 && reply.Failure == ""
+						<-r.Context().Done()
+						return
+					}
+					if holdProof {
+						cutProof <- out.Code == 200 && reply.Failure == "" && reply.Next == nil
+						<-r.Context().Done()
+						return
 					}
 					if holdHistory {
 						// The real operation has completed. Keep its response in flight
@@ -439,6 +500,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			prior := ""
 			if stopWorker != nil {
 				stopWorker()
+				if dropHistory {
+					files := selectionFiles(dir, claude)
+					if len(files) != 1 {
+						t.Fatal("expected one original history after Worker exit")
+					}
+					heldHistory = files[0]
+					if err := os.Rename(heldHistory, heldHistory+".held"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				prior = p.Status().Revision
 			}
 			ctx, stop := context.WithCancel(t.Context())
@@ -483,16 +554,70 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
-	if historyReady != nil {
+	if historyReady != nil || cutSend != nil {
 		defer func() {
 			mu.Lock()
 			defer mu.Unlock()
+			if heldHistory != "" {
+				if err := os.Rename(heldHistory+".held", heldHistory); err != nil {
+					t.Error(err)
+				}
+			}
 			sample.save(t, d, dir, claude, trace, jobs)
 		}()
 		if inbox {
 			d.compareAdvance(t, false)
 		}
-		const correction = "更正，取消旧代号。请只回复新代号 NEW。"
+		checkRestart := func(extra bool) {
+			original, turns := checkRunningRestart(t, d, restart, dropHistory, extra)
+			mu.Lock()
+			defer mu.Unlock()
+			reads := 0
+			if extra {
+				reads++
+			}
+			if counts["send"] != 2 || counts["inbox_read"] != reads || counts["proof"] != 2+reads ||
+				len(jobs) != turns || jobs[0].RunningInput != extra || jobs[0].Work != original.WorkID {
+				t.Fatal("unexpected operation counts", counts)
+			}
+			last := jobs[turns-1]
+			if !jobs[1].Resume || last.Resume == dropHistory || last.Recovery == nil || last.Recovery.Supplemental != extra ||
+				!last.Recovery.Released || last.Recovery.Work != original.WorkID || !d.proxy.Status().CompletedMember(last.ID, last.Member, last.Binding.Generation, link.Digest(last)) {
+				t.Fatal("wrong recovery or exit")
+			}
+			if claude {
+				session := filepath.Join(dir, "runtime-writer", link.Fingerprint(last.Member), "sessions", last.Binding.Generation)
+				if binding, err := claudeagent.MemberExit(session, link.Digest(last)); err != nil || binding != last.Binding {
+					t.Fatal("missing Claude exit", err)
+				}
+			} else {
+				if counts["input_update"] != 1 || counts["authorize"] != 1 {
+					t.Fatal("unexpected operation counts", counts)
+				}
+				auditMemberThread(t, dir, last, trace, true)
+			}
+			t.Logf("executions=%d history_list=%d history_read=%d", turns, counts["history_list"], counts["history_read"])
+		}
+		if cutSend != nil {
+			d.post(t, sample.question)
+			select {
+			case ok := <-cutSend:
+				if !ok {
+					t.Fatal("FIRST was not committed")
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("missing publication")
+			}
+			checkRestart(false)
+			return
+		}
+		correction, seq := "更正，取消旧代号。请只回复新代号 NEW。", uint64(2)
+		if withdraw {
+			correction = "撤回刚才的请求。不要发送任何消息，保持静默。"
+		}
+		if cutProof != nil {
+			correction, seq = "更正，第二条改为 NEW，取消 OLD。", 3
+		}
 		start, user := func() (time.Time, PostReceipt) {
 			defer close(updated)
 			d.post(t, sample.question)
@@ -507,16 +632,43 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			start := time.Now()
 			user := d.post(t, correction)
 			room, err := d.svc.store.LoadRoom()
-			if err != nil || user.Seq != 2 || room.Members[0].ReadThrough != 1 || room.LatestSeq != 2 {
+			if err != nil || user.Seq != seq || room.Members[0].ReadThrough != 1 || room.LatestSeq != seq {
 				t.Fatal("correction must remain unread while work is in flight", err)
 			}
 			return start, user
 		}()
-		d.check(t, start, user, "NEW", 2*time.Minute)
+		if cutProof != nil {
+			select {
+			case ok := <-cutProof:
+				if !ok {
+					t.Fatal("did not reach the supplemental receipt boundary")
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("missing supplemental proof")
+			}
+			checkRestart(true)
+			return
+		}
+		if withdraw {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
+				return !s.Active && s.Agent != nil && d.proxy.Status().Capacity == 1
+			})
+			room, err := d.svc.store.LoadRoom()
+			if err != nil || room.LatestSeq != seq || room.Members[0].ReadThrough != seq {
+				t.Fatal("withdrawal missed or published", err)
+			}
+		} else {
+			d.check(t, start, user, "NEW", 2*time.Minute)
+		}
 		mu.Lock()
 		defer mu.Unlock()
-		if running {
-			checkRunningRead(t, d, dir, inbox, *sample, correction, trace, jobs)
+		if late && (len(jobs) != 2 || !jobs[0].RunningInput || counts["input_update"] != 0 || counts["send"] != 1 || counts["history_list"] != 0) {
+			t.Fatal("late input crossed the tool-free exit", counts)
+		}
+		if running && !late {
+			checkRunningRead(t, d, dir, inbox, withdraw, *sample, correction, trace, jobs)
 		} else {
 			checkRunningFallback(t, d, dir, claude, inbox, *sample, correction, trace, jobs)
 		}
@@ -1615,7 +1767,7 @@ func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bo
 	sample.auditNative(t, dir, claude, proofs, reads)
 }
 
-func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
+func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
 	t.Helper()
 	status := inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id)
 	if status.Agent.TurnNumber != 1 || status.WorkContinuation != nil || status.Agent.Turn.EndKind != "end_turn" || len(jobs) != 1 {
@@ -1654,8 +1806,76 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox bool, sample s
 			proofs = append(proofs, e.Body)
 		}
 	}
-	if !slices.Equal(kinds, []string{"claim", first, "proof", "history_list", "input_update", "inbox_read", "proof", "send", "finish"}) {
+	if j.Backend == link.Claude {
+		kinds = slices.DeleteFunc(kinds, func(k string) bool { return k == "authorize" || k == "inbox_authorize" })
+	}
+	want := []string{"claim", first, "proof", "history_list", "input_update", "inbox_read", "proof"}
+	if !withdraw {
+		want = append(want, "send")
+	}
+	if !slices.Equal(kinds, append(want, "finish")) {
 		t.Fatal("unexpected events", kinds)
 	}
-	sample.auditNative(t, dir, false, proofs, reads)
+	w := recoveryWork(t, d)
+	if j.Work != "" && (w.WorkID != j.Work || w.Closure == nil || w.Closure.Execution != w.Origin.Execution || w.Closure.EndKind != "end_turn") {
+		t.Fatal("original work did not close")
+	}
+	sample.auditNative(t, dir, j.Backend == link.Claude, proofs, reads)
+}
+
+// Restart with the FIRST response in flight, or at the subsequent
+// correction proof. No prior consumption or publication may repeat.
+func checkRunningRestart(t *testing.T, d remoteDM, restart func(), missing, extra bool) (workContinuation, int) {
+	t.Helper()
+	turns, pages, messages := 2, 1, 2
+	through, final := uint64(1), uint64(1)
+	if missing {
+		turns++
+	}
+	if extra {
+		pages, messages, final = 2, 3, 3
+		if missing {
+			through = final
+		}
+	}
+	original := recoveryWork(t, d)
+	room, err := d.svc.store.LoadRoom()
+	if err != nil || len(room.Messages) != messages || room.Messages[1].Text != "FIRST" || len(original.Pages) != pages ||
+		room.Members[0].ReadThrough != through || d.proxy.Status().Capacity != 0 {
+		t.Fatal("wrong publication, receipt or slot at interruption", err)
+	}
+	p, err := d.svc.inputStorage(d.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, exists, err := p.repository.CurrentState()
+	if err != nil || !exists || len(state.Attempts) != pages || !state.Attempts[0].Received ||
+		extra && state.Attempts[1].Received != missing || state.Attempts[pages-1].ID != original.Pages[pages-1].ID {
+		t.Fatal("wrong supplemental receipt at interruption", err)
+	}
+	proof := state.Attempts[pages-1].Proof()
+	start := time.Now()
+	restart()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	done := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool {
+		return !s.Active && s.Agent != nil && s.Agent.TurnNumber >= uint64(turns) && d.proxy.Status().Capacity == 1
+	})
+	w := recoveryWork(t, d)
+	if done.WorkContinuation != nil || w.WorkID != original.WorkID || w.Origin.Execution != original.Origin.Execution ||
+		w.CurrentExecution.Turn != uint64(turns) || (w.CurrentExecution.Generation != w.Origin.Execution.Generation) != missing ||
+		w.AutoResumeAttempts != turns-1 || w.RetryGrants != 0 || w.Closure == nil || w.Closure.Execution != w.CurrentExecution || w.Closure.EndKind != "end_turn" {
+		t.Fatal("wrong continuation or closure", done.Error)
+	}
+	room, err = d.svc.store.LoadRoom()
+	if err != nil || room.ReadProofs[d.id.MembershipID].Confirmation.ReadReceipt != proof || len(room.Messages) != messages+1 || room.Messages[1].Text != "FIRST" || room.Messages[messages].Text != "NEW" ||
+		room.Messages[1].AuthorMembershipID != d.id.MembershipID || room.Messages[messages].AuthorMembershipID != d.id.MembershipID || room.Members[0].ReadThrough != final {
+		t.Fatal("wrong publication or read position after restart", err)
+	}
+	state, exists, err = p.repository.CurrentState()
+	if err != nil || !exists || !state.Closed || state.Execution != w.CurrentExecution || len(state.Attempts) != 0 {
+		t.Fatal("unexpected input consumption on recovery", err)
+	}
+	t.Logf("restart to closure=%s", time.Since(start))
+	return original, turns
 }

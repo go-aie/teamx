@@ -22,7 +22,7 @@ import (
 )
 
 type deviceTurn struct {
-	updates  codex.CheckRoomUpdate
+	updates  agent.CheckRoomUpdate
 	tools    string
 	progress *turnProgress
 	base     link.Manifest
@@ -190,9 +190,6 @@ func scopedExecutor(root string, current *atomic.Pointer[codex.CheckedRuntime], 
 		bound := checked.ForSession(target)
 		return func(t deviceTurn, request string) opener {
 			if j.Member != "" {
-				if j.RunningInput {
-					t.updates = t.roomUpdates(j)
-				}
 				return factory(&bound, t, request)
 			}
 			return bound.Factory(func(agent.Launch) codex.CLI { return t.cli })
@@ -266,6 +263,9 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			return result, link.ErrUnsettled
 		}
 		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
+		if j.RunningInput {
+			t.updates = t.roomUpdates(j)
+		}
 		if current.Member != "" {
 			t.dir = filepath.Join(dir, "workspace-"+link.Fingerprint(gen))
 		}
@@ -287,7 +287,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				if !ok {
 					return result, link.ErrProtocol
 				}
-				missing, err = f.CheckReleased(filepath.Join(state, r.Generation), filepath.Join(dir, "workspace-"+link.Fingerprint(r.Generation)), previous, r.Call, r.OriginalBody)
+				missing, err = f.CheckReleased(filepath.Join(state, r.Generation), filepath.Join(dir, "workspace-"+link.Fingerprint(r.Generation)), previous, r.Call, r.OriginalBody, r.Supplemental)
 				if err != nil {
 					return result, err
 				}

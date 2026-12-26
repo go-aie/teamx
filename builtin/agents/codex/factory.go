@@ -52,7 +52,7 @@ type factory struct {
 	choice, required Selection
 	tools            []membertools.Definition
 	tool             MemberTool
-	updates          CheckRoomUpdate
+	updates          agent.CheckRoomUpdate
 	authorize        func(context.Context) error
 	inject, reuse    bool
 	request          string // Optional digest for a minimal member exit receipt.

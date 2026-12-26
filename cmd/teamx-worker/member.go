@@ -138,8 +138,8 @@ func recoverMember(root, member string, turn link.Turn, reaped string) (agent.Tu
 
 // The operation and original Call are fixed by the claimed job. A hint
 // offers a distinct restricted receive, never a body or a work grant.
-func (t deviceTurn) roomUpdates(j link.Job) codex.CheckRoomUpdate {
-	return func(ctx context.Context) (*codex.RoomUpdate, error) {
+func (t deviceTurn) roomUpdates(j link.Job) agent.CheckRoomUpdate {
+	return func(ctx context.Context) (*agent.RoomUpdate, error) {
 		check, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		reply, err := t.call(check, link.Event{Kind: "input_update", Call: j.Call})
@@ -158,6 +158,6 @@ func (t deviceTurn) roomUpdates(j link.Job) codex.CheckRoomUpdate {
 			return nil, err
 		}
 		page := t.memberPage(j, u.Call, new(string(dir)), "")
-		return &codex.RoomUpdate{Page: page, Stream: u.Stream, Through: u.Through}, nil
+		return &agent.RoomUpdate{Page: page, Stream: u.Stream, Through: u.Through}, nil
 	}
 }

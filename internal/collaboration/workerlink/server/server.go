@@ -429,6 +429,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 	q.SelectionRecovery = r.Header.Get(workerlink.SelectionRecoveryHeader) == workerlink.PrivateRecovery
 	q.MemberSelection = r.Header.Get(workerlink.SelectionHeader) == workerlink.PrivateInbox
 	q.WorkRecovery = r.Header.Get(workerlink.WorkRecoveryHeader) == workerlink.RoomWorkRecovery
+	q.ClaudeRunning = r.Header.Get(workerlink.ClaudeRunningInputHeader) == workerlink.ClaudeRunningInput
 	q.RunningInput = r.Header.Get(workerlink.RunningInputHeader) == workerlink.CodexRunningInput
 	q.MemberInbox = r.Header.Get(workerlink.MemberInboxHeader) == workerlink.RoomInbox
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools

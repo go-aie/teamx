@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(ClaudeRunningInputHeader) != ClaudeRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, ClaudeRunning: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -170,6 +170,40 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 	if TurnFailure(x) != WorkInterrupted || TurnFailure(errors.New(x.Error())) == WorkInterrupted || TurnFailure(errors.Join(x, ErrAuthorization)) == WorkInterrupted {
 		t.Fatal("unverified failure identified as work exit")
 	}
+	t.Run("Claude running input", func(t *testing.T) {
+		job := j
+		job.Backend, job.Model = Claude, "model"
+		r := &Report{Agent: Claude, Version: "2.1.132"}
+		offer := MemberOffer{WorkRecovery: true, MemberInbox: true, RunningInput: true}
+		job.Recovery = nil
+		job.RunningInput, job.Work = true, rand.Text()
+		if offer.AllowsInput(r, job) {
+			t.Fatal("inherited Codex running input")
+		}
+		offer.ClaudeRunning, offer.RunningInput = true, false
+		if !c.Hello.ExecutionScope().AllowsJob(job) || !offer.AllowsInput(r, job) || offer.MemberInput(checked).RunningInput ||
+			offer.MemberInput(&Report{Agent: Claude, Version: "other"}).RunningInput {
+			t.Fatal("wrong runtime capability")
+		}
+		job.Work = ""
+		if c.Hello.ExecutionScope().AllowsJob(job) {
+			t.Fatal("missing work binding")
+		}
+		rec := *j.Recovery
+		rec.Supplemental = true
+		job.Recovery, job.RunningInput = &rec, false
+		if !c.Hello.ExecutionScope().AllowsJob(job) || !offer.AllowsInput(r, job) {
+			t.Fatal("supplemental recovery denied")
+		}
+		offer.ClaudeRunning = false
+		if offer.AllowsInput(r, job) {
+			t.Fatal("legacy Claude accepted supplemental recovery")
+		}
+		rec.Supplemental = false
+		if !offer.AllowsInput(r, job) {
+			t.Fatal("ordinary recovery depends on running input")
+		}
+	})
 	j.Call = j.Recovery.Call
 	if c.Hello.ExecutionScope().AllowsJob(j) {
 		t.Fatal("reused previous call for a new projection")

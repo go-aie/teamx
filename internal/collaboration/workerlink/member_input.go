@@ -2,6 +2,9 @@ package workerlink
 
 import "github.com/go-aie/teamx/builtin/agents/codex"
 
+// Pin the verified wire capability independently of future CLI upgrades.
+const claudeRunningVersion = "2.1.132"
+
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
@@ -14,7 +17,7 @@ type MemberInput struct {
 // MemberInput uses the selected report, never a partially constructed Job.
 // The Claude recovery headers identify a protocol implemented only by the
 // named, preflight-checked Claude adapter. Both adapters can reprove a
-// selection in place. Only Codex has a verified running input protocol.
+// selection in place. Running input is negotiated per adapter.
 func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	if r == nil || r.Failure != "" || r.Version == "" {
 		return MemberInput{}
@@ -23,6 +26,7 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	switch r.Agent {
 	case Claude:
 		c.WorkRecovery = q.WorkRecovery
+		c.RunningInput = c.WorkRecovery && q.MemberInbox && q.ClaudeRunning && r.Version == claudeRunningVersion
 		c.Transfer = q.MemberRecovery
 		c.BoundResume = c.Transfer && q.MemberResume
 		c.selectionTransfer = c.Transfer
@@ -66,7 +70,7 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 		return true
 	}
 	if j.Recovery.Released {
-		return c.WorkRecovery
+		return c.WorkRecovery && (j.Backend != Claude || !j.Recovery.Supplemental || c.RunningInput)
 	}
 	if j.SelectionRecovery() {
 		return c.SelectionRecovery && (j.Resume || c.selectionTransfer)

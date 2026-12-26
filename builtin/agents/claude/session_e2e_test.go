@@ -54,11 +54,7 @@ func TestClaudeReceiptLifecycle(t *testing.T) {
 			t.Error("unexpected forwarding")
 		}
 		requests.Add(1)
-		ack := httptest.NewRecorder()
-		acknowledge(ack, r)
-		out := ack.Result()
-		out.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(ack.Body.String(), "local-receipt", Model)))
-		return out, nil
+		return privateReply(r), nil
 	})
 	runtime, err := Check(t.Context(), binary, token, false)
 	if err != nil {
@@ -136,7 +132,7 @@ func TestClaudeReceiptLifecycle(t *testing.T) {
 				t.Fatal("wrong interrupted page")
 			}
 			check := func(call string) (bool, error) {
-				return f.CheckReleased(copyDir, l.Workspace, l.ExecutionBinding, call, got.BodySHA256)
+				return f.CheckReleased(copyDir, l.Workspace, l.ExecutionBinding, call, got.BodySHA256, false)
 			}
 			if missing, err := check(call); err != nil || missing {
 				t.Fatal(missing, err)
@@ -164,5 +160,97 @@ func TestClaudeReceiptLifecycle(t *testing.T) {
 	}
 	if _, err := MemberExit(l.StateDir, digest("other")); err == nil {
 		t.Fatal("wrong request")
+	}
+}
+
+func privateReply(r *http.Request) *http.Response {
+	ack := httptest.NewRecorder()
+	acknowledge(ack, r)
+	out := ack.Result()
+	out.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(ack.Body.String(), "local-receipt", Model)))
+	return out
+}
+
+// The model may ignore a reminder. Once it actually takes a page, losing
+// confirmation must instead leave a durable, post-release interruption.
+func TestClaudeRunningInput(t *testing.T) {
+	binary := os.Getenv("TEAMX_A8A_CLAUDE")
+	if binary == "" {
+		t.Skip("requires Claude Code " + Version)
+	}
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := Check(t.Context(), binary, token, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"unread", "lost-proof"} {
+		t.Run(mode, func(t *testing.T) {
+			old := http.DefaultTransport
+			defer func() { http.DefaultTransport = old }()
+			var requests, checks, reads atomic.Int32
+			http.DefaultTransport = localGateway(func(r *http.Request) (*http.Response, error) {
+				switch requests.Add(1) {
+				case 1:
+					return toolReply("history", "history_list", "{}"), nil
+				case 2:
+					if mode == "unread" {
+						return privateReply(r), nil
+					}
+					return inboxReply("read", false), nil
+				default:
+					t.Error("forwarded before confirmation")
+					return nil, errProof
+				}
+			})
+			lost := errors.New("lost proof")
+			next := &agent.RoomPage{Call: rand.Text(), Inbox: &agent.RoomInbox{Directory: "room",
+				Call: func(_ context.Context, name, args string) (agent.PageContent, error) {
+					if name != "inbox_read" || args != `{"stream_ref":"room"}` {
+						return agent.PageContent{}, errProof
+					}
+					reads.Add(1)
+					return agent.PageContent{Body: "NEW"}, nil
+				}}, Confirm: func(context.Context, string, string) error { return lost }}
+			f := Factory{Runtime: runtime, Request: digest(rand.Text()), Tools: membertools.RoomTextV1(),
+				Authorize: func(ctx context.Context) error { return ctx.Err() },
+				Call: func(_ context.Context, id, name, args string) (string, error) {
+					if id != "history" || name != "history_list" {
+						t.Error("unexpected working tool")
+					}
+					return "[]", nil
+				}, Updates: func(context.Context) (*agent.RoomUpdate, error) {
+					checks.Add(1)
+					return &agent.RoomUpdate{Page: next, Stream: "room", Through: 2}, nil
+				}}
+			l := agent.Launch{StateDir: filepath.Join(t.TempDir(), "session"), Workspace: t.TempDir(), Instructions: "Work privately.", TurnTimeout: 30 * time.Second}
+			c, err := f.Open(t.Context(), l, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := c.(*session)
+			_, err = s.RunPage(t.Context(), nil, &agent.RoomPage{Call: rand.Text(), Read: func(context.Context) (agent.PageContent, error) {
+				return agent.PageContent{Body: "OLD"}, nil
+			}, Confirm: func(context.Context, string, string) error { return nil }})
+			if requests.Load() != 2 || checks.Load() != 1 || !s.Released {
+				t.Fatal("wrong step boundary", err)
+			}
+			got, extra := s.InterruptedPage()
+			_, exit := MemberExit(l.StateDir, f.Request)
+			if mode == "unread" {
+				if err != nil || reads.Load() != 0 || exit != nil || got.Call != "" || len(s.Pages) != 1 {
+					t.Fatal("unread reminder became a receipt", err, exit)
+				}
+				return
+			}
+			if !errors.Is(err, lost) || errors.Is(err, ErrWorkPending) || exit == nil || !extra || got.Call != next.Call || got.BodySHA256 != digest("NEW") || reads.Load() != 1 {
+				t.Fatal("wrong interrupted receipt", err, exit)
+			}
+			if _, err := f.CheckReleased(l.StateDir, l.Workspace, l.ExecutionBinding, got.Call, got.BodySHA256, false); err == nil {
+				t.Fatal("accepted as ordinary work")
+			}
+		})
 	}
 }

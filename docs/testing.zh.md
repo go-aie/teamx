@@ -747,7 +747,37 @@ for round in 1 2 3; do
 done
 ```
 
-另验 D6b 进程重启时，隔离 Server、Worker、设备授权和 Room 数据目录，重启沿用同一监听地址及原持久状态。在追加页的第二次 `proof` 到达时，分别在处理前、确认落盘后但回包前中断。分别重启 Server、Worker，再按两种顺序停止双方后重启。核对进程号、原生读取结果、两页接收状态、同一 Work 的进度、发布次数、原操作退出回执及名额。退出结清与工作完成分开计数。使用固定模型响应时单列为进程验收，不能计入真实模型样本。
+**已有发布后的 Worker 重启（D6b）** 沿用上面的隔离环境和真实模型。让成员先发送 FIRST，在历史查询回包前将第二条回复从 OLD 改为 NEW。两组均等待追加页的原生证明到达，再停止本次测试启动的 Worker。第一组在 Room 确认前中断并保留原线程。第二组在确认落盘后扣留回包，等 Worker 退出后移走测试目录内的原生历史。保持原设备、授权和 Room，等待自动调度及实际退避。
+
+```sh
+for mode in d6b-codex-restart d6b-codex-restart-missing; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+done
+```
+
+核对原 Work 在第 2 次执行复用或第 3 次执行换代后关闭。原追加页只读一次，最终 Room 回执对应中断时的同一页，续办执行没有新的正式消费。仅发布 FIRST 和 NEW 各一次，设备名额归还。单列 `history_list` 和 `history_read` 次数，区分查询历史和重复消费。未到中断点、退出结清但工作阻塞的样本均不得计作续办完成。
+
+另验八个重启窗口时，隔离 Server、Worker、设备授权和 Room 数据目录，重启沿用同一监听地址及原持久状态。在追加页的第二次 `proof` 到达时，分别在处理前、确认落盘后但回包前中断。分别重启 Server、Worker，再按两种顺序停止双方后重启。核对进程号、原生读取结果、两页接收状态、同一 Work 的进度、发布次数、原操作退出回执及名额。使用固定模型响应时单列为进程验收，不能计入真实模型样本。
+
+**Claude Code 工作中收到更正与重启（D6c）** 使用上面 D4a 的隔离子 shell 和 Claude Code 2.1.132。第一条命令使用真实 CLI 和本地固定响应，核对未读退出、追加页丢回包、工作授权及长结果缺证。后续命令会调用 OpenCSG 真实模型。可将 `TEAMX_D4B_OUTPUT` 指向新的私有绝对目录，保存原生记录、Job、事件、Room 和输入状态。
+
+```sh
+go test -race -tags=e2e -count=1 ./builtin/agents/claude -run '^TestClaude(RunningInput|ReceiptLifecycle|InboxObservation)$'
+for round in 1 2 3; do
+  for mode in d6a-claude-page d6c-claude-page d6c-claude d6a-claude; do
+    TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+  done
+done
+for mode in d6c-claude-withdraw d6c-claude-finish \
+  d6c-claude-publish-restart d6c-claude-publish-restart-missing \
+  d6c-claude-restart d6c-claude-restart-missing; do
+  TEAMX_REMOTE_MEMBER_REAL="$mode" go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+done
+```
+
+`-page` 由直接交付起步，另一组先主动读取。D6a 移除运行中协商，核对过期回复被拒和下一回合消费。D6c 在首次历史查询返回前追加更正，要求一个操作、两个独立证明、同一 Work 关闭、仅一次 NEW。跳过历史查询的样本记为未触发，保留实际发送。撤回要求零发布。结束竞争在无工具工作进程退出后、设备退出回执提交前追加，要求两次执行。
+
+`publish-restart` 关闭运行中协商，在 FIRST 已提交未回包时重启隔离 Worker。另两项沿用 D6b 的追加页确认前和确认后窗口。`-missing` 在原 Worker 退出后移走隔离会话文件。核对复用或换代、原页回执、FIRST 与 NEW 各一次、原 Work 关闭和设备名额归还。查询历史可重复。结果未知时的阻塞另用上面的 D2j 受控回归。
 
 D4d 的切换对照在同一线程的重启前后依次直接交付单条、强制主动读取两条、直接交付单条。另检查仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
 

@@ -16,21 +16,13 @@ const RunningInputVersion = "0.179.0"
 
 func SupportsRunningInput(version string) bool { return version == RunningInputVersion }
 
-type RoomUpdate struct {
-	Page    *agent.RoomPage
-	Stream  string
-	Through uint64
-}
-
-type CheckRoomUpdate func(context.Context) (*RoomUpdate, error)
-
 // Exactly one attempt on this work turn. Use the normal packet loop for
 // the reply: a synchronous RPC would swallow interleaved turn/completed
 // or command-exit events. Neither a timeout nor EOF authorizes a retry.
 type steering struct {
-	check    CheckRoomUpdate
+	check    agent.CheckRoomUpdate
 	pending  int
-	update   *RoomUpdate
+	update   *agent.RoomUpdate
 	workTurn string
 }
 

@@ -19,13 +19,16 @@ import (
 
 type Factory struct {
 	Runtime
-	Request   string
-	Tools     []membertools.Definition
-	Call      membertools.Call
-	Authorize func(context.Context) error
+	Request    string
+	Updates    agent.CheckRoomUpdate
+	Continuing bool // Work was already released before this recovery projection.
+	Tools      []membertools.Definition
+	Call       membertools.Call
+	Authorize  func(context.Context) error
 }
 type page struct {
 	UUID, Call, Body string
+	ResumeFrom       string      `json:",omitempty"`
 	Read             *nativeRead `json:",omitempty"`
 }
 type checkpoint struct {
@@ -35,6 +38,8 @@ type checkpoint struct {
 	History, ExitedRequest       string
 	Pages                        []page
 	More, Released               bool
+	// True only between supplemental handoff and the next work grant.
+	PendingUpdate bool `json:",omitempty"`
 }
 type session struct {
 	Factory
@@ -71,6 +76,9 @@ func (s *session) loadCheckpoint(checkReleased bool) error {
 		return err
 	}
 	if len(s.Thread) != 36 || filepath.Base(s.Thread) != s.Thread || s.Version != Version || s.Model != Model {
+		return errProof
+	}
+	if s.PendingUpdate && (!s.Released || s.More || s.ExitedRequest != "" || len(s.Pages) < 2 || s.Pages[len(s.Pages)-1].Read == nil) {
 		return errProof
 	}
 	if len(s.Pages) > 0 || s.History != "" {
@@ -164,6 +172,9 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 	if prev := p.Previous; prev != nil && (s.More || last.Call != prev.Call || last.Body != prev.BodySHA256 || last.Call == p.Call) {
 		return result, errProof
 	}
+	if s.PendingUpdate && !s.Continuing {
+		return result, errProof
+	}
 	var bodies []string
 	var err error
 	for {
@@ -176,7 +187,7 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 					return result, errProof
 				}
 				before := len(s.Pages)
-				if err := s.receiveInbox(ctx, p); err != nil {
+				if err := s.receiveInbox(ctx, p, nil); err != nil {
 					return result, err
 				}
 				if len(s.Pages) == before {
@@ -209,8 +220,19 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 				// never be replaced by a second delivery or by the local acknowledgement.
 				resume := s.History != ""
 				last = page{UUID: uuid(), Call: p.Call, Body: digest(input.Body)}
+				if s.Continuing && resume {
+					if p.Previous == nil || !s.Released || s.ExitedRequest != "" {
+						return result, errProof
+					}
+					rows, sum, err := s.history()
+					if err != nil || sum != s.History {
+						return result, errProof
+					}
+					last.ResumeFrom = rows[len(rows)-1].UUID
+				}
+				s.PendingUpdate = false
 				s.Pages = append(s.Pages, last)
-				s.More, s.Released, s.ExitedRequest, s.History = input.More, false, "", ""
+				s.More, s.Released, s.ExitedRequest, s.History = input.More, s.Continuing, "", ""
 				if err = s.save(); err != nil {
 					return result, err
 				}
@@ -221,22 +243,8 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 		} else if s.Released || (p.Inbox != nil && !p.Inbox.Advance) != (last.Read != nil) || p.Inbox != nil && p.Inbox.Directory != "" {
 			return result, errProof
 		}
-		rows, sum, err := s.history()
+		bodies, err = s.confirm(ctx, p)
 		if err != nil {
-			return result, err
-		}
-		bodies, err = s.proof(rows)
-		if err != nil {
-			return result, err
-		}
-		s.History = sum
-		if err = s.save(); err != nil {
-			return result, err
-		}
-		if err = p.Confirm(ctx, p.Call, bodies[len(bodies)-1]); err != nil {
-			if !s.More || p.Inbox != nil && p.Inbox.End != nil {
-				return result, errors.Join(ErrWorkPending, err)
-			}
 			return result, err
 		}
 		if p.Next == nil {
@@ -249,27 +257,8 @@ func (s *session) RunPage(ctx context.Context, prompt []agent.ContentBlock, p *a
 		}
 	}
 	if !s.More {
-		if err := s.Authorize(ctx); err != nil {
-			return result, errors.Join(ErrWorkPending, err)
-		}
-		s.Released = true
-		if err = s.save(); err != nil {
+		if err := s.work(ctx, work.String(), bodies); err != nil {
 			return result, err
-		}
-		err = s.run(ctx, uuid(), work.String(), bodies, true)
-		if errors.Is(err, ErrPending) {
-			return result, err
-		}
-		rows, sum, check := s.history()
-		if check != nil {
-			return result, errors.Join(err, check)
-		}
-		if _, check = s.proof(rows); check != nil {
-			return result, check
-		}
-		s.History = sum
-		if err != nil {
-			return result, errors.Join(err, s.save())
 		}
 	}
 	s.ExitedRequest = s.Request
@@ -298,12 +287,12 @@ func (s *session) InterruptedPage() (agent.ClosedPage, bool) {
 		return agent.ClosedPage{}, false
 	}
 	last := saved.Pages[len(saved.Pages)-1]
-	return agent.ClosedPage{Call: last.Call, BodySHA256: last.Body}, false
+	return agent.ClosedPage{Call: last.Call, BodySHA256: last.Body}, saved.PendingUpdate
 }
 
 // CheckReleased rechecks the original account, checkpoint and native history
 // before the Worker replaces its exit receipt. Only exact absence is missing.
-func (f Factory) CheckReleased(dir, workspace string, b agent.ExecutionBinding, call, body string) (bool, error) {
+func (f Factory) CheckReleased(dir, workspace string, b agent.ExecutionBinding, call, body string, supplemental bool) (bool, error) {
 	if err := f.check(); err != nil {
 		return false, err
 	}
@@ -315,7 +304,7 @@ func (f Factory) CheckReleased(dir, workspace string, b agent.ExecutionBinding, 
 		return false, errProof
 	}
 	last := s.Pages[len(s.Pages)-1]
-	if last.Call != call || last.Body != body {
+	if last.Call != call || last.Body != body || s.PendingUpdate != supplemental {
 		return false, errProof
 	}
 	return loadErr == errHistoryMissing, nil

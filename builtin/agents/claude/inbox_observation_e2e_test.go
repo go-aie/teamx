@@ -221,6 +221,14 @@ exec "${0%/*}/claude" "$@" > "$HOME/stream.jsonl"
 }
 
 func inboxReply(id string, sibling bool) *http.Response {
+	args := []string{`{"stream_ref":"room"}`}
+	if sibling {
+		args = append(args, `{"stream_ref":"other"}`)
+	}
+	return toolReply(id, "inbox_read", args...)
+}
+
+func toolReply(id, name string, args ...string) *http.Response {
 	var stream strings.Builder
 	send := func(event string) {
 		var kind struct{ Type string }
@@ -228,12 +236,9 @@ func inboxReply(id string, sibling bool) *http.Response {
 		fmt.Fprintf(&stream, "event: %s\ndata: %s\n\n", kind.Type, event)
 	}
 	send(`{"type":"message_start","message":{"id":"msg_` + rand.Text() + `","type":"message","role":"assistant","model":"` + Model + `","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`)
-	for i, ref := range []string{"room", "other"} {
-		if i == 1 && !sibling {
-			break
-		}
-		send(fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"%s","name":"mcp__teamx__inbox_read","input":{}}}`, i, id))
-		send(fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":"{\"stream_ref\":\"%s\"}"}}`, i, ref))
+	for i, arg := range args {
+		send(fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"%s","name":"mcp__teamx__%s","input":{}}}`, i, id, name))
+		send(fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%q}}`, i, arg))
 		send(fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, i))
 		id += "_other"
 	}

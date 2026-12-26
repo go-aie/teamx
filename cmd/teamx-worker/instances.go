@@ -281,10 +281,15 @@ func (a instance) claudeRuntime(root string, display progress, scope link.Scope,
 			return nil, link.ErrAuthorization
 		}
 		return func(t deviceTurn, request string) opener {
-			return claude.Factory{Runtime: *runtime, Request: request, Tools: t.definitions(), Call: t.memberTool, Authorize: func(ctx context.Context) error {
-				_, err := t.call(ctx, link.Event{Kind: "authorize", Call: j.Call})
-				return err
-			}}
+			return claude.Factory{
+				Runtime: *runtime, Request: request, Updates: t.updates,
+				Continuing: j.Recovery != nil && j.Recovery.Released,
+				Tools:      t.definitions(), Call: t.memberTool,
+				Authorize: func(ctx context.Context) error {
+					_, err := t.call(ctx, link.Event{Kind: "authorize", Call: j.Call})
+					return err
+				},
+			}
 		}, nil
 	})
 	return link.Runtime{Backend: link.Claude, Probe: probe, NeedsProbe: func() bool { return changed != nil && changed() }, Execute: execute}
