@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 )
@@ -44,13 +45,19 @@ func TestRemoteMemberManagedReal(t *testing.T) {
 }
 
 func TestRemoteMemberBatchRecoveryReal(t *testing.T) {
-	if os.Getenv("TEAMX_REMOTE_MEMBER_REAL") != "d5b-recovery" {
+	var reasons []string
+	switch os.Getenv("TEAMX_REMOTE_MEMBER_REAL") {
+	case "d5b-recovery":
+		reasons = []string{"claude-fresh", "claude-auto-threshold", "claude-auto-missing", "codex-resume", "codex-missing-resume"}
+	case "d5c-recovery":
+		reasons = []string{"codex-fresh", "codex-auto-threshold", "codex-auto-missing", "codex-auto"}
+	default:
 		t.Skip("isolated remote member recovery comparison")
 	}
-	for _, reason := range []string{"claude-fresh", "claude-auto-threshold", "claude-auto-missing", "codex-resume", "codex-missing-resume"} {
+	for _, reason := range reasons {
 		t.Run(reason, func(t *testing.T) {
 			for i, task := range []string{"correction", "five", "silent"} {
-				if strings.HasPrefix(reason, "codex") && task != "correction" {
+				if (strings.HasSuffix(reason, "resume") || reason == "codex-auto") && task != "correction" {
 					continue // Original-thread control only.
 				}
 				t.Run(task, func(t *testing.T) {
@@ -158,7 +165,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	if path, ok := strings.CutPrefix(mode, "d4a-"); ok {
 		mode = strings.TrimSuffix(path, "-page")
 		switch mode {
-		case "claude", "codex", "claude-fresh", "claude-switch", "codex-switch",
+		case "codex-fresh", "codex-auto", "codex-auto-missing", "codex-auto-threshold", "claude", "codex", "claude-fresh", "claude-switch", "codex-switch",
 			"claude-wrong-call", "codex-wrong-call", "claude-short", "codex-short",
 			"claude-resume", "codex-resume", "claude-missing-resume", "codex-missing-resume",
 			"claude-disconnect", "codex-disconnect", "claude-auto", "claude-auto-threshold", "claude-auto-missing":
@@ -177,11 +184,11 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	disconnect := sample != nil && sample.fault == "disconnect" || mode == "claude-disconnect" || codexDM && mode == "codex-disconnect"
 	lostExit := make(chan link.Event, 1)
 	var droppedSession string
-	fallback := mode == "claude-auto-missing"
-	threshold := mode == "claude-auto-threshold"
-	auto := threshold || fallback || mode == "claude-auto"
+	fallback := mode == "claude-auto-missing" || mode == "codex-auto-missing"
+	threshold := mode == "claude-auto-threshold" || mode == "codex-auto-threshold"
+	auto := threshold || fallback || mode == "claude-auto" || mode == "codex-auto"
 	missing := codexDM && mode == "codex-missing-resume" || fallback || mode == "claude-missing-resume" || mode == "claude-missing-fresh"
-	fresh := threshold || fallback || mode == "claude-fresh" || mode == "claude-missing-fresh"
+	fresh := threshold || fallback || mode == "codex-fresh" || mode == "claude-fresh" || mode == "claude-missing-fresh"
 	recovery := codexDM && mode == "codex-resume" || auto || mode == "claude-resume" || fresh || missing
 	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group")
 	var runtime string
@@ -221,6 +228,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if historyReady != nil && !running {
 				r.Header.Del(link.RunningInputHeader)
+			}
+			if mode == "codex-resume" || mode == "codex-missing-resume" {
+				r.Header.Del(link.CodexRecoveryHeader)
 			}
 			if recovery && !auto {
 				// Pin the original v1 path for the specified controls.
@@ -824,6 +834,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		if reads && i == 2 {
 			d.readBinding(t, false)
 		}
+		var originalThread string
 		var priorTurn uint64
 		if step.answer == "" {
 			priorTurn = inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id).Agent.TurnNumber
@@ -871,6 +882,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			mu.Unlock()
 			if root := os.Getenv("TEAMX_D3A_OUTPUT"); root != "" {
 				saveRecoverySample(t, root, dir, d, pending.CurrentGeneration, claude)
+			}
+			if codexDM && batches != nil && (fresh || auto) {
+				originalThread = auditMemberThread(t, dir, jobs[0], trace, false)
+				if fresh {
+					turns := 0
+					if inbox {
+						turns++
+					}
+					logMemberCodexGeneration(t, dir, pending.CurrentGeneration, turns)
+				}
 			}
 			if missing {
 				// Quarantine only this isolated CLI history, preserving the
@@ -1008,6 +1029,15 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		if batches != nil {
 			checkBatchProofs(t, trace, messages, user.Seq, fresh)
+			if originalThread != "" {
+				next := jobs[len(jobs)-1]
+				if counts["authorize"] != 1 || (auditMemberThread(t, dir, next, trace, true) != originalThread) != fresh {
+					t.Fatal("missing live authorization or wrong thread")
+				}
+				if root := os.Getenv("TEAMX_D3A_OUTPUT"); root != "" {
+					saveRecoverySample(t, root, dir, d, next.Binding.Generation, false)
+				}
+			}
 			trace = nil
 		}
 		if counts["page"] != pages || comparison && !inbox && !batch && counts["inbox_read"] != 0 || counts["proof"] != min(attempts, 2) || counts["send"] != sends || counts["finish"] != attempts || counts["claim"] != attempts || counts["command"] != commands || !comparison && (i == 3 || claude && !reads && i == 2) && (counts["history_list"] == 0 || counts["history_read"] == 0) {
@@ -1036,6 +1066,10 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	if fresh {
+		logMemberCodexGeneration(t, dir, jobs[len(jobs)-1].Binding.Generation, 1)
+		return
+	}
 	wantTurns := len(steps)
 	if strings.HasSuffix(mode, "-switch") {
 		wantTurns++
@@ -1044,8 +1078,34 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	}
 	logMemberCodexUsage(t, dir, wantTurns)
 }
+func auditMemberThread(t *testing.T, dir string, j link.Job, trace []link.Event, released bool) string {
+	t.Helper()
+	session := filepath.Join(dir, link.Fingerprint(j.Member), "sessions", j.Binding.Generation)
+	for _, e := range trace {
+		if e.Kind == "proof" && e.Call == j.Call && e.Operation == j.ID {
+			thread, err := codex.AuditMemberPage(session, j.Binding, j.Call, e.Body, released)
+			if err != nil || thread == "" {
+				t.Fatal("audit native page", err)
+			}
+			if released {
+				binding, err := codex.MemberExit(session, link.Digest(j))
+				if err != nil || binding != j.Binding {
+					t.Fatal("invalid native exit", err)
+				}
+			}
+			return thread
+		}
+	}
+	t.Fatal("no matching proof")
+	return ""
+}
+
 func logMemberCodexUsage(t *testing.T, dir string, wantTurns int) {
-	files, _ := filepath.Glob(filepath.Join(dir, "*", "sessions", "*", "native", "sessions", "*", "*", "*", "rollout-*.jsonl"))
+	logMemberCodexGeneration(t, dir, "*", wantTurns)
+}
+
+func logMemberCodexGeneration(t *testing.T, dir, generation string, wantTurns int) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "sessions", generation, "native", "sessions", "*", "*", "*", "rollout-*.jsonl"))
 	if len(files) != 1 {
 		t.Fatal("expected one original thread", len(files))
 	}

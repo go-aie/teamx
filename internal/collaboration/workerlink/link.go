@@ -118,6 +118,8 @@ type Report struct {
 
 // Negotiated per live connection, outside the strictly decoded v1 Hello
 // and pair records. The server acknowledges the offer on opted-in Jobs only.
+const CodexRecoveryHeader = "X-TeamX-Codex-Recovery"
+const CodexRecovery = "codex-room-page/v1"
 const MemberRecoveryHeader = "X-TeamX-Member-Recovery"
 const MemberResumeHeader = "X-TeamX-Member-Resume"
 const ClaudeRecovery = "claude-room-text/v1"
@@ -135,7 +137,7 @@ const MemberReadHeader = "X-TeamX-Member-Read"
 // a v1 request, persist them on a device grant, or treat them as authority.
 type MemberOffer struct {
 	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
-	MemberResume, MemberRecovery, MemberRead                      bool
+	CodexRecovery, MemberResume, MemberRecovery, MemberRead       bool
 }
 
 type Request struct {
@@ -216,6 +218,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 			}
 			if c.MemberInbox {
 				req.Header.Set(MemberInboxHeader, RoomInbox)
+				if c.CodexRecovery {
+					req.Header.Set(CodexRecoveryHeader, CodexRecovery)
+				}
 				if c.RunningInput {
 					req.Header.Set(RunningInputHeader, CodexRunningInput)
 				}

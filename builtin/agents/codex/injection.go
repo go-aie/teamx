@@ -3,6 +3,7 @@ package codex
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -85,6 +86,12 @@ func (w *worker) inspectRollout(check func(io.Reader) (string, error)) (string, 
 	info, err := root.Lstat(paths[0])
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errProof
+	}
+	if w.v.Rollout != "" && paths[0] != w.v.Rollout {
+		return "", errProof
+	}
+	if !w.v.Ready && w.v.hasMemberPage() && !w.v.More && !w.v.afterWork() {
+		w.v.Rollout = paths[0]
 	}
 	size = info.Size()
 	f, err := root.Open(paths[0])
@@ -266,10 +273,7 @@ func (w *worker) bindPage(call string, content agent.PageContent, read *inboxRec
 	return w.save()
 }
 
-func (w *worker) beginInjectedWork(native thread, call, body string) error {
-	return w.beginReceivedWork(native, call, body, "")
-}
-func (w *worker) beginReceivedWork(native thread, call, body, selectionTurn string) error {
+func (w *worker) beginReceivedWork(ctx context.Context, native thread, call, body, selectionTurn string) error {
 	if !w.v.hasMemberPage() || !w.v.validDelivery() || native.ID != w.v.Thread || !w.v.PendingWork || w.v.Call != call || w.v.BodySHA256 != hashText(body) {
 		return errProof
 	}
@@ -280,6 +284,12 @@ func (w *worker) beginReceivedWork(native thread, call, body, selectionTurn stri
 	if e != nil || actual != body {
 		return errProof
 	}
+	if w.authorize != nil {
+		if err := w.authorize(ctx); err != nil {
+			return err
+		}
+	}
+	w.v.Rollout = ""
 	w.v.PendingWork, w.v.Ready = false, true
 	return nil
 }

@@ -622,15 +622,20 @@ func TestInjectedPageRecovery(t *testing.T) {
 			t.Fatal("accepted injection as receive turn")
 		}
 		if more {
-			if w.v.admitInjection("next", nil) != nil || w.v.admitInjection("call", nil) == nil || w.beginInjectedWork(native, "call", page.Body) == nil {
+			if w.v.admitInjection("next", nil) != nil || w.v.admitInjection("call", nil) == nil || w.beginReceivedWork(ctx, native, "call", page.Body, "") == nil {
 				t.Fatal("wrong continuation for non-final page")
 			}
 		} else {
 			write(strings.Replace(log, `"body"`, `"edited"`, 1))
-			if w.beginInjectedWork(native, "call", page.Body) == nil || w.v.Ready {
+			if w.beginReceivedWork(ctx, native, "call", page.Body, "") == nil || w.v.Ready {
 				t.Fatal("accepted altered native proof")
 			}
 			write(log)
+			w.authorize = func(context.Context) error { return context.Canceled }
+			if err := w.beginReceivedWork(ctx, native, "call", page.Body, ""); err != context.Canceled || w.v.Ready || !w.v.PendingWork {
+				t.Fatal("revoked recovery released work", err)
+			}
+			w.authorize = nil
 			closed := &agent.ClosedPage{Call: "call", BodySHA256: hashText(page.Body)}
 			if w.v.admitInjection("next", closed) != nil || w.v.admitInjection("call", closed) == nil {
 				t.Fatal("only a new page may follow a closed work item")
@@ -639,7 +644,7 @@ func TestInjectedPageRecovery(t *testing.T) {
 			if w.v.admitInjection("next", closed) == nil {
 				t.Fatal("wrong page receipt")
 			}
-			if w.v.admitInjection("next", nil) == nil || w.beginInjectedWork(native, "call", page.Body) != nil || w.v.admitInjection("call", nil) != ErrWorkReleased {
+			if w.v.admitInjection("next", nil) == nil || w.beginReceivedWork(ctx, native, "call", page.Body, "") != nil || w.v.admitInjection("call", nil) != ErrWorkReleased {
 				t.Fatal("wrong continuation for final page")
 			}
 		}
@@ -647,4 +652,99 @@ func TestInjectedPageRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// No app-server is available here. Only a settled, fully bound checkpoint
+// can distinguish a missing file from an unreadable or changed history.
+func TestMemberPageRecovery(t *testing.T) {
+	r, l := isolatedLaunch(t)
+	r.choice, r.account = DefaultSelection(), hashText("fixture")
+	l.ExecutionBinding.MembershipID, l.Instructions = "member", "role"
+	f := r.ForSession(r.choice).RoomMemberFactory("next", nil, func(context.Context, string, string, string) (string, error) { return "", errProof }, nil).(factory)
+	c, err := f.Open(t.Context(), l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.(*worker)
+	w.v.AwaitingPage, w.v.Thread = false, "thread"
+	if err := w.bindPage("call", agent.PageContent{Body: "body"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(w.dir, "native", "sessions", "2026", "12", "26", "rollout-test-thread.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	log := []byte(`{"type":"session_meta","payload":{"id":"thread","cli_version":"0.179.0"}}
+{"type":"response_item","payload":{"id":"call","type":"message","role":"user","content":[{"type":"input_text","text":"body"}]}}
+`)
+	if err := os.WriteFile(path, log, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.v.HistorySHA256, err = w.historyDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	original := w.v
+	p := PageRecovery{Binding: l.ExecutionBinding, StateDir: w.dir, Workspace: l.Workspace, Call: "call", BodyDigest: hashText("body"), RoleDigest: hashText("role")}
+	check := func(t *testing.T, wantOK, wantMissing bool) {
+		t.Helper()
+		if err := w.save(); err != nil {
+			t.Fatal(err)
+		}
+		_, missing, err := f.RecoverPage(p, func(context.Context) error { t.Fatal("authorized before receipt"); return nil })
+		if (err == nil) != wantOK || missing != wantMissing {
+			t.Fatal("unexpected recovery", missing, err)
+		}
+	}
+	check(t, true, false)
+	for name, change := range map[string]func(*state){
+		"active":         func(s *state) { s.Active = true },
+		"released":       func(s *state) { s.AwaitingProof, s.Ready = false, true },
+		"later page":     func(s *state) { s.More = true },
+		"account":        func(s *state) { s.Account = "other" },
+		"identity":       func(s *state) { s.Binding.UserID = "other" },
+		"workspace":      func(s *state) { s.Workspace += "other" },
+		"installation":   func(s *state) { s.HostDigest = hashText("other") },
+		"role":           func(s *state) { s.Instructions += "other" },
+		"tools":          func(s *state) { s.ToolDigest = hashText("other") },
+		"call":           func(s *state) { s.Call = "other" },
+		"body":           func(s *state) { s.BodySHA256 = hashText("other") },
+		"history":        func(s *state) { s.HistorySHA256 = hashText("other") },
+		"old checkpoint": func(s *state) { s.Rollout = "" },
+		"effort":         func(s *state) { s.Effort = "high"; s.ConfigDigest = hashText(s.selection().config(newSessionConfig())) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w.v = original
+			change(&w.v)
+			check(t, false, false)
+		})
+	}
+	w.v = original
+	if err := os.WriteFile(path, log[:len(log)/2], 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false, false)
+	other := path + ".other.jsonl"
+	if err := os.Rename(path, other); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false, false)
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	check(t, true, true)
+	if err := os.Symlink("unavailable", path); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false, false)
 }

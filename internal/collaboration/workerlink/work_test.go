@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{CodexRecovery: true, RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -144,6 +144,18 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 	c.runJob(t.Context(), turn, Report{Agent: "codex", Version: "0.178.0"})
 	if !finished {
 		t.Fatal("rejected claim did not settle")
+	}
+	finished = false
+	c.CodexRecovery = true
+	j.RunningInput = false
+	j.Recovery = &MemberRecovery{Operation: rand.Text(), Request: Digest("previous"), Generation: "prior", Work: rand.Text(), Call: rand.Text(), ContextDigest: Fingerprint("new"), OriginalBody: Fingerprint("old"), OriginalRole: Fingerprint("role")}
+	if !c.Hello.ExecutionScope().AllowsJob(j) || !c.AllowsInput(&Report{Agent: "codex", Version: "0.179.0"}, j) {
+		t.Fatal("unsupported fixture")
+	}
+	turn.Request = Digest(j)
+	c.runJob(t.Context(), turn, Report{Agent: "codex", Version: "0.178.0"})
+	if !finished {
+		t.Fatal("unsupported transfer did not settle")
 	}
 }
 

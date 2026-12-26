@@ -455,7 +455,7 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		if !job.Resume || saved.Through != t.input().startSeq {
 			return errors.New("original Room work requires reconciliation before processing new input")
 		}
-		original := saved.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), saved.Body)
+		original := t.state.pageRecovery(link.ErrMemberWorkPending.Error(), saved.Body)
 		s := t.input()
 		s.storage.store.mu.Lock()
 		w, err := s.storage.loadContinuationLocked()
@@ -522,6 +522,14 @@ func (t *remoteTurn) authorizeMemberRecovery(ctx context.Context) error {
 		return link.ErrAuthorization
 	}
 	return ctx.Err()
+}
+
+func (v remoteSession) pageRecovery(failure, digest string) *link.MemberRecovery {
+	r := v.Page.recovery(v.Binding.Generation, failure, digest)
+	if v.CodexInbox && !v.Page.Selecting {
+		r.OriginalBody, r.OriginalRole = v.Page.Body, v.Instructions
+	}
+	return r
 }
 
 func (p *memberCheckpoint) recovery(generation, failure, digest string) *link.MemberRecovery {
@@ -756,7 +764,7 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job, c
 	} else if rotation.Automatic || p.Selecting {
 		failure = link.ErrMemberWorkPending.Error()
 	}
-	job.Recovery = p.recovery(rotation.From, failure, link.Fingerprint(body))
+	job.Recovery = old.pageRecovery(failure, link.Fingerprint(body))
 	s.roomThrough = s.startSeq
 	if p.Selecting {
 		t.beginSelectionRecovery(job, false)

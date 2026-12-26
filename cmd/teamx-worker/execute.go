@@ -260,11 +260,26 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		if old.Operation != "" && !old.Done {
 			return result, link.ErrUnsettled
 		}
+		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
+		if current.Member != "" {
+			t.dir = filepath.Join(dir, "workspace-"+link.Fingerprint(gen))
+		}
+		var recovered agent.Factory
+		var missing bool
 		if r := j.Recovery; r != nil {
 			// Reject mismatches before replacing the only local exit receipt.
 			if old.Operation != r.Operation || old.Request != r.Request || old.Generation != r.Generation ||
 				!old.Done || !old.Failed || old.Failure != r.ExitFailure() || link.Digest(old.Result) != link.Digest(agent.TurnResult{}) {
 				return result, link.ErrProtocol
+			}
+			if j.CodexPageRecovery() {
+				recovered, missing, err = t.recoverCodexPage(factory(t, current.Request), j, dir)
+				if err != nil {
+					return result, err
+				}
+				if !j.Resume && missing != (r.ExitFailure() == link.ErrMemberHistoryMissing.Error()) {
+					return result, link.ErrProtocol
+				}
 			}
 		}
 		if current.Member != "" && gen != old.Generation {
@@ -293,6 +308,12 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				}
 			}
 		}()
+		if missing && j.Resume {
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			return result, link.ErrMemberHistoryMissing
+		}
 		progress.line("收到任务，准备工作区", false)
 		if !display.quiet {
 			watching, cancel := context.WithCancel(ctx)
@@ -300,14 +321,9 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			go func() { defer close(done); progress.remind(watching) }()
 			defer func() { cancel(); <-done }()
 		}
-		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
 		l := agent.Launch{ExecutionBinding: j.Binding, Workspace: t.dir, StateDir: filepath.Join(state, gen), Instructions: j.Instructions, TurnTimeout: link.TurnTimeout}
 		request := ""
 		if member {
-			if scope.Members {
-				t.dir = filepath.Join(dir, "workspace-"+link.Fingerprint(gen))
-				l.Workspace = t.dir
-			}
 			if err = link.PrivateDirectory(t.dir); err != nil {
 				return result, err
 			}
@@ -320,7 +336,10 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			}
 			l.ToolEnv = map[string]string{"TEAMX_ASSIGNMENT_ID": j.Assignment}
 		}
-		f := factory(t, request)
+		var f opener = recovered
+		if f == nil {
+			f = factory(t, request)
+		}
 		info, e := os.Lstat(l.StateDir)
 		if e != nil && (!errors.Is(e, os.ErrNotExist) || j.Resume) || e == nil && !info.IsDir() {
 			return result, link.ErrSource

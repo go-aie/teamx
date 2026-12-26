@@ -53,6 +53,7 @@ type factory struct {
 	tools            []membertools.Definition
 	tool             MemberTool
 	updates          CheckRoomUpdate
+	authorize        func(context.Context) error
 	inject, reuse    bool
 	request          string // Optional digest for a minimal member exit receipt.
 	send             func(context.Context, string, string) (string, error)
@@ -101,6 +102,7 @@ type state struct {
 	Active       bool
 	// Bind each settled history snapshot to the last original page. Only
 	// a successful, fully joined minimal turn can reconstruct a lost receipt.
+	Rollout       string `json:",omitempty"`
 	HistorySHA256 string `json:",omitempty"`
 	ExitedRequest string `json:",omitempty"`
 }

@@ -22,6 +22,28 @@ func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) ag
 	return v.RoomMemberFactory(request, t.definitions(), t.memberTool, t.updates)
 }
 
+// Only the checked Codex member factory can validate its native evidence
+// and install the live grant check before enabling the next work turn.
+func (t deviceTurn) recoverCodexPage(f opener, j link.Job, dir string) (agent.Factory, bool, error) {
+	checker, ok := f.(interface {
+		RecoverPage(codex.PageRecovery, func(context.Context) error) (agent.Factory, bool, error)
+	})
+	if !ok {
+		return nil, false, link.ErrProtocol
+	}
+	r, previous := j.Recovery, j.Binding
+	previous.Generation = r.Generation
+	return checker.RecoverPage(codex.PageRecovery{
+		Binding:   previous,
+		StateDir:  filepath.Join(dir, "sessions", r.Generation),
+		Workspace: filepath.Join(dir, "workspace-"+link.Fingerprint(r.Generation)),
+		Call:      r.Call, BodyDigest: r.OriginalBody, RoleDigest: r.OriginalRole,
+	}, func(ctx context.Context) error {
+		_, err := t.call(ctx, link.Event{Kind: "authorize", Call: j.Call})
+		return err
+	})
+}
+
 func (t deviceTurn) definitions() []membertools.Definition {
 	if t.tools == link.MemberReadTools {
 		return membertools.RoomReadV1()

@@ -7,6 +7,7 @@ import "github.com/go-aie/teamx/builtin/agents/codex"
 type MemberInput struct {
 	Inbox, Selection, SelectionRecovery bool
 	Transfer, BoundResume, RunningInput bool
+	selectionTransfer                   bool
 }
 
 // MemberInput uses the selected report, never a partially constructed Job.
@@ -22,7 +23,12 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	case Claude:
 		c.Transfer = q.MemberRecovery
 		c.BoundResume = c.Transfer && q.MemberResume
+		c.selectionTransfer = c.Transfer
 	case "codex":
+		// One protocol covers both the bound reproof and replacement.
+		// A mixed selection still requires the original Codex thread.
+		c.Transfer = q.MemberInbox && q.CodexRecovery && codex.SupportsPageRecovery(r.Version)
+		c.BoundResume = c.Transfer
 		c.RunningInput = q.MemberInbox && q.RunningInput && codex.SupportsRunningInput(r.Version)
 	default:
 		return MemberInput{}
@@ -34,7 +40,7 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 }
 
 func (c MemberInput) CanTransfer(selection, automatic bool) bool {
-	return c.Transfer && (!automatic || c.BoundResume) && (!selection || c.SelectionRecovery)
+	return c.Transfer && (!automatic || c.BoundResume) && (!selection || c.SelectionRecovery && c.selectionTransfer)
 }
 
 // AllowsInput is checked on reservation, on live callbacks and before the
@@ -54,7 +60,7 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 		return true
 	}
 	if j.SelectionRecovery() {
-		return c.SelectionRecovery && (j.Resume || c.Transfer)
+		return c.SelectionRecovery && (j.Resume || c.selectionTransfer)
 	}
 	return c.CanTransfer(false, j.Recovery.PreviousFailure != "")
 }

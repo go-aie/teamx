@@ -423,6 +423,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 		return
 	}
 	q.RuntimeList = r.Header.Get(workerlink.RuntimeHeader) == workerlink.RuntimeProtocol
+	q.CodexRecovery = r.Header.Get(workerlink.CodexRecoveryHeader) == workerlink.CodexRecovery
 	q.MemberResume = r.Header.Get(workerlink.MemberResumeHeader) == workerlink.ClaudeRecovery
 	q.MemberRecovery = r.Header.Get(workerlink.MemberRecoveryHeader) == workerlink.ClaudeRecovery
 	q.SelectionRecovery = r.Header.Get(workerlink.SelectionRecoveryHeader) == workerlink.PrivateRecovery
@@ -504,6 +505,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			p.offer = workerlink.MemberOffer{}
 			if h.ExecutionScope().Members {
 				p.offer = q.MemberOffer
+				p.offer.CodexRecovery = q.CodexRecovery && p.runtimeList
 				p.offer.MemberRecovery = q.MemberRecovery && p.runtimeList
 			}
 			p.lastSync = time.Now()

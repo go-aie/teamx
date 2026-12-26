@@ -313,7 +313,7 @@ func (w *worker) runWork(ctx context.Context, s *server, a *turnActivity, prompt
 		return r, e
 	}
 	if w.inject {
-		e = w.beginReceivedWork(native, input.call, input.Body, input.turn)
+		e = w.beginReceivedWork(ctx, native, input.call, input.Body, input.turn)
 	} else {
 		e = w.v.beginWork(native)
 	}

@@ -421,6 +421,20 @@ func TestMemberPendingReceiptWithoutSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(retry, log), data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// With the new protocol a missing checkpoint cannot stand in for
+	// positive evidence that only the original history file is missing.
+	bound := job
+	bound.ID, bound.Resume = rand.Text(), true
+	bound.Recovery = &link.MemberRecovery{Operation: turn.ID, Request: turn.Request, Generation: turn.Generation, Work: rand.Text(), Call: job.Call,
+		PreviousFailure: link.ErrMemberWorkPending.Error(), ContextDigest: link.Fingerprint("request"), OriginalBody: link.Fingerprint("request"), OriginalRole: link.Fingerprint(job.Instructions)}
+	if !scope.AllowsJob(bound) {
+		t.Fatal("invalid bound resume")
+	}
+	_, err = executor(root)(t.Context(), bound, nil)
+	kept, readErr := os.ReadFile(filepath.Join(root, log))
+	if !errors.Is(err, link.ErrProtocol) || readErr != nil || !bytes.Equal(kept, data) || d.opens != 1 {
+		t.Fatal("unsupported factory replaced original exit", err, readErr)
+	}
 	job.ID, job.Resume = rand.Text(), true
 	if _, err := executor(retry)(t.Context(), job, nil); !errors.Is(err, link.ErrSource) || d.opens != 1 {
 		t.Fatal("missing native session must stop before Open", err, d.opens)

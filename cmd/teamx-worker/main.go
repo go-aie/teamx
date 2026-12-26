@@ -220,7 +220,7 @@ func run(ctx context.Context, args []string) error {
 		if id.Scope.Members || id.Scope.PerCollaboration {
 			c.Hello.MemberTools = workerlink.MemberTools
 			c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
-			c.RunningInput = true
+			c.CodexRecovery, c.RunningInput = true, true
 			c.MemberRead = true
 			c.MemberRecovery, c.MemberResume = true, true
 		}

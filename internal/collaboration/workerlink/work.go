@@ -122,7 +122,14 @@ func (s Scope) AllowsJob(j Job) bool {
 			r.PreviousFailure != "" && r.PreviousFailure != ErrMemberWorkPending.Error() && r.PreviousFailure != ErrMemberHistoryMissing.Error() {
 			return false
 		}
-		if j.Backend != Claude && !(j.Resume && j.SelectionRecovery()) || j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
+		if j.CodexPageRecovery() {
+			if !s.Members || j.Member == "" || !j.BriefActivity || !validDigest(r.OriginalBody) || !validDigest(r.OriginalRole) || j.Resume && r.OriginalBody != r.ContextDigest {
+				return false
+			}
+		} else if r.OriginalBody != "" || r.OriginalRole != "" || j.Backend != Claude && !j.Resume {
+			return false
+		}
+		if j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
 			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != j.Resume || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
 			return false
 		}
@@ -152,6 +159,8 @@ func (s Scope) AllowsJob(j Job) bool {
 // reprove the original call and body in place. A replacement generation
 // uses an independent call and the digest of its read-only projection.
 type MemberRecovery struct {
+	// Digests of the original Codex page and frozen instructions.
+	OriginalBody, OriginalRole                                string `json:",omitempty"`
 	PreviousFailure                                           string `json:",omitempty"`
 	Operation, Request, Generation, Work, Call, ContextDigest string
 }
@@ -177,6 +186,10 @@ const (
 // A fresh Call is issued only after the previous page has settled.
 type InboxStep struct {
 	Call, Directory, Selection string
+}
+
+func (j Job) CodexPageRecovery() bool {
+	return j.Backend == "" && j.Selection == "" && j.Recovery != nil
 }
 
 func (j Job) SelectionRecovery() bool { return j.Selection != "" && j.Recovery != nil }

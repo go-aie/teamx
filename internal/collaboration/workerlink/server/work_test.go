@@ -846,7 +846,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 		}
 	}
 	s, code = p.handle(ctx, id, "sync", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: link.MemberOffer{MemberRecovery: true}})
-	if code != 200 || report(s, list) != 200 || !p.Status().ForRuntime("writer").MemberInput().Transfer {
+	if code != 200 || report(s, list) != 200 || !p.Status().ForRuntime("writer").MemberInput().Transfer || p.Status().ForRuntime("a").MemberInput().Transfer {
 		t.Fatal("recovery negotiation")
 	}
 	reject()
@@ -927,6 +927,13 @@ func TestRuntimeReconciliation(t *testing.T) {
 			t.Fatal("unavailable runtime inherited offer", name)
 		}
 	}
+	offer.CodexRecovery = true
+	syncOffer()
+	status = p.Status()
+	a, b = status.ForRuntime("a").MemberInput(), status.ForRuntime("b").MemberInput()
+	if !a.CanTransfer(false, true) || a.CanTransfer(true, false) || b.Transfer || b.BoundResume {
+		t.Fatal("wrong single-page transfer capability", a, b)
+	}
 	codex.RunningInput = true
 	if !p.offers(codex) {
 		t.Fatal("verified instance lost running input")
@@ -940,7 +947,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 	fresh.Recovery.Request = link.Digest("changed")
 	reject()
 	fresh.Recovery.Request = link.Digest(job)
-	if _, code := connect(true); code != 200 || p.Status().ForRuntime("writer").MemberInput().Transfer {
+	if _, code := connect(true); code != 200 || p.Status().ForRuntime("writer").MemberInput().Transfer || p.Status().ForRuntime("a").MemberInput().Transfer {
 		t.Fatal("old worker inherited recovery")
 	}
 	reject()

@@ -203,7 +203,7 @@ func TestRemoteMemberV1PendingSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caps := v.threadInput(link.MemberInput{Inbox: true, Selection: true, SelectionRecovery: true, RunningInput: true})
+	caps := v.threadInput(link.MemberInput{Inbox: true, Selection: true, SelectionRecovery: true, RunningInput: true, Transfer: true, BoundResume: true})
 	if caps != (link.MemberInput{}) || !v.legacyCodexThread() || v.Operation != job.ID || v.Request != link.Digest(job) {
 		t.Fatalf("pending operation or request changed: %s %s", job.ID, link.Digest(job))
 	}
@@ -760,7 +760,7 @@ func connectMixedMember(t *testing.T, ts *httptest.Server, p *server.Proxy, key 
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
 	t.Run("without-thread", testRemoteWithoutThread)
-	for _, mode := range []string{"reply", "inbox", "fresh", "oversized", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported"} {
+	for _, mode := range []string{"reply", "inbox", "fresh", "oversized", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported", "codex-fresh", "codex-missing", "codex-threshold", "codex-fresh-correction", "codex-unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			code := rand.Text()[:8]
 			if mode == "inbox" {
@@ -777,6 +777,7 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 }
 
 func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
+	mode, codexPage := strings.CutPrefix(mode, "codex-")
 	var prior []string
 	if mode == "oversized" {
 		prior = []string{strings.Repeat("<", maxTextBytes), strings.Repeat("&", maxTextBytes)}
@@ -840,6 +841,10 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 				select {
 				case old = <-saved:
 				default:
+					return zero, ErrIdentity
+				}
+				if codexPage && (!j.CodexPageRecovery() || j.Recovery.OriginalBody != link.Fingerprint(old.body) || j.Recovery.OriginalRole != link.Fingerprint(old.job.Instructions)) {
+					t.Error("wrong original page binding")
 					return zero, ErrIdentity
 				}
 				if !fresh || j.Call == old.job.Call || j.ID == old.job.ID || (j.Recovery.PreviousFailure != "") != automatic || (j.Recovery.ExitFailure() == link.ErrMemberHistoryMissing.Error()) != (mode == "missing") || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
@@ -940,7 +945,9 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
 	runtime := ""
-	if fresh {
+	if codexPage {
+		runtime = "current"
+	} else if fresh {
 		runtime = "writer"
 	} else if mode == "inbox" {
 		runtime = "older"
@@ -951,7 +958,9 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 	}
 	d := newRemoteInstanceLimit(t, false, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if mode == "unsupported" {
+			if mode == "unsupported" && codexPage {
+				r.Header.Del(link.CodexRecoveryHeader)
+			} else if mode == "unsupported" {
 				// A v1 worker can accept a manual transfer only.
 				r.Header.Del(link.MemberResumeHeader)
 			}

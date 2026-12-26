@@ -110,7 +110,7 @@ func (v remoteSession) legacyCodexThread() bool {
 
 func (v *remoteSession) threadInput(caps link.MemberInput) link.MemberInput {
 	if v.legacyCodexThread() {
-		caps.Inbox, caps.Selection, caps.SelectionRecovery, caps.RunningInput = false, false, false, false
+		return link.MemberInput{}
 	} else if !v.Started && v.Choice.Backend == "" && v.Tools == link.MemberTools {
 		v.CodexInbox = caps.Inbox
 	}
@@ -140,7 +140,7 @@ func readRemote(dir string) (remoteSession, error) {
 		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools) || v.Page != nil && (!v.Page.valid() || v.Page.Inbox && v.Tools != link.MemberTools) {
 			return v, ErrIdentity
 		}
-		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.Choice.Backend != link.Claude && !v.Page.Selecting || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
+		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.legacyCodexThread() && !v.Page.Selecting || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
 			return v, ErrIdentity
 		}
 		if p := v.Publication; p != nil {
