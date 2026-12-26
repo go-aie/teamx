@@ -17,6 +17,7 @@ import (
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/hostboot"
 	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/membertools"
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
@@ -121,9 +122,10 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 }
 
 type receipt struct {
-	Backend            string `json:",omitempty"`
-	Runtime            string `json:",omitempty"`
-	Member             string `json:",omitempty"`
+	Interrupted        *link.WorkExit `json:",omitempty"`
+	Backend            string         `json:",omitempty"`
+	Runtime            string         `json:",omitempty"`
+	Member             string         `json:",omitempty"`
 	Operation, Request string
 	Generation         string             `json:",omitempty"`
 	Boot               *hostboot.Identity `json:",omitempty"`
@@ -136,6 +138,9 @@ type receipt struct {
 func (r receipt) outcome() (agent.TurnResult, error) {
 	if !r.Failed {
 		return r.Result, nil
+	}
+	if r.Failure == link.WorkInterrupted && r.Interrupted != nil {
+		return r.Result, r.Interrupted
 	}
 	if r.Failure == link.ErrMemberHistoryMissing.Error() {
 		return r.Result, link.ErrMemberHistoryMissing
@@ -272,14 +277,29 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				!old.Done || !old.Failed || old.Failure != r.ExitFailure() || link.Digest(old.Result) != link.Digest(agent.TurnResult{}) {
 				return result, link.ErrProtocol
 			}
+			if r.Released && (old.Interrupted == nil || *old.Interrupted != *r.WorkExit()) || !r.Released && old.Interrupted != nil {
+				return result, link.ErrProtocol
+			}
+			if r.Released && j.Backend == link.Claude {
+				previous := j.Binding
+				previous.Generation = r.Generation
+				f, ok := factory(t, current.Request).(claude.Factory)
+				if !ok {
+					return result, link.ErrProtocol
+				}
+				missing, err = f.CheckReleased(filepath.Join(state, r.Generation), filepath.Join(dir, "workspace-"+link.Fingerprint(r.Generation)), previous, r.Call, r.OriginalBody)
+				if err != nil {
+					return result, err
+				}
+			}
 			if j.CodexPageRecovery() {
 				recovered, missing, err = t.recoverCodexPage(factory(t, current.Request), j, dir)
 				if err != nil {
 					return result, err
 				}
-				if !j.Resume && missing != (r.ExitFailure() == link.ErrMemberHistoryMissing.Error()) {
-					return result, link.ErrProtocol
-				}
+			}
+			if (j.CodexPageRecovery() || r.Released) && !j.Resume && missing != (r.ExitFailure() == link.ErrMemberHistoryMissing.Error()) {
+				return result, link.ErrProtocol
 			}
 		}
 		if current.Member != "" && gen != old.Generation {
@@ -302,6 +322,12 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				current.Failed = err != nil
 				if err != nil {
 					current.Failure = link.TurnFailure(err)
+					if x, ok := err.(*link.WorkExit); ok {
+						current.Interrupted = x
+					}
+					if err == link.ErrMemberHistoryMissing {
+						current.Interrupted = old.Interrupted
+					}
 				}
 				if e := writer.Save(log, current, 4<<20); e != nil {
 					err = errors.Join(err, e, link.ErrUnsettled)
@@ -351,11 +377,15 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		}
 		c, e := f.Open(ctx, l, e == nil)
 		if c != nil {
-			defer func() { err = errors.Join(err, c.Close(context.Background())) }()
+			defer func() {
+				if closeErr := c.Close(context.Background()); closeErr != nil {
+					err = errors.Join(err, closeErr)
+				}
+			}()
 		}
 		if e != nil {
 			if missing, ok := e.(*claude.MissingHistory); ok && c == nil && ctx.Err() == nil && j.Resume && j.Recovery != nil &&
-				!j.SelectionRecovery() && missing.Call == j.Call && missing.Body == j.Recovery.ContextDigest {
+				!j.Recovery.Released && !j.SelectionRecovery() && missing.Call == j.Call && missing.Body == j.Recovery.ContextDigest {
 				return result, link.ErrMemberHistoryMissing
 			}
 			return result, e
@@ -364,6 +394,9 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		if j.Call != "" {
 			page = t.memberPage(j, j.Call, j.Inbox, j.Selection)
 			page.Previous = j.Previous
+			if j.Resume && j.Recovery != nil && j.Recovery.Released {
+				page.Previous = &agent.ClosedPage{Call: j.Recovery.Call, BodySHA256: j.Recovery.OriginalBody}
+			}
 		}
 		if reader, ok := c.(agent.ActivityReader); ok && (!member || j.BriefActivity) {
 			reporting, cancel := context.WithCancel(ctx)
@@ -372,6 +405,19 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			defer func() { cancel(); <-done }()
 		}
 		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
+		if j.Work != "" && err != nil && !errors.Is(err, codex.ErrPending) && !errors.Is(err, claude.ErrPending) {
+			// The component verifies its own settled native history. An arbitrary
+			// turn failure, an old page or a work grant by itself proves nothing.
+			if reader, ok := c.(interface {
+				InterruptedPage() (agent.ClosedPage, bool)
+			}); ok {
+				page, supplemental := reader.InterruptedPage()
+				interrupted := ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, codex.ErrMemberChannel) || errors.Is(err, membertools.ErrChannel)
+				if page.Call != "" && (supplemental && j.RunningInput && page.Call != j.Call || !supplemental && page.Call == j.Call && interrupted) {
+					return agent.TurnResult{}, &link.WorkExit{Work: j.Work, Call: page.Call, Body: page.BodySHA256, Supplemental: supplemental}
+				}
+			}
+		}
 		if scope.Members && j.Member != "" && (errors.Is(err, codex.ErrMemberWorkPending) || errors.Is(err, claude.ErrWorkPending)) {
 			err = link.ErrMemberWorkPending
 		}

@@ -537,7 +537,7 @@ func TestWorkContinuationBaseline(t *testing.T) {
 func freshRequestComponent(read func(string) ([]byte, error), send func(string) error) *adapterComponent {
 	return &adapterComponent{runPrompt: func(ctx context.Context, blocks []dsh.ContentBlock) (dsh.TurnResult, error) {
 		var result dsh.TurnResult
-		var w dshWorkContext
+		var w workContext
 		if len(blocks) != 1 || json.Unmarshal([]byte(strings.TrimPrefix(blocks[0].Text, workRecoveryGuide())), &w) != nil ||
 			w.NewHuman || w.MaterialCount != 1 || w.Request == "" {
 			return result, ErrInvalid

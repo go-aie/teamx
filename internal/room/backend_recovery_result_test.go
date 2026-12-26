@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-aie/actorx"
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
@@ -205,17 +206,52 @@ func TestSessionRecoveryAfterPrelaunchFailure(t *testing.T) {
 	}
 }
 
-func TestSessionRecoveryTransportHistoryRecognizesOnlyKnownEnvelope(t *testing.T) {
-	known := errors.Join(errBackendPaused, fmt.Errorf("DSH open during initialize (execution exit status 7): %w: %w", dsh.ErrTransportClosed, io.EOF), errors.New("DSH did not open a session")).Error()
-	for _, tc := range []struct {
-		text string
-		want bool
-	}{
-		{known, true}, {"tool output mentions ACP transport EOF", false}, {known + "\nunknown operation", false}, {known + "\n" + dsh.ErrAuthentication.Error(), false},
-	} {
-		if got := recoverableDSHHistory(AgentSnapshot{Turn: &TurnRecord{Status: "failed", StopIntent: stopIntentNone, Error: tc.text}}); got != tc.want {
-			t.Fatal(tc, got)
+type classifiedFactory struct {
+	agent.Factory
+	retry, limit error
+}
+
+func (f classifiedFactory) ClassifyFailure(err error) agent.FailureFacts {
+	switch {
+	case errors.Is(err, f.retry):
+		return agent.FailureFacts{Retryable: true, SessionDisabled: true}
+	case errors.Is(err, f.limit):
+		return agent.FailureFacts{Stop: agent.StopTokenLimit}
+	}
+	return agent.FailureFacts{}
+}
+
+func (f classifiedFactory) ClassifyDiagnostic(text string) agent.FailureFacts {
+	return agent.FailureFacts{Retryable: strings.Contains(text, f.retry.Error())}
+}
+
+func TestSessionRecoverySelectedClassifier(t *testing.T) {
+	f := classifiedFactory{defaultBackendFactory, errors.New("fixture offline"), errors.New("fixture limit")}
+	b := dshBackend{factory: f}
+	failure := b.failure(f.retry)
+	a := AgentSnapshot{Turn: &TurnRecord{Status: "failed", Error: failure.Error()}}
+	if !errors.Is(failure, errBackendDisabled) || !b.recoverableFailure(failure) || !b.recoverableHistory(a) {
+		t.Fatal("lost selected factory failure", failure)
+	}
+	if got := workTurnEndKind(b, b.failure(f.limit)); got != "max_tokens" {
+		t.Fatal("lost adapter limit", got)
+	}
+	a.Turn.StopIntent = stopIntentUser
+	if b.recoverableHistory(a) {
+		t.Fatal("adapter bypassed stop")
+	}
+	a.Turn.StopIntent = stopIntentNone
+	for _, barrier := range []error{ErrIdentity, ErrVersion, ErrCommitUnknown, ErrStoreClosed} {
+		mixed := errors.Join(failure, barrier)
+		a.Turn.Error = mixed.Error()
+		if b.recoverableFailure(mixed) || b.recoverableHistory(a) || workTurnEndKind(b, errors.Join(f.limit, barrier)) != "" {
+			t.Fatal("adapter bypassed host barrier", barrier)
 		}
+	}
+	b.factory = struct{ agent.Factory }{defaultBackendFactory}
+	a.Turn.Error = failure.Error()
+	if b.recoverableHistory(a) || b.recoverableFailure(failure) || workTurnEndKind(b, f.limit) != "" {
+		t.Fatal("failure evidence leaked to another factory")
 	}
 }
 

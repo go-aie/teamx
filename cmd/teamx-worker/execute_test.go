@@ -490,6 +490,7 @@ func TestMemberRecoveryRequiresOriginalExit(t *testing.T) {
 	for _, change := range []func(*receipt){
 		func(v *receipt) { v.Request = link.Digest("other") }, func(v *receipt) { v.Operation = rand.Text() }, func(v *receipt) { v.Generation = "another" },
 		func(v *receipt) { v.Failure = link.ErrMemberHistoryMissing.Error() },
+		func(v *receipt) { v.Interrupted = &link.WorkExit{Work: r.Work, Call: r.Call, Body: r.ContextDigest} },
 		func(v *receipt) { v.Failure = "worker_turn_failed" }, func(v *receipt) { v.Result.StopReason = "end_turn" }, func(v *receipt) { v.Done = false },
 	} {
 		bad := prior

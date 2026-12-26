@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{CodexRecovery: true, RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -156,6 +156,23 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 	c.runJob(t.Context(), turn, Report{Agent: "codex", Version: "0.178.0"})
 	if !finished {
 		t.Fatal("unsupported transfer did not settle")
+	}
+	j.Recovery.Released, j.Recovery.PreviousFailure = true, WorkInterrupted
+	checked := &Report{Agent: "codex", Version: "0.179.0"}
+	if !c.Hello.ExecutionScope().AllowsJob(j) || c.AllowsInput(checked, j) {
+		t.Fatal("transfer or running input granted interrupted work")
+	}
+	c.WorkRecovery, c.CodexRecovery, c.RunningInput = true, false, false
+	if !c.AllowsInput(checked, j) || c.AllowsInput(&Report{Agent: "codex", Version: "0.178.0"}, j) {
+		t.Fatal("wrong capability for selected runtime")
+	}
+	x := j.Recovery.WorkExit()
+	if TurnFailure(x) != WorkInterrupted || TurnFailure(errors.New(x.Error())) == WorkInterrupted || TurnFailure(errors.Join(x, ErrAuthorization)) == WorkInterrupted {
+		t.Fatal("unverified failure identified as work exit")
+	}
+	j.Call = j.Recovery.Call
+	if c.Hello.ExecutionScope().AllowsJob(j) {
+		t.Fatal("reused previous call for a new projection")
 	}
 }
 

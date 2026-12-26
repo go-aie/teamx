@@ -26,6 +26,24 @@ func savedFactory(dir string) agent.Factory {
 var defaultBackendFactory = dshfactory.NewFactory()
 var errBackendPaused = dshfactory.ErrMemberPaused
 var errBackendDisabled = dshfactory.ErrBackendDisabled
+var errNoSession = dshfactory.ErrNoSession
+
+// Legacy status snapshots have no live factory. Only fixed notice codes
+// may select user-facing text. They have no recovery authority.
+func backendModelNotice(text string) *ExecutionNotice {
+	code := dshfactory.ModelNoticeCode(text)
+	switch code {
+	case "model_quota_exhausted":
+		return &ExecutionNotice{Code: code, Message: "模型账号额度不足，请检查账号账单或更换模型连接。"}
+	case "model_authentication":
+		return &ExecutionNotice{Code: code, Message: "模型连接验证失败，请在设置中检查模型凭据。"}
+	case "model_rate_limited":
+		return &ExecutionNotice{Code: code, Message: "模型服务请求受限，请稍后重试。"}
+	case "model_not_found":
+		return &ExecutionNotice{Code: code, Message: "当前模型不可用，请在设置中检查或更换模型。"}
+	}
+	return nil
+}
 
 // The host owns the private snapshot. Only the selected checker can interpret
 // it as corroboration, and it gets no access to live activity or the Store.
@@ -84,11 +102,15 @@ func newSessionBackend(store *Store) dshBackend {
 	return dshBackend{store: store, factory: defaultBackendFactory}
 }
 
-func (b dshBackend) selectedFactory() agent.Factory {
-	factory := b.factory
-	if factory == nil {
-		factory = defaultBackendFactory
+func (b dshBackend) componentFactory() agent.Factory {
+	if b.factory != nil {
+		return b.factory
 	}
+	return defaultBackendFactory
+}
+
+func (b dshBackend) selectedFactory() agent.Factory {
+	factory := b.componentFactory()
 	if b.open != nil {
 		return fixtureComponentFactory{Factory: factory, open: b.open}
 	}

@@ -707,6 +707,31 @@ go test -race -tags=integration -count=1 -v ./internal/room -run '^Test(InputRec
 go test ./internal/architecture
 ```
 
+**后端故障与回合终态（D2i）** [适配器测试](../builtin/agents/dsh/failure_test.go)对照实时错误与旧诊断。Room 使用替换实现验证调度限制，回归重启、用户停止、退避和远程未放行。真实 DSH 配回环上游沿用本节开头的三组续办测试。
+
+```sh
+go test -race -count=1 ./builtin/agents/dsh -run '^TestFailure'
+go test -race -tags=integration -count=1 ./internal/room -run '^Test(AutomaticRecovery|SessionRecovery|RuntimePreflight|CancellationRecovery|ExecutionNotice|WorkContinuationCandidate|WorkContinuationScheduler|WorkContinuationRecovery|RemoteMemberProofContinuation|PrivateRemoteCollaboration)'
+go test ./internal/architecture
+```
+
+**普通文本私信放行后续办（D2j）** 先运行本节开头的两条调度路径对照。用[受控 WorkerLink](../internal/room/remote_member_test.go)检查沿原调用补确认、已确认页复用、追加更正和撤回、丢失发布回包、原线程缺失后的换代，以及用户暂停、停止和撤权。断言原 Work 只关闭一次、原输入不再消费、成功步骤不重做和设备名额归还。
+
+```sh
+go test -race -count=1 ./internal/collaboration/workerlink/... ./cmd/teamx-worker ./builtin/agents/{codex,claude,dsh}
+go test -race -tags=integration -count=1 ./internal/room -run '^TestRemoteMember(WorkContinuation|ProofContinuation|RunningInput)$'
+go test ./internal/architecture
+```
+
+这些命令使用受控执行端。真实进程重启另按仅 Worker、仅 Server 和双端两种停止顺序，在追加页确认前及确认落盘后未回包时分别触发。逐例核对原命令、追加读取和发送各一次，原 Work、当前授权、关闭记录与设备容量一致。固定响应、真实模型和实际部署分开报告。
+
+**只新建会话的文本后端（D2h）** [最小 Harness](../internal/room/input_harness_integration_test.go)用本地脚本主动读取普通私信。分别验证接收端退出、重开 Store 后沿原调用补确认、换代后不重复消费、撤权、取消等待退出和无提醒时的下一轮读取。无需模型账号。重开 Store 时只恢复仍在运行的原回合，调度换代另用真实 MemberAgent 验证。三端原生证明另按上面的 D2b～D2e 和 D6a 复验。
+
+```sh
+go test -race -tags=integration -count=3 -v -parallel=2 ./internal/room -run '^TestInputReceipt(MinimalHarness|IndependentRecovery|IndependentIntegrity)$'
+go test ./internal/architecture
+```
+
 **Codex 工作中收到更正（D6b）** 受控测试核对当前线程及原生工作回合、结束竞争、断线、追加页与工作权限。真实对照在上述 D4a 隔离子 shell 内运行，需 Codex 0.179.0 和有效的 ChatGPT 登录。沿用 D6a 的历史查询触发点。D6a 组移除新能力声明，要求两次 TeamX 执行。D6b 组要求同一次执行的两个不同 Call 分别证明原页与追加页，追加页必须由 `inbox_read` 读取，最终只发布一次 NEW。对照时固定模型和推理档位，保留所有失败和未触发样本。
 
 ```sh

@@ -367,7 +367,7 @@ func runCorrectionRecovery(t *testing.T, scenario string, fresh bool) {
 	if len(next.prompt) == 0 {
 		t.Fatal("missing continuation prompt")
 	}
-	var work dshWorkContext
+	var work workContext
 	block := next.prompt[len(next.prompt)-1].Text
 	if json.Unmarshal([]byte(strings.TrimPrefix(block, workRecoveryGuide())), &work) != nil ||
 		work.MaterialCount != len(delivered) || work.NewHuman != newer || work.Request == "" || strings.Contains(block, "撤回，不要回复。") ||

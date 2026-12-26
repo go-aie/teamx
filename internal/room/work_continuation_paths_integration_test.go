@@ -23,7 +23,7 @@ import (
 // target or Session. The turn limit selects the live path through normal rotation.
 func TestWorkContinuationRecoveryPaths(t *testing.T) {
 	parallelFixtureTest(t)
-	for _, scenario := range []string{"confirmed", "partial", "partial-withdraw", "silent", "published", "unresumable", "unsettled", "unknown", "correction", "unconfirmed"} {
+	for _, scenario := range []string{"confirmed", "partial", "partial-withdraw", "silent", "published", "partial-published", "unresumable", "unsettled", "unknown", "correction", "unconfirmed"} {
 		code := rand.Text()[:8]
 		for _, path := range []string{"resume", "fresh"} {
 			t.Run(scenario+"/"+path, func(t *testing.T) {
@@ -34,7 +34,7 @@ func TestWorkContinuationRecoveryPaths(t *testing.T) {
 }
 
 func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
-	lost := fresh && (scenario == "partial" || scenario == "partial-withdraw")
+	lost := fresh && (scenario == "partial" || scenario == "partial-published" || scenario == "partial-withdraw")
 	f, request, action := newContinuationTask(t, scenario, code, fresh && !lost)
 	first := f.attempt(t)
 	confirmed := scenario != "unconfirmed"
@@ -57,7 +57,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		t.Logf("action=%s status=%s result=%s", receipt.ID, receipt.Status, receipt.Result.ResultID.Value)
 	}
 	var intent *memberPublication
-	if scenario == "published" {
+	if scenario == "published" || scenario == "partial-published" {
 		intent = &memberPublication{ID: referenceDigest("", rand.Text()), Operation: rand.Text(), Message: memberMessage{Text: code, ReplyTo: 1}}
 		// Discard the response. Only the original intent survives in the driver.
 		if err := postContinuationReply(first.input, intent.ID, intent.Message.Text); err != nil {
@@ -135,7 +135,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		t.Fatal("missing continuation prompt")
 	}
 	block := next.prompt[len(next.prompt)-1].Text
-	var work dshWorkContext
+	var work workContext
 	if json.Unmarshal([]byte(strings.TrimPrefix(block, workRecoveryGuide())), &work) != nil ||
 		work.MaterialCount != 1 || work.NewHuman != withdraw || !fresh && len(work.Preview) != 0 ||
 		fresh && (len(work.Preview) != 1 || work.Preview[0].Text != request || work.Preview[0].Seq != 1 || work.Preview[0].Author != humanCaller.Author) {
@@ -193,7 +193,7 @@ func newContinuationTask(t *testing.T, scenario, code string, rotateAtLimit bool
 	}
 	var action *referenceExecuteFixture
 	switch scenario {
-	case "partial", "partial-withdraw", "unknown", "correction":
+	case "partial", "partial-published", "partial-withdraw", "unknown", "correction":
 		request = "先用操作 reply 对 MR !42 的问题按方案 A 回复一次。成功后在本房间\n" + request
 		action = referenceExecuteTest(t, "discussion")
 		if scenario == "unknown" {
@@ -366,7 +366,7 @@ func (f *continuationSchedulerFixture) restartPath(t *testing.T, generation, sce
 	dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, generation)
 	writeContinuationBackend(t, dir, scenario == "completed", scenario != "completed" && scenario != "unsettled")
 	switch scenario {
-	case "partial":
+	case "partial", "partial-published":
 		if err := os.Remove(filepath.Join(dir, "backend.json")); err != nil {
 			t.Fatal(err)
 		}

@@ -90,7 +90,7 @@ func (w *worker) inspectRollout(check func(io.Reader) (string, error)) (string, 
 	if w.v.Rollout != "" && paths[0] != w.v.Rollout {
 		return "", errProof
 	}
-	if !w.v.Ready && w.v.hasMemberPage() && !w.v.More && !w.v.afterWork() {
+	if w.v.hasMemberPage() && !w.v.More {
 		w.v.Rollout = paths[0]
 	}
 	size = info.Size()

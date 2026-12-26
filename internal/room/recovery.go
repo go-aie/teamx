@@ -12,19 +12,20 @@ import (
 )
 
 type recoveredMember struct {
-	automatic      bool
-	id             MemberIdentity
-	state          *AgentSnapshot
-	resume         bool
-	recovery       bool
-	notice         string
-	blocked        string
-	backendResume  bool
-	runtimeResume  bool
-	contextReset   bool
-	retryFreshOpen bool
-	used           uint64
-	limit          uint64
+	remoteExitReady func() bool
+	automatic       bool
+	id              MemberIdentity
+	state           *AgentSnapshot
+	resume          bool
+	recovery        bool
+	notice          string
+	blocked         string
+	backendResume   bool
+	runtimeResume   bool
+	contextReset    bool
+	retryFreshOpen  bool
+	used            uint64
+	limit           uint64
 }
 
 // Validate all current members before spawning any of them. The Room table is
@@ -85,6 +86,7 @@ func (s *service) loadMembers(state RoomSnapshot) error {
 			return fmt.Errorf("restore %s DSH reference: %w", member.AgentID, err)
 		}
 		recovered.backendResume, recovered.recovery = backend.resume, backend.recovery && rotationErr == nil
+		recovered.remoteExitReady = backend.remoteExitReady
 		recovered.runtimeResume = backend.runtimeResume
 		recovered.retryFreshOpen = backend.retryFreshOpen
 		// Rotation reconciliation failures take precedence unless the adapter
@@ -182,23 +184,30 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 			return s.inputStatus(ctx, id)
 		}
 		member.CheckContinuation = func(ctx context.Context) error {
-			if err := s.checkSessionRecovery(id); err != nil || runner.Device == "" {
-				return err
+			if v := s.store.continuationStatus(id); runner.Device != "" && v != nil && v.confirmedRoomEnd {
+				r, err := s.store.loadRotation(id)
+				if err != nil {
+					return err
+				}
+				if r != nil && r.Phase == "completed" && r.From == v.Execution.Generation {
+					err = s.checkMemberWork(ctx, id, runner, v, r.From, r.Automatic, r.Recovery)
+				} else {
+					err = s.checkMemberWork(ctx, id, runner, v, "", false, false)
+				}
+				if err != nil {
+					return err
+				}
 			}
-			v := s.store.continuationStatus(id)
-			if v == nil || !v.confirmedRoomEnd {
-				return nil
-			}
-			r, err := s.store.loadRotation(id)
-			if err != nil || r == nil || r.Phase != "completed" || r.From != v.Execution.Generation {
-				return err
-			}
-			return s.checkMemberTransfer(id, runner, r.From, r.Automatic, r.Recovery)
+			return s.checkSessionRecovery(id)
 		}
 		member.ClaimInputRecovery = func(ctx context.Context) error { return s.claimInputRecovery(ctx, id) }
 		for _, recovered := range s.recovered {
 			if recovered.id == id {
-				member.ResumeContinuation = recovered.retryFreshOpen || recovered.resume && recovered.backendResume
+				member.remoteExitReady = recovered.remoteExitReady
+				// A user pause survives restart. Retain the verified path so
+				// explicit enable can recheck the original exit and current grant.
+				interrupted := recovered.remoteExitReady != nil || recovered.state != nil && recovered.state.Turn != nil && recovered.state.Turn.EndKind == memberWorkInterrupted
+				member.ResumeContinuation = recovered.retryFreshOpen || recovered.backendResume && (recovered.resume || interrupted)
 				// A saved collaboration pause disables automatic scheduling, but must
 				// not discard an independently verified continuation capability. The
 				// Assignment ownership and original input gates still precede enable.

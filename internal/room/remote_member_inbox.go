@@ -134,9 +134,11 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		if mode == link.AdvanceRoom && (t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
 			mode = link.RequiredRoom
 		}
-		if caps.RunningInput &&
-			s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
-			job.RunningInput, t.runningInput = true, true
+		if s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
+			job.RunningInput, t.runningInput = caps.RunningInput, caps.RunningInput
+			if caps.WorkRecovery {
+				job.Work = s.inputWorkID()
+			}
 		}
 		if mixed {
 			job.Selection, t.selection, t.rootCall = mode, mode, job.Call

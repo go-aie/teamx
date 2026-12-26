@@ -428,6 +428,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 	q.MemberRecovery = r.Header.Get(workerlink.MemberRecoveryHeader) == workerlink.ClaudeRecovery
 	q.SelectionRecovery = r.Header.Get(workerlink.SelectionRecoveryHeader) == workerlink.PrivateRecovery
 	q.MemberSelection = r.Header.Get(workerlink.SelectionHeader) == workerlink.PrivateInbox
+	q.WorkRecovery = r.Header.Get(workerlink.WorkRecoveryHeader) == workerlink.RoomWorkRecovery
 	q.RunningInput = r.Header.Get(workerlink.RunningInputHeader) == workerlink.CodexRunningInput
 	q.MemberInbox = r.Header.Get(workerlink.MemberInboxHeader) == workerlink.RoomInbox
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
@@ -505,6 +506,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 			p.offer = workerlink.MemberOffer{}
 			if h.ExecutionScope().Members {
 				p.offer = q.MemberOffer
+				p.offer.WorkRecovery = q.WorkRecovery && p.runtimeList
 				p.offer.CodexRecovery = q.CodexRecovery && p.runtimeList
 				p.offer.MemberRecovery = q.MemberRecovery && p.runtimeList
 			}

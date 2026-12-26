@@ -206,7 +206,7 @@ func TestCancellationRecoveryDistinguishesUserStopAndPreservesGates(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			agent := AgentSnapshot{Turn: &TurnRecord{Status: "failed", StopIntent: test.stop,
 				Error: "DSH member paused; inspect backend failure before continuing\ncontext canceled\nDSH turn cancelled"}}
-			if got := recoverableDSHHistory(agent); got != test.want {
+			if got := (dshBackend{}).recoverableHistory(agent); got != test.want {
 				t.Fatal("wrong startup cancellation policy", got)
 			}
 		})

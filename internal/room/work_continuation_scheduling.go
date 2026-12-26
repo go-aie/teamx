@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
@@ -63,14 +62,18 @@ type memberWorkPending struct{ error }
 
 // Only a bound, settled resume that failed before opening the native
 // conversation may select a replacement. Generic worker errors never qualify.
-var errMemberHistoryMissing = errors.New("Claude Code original history missing before work release")
+var errMemberHistoryMissing = errors.New("original member history missing before continuation")
+
+const memberWorkInterrupted = "member_work_interrupted"
+
+var errMemberWorkInterrupted = errors.New(memberWorkInterrupted)
 
 const memberHistoryMissing = "member_history_missing"
 
 func (e *inputNotSent) Unwrap() error { return e.error }
 
 func (t *TurnRecord) canContinueSession() bool {
-	return t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "input_not_sent" || t.EndKind == "member_work_pending"
+	return t.EndKind == "max_tokens" || t.EndKind == "max_turn_requests" || t.EndKind == "input_not_sent" || t.EndKind == "member_work_pending" || t.EndKind == memberWorkInterrupted
 }
 
 func (t *TurnRecord) inputRetryPending(v *workContinuationView) bool {
@@ -102,8 +105,9 @@ func (m *MemberAgent) continuationRotated(v *workContinuationView) bool {
 // commits it, even if the original Session is still resumable.
 func (m *MemberAgent) remoteReleaseUnknown(v *workContinuationView) bool {
 	t := m.state.Turn
-	return v.confirmedRoomEnd && t != nil && t.EndKind == "service_interrupted" &&
-		t.WorkID == v.WorkID && workExecution(t) == v.Execution && m.remoteMember()
+	return (v.confirmedRoomEnd || m.remoteExitReady != nil) && t != nil && t.EndKind == "service_interrupted" &&
+		t.WorkID == v.WorkID && workExecution(t) == v.Execution && m.remoteMember() &&
+		(m.remoteExitReady == nil || !m.remoteExitReady())
 }
 
 // Shared by Prompt admission and backend preparation. A pending root must not
@@ -238,63 +242,3 @@ func workTurnEndKind(backend Backend, err error) string {
 	}
 	return ""
 }
-func (b dshBackend) workEndKind(err error) string {
-	reason := ""
-	var walk func(error) bool
-	walk = func(e error) bool {
-		if e == errBackendPaused {
-			return true
-		}
-		if e == errMemberHistoryMissing && b.memberRemote() {
-			if reason != "" {
-				return false
-			}
-			reason = memberHistoryMissing
-			return true
-		}
-		if _, ok := e.(*memberWorkPending); ok && b.memberRemote() {
-			if reason != "" && reason != "member_work_pending" {
-				return false
-			}
-			reason = "member_work_pending"
-			return true
-		}
-		if _, ok := e.(*inputNotSent); ok {
-			if reason != "" && reason != "input_not_sent" {
-				return false
-			}
-			reason = "input_not_sent"
-			return true
-		}
-		if stop, ok := e.(*dsh.StopError); ok {
-			if stop.Reason != "max_tokens" && stop.Reason != "max_turn_requests" && stop.Reason != "refusal" {
-				return false
-			}
-			if reason != "" && reason != stop.Reason {
-				return false
-			}
-			reason = stop.Reason
-			return true
-		}
-		switch e := e.(type) {
-		case interface{ Unwrap() []error }:
-			for _, child := range e.Unwrap() {
-				if !walk(child) {
-					return false
-				}
-			}
-			return true
-		case interface{ Unwrap() error }:
-			return walk(e.Unwrap())
-		}
-		return false
-	}
-	if errors.Is(err, errBackendDisabled) || !walk(err) {
-		return ""
-	}
-	return reason
-}
-
-// A joined owned close permits lazy reopening of this same generation only
-// through the adapter's original resume/configuration checks.
-func (b dshBackend) afterOwnedClose() Backend { b.recover = true; return b }

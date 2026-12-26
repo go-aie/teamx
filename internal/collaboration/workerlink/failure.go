@@ -6,6 +6,21 @@ import (
 	"strings"
 )
 
+// WorkExit is produced only after native work has been released and joined.
+// Supplemental attests that the preceding work step completed, the exact
+// additional result was recorded and the next work step was not released.
+type WorkExit struct {
+	Work, Call, Body string
+	Supplemental     bool
+}
+
+const WorkInterrupted = "member_work_interrupted"
+
+func (*WorkExit) Error() string { return WorkInterrupted }
+func (x WorkExit) valid() bool {
+	return x.Work != "" && len(x.Work) <= 128 && len(x.Call) == 26 && validDigest(x.Body)
+}
+
 var (
 	ErrMemberHistoryMissing = errors.New("member_history_missing")
 	ErrMemberWorkPending    = errors.New("member_work_pending")
@@ -21,7 +36,7 @@ func FailureCode(diagnostic string) string {
 		switch code {
 		case "remote Codex turn failed; inspect original device and operation":
 			return "worker_turn_failed"
-		case "member_history_missing", "member_work_pending", "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
+		case WorkInterrupted, "member_history_missing", "member_work_pending", "worker_snapshot_format", "worker_snapshot_download", "worker_snapshot_invalid", "worker_workspace_failed", "worker_authorization_failed", "worker_turn_timeout", "worker_turn_failed":
 			return code
 		}
 	}
@@ -32,6 +47,11 @@ func TurnFailure(err error) string {
 	if code := FailureCode(err.Error()); code != "" {
 		// A diagnostic line (including a mixed cleanup failure) cannot
 		// certify a bound resume stopped before opening the native thread.
+		if code == WorkInterrupted {
+			if x, ok := err.(*WorkExit); !ok || !x.valid() {
+				return "worker_turn_failed"
+			}
+		}
 		if code == ErrMemberHistoryMissing.Error() && err != ErrMemberHistoryMissing {
 			return "worker_turn_failed"
 		}

@@ -279,11 +279,11 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 		if b.recover {
 			err = errors.Join(errBackendDisabled, err)
 		}
-		return nil, dshFailure(errors.Join(err, errors.New("DSH did not open a session")))
+		return nil, b.failure(errors.Join(err, errNoSession))
 	}
 
 	s.runtime = runtime
-	return s, dshFailure(err)
+	return s, b.failure(err)
 }
 
 // Validate the same Room identity for all hosts. Only a CLI consumer gets
@@ -459,11 +459,18 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	return component, nil
 }
 
+func (b dshBackend) failure(err error) error {
+	if err != nil && b.failureFacts(err).SessionDisabled {
+		err = errors.Join(errBackendDisabled, err)
+	}
+	return dshFailure(err)
+}
+
 func dshFailure(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, errRuntimeInspectionFailed) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrRecoveryUnsupported) {
+	if errors.Is(err, errRuntimeInspectionFailed) {
 		err = errors.Join(errBackendDisabled, err)
 	}
 	return errors.Join(errBackendPaused, err)
@@ -473,7 +480,15 @@ func dshFailure(err error) error {
 // Joined cleanup/protocol/checkpoint errors must retain their normal handling.
 func (b dshBackend) settledCancellation(err error) bool {
 	return cancellationOnly(err, func(err error) bool {
-		return err == context.Canceled || err == dsh.ErrCancelled || err == errBackendPaused
+		if err == context.Canceled || err == errBackendPaused {
+			return true
+		}
+		switch err.(type) {
+		case interface{ Unwrap() []error }, interface{ Unwrap() error }:
+			return false
+		}
+		facts := b.failureFacts(err)
+		return facts.Cancelled && !facts.Retryable && !facts.SessionDisabled
 	})
 }
 

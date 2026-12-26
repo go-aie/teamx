@@ -146,7 +146,7 @@ func readRemote(dir string) (remoteSession, error) {
 		if p := v.Publication; p != nil {
 			// Unified input keeps committed messages in the published segments.
 			room, err := readPublishedRoom(filepath.Join(dir, "..", "..", ".."), v.Binding.RoomIdentity)
-			if v.Operation != "" && v.Operation != p.Operation || err != nil || !p.committed(room, v.Binding.MemberIdentity) {
+			if v.Operation != "" && v.Operation != p.Operation || v.Page != nil && v.Page.Interrupted != nil && p.Operation != v.Page.Interrupted.Operation || err != nil || !p.committed(room, v.Binding.MemberIdentity) {
 				return v, fmt.Errorf("%w: %s (%s)", codex.ErrPending, link.PublicationUnknown, p.ID)
 			}
 			v.Publication = nil
@@ -429,6 +429,8 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 }
 func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResult, error) {
 	c, page := t.remoteComponent, t.page
+	t.trackWork = job.Work != ""
+	t.releasedRecovery = job.Recovery != nil && job.Recovery.Released
 	var zero agent.TurnResult
 	var err error
 	if c.proxy == nil {
@@ -488,6 +490,12 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if err != nil && t.firstDenial != "" {
 		err = fmt.Errorf("%w\n%s", err, t.firstDenial)
 	}
+	if c.state.Publication != nil && job.Work != "" {
+		// A lost Room acknowledgement can still have a committed original ID.
+		if saved, e := readRemote(c.l.StateDir); e == nil && saved.Operation == job.ID && saved.Request == c.state.Request && saved.Publication == nil {
+			c.state.Publication = nil
+		}
+	}
 	if c.state.Publication != nil {
 		err = errors.Join(err, errors.New(link.PublicationUnknown))
 	}
@@ -504,6 +512,11 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 				Operation: job.ID, Request: c.state.Request, Generation: job.Binding.Generation, PreviousFailure: failure.Error(),
 			})
 		}
+		if err == link.ErrMemberHistoryMissing && job.Resume && job.Recovery != nil && job.Recovery.Released && completed && exitMatches(err) && !t.requested && !t.usedTool && ctx.Err() == nil {
+			x := c.state.Page.Interrupted
+			x.Operation, x.Request, x.Missing = job.ID, c.state.Request, true
+			err = errMemberHistoryMissing
+		}
 		if err == link.ErrMemberHistoryMissing && !job.SelectionRecovery() && job.Resume && job.Recovery != nil && pendingPage != "" &&
 			completed && exitMatches(err) &&
 			!t.confirmed && !t.usedTool && ctx.Err() == nil && c.state.Page != nil {
@@ -516,11 +529,19 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 			exitMatches(err) && t.rememberSelection(ctx) {
 			err = &memberWorkPending{err}
 		}
-		if t.selection == "" && err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && c.state.Page.Confirmed && c.state.Page.Work != "" {
+		if t.selection == "" && !t.releasedRecovery && err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && !c.state.Page.AfterWork && c.state.Page.Confirmed && c.state.Page.Work != "" {
+			c.state.Page.Interrupted = nil
 			if before.Transfer && after.Transfer && exitMatches(err) && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
 				t.rememberUnreleasedPage(ctx)
 			}
 			err = &memberWorkPending{err}
+		}
+		if _, ok := err.(*link.WorkExit); ok && completed && job.Work != "" && c.state.matchesInterruptedExit(settled) {
+			if e := t.settleInterrupted(ctx); e != nil {
+				err = errors.Join(err, e)
+			} else {
+				err = errMemberWorkInterrupted
+			}
 		}
 		if job.Member != "" && err == nil && t.confirmed && !t.more {
 			c.state.Page = nil
@@ -559,11 +580,13 @@ func (c *remoteComponent) uploadPath() string {
 }
 
 type remoteTurn struct {
+	previousReplies []agentRoomMessage
 	*remoteComponent
 	base                                 link.Snapshot
 	parent, manifest                     string
 	page                                 *agent.RoomPage
-	inbox, runningInput                  bool
+	releasedRecovery                     bool
+	inbox, runningInput, trackWork       bool
 	update                               *link.RoomUpdate
 	selection, rootCall, remainingStream string
 	selected                             bool
@@ -695,6 +718,9 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		}
 		if t.state.Member != "" {
 			t.state.Page = &memberCheckpoint{AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			if t.trackWork && !content.More {
+				t.state.Page.Interrupted = &memberInterruption{Operation: t.state.Operation, Request: t.state.Request, Turn: t.input().execution.Turn}
+			}
 			t.state.Started = true
 			if err = t.save(); err != nil {
 				t.page = nil
@@ -743,6 +769,9 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 	}
 	if t.state.Member != "" {
 		if e.Kind == "authorize" && t.page != nil && (e.Call == t.page.Call && t.selection == "" || e.Call == t.rootCall) {
+			if t.releasedRecovery {
+				return v, t.input().service.checkSessionBusiness(t.member)
+			}
 			return v, nil // Proxy checked the live grant under the operation lock.
 		}
 		t.usedTool = true

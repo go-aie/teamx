@@ -64,7 +64,9 @@ type MissingHistory struct{ Call, Body string }
 
 func (*MissingHistory) Error() string { return errHistoryMissing.Error() }
 
-func (s *session) load() error {
+func (s *session) load() error { return s.loadCheckpoint(false) }
+
+func (s *session) loadCheckpoint(checkReleased bool) error {
 	if err := persistence.ReadJSON(filepath.Join(s.home, "claude.json"), &s.checkpoint, 4<<20); err != nil {
 		return err
 	}
@@ -73,6 +75,9 @@ func (s *session) load() error {
 	}
 	if len(s.Pages) > 0 || s.History != "" {
 		rows, sum, err := s.history()
+		if err == errHistoryMissing && checkReleased && s.Released {
+			return errHistoryMissing
+		}
 		if err == errHistoryMissing && len(s.Pages) == 1 && !s.Released && !s.More && len(s.History) == 64 && s.ExitedRequest == "" {
 			return &MissingHistory{Call: s.Pages[0].Call, Body: s.Pages[0].Body}
 		}
@@ -284,4 +289,34 @@ func (r Runtime) diagnose(ctx context.Context, home string) error {
 	// message. The real model is contacted only by a fresh --resume process.
 	_, err = s.RunPage(ctx, nil, &agent.RoomPage{Call: rand.Text(), Read: func(context.Context) (agent.PageContent, error) { return agent.PageContent{Body: "Reply OK."}, nil }, Confirm: func(context.Context, string, string) error { return nil }})
 	return err
+}
+
+// InterruptedPage is independent of the pre-release MissingHistory path.
+func (s *session) InterruptedPage() (agent.ClosedPage, bool) {
+	saved := session{home: s.home}
+	if saved.load() != nil || saved.Binding != s.Binding || !saved.Released || saved.More || saved.ExitedRequest != "" || len(saved.Pages) == 0 {
+		return agent.ClosedPage{}, false
+	}
+	last := saved.Pages[len(saved.Pages)-1]
+	return agent.ClosedPage{Call: last.Call, BodySHA256: last.Body}, false
+}
+
+// CheckReleased rechecks the original account, checkpoint and native history
+// before the Worker replaces its exit receipt. Only exact absence is missing.
+func (f Factory) CheckReleased(dir, workspace string, b agent.ExecutionBinding, call, body string) (bool, error) {
+	if err := f.check(); err != nil {
+		return false, err
+	}
+	path, err := filepath.EvalSymlinks(workspace)
+	s := session{home: dir}
+	loadErr := s.loadCheckpoint(true)
+	if err != nil || loadErr != nil && loadErr != errHistoryMissing ||
+		s.Binding != b || s.Workspace != path || s.Account != f.account || !s.Released || s.More || s.ExitedRequest != "" || len(s.Pages) == 0 || len(s.History) != 64 {
+		return false, errProof
+	}
+	last := s.Pages[len(s.Pages)-1]
+	if last.Call != call || last.Body != body {
+		return false, errProof
+	}
+	return loadErr == errHistoryMissing, nil
 }

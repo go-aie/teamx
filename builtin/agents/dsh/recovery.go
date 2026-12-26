@@ -11,8 +11,11 @@ import (
 )
 
 // Keep historical diagnostic text so persisted error recognition remains valid.
+var ErrNoSession = errors.New("DSH did not open a session")
 var ErrMemberPaused = errors.New("DSH member paused; inspect backend failure before continuing")
 var ErrBackendDisabled = errors.New("DSH backend disabled; replacement execution is forbidden")
+
+const receiptCancellation = "input result receipt confirmation failed: context canceled"
 
 func matchesTurn(text string, turn agent.FailedTurn) bool {
 	prompt, ok := strings.CutPrefix(text, "Member policy context (JSON):\n")
@@ -29,7 +32,7 @@ func matchesTurn(text string, turn agent.FailedTurn) bool {
 // names the host page, and the diagnostic must also identify the exact native
 // call that produced the final, complete result in this generation.
 func (factory) CheckInputReceipt(turn agent.FailedTurn, page agent.InputReceiptCheck, load func() (agent.ToolDiagnostic, bool)) bool {
-	if load == nil || !strings.Contains(turn.Failure, "input result receipt confirmation failed: context canceled") {
+	if load == nil || !strings.Contains(turn.Failure, receiptCancellation) {
 		return false
 	}
 	d, ok := load()

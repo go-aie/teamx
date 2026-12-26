@@ -855,7 +855,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err = Open(p.path, scope)
-	if err != nil || p.Status().ForRuntime("writer").MemberInput().Transfer || !p.current.Turns[job.ID].unreleased(job.Member, job.Runtime, *fresh.Recovery) {
+	if err != nil || p.Status().ForRuntime("writer").MemberInput().Transfer || !p.current.Turns[job.ID].matchesExit(job.Member, job.Runtime, *fresh.Recovery) {
 		t.Fatal("restart must retain only the exit evidence", err)
 	}
 	s, code = p.handle(ctx, id, "connect", link.Request{Session: c.Session, Hello: &h, RuntimeList: true, MemberOffer: link.MemberOffer{MemberRecovery: true}})

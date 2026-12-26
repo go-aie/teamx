@@ -87,6 +87,9 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
+	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
+		return false
+	}
 	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend != "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
 		return false
 	}
@@ -118,19 +121,25 @@ func (s Scope) AllowsJob(j Job) bool {
 	if r := j.Recovery; r != nil {
 		// The original transfer contract has an implicit pending exit.
 		// A bound resume or automatic transfer names its required exit.
-		if j.Resume && r.PreviousFailure != ErrMemberWorkPending.Error() ||
+		if r.Released {
+			if !s.Members || j.Member == "" || !j.BriefActivity || j.Selection != "" || j.Inbox != nil || j.Call == r.Call ||
+				!r.WorkExit().valid() || !validDigest(r.OriginalRole) || r.Supplemental && j.Backend != "" ||
+				r.PreviousFailure != WorkInterrupted && (j.Resume || r.PreviousFailure != ErrMemberHistoryMissing.Error()) {
+				return false
+			}
+		} else if r.Supplemental || j.Resume && r.PreviousFailure != ErrMemberWorkPending.Error() ||
 			r.PreviousFailure != "" && r.PreviousFailure != ErrMemberWorkPending.Error() && r.PreviousFailure != ErrMemberHistoryMissing.Error() {
 			return false
 		}
-		if j.CodexPageRecovery() {
+		if !r.Released && j.CodexPageRecovery() {
 			if !s.Members || j.Member == "" || !j.BriefActivity || !validDigest(r.OriginalBody) || !validDigest(r.OriginalRole) || j.Resume && r.OriginalBody != r.ContextDigest {
 				return false
 			}
-		} else if r.OriginalBody != "" || r.OriginalRole != "" || j.Backend != Claude && !j.Resume {
+		} else if !r.Released && (r.OriginalBody != "" || r.OriginalRole != "" || j.Backend != Claude && !j.Resume) {
 			return false
 		}
 		if j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
-			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != j.Resume || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
+			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != (j.Resume && !r.Released) || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
 			return false
 		}
 	}
@@ -155,14 +164,22 @@ func (s Scope) AllowsJob(j Job) bool {
 		j.Assignment == "" && j.Parent == "" && j.SourceDigest == "" && len(j.Call) == 26 && j.Instructions != ""
 }
 
-// MemberRecovery binds the exact pre-release exit. Negotiated resumes
-// reprove the original call and body in place. A replacement generation
-// uses an independent call and the digest of its read-only projection.
+// MemberRecovery binds the exact original exit. Only pre-release resumes
+// reprove the original call in place. Released work and replacement
+// generations use an independent call for their read-only projection.
 type MemberRecovery struct {
-	// Digests of the original Codex page and frozen instructions.
+	Released, Supplemental bool `json:",omitempty"`
+	// Digests of the original page and frozen instructions.
 	OriginalBody, OriginalRole                                string `json:",omitempty"`
 	PreviousFailure                                           string `json:",omitempty"`
 	Operation, Request, Generation, Work, Call, ContextDigest string
+}
+
+func (r MemberRecovery) WorkExit() *WorkExit {
+	if !r.Released {
+		return nil
+	}
+	return &WorkExit{Work: r.Work, Call: r.Call, Body: r.OriginalBody, Supplemental: r.Supplemental}
 }
 
 func (r MemberRecovery) ExitFailure() string {
@@ -195,6 +212,7 @@ func (j Job) CodexPageRecovery() bool {
 func (j Job) SelectionRecovery() bool { return j.Selection != "" && j.Recovery != nil }
 
 type Job struct {
+	Work         string `json:",omitempty"` // negotiated original operation only
 	RunningInput bool   `json:",omitempty"`
 	Selection    string `json:",omitempty"`
 	// An empty directory withholds discovery until the original thread
@@ -220,8 +238,9 @@ type Job struct {
 	Resume                                                   bool
 }
 type Event struct {
-	Runtime string `json:",omitempty"`
-	Request string `json:",omitempty"`
+	Interrupted *WorkExit `json:",omitempty"`
+	Runtime     string    `json:",omitempty"`
+	Request     string    `json:",omitempty"`
 	// Receive may be called again for a fresh response after a transport error.
 	Receive             func(io.Reader) error `json:"-"`
 	Revision            uint64
@@ -377,6 +396,9 @@ func (c *Connector) runJob(ctx context.Context, t Turn, report Report) {
 	e := Event{Kind: "finish", Request: t.Request, Result: result}
 	if err != nil {
 		e.Failure = TurnFailure(err)
+		if e.Failure == WorkInterrupted {
+			e.Interrupted = err.(*WorkExit)
+		}
 	}
 	// The heartbeat can stop advertising a turn as soon as finish commits,
 	// even when its response was lost. Retry only the same receipt, including
@@ -469,6 +491,11 @@ func (e Event) ValidForTools(tools string) bool {
 	return e.ValidForJob(tools, false, false, false)
 }
 func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
+	if e.Interrupted != nil || e.Failure == WorkInterrupted {
+		if e.Kind != "finish" || e.Interrupted == nil || !e.Interrupted.valid() || e.Failure != WorkInterrupted || Digest(e.Result) != Digest(agent.TurnResult{}) {
+			return false
+		}
+	}
 	if e.Delta != nil || e.Checked != "" || e.Revision != 0 || e.Output != "" || e.Exit != 0 || len(e.Call) > 256 {
 		return false
 	}

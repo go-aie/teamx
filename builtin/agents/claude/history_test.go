@@ -146,10 +146,16 @@ func TestMissingHistoryBeforeRelease(t *testing.T) {
 	if !errors.Is(load(), errProof) {
 		t.Fatal("released work cannot be transferred")
 	}
-	s.Released = false
+	if err := s.loadCheckpoint(true); err != errHistoryMissing {
+		t.Fatal("missing released thread", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, s.Thread+".jsonl"), []byte("truncated"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if !errors.Is(load(), errProof) || s.loadCheckpoint(true) != errProof {
+		t.Fatal("corrupt released thread")
+	}
+	s.Released = false
 	if !errors.Is(load(), errProof) {
 		t.Fatal("corruption is not an absent thread")
 	}

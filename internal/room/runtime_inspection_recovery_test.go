@@ -14,6 +14,7 @@ import (
 
 type failedRuntimeInspectionFactory struct {
 	agent.Factory
+	agent.FailureClassifier
 	err error
 }
 
@@ -22,7 +23,7 @@ func (f failedRuntimeInspectionFactory) InspectRuntime(context.Context, agent.La
 }
 
 func TestRuntimeInspectionFailureRequiresExplicitEnable(t *testing.T) {
-	b := dshBackend{model: &modelSessionSnapshot{}, factory: failedRuntimeInspectionFactory{defaultBackendFactory, errors.New("execution exit status 1")}}
+	b := dshBackend{model: &modelSessionSnapshot{}, factory: failedRuntimeInspectionFactory{defaultBackendFactory, defaultBackendFactory.(agent.FailureClassifier), errors.New("execution exit status 1")}}
 	err := b.checkModelRuntime(t.Context(), dsh.Options{})
 	if !errors.Is(err, errRuntimeInspectionFailed) {
 		t.Fatal("probe failure lost its stage", err)
@@ -32,7 +33,7 @@ func TestRuntimeInspectionFailureRequiresExplicitEnable(t *testing.T) {
 		t.Fatal("install failure entered automatic retry", err)
 	}
 	for _, transient := range []error{context.Canceled, context.DeadlineExceeded, dsh.ErrUnavailable, dsh.ErrCleanupPending} {
-		b.factory = failedRuntimeInspectionFactory{defaultBackendFactory, transient}
+		b.factory = failedRuntimeInspectionFactory{defaultBackendFactory, defaultBackendFactory.(agent.FailureClassifier), transient}
 		err := b.checkModelRuntime(t.Context(), dsh.Options{})
 		if !errors.Is(err, transient) || transient != dsh.ErrCleanupPending && errors.Is(err, errRuntimeInspectionFailed) {
 			t.Fatal("temporary probe failure lost its recovery semantics", err)

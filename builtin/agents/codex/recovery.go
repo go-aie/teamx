@@ -16,6 +16,7 @@ func SupportsPageRecovery(version string) bool { return version == "0.179.0" }
 // PageRecovery describes the original generation, even when the next
 // execution will receive a different projection on a fresh thread.
 type PageRecovery struct {
+	Released, Supplemental       bool
 	Binding                      agent.ExecutionBinding
 	StateDir, Workspace          string
 	Call, BodyDigest, RoleDigest string
@@ -41,7 +42,7 @@ func (f factory) RecoverPage(p PageRecovery, authorize func(context.Context) err
 		v.ConfigDigest != hashText(f.choice.config(newSessionConfig())) || f.checkDelivery(v) != nil {
 		return nil, false, errProof
 	}
-	if !v.hasMemberPage() || v.Ready || v.More || v.afterWork() || v.ExitedRequest != "" ||
+	if !v.hasMemberPage() || !v.matchesRelease(p.Released, p.Supplemental) || v.More || v.ExitedRequest != "" ||
 		v.Call != p.Call || v.BodySHA256 != p.BodyDigest || !sha256Digest.MatchString(v.HistorySHA256) {
 		return nil, false, errProof
 	}
@@ -100,4 +101,28 @@ func (w *worker) checkPageHistory() (bool, error) {
 		return true, nil
 	}
 	return false, w.checkHistory()
+}
+
+// The supplemental receive replaces the last page, but never undoes the
+// preceding grant. Do not treat a second release as a pre-work interruption.
+func (v state) matchesRelease(released, supplemental bool) bool {
+	if supplemental {
+		return released && v.afterWork() && !v.Ready
+	}
+	return !v.afterWork() && v.Ready == released
+}
+
+// InterruptedPage runs after RunPage joined the native process, while this
+// component still owns the generation lock. Check the persisted snapshot.
+func (w *worker) InterruptedPage() (agent.ClosedPage, bool) {
+	v, err := read(w.dir)
+	if err != nil || w.owner == nil || w.pending != 0 || v.Binding != w.v.Binding || v.Call != w.v.Call ||
+		!v.hasMemberPage() || v.More || v.ExitedRequest != "" || !v.matchesRelease(true, v.afterWork()) || v.HistorySHA256 == "" || v.Rollout == "" {
+		return agent.ClosedPage{}, false
+	}
+	reader := worker{dir: w.dir, v: v}
+	if reader.checkHistory() != nil {
+		return agent.ClosedPage{}, false
+	}
+	return agent.ClosedPage{Call: v.Call, BodySHA256: v.BodySHA256}, v.afterWork()
 }

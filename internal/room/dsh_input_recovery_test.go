@@ -59,6 +59,9 @@ func TestInputReceiptRecoveryFromSettledHistory(t *testing.T) {
 	id := s.storage.id
 	args, _ := json.Marshal(inputstream.StreamReadRequest{Stream: page.Stream})
 	agent := failReceiptTurn(t, h, id, fmt.Sprintf("input read failed (stage=result, page=%s, reason=canceled)\ninput result receipt confirmation failed: context canceled", page.ID))
+	if !(dshBackend{}).recoverableHistory(agent) {
+		t.Fatal("original cancellation cannot reach receipt reconciliation")
+	}
 	dir := filepath.Join(h.store.dir, "agents", id.MembershipID)
 	generation := filepath.Join(dir, s.execution.Generation)
 	history := filepath.Join(generation, "home", "sessions", "workspace", "original", "session.v4.jsonl.zstd")

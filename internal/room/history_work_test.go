@@ -306,7 +306,7 @@ func TestHistoryRecoveryStopAndDescriptorBounds(t *testing.T) {
 }
 
 func TestHistoryRecoveryContextKeepsMandatoryEntries(t *testing.T) {
-	w := &dshWorkContext{Directory: "directory", Request: "request", NewHuman: true, Inbox: "inbox_read supplied", Streams: []historyStreamSummary{{ReadCursor: "body", Label: strings.Repeat("x", 100<<10)}}, Preview: []agentRoomMessage{{Text: strings.Repeat("x", 100<<10)}}, Facts: []dshWorkProgress{{agentFollowupSummary: agentFollowupSummary{Summary: strings.Repeat("x", 100<<10)}}}}
+	w := &workContext{Directory: "directory", Request: "request", NewHuman: true, Inbox: "inbox_read supplied", Streams: []historyStreamSummary{{ReadCursor: "body", Label: strings.Repeat("x", 100<<10)}}, Preview: []agentRoomMessage{{Text: strings.Repeat("x", 100<<10)}}, Facts: []workProgress{{agentFollowupSummary: agentFollowupSummary{Summary: strings.Repeat("x", 100<<10)}}}}
 	blocks, err := w.appendTo([]dsh.ContentBlock{{Type: "text", Text: "policy"}})
 	if err != nil || len(blocks) != 2 {
 		t.Fatal(err)

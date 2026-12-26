@@ -5,6 +5,7 @@ import "github.com/go-aie/teamx/builtin/agents/codex"
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
+	WorkRecovery                        bool
 	Inbox, Selection, SelectionRecovery bool
 	Transfer, BoundResume, RunningInput bool
 	selectionTransfer                   bool
@@ -21,6 +22,7 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	var c MemberInput
 	switch r.Agent {
 	case Claude:
+		c.WorkRecovery = q.WorkRecovery
 		c.Transfer = q.MemberRecovery
 		c.BoundResume = c.Transfer && q.MemberResume
 		c.selectionTransfer = c.Transfer
@@ -29,6 +31,7 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 		// A mixed selection still requires the original Codex thread.
 		c.Transfer = q.MemberInbox && q.CodexRecovery && codex.SupportsPageRecovery(r.Version)
 		c.BoundResume = c.Transfer
+		c.WorkRecovery = q.WorkRecovery && q.MemberInbox && codex.SupportsPageRecovery(r.Version)
 		c.RunningInput = q.MemberInbox && q.RunningInput && codex.SupportsRunningInput(r.Version)
 	default:
 		return MemberInput{}
@@ -56,8 +59,14 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
 		return false
 	}
+	if j.Work != "" && !c.WorkRecovery {
+		return false
+	}
 	if j.Recovery == nil {
 		return true
+	}
+	if j.Recovery.Released {
+		return c.WorkRecovery
 	}
 	if j.SelectionRecovery() {
 		return c.SelectionRecovery && (j.Resume || c.selectionTransfer)

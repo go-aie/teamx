@@ -438,6 +438,7 @@ func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy
 	c := link.Connector{Client: ts.Client(), Origin: ts.URL, Key: key, Session: session, Hello: link.Hello{Protocol: link.Protocol, MaxWorkers: limit, Scope: scope, OS: "darwin", Arch: "arm64", Capability: link.Execute, Adapter: "codex/v1", Host: "owner@mac"}, Probe: func(context.Context, link.State) link.Report { return report }}
 	if scope.Members || scope.PerCollaboration {
 		c.Hello.MemberTools = link.MemberTools
+		c.WorkRecovery = true
 		c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
 		// Production offers all supported protocols on the connection.
 		c.RunningInput, c.CodexRecovery = true, true

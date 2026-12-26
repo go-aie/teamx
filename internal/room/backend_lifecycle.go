@@ -105,31 +105,38 @@ func backendTurnCancellation(backend Backend, err error) bool {
 	return cancellationOnly(err, func(err error) bool { return err == context.Canceled })
 }
 func cancellationOnly(err error, allowed func(error) bool) bool {
-	if !errors.Is(err, context.Canceled) {
+	return errors.Is(err, context.Canceled) && onlyCauses(err, allowed)
+}
+
+func contextFailure(err error) bool {
+	return (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && onlyCauses(err, func(e error) bool {
+		return e == errBackendPaused || e == errBackendDisabled || e == errNoSession || e == context.Canceled || e == context.DeadlineExceeded
+	})
+}
+
+func onlyCauses(err error, allowed func(error) bool) bool {
+	if err == nil {
 		return false
 	}
-	var walk func(error) bool
-	walk = func(err error) bool {
-		if allowed(err) {
-			return true
-		}
-		switch wrapped := err.(type) {
-		case interface{ Unwrap() []error }:
-			for _, child := range wrapped.Unwrap() {
-				if !walk(child) {
-					return false
-				}
+	if allowed(err) {
+		return true
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, child := range wrapped.Unwrap() {
+			if !onlyCauses(child, allowed) {
+				return false
 			}
-			return true
-		case interface{ Unwrap() error }:
-			return walk(wrapped.Unwrap())
 		}
-		return false
+		return true
+	case interface{ Unwrap() error }:
+		return onlyCauses(wrapped.Unwrap(), allowed)
 	}
-	return walk(err)
+	return false
 }
 
 type backendRecovery struct {
+	remoteExitReady  func() bool
 	retryFreshOpen   bool
 	runtimeResume    bool
 	reference        sessionReference

@@ -76,10 +76,10 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 		return agent.Launch{}, errors.Join(errBackendPaused, err)
 	}
 	if exists && !b.recover {
-		return agent.Launch{}, dshFailure(dsh.ErrRecoveryUnsupported)
+		return agent.Launch{}, b.failure(dsh.ErrRecoveryUnsupported)
 	}
 	if b.recover && !exists {
-		return agent.Launch{}, dshFailure(dsh.ErrRecoveryUnsupported)
+		return agent.Launch{}, b.failure(dsh.ErrRecoveryUnsupported)
 	}
 	trustedWorkspace := !b.recover
 	if ref.Directory != "" {
@@ -101,7 +101,7 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 		ref = sessionReference{Version: formatVersion, MemberIdentity: opts.MemberIdentity, Directory: filepath.Base(dshStateDir(opts.StatePath))}
 	}
 	if b.model != nil && b.model.Legacy && (!b.recover || !exists) {
-		return agent.Launch{}, dshFailure(dsh.ErrRecoveryUnsupported)
+		return agent.Launch{}, b.failure(dsh.ErrRecoveryUnsupported)
 	}
 	if !filepath.IsAbs(opts.CLIPath) {
 		return agent.Launch{}, errors.Join(errBackendPaused, errors.New("absolute TeamX CLI path required"))
@@ -119,7 +119,7 @@ func (h *sessionHost) PrepareOpen(ctx context.Context) (agent.Launch, error) {
 		return agent.Launch{}, err
 	}
 	if err := b.checkModelRuntime(ctx, componentOpts); err != nil {
-		return agent.Launch{}, dshFailure(err)
+		return agent.Launch{}, b.failure(err)
 	}
 	if !b.recover {
 		if err := b.saveModelSnapshot(opts, ref); err != nil {
@@ -603,6 +603,6 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		if runErr != nil {
 			s.timeZone = ""
 		}
-		return dshFailure(runErr)
+		return s.backend.failure(runErr)
 	}}, nil
 }

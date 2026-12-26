@@ -34,7 +34,7 @@ func (t deviceTurn) recoverCodexPage(f opener, j link.Job, dir string) (agent.Fa
 	r, previous := j.Recovery, j.Binding
 	previous.Generation = r.Generation
 	return checker.RecoverPage(codex.PageRecovery{
-		Binding:   previous,
+		Binding: previous, Released: r.Released, Supplemental: r.Supplemental,
 		StateDir:  filepath.Join(dir, "sessions", r.Generation),
 		Workspace: filepath.Join(dir, "workspace-"+link.Fingerprint(r.Generation)),
 		Call:      r.Call, BodyDigest: r.OriginalBody, RoleDigest: r.OriginalRole,

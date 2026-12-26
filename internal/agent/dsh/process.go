@@ -150,6 +150,15 @@ func (w stderrSink) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// ProcessInspectionError keeps the command exit and timeout together as one
+// observation failure. Neither proves that the owned execution has exited.
+type ProcessInspectionError struct{ Err error }
+
+func (e *ProcessInspectionError) Error() string {
+	return "cannot inspect owned DSH processes: " + e.Err.Error()
+}
+func (e *ProcessInspectionError) Unwrap() error { return e.Err }
+
 // ps contains only identity fields, never environment or command lines. A
 // fresh start-time match is required before signalling a tracked detached PID.
 func processTable() (map[int]processIdentity, error) {
@@ -159,7 +168,7 @@ func processTable() (map[int]processIdentity, error) {
 	var output bytes.Buffer
 	cmd.Stdout = &cappedBuffer{buffer: &output, limit: 8 << 20}
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("cannot inspect owned DSH processes: %w", errors.Join(err, ctx.Err()))
+		return nil, &ProcessInspectionError{Err: errors.Join(err, ctx.Err())}
 	}
 	return parseProcessTable(output.String())
 }

@@ -116,6 +116,34 @@ func TestClaudeReceiptLifecycle(t *testing.T) {
 			t.Fatal(r, err, exit)
 		}
 		if i == 2 {
+			s := c.(*session)
+			if got, _ := s.InterruptedPage(); got.Call != "" {
+				t.Fatal("successful exit marked interrupted")
+			}
+			// Keep the actual CLI history. Model only a missing terminal
+			// checkpoint on a separate copy, without rerunning the work.
+			copyDir := t.TempDir()
+			if err := os.CopyFS(copyDir, os.DirFS(l.StateDir)); err != nil {
+				t.Fatal(err)
+			}
+			pending := session{home: copyDir, checkpoint: s.checkpoint}
+			pending.ExitedRequest = ""
+			if err := pending.save(); err != nil {
+				t.Fatal(err)
+			}
+			got, extra := pending.InterruptedPage()
+			if got.Call != call || got.BodySHA256 != digest(call) || extra {
+				t.Fatal("wrong interrupted page")
+			}
+			check := func(call string) (bool, error) {
+				return f.CheckReleased(copyDir, l.Workspace, l.ExecutionBinding, call, got.BodySHA256)
+			}
+			if missing, err := check(call); err != nil || missing {
+				t.Fatal(missing, err)
+			}
+			if _, err := check("other"); err == nil {
+				t.Fatal("unrelated page accepted")
+			}
 			if _, e := c.(agent.PageComponent).RunPage(t.Context(), nil, p); e == nil {
 				t.Fatal("same page released twice")
 			}

@@ -82,7 +82,12 @@ func TestRuntimePreflightMixedFailureDoesNotChooseGenericRotation(t *testing.T) 
 	}
 	svc := &service{ctx: t.Context(), store: h.store, dshProfiles: map[string]dshProfile{"fixture": {}}}
 	a := AgentSnapshot{MemberIdentity: id, Turn: &TurnRecord{Status: "failed", Error: errBackendPaused.Error() + "\nDSH installation changed after model validation\n" + context.DeadlineExceeded.Error()}}
-	if !recoverableDSHHistory(a) || runtimePreflightFailure(a) {
+	// Even when the selected adapter recognizes a timeout, the mixed
+	// preflight diagnostic must deny rotation independently.
+	original := defaultBackendFactory
+	defer func() { defaultBackendFactory = original }()
+	defaultBackendFactory = classifiedFactory{Factory: original, retry: context.DeadlineExceeded}
+	if !(dshBackend{}).recoverableHistory(a) || runtimePreflightFailure(a) {
 		t.Fatal("fixture does not exercise generic recovery collision")
 	}
 	result, err := svc.inspectBackendRecovery(opts, RunnerConfig{Kind: "dsh", Profile: "fixture"}, a, true)

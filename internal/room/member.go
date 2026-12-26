@@ -46,8 +46,9 @@ type MemberAgent struct {
 	SessionMaxTurns      uint64
 	RequestRotation      func(context.Context, MemberIdentity, string) error
 	RequestRecovery      func(context.Context, MemberIdentity, string) error
-	RecoveryPending      bool // Startup candidate; armed only after HTTP is serving.
-	ResumeContinuation   bool // Startup verified the original backend and terminal input binding.
+	RecoveryPending      bool        // Startup candidate; armed only after HTTP is serving.
+	remoteExitReady      func() bool // Recheck a late device exit after service interruption.
+	ResumeContinuation   bool        // Startup verified the original backend and terminal input binding.
 	recoveryArmed        bool
 	recoveryAttempted    bool
 	sessionRecovery      *sessionRecovery

@@ -1255,6 +1255,7 @@ func testRemoteWithoutThread(t *testing.T) {
 	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Del(link.MemberResumeHeader)
+			r.Header.Del(link.WorkRecoveryHeader)
 			p.ServeHTTP(w, r)
 		}))
 		t.Cleanup(ts.Close)
@@ -1612,5 +1613,327 @@ func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptes
 	w := recoveryWork(t, d)
 	if w.WorkID != first.WorkID || w.Closure == nil || w.Closure.Execution != first.CurrentExecution || w.Closure.EndKind != "end_turn" || len(first.Pages) != 1 {
 		t.Fatal("lost original work or changed execution")
+	}
+}
+
+// The executor is a controlled WorkerLink peer. Keep the real scheduler,
+// operation journal, owner, publication target and restart checkpoints.
+func TestRemoteMemberWorkContinuation(t *testing.T) {
+	for _, mode := range []string{"before", "after", "restart-before", "restart-after", "missing", "after-missing", "published", "published-missing", "withdraw", "wrong-call", "wrong-body", "unknown", "update-before-grant", "pause", "stop", "revoke"} {
+		t.Run(mode, func(t *testing.T) { testRemoteMemberWork(t, mode) })
+	}
+}
+
+func testRemoteMemberWork(t *testing.T, mode string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	published, missing := strings.HasPrefix(mode, "published"), strings.HasSuffix(mode, "missing")
+	firstCall := rand.Text()
+	restart := strings.HasPrefix(mode, "restart-")
+	extra := restart || mode == "before" || strings.HasPrefix(mode, "after") || mode == "withdraw" || mode == "wrong-call" || mode == "wrong-body"
+	runtime := "current"
+	if !extra {
+		runtime = "writer"
+	}
+	question, correction := "Check history once, then reply OLD.", "Correction: reply NEW."
+	if mode == "withdraw" {
+		correction = "Withdraw. Stay silent."
+	}
+	if published {
+		question = "Publish FIRST, then SECOND."
+	}
+	ready, updated, cut, release := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	received, changed := make(chan struct{}), make(chan struct{})
+	var first link.Job
+	var proof link.WorkExit
+	calls := make(chan link.Job, 4)
+	execute := func(use context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
+		var zero agent.TurnResult
+		event := func(e link.Event) link.Reply {
+			reply, err := send(use, e)
+			if err != nil || reply.Failure != "" {
+				t.Errorf("%s: %v %s", e.Kind, err, reply.Failure)
+			}
+			return reply
+		}
+		publish := func(text string) {
+			event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: fmt.Sprintf(`{"text":%q}`, text)})
+		}
+		if j.Recovery == nil {
+			if j.Work == "" || j.Resume || j.Runtime != runtime || j.RunningInput != extra {
+				t.Error("unexpected original job")
+				return zero, ErrIdentity
+			}
+			first = j
+			page := event(link.Event{Kind: "page", Call: j.Call}).Page
+			if page == nil || !strings.Contains(page.Body, question) {
+				return zero, ErrIdentity
+			}
+			proof = link.WorkExit{Work: j.Work, Call: j.Call, Body: link.Fingerprint(page.Body)}
+			event(link.Event{Kind: "proof", Call: j.Call, Body: page.Body})
+			if published {
+				// Drop the acknowledgement at the Worker boundary. Recovery
+				// must find this operation at the actual publication target.
+				if _, err := send(use, link.Event{Kind: "cli", Call: firstCall, Args: []string{"send"}, Input: `{"text":"FIRST"}`}); err != nil {
+					return zero, err
+				}
+			} else {
+				event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"history_list"}, Input: "{}"})
+			}
+			close(ready)
+			select {
+			case <-updated:
+			case <-use.Done():
+				return zero, use.Err()
+			}
+			if extra {
+				u := event(link.Event{Kind: "input_update", Call: j.Call}).Update
+				if u == nil {
+					return zero, ErrIdentity
+				}
+				page = event(link.Event{Kind: "inbox_read", Call: u.Call, Input: fmt.Sprintf(`{"stream_ref":%q}`, u.Stream)}).Page
+				if page == nil || !strings.Contains(page.Body, correction) {
+					return zero, ErrIdentity
+				}
+				proof.Call, proof.Body, proof.Supplemental = u.Call, link.Fingerprint(page.Body), true
+				if strings.HasSuffix(mode, "after") || mode == "after-missing" || mode == "withdraw" {
+					event(link.Event{Kind: "proof", Call: u.Call, Body: page.Body})
+				}
+			}
+			if mode == "wrong-call" {
+				proof.Call = rand.Text()
+			}
+			if mode == "wrong-body" {
+				proof.Body = link.Fingerprint("other")
+			}
+			close(cut)
+			select {
+			case <-release:
+			case <-use.Done():
+				return zero, use.Err()
+			}
+			if mode == "unknown" {
+				return zero, ErrRequest
+			}
+			return zero, &proof
+		}
+		calls <- j
+		r := j.Recovery
+		if j.ID == first.ID || j.Call == proof.Call || j.Runtime != first.Runtime || !r.Released || *r.WorkExit() != proof ||
+			j.Binding.MemberIdentity != first.Binding.MemberIdentity || j.Member != first.Member || j.RunningInput || j.Inbox != nil ||
+			(j.Resume && (r.Operation != first.ID || r.Request != link.Digest(first))) {
+			t.Error("unbound recovery")
+			return zero, ErrIdentity
+		}
+		if missing && j.Resume {
+			return zero, link.ErrMemberHistoryMissing
+		}
+		if missing == j.Resume || (j.Binding.Generation == first.Binding.Generation) != j.Resume {
+			t.Error("wrong generation")
+			return zero, ErrIdentity
+		}
+		page := event(link.Event{Kind: "page", Call: j.Call}).Page
+		if page == nil || page.More || link.Fingerprint(page.Body) != r.ContextDigest {
+			return zero, ErrIdentity
+		}
+		var body struct {
+			Requests  []agentRoomMessage `json:"confirmed_requests"`
+			Published []agentRoomMessage `json:"published_replies"`
+		}
+		if json.Unmarshal([]byte(page.Body), &body) != nil || len(body.Requests) == 0 || body.Requests[0].Text != question ||
+			extra && (len(body.Requests) != 2 || body.Requests[1].Text != correction || body.Requests[1].Seq != 2) {
+			t.Error("lost ordered context")
+			return zero, ErrIdentity
+		}
+		if reply, err := send(use, link.Event{Kind: "proof", Call: proof.Call, Body: page.Body}); err != nil || reply.Failure == "" {
+			t.Error("old proof accepted")
+		}
+		event(link.Event{Kind: "proof", Call: j.Call, Body: page.Body})
+		if mode == "update-before-grant" {
+			close(received)
+			select {
+			case <-changed:
+			case <-use.Done():
+				return zero, use.Err()
+			}
+			if reply, err := send(use, link.Event{Kind: "authorize", Call: j.Call}); err == nil && reply.Failure == "" {
+				t.Error("obsolete work authorized")
+			}
+			return zero, link.ErrAuthorization
+		}
+		event(link.Event{Kind: "authorize", Call: j.Call})
+		switch {
+		case len(body.Published) > 0:
+			if len(body.Published) != 1 || body.Published[0].Text != "FIRST" || body.Published[0].ClientMessageID != link.Digest([]string{first.ID, firstCall}) {
+				t.Error("wrong published step")
+			}
+			if missing {
+				// A new operation ID alone must not repeat the original effect.
+				reply := event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"FIRST"}`})
+				if reply.Output != "Already published at seq 2." {
+					t.Error("duplicate did not resolve to original")
+				}
+			}
+			publish("SECOND")
+		case len(body.Requests) == 1:
+			publish("OLD")
+		case body.Requests[1].Text == "Correction: reply NEW.":
+			publish("NEW")
+		}
+		return agent.TurnResult{StopReason: "end_turn"}, nil
+	}
+	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
+		ts := httptest.NewTLSServer(p)
+		t.Cleanup(ts.Close)
+		connectMixedMember(t, ts, p, key, scope, execute)
+	})
+	d.post(t, question)
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("no original operation")
+	}
+	if extra {
+		d.post(t, correction)
+	}
+	close(updated)
+	select {
+	case <-cut:
+	case <-ctx.Done():
+		t.Fatal("no interrupted page")
+	}
+	image := t.TempDir()
+	if restart {
+		if err := os.CopyFS(image, os.DirFS(d.m.store.dir)); err != nil {
+			t.Fatal(err)
+		}
+		if !d.proxy.Status().Pending(first.ID) || d.proxy.Status().Capacity != 0 {
+			t.Fatal("unsettled exit released")
+		}
+	}
+	close(release)
+	settled := func(n uint64) MemberStatus {
+		return waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return !s.Active && s.Agent != nil && s.Agent.TurnNumber >= n })
+	}
+	pending := settled(1)
+	if pending.WorkContinuation == nil || pending.WorkContinuation.WorkID != first.Work || d.proxy.Status().Capacity != 1 {
+		t.Fatal("lost work or device slot", pending)
+	}
+	if mode == "wrong-call" || mode == "wrong-body" || mode == "unknown" {
+		state, err := d.svc.store.LoadRoom()
+		if err != nil || state.Members[0].ReadThrough != 1 || pending.WorkContinuation.State != "blocked" || pending.Agent.Turn.EndKind != "" || len(calls) != 0 {
+			t.Fatal("accepted mismatched exit", pending, err)
+		}
+		return
+	}
+	if pending.Agent.Turn.EndKind != memberWorkInterrupted {
+		t.Fatal("missing interruption", pending.Error, pending.Agent.Turn)
+	}
+	if restart {
+		old := d.m
+		if err := old.close(); err != nil {
+			t.Fatal(err)
+		}
+		d.m = directTestManager(t, image, old.defaultRuntime)
+		d.m.config, d.m.workers = old.config, old.workers
+		d.svc = openRoomOK(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity}, "restart")
+	} else if published || mode == "after" {
+		d.reopenRecovery(t)
+	}
+	if mode == "pause" || mode == "stop" || mode == "revoke" {
+		req := apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}
+		var err error
+		switch mode {
+		case "pause":
+			_, err = d.svc.control(ctx, req, "pause")
+		case "stop":
+			req.WorkID, req.ExpectedRevision = first.Work, pending.WorkContinuation.Revision
+			_, err = d.svc.control(ctx, req, "cancel")
+		case "revoke":
+			err = d.proxy.Revoke()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode != "stop" {
+			d.elapseWorkBackoff(t)
+		}
+		d.reopenRecovery(t)
+		s := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(s MemberStatus) bool { return s.Paused || s.Error != "" || s.WorkContinuation == nil || s.Active })
+		work := recoveryWork(t, d)
+		if s.Active || s.Agent.TurnNumber != 1 || work.AutoResumeAttempts != 0 || (work.Closure != nil) != (mode == "stop") || len(calls) != 0 {
+			t.Fatal("unexpected redispatch", s)
+		}
+		if mode != "pause" {
+			return
+		}
+		if _, err = d.svc.control(ctx, req, "enable"); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		d.elapseWorkBackoff(t)
+	}
+	if mode == "update-before-grant" {
+		select {
+		case <-received:
+		case <-ctx.Done():
+			t.Fatal("no recovered receipt")
+		}
+		d.post(t, correction)
+		close(changed)
+		done := settled(2)
+		room, err := d.svc.store.LoadRoom()
+		if err != nil || room.LatestSeq != 2 || room.Members[0].ReadThrough != 1 || done.WorkContinuation == nil || done.WorkContinuation.WorkID != first.Work || d.proxy.Status().Capacity != 1 {
+			t.Fatal("lost correction or unresolved work", done, err)
+		}
+		return
+	}
+	turns := uint64(2)
+	if missing {
+		failed := settled(2)
+		if failed.Agent.Turn.EndKind != memberHistoryMissing {
+			t.Fatal("missing exit", failed.Error)
+		}
+		d.reopenRecovery(t)
+		d.elapseWorkBackoff(t)
+		turns++
+	}
+	var grants uint64
+	if mode == "pause" {
+		grants = 1
+	} // Explicit enable grants exactly one retry.
+	done := settled(turns)
+	work := recoveryWork(t, d)
+	if done.WorkContinuation != nil || done.Agent.TurnNumber != turns || work.WorkID != first.Work || work.Closure == nil ||
+		work.Closure.Execution != work.CurrentExecution || work.Closure.EndKind != "end_turn" || work.AutoResumeAttempts != int(turns-1) || work.RetryGrants != grants ||
+		len(calls) != int(turns-1) || d.proxy.Status().Capacity != 1 {
+		t.Fatal("wrong work closure", done, work)
+	}
+	room, err := d.svc.store.LoadRoom()
+	expected := []string{question, "OLD"}
+	through := uint64(1)
+	if extra {
+		expected = []string{question, correction, "NEW"}
+		through = 2
+	}
+	if mode == "withdraw" {
+		expected = expected[:2]
+	}
+	if published {
+		expected = []string{question, "FIRST", "SECOND"}
+	}
+	if err != nil || room.Members[0].ReadThrough != through || len(room.Messages) != len(expected) {
+		t.Fatal("wrong consumption or publication", room.LatestSeq, err)
+	}
+	for i, m := range room.Messages {
+		if m.Text != expected[i] {
+			t.Fatal("wrong publication", i, m.Text)
+		}
+	}
+	if published || restart {
+		d.reopenRecovery(t)
+		if w := recoveryWork(t, d); w.Revision != work.Revision || w.Closure == nil || *w.Closure != *work.Closure {
+			t.Fatal("work closed twice")
+		}
 	}
 }

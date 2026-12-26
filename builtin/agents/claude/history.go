@@ -42,10 +42,15 @@ func (s *session) history() ([]record, string, error) {
 	if err != nil || len(dirs) != 1 || !dirs[0].IsDir() {
 		return nil, "", errProof
 	}
-	file, err := os.Open(filepath.Join(projects, dirs[0].Name(), s.Thread+".jsonl"))
+	path := filepath.Join(projects, dirs[0].Name(), s.Thread+".jsonl")
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", errHistoryMissing
 	}
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, "", errProof
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, "", errProof
 	}

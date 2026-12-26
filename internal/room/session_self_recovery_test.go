@@ -324,7 +324,7 @@ func TestAutomaticRotationRechecksUnifiedInputReadiness(t *testing.T) {
 func TestSessionRecoveryRetainsPermanentErrorsInsideTransientChains(t *testing.T) {
 	for _, permanent := range []error{ErrInvalid, ErrIdentity, ErrCommitUnknown, dsh.ErrAuthentication, dsh.ErrQuotaExceeded, dsh.ErrCleanupPending} {
 		failure := errors.Join(dsh.ErrUnavailable, permanent)
-		if (dshBackend{}).recoverableFailure(failure) || recoverableDSHHistory(AgentSnapshot{Turn: &TurnRecord{Status: "failed", Error: failure.Error()}}) {
+		if (dshBackend{}).recoverableFailure(failure) || (dshBackend{}).recoverableHistory(AgentSnapshot{Turn: &TurnRecord{Status: "failed", Error: failure.Error()}}) {
 			t.Fatal("transient hint bypassed a permanent failure", failure)
 		}
 	}

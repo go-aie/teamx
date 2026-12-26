@@ -321,6 +321,12 @@ func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, 
 		if seq := s.privateReplyTo; seq != 0 && q.ReplyTo != seq {
 			return reply, fmt.Errorf("Message not sent. Recheck the latest human input at seq %d before replying. Only a reply to that message is allowed.", seq)
 		}
+		for _, published := range t.previousReplies {
+			if published.Text == q.Text && published.ReplyTo == q.ReplyTo {
+				reply.Output = fmt.Sprintf("Already published at seq %d.", published.Seq)
+				return reply, nil
+			}
+		}
 		msg := PostMessage{RoomIdentity: t.member.RoomIdentity, Caller: agentCallerIdentity(t.member), ClientMessageID: call, Text: q.Text, ReplyTo: q.ReplyTo, inferMentions: true, memberInput: s}
 		// Keep the original intent through a lost actor reply or server crash.
 		// Room is the sole authority for whether it was actually published.
@@ -368,6 +374,7 @@ func (p memberPublication) committed(room RoomSnapshot, id MemberIdentity) bool 
 // An original-thread retry must prove that same page. For a negotiated
 // pre-release exit retain the receipt identity when clearing the active job.
 type memberCheckpoint struct {
+	Interrupted *memberInterruption `json:",omitempty"`
 	// A supplemental page must never qualify for pre-release recovery.
 	AfterWork        bool   `json:",omitempty"`
 	Inbox            bool   `json:",omitempty"`
@@ -382,6 +389,10 @@ type memberCheckpoint struct {
 }
 
 func (p memberCheckpoint) valid() bool {
+	if x := p.Interrupted; x != nil && (len(x.Operation) != 26 || !validWorkerID(x.Request) || x.Turn == 0 ||
+		p.Work == "" || p.Selecting || p.PendingOperation != "" || p.More || x.Missing && !p.Confirmed) {
+		return false
+	}
 	if p.AfterWork && (!p.Inbox || p.Selecting || p.PendingOperation != "" || p.Work == "" || p.More) {
 		return false
 	}
@@ -402,6 +413,9 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	}
 	caps := t.state.threadInput(status.MemberInput())
 	saved := t.state.Page
+	if saved != nil && saved.Interrupted != nil && saved.Work == t.input().inputWorkID() {
+		return t.prepareInterruptedWork(ctx, job, t.state)
+	}
 	if saved != nil && saved.Selecting {
 		return t.resumeSelection(ctx, job, saved, caps)
 	}
@@ -514,12 +528,17 @@ func (t *remoteTurn) authorizeMemberRecovery(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	control, err := s.storage.store.loadScheduling(t.member)
-	if err != nil {
+	if update.Status != "unchanged" || memberDeviceIssue(t.status()) != "" {
+		return link.ErrAuthorization
+	}
+	if err := s.service.checkWorkControl(t.member, s.inputWorkID(), s.execution.Turn); err != nil {
 		return err
 	}
-	if !control.Enabled || control.UserStop != nil && control.UserStop.WorkID == s.inputWorkID() || update.Status != "unchanged" {
-		return link.ErrAuthorization
+	if t.releasedRecovery {
+		v := s.storage.store.continuationStatus(t.member)
+		if v == nil || v.Execution != s.execution || v.WorkID != s.inputWorkID() || v.AutoResumeAttempts < 1 || v.AutoResumeAttempts > 3 || !v.NextAt.IsZero() {
+			return link.ErrAuthorization
+		}
 	}
 	return ctx.Err()
 }
@@ -543,6 +562,30 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 	if v == nil || !v.confirmedRoomEnd {
 		return nil
 	}
+	return s.checkMemberWork(s.ctx, id, runner, v, from, automatic, missing)
+}
+
+// Resume and transfer share the original identity and settlement checks.
+// A pre-release resume keeps its existing bound reproof in prepareMember.
+func (s *service) checkMemberWork(ctx context.Context, id MemberIdentity, runner RunnerConfig, v *workContinuationView, from string, automatic, missing bool) error {
+	a, err := s.store.LoadAgent(id)
+	if err != nil {
+		return err
+	}
+	turn := a.Turn
+	if turn == nil || turn.WorkID != v.WorkID || workExecution(turn) != v.Execution || turn.StopIntent == stopIntentUser {
+		return ErrIdentity
+	}
+	transfer := from != ""
+	if !transfer {
+		if turn.EndKind != memberWorkInterrupted && turn.EndKind != "service_interrupted" {
+			return nil
+		}
+		from = v.Execution.Generation
+	}
+	if from != v.Execution.Generation || missing != (turn.EndKind == memberHistoryMissing) {
+		return ErrIdentity
+	}
 	b := s.memberBackend(runner)
 	f := b.profile.remote
 	if !s.isDirect || !b.matchesRemoteMember(id) || f.memberReads || f.proxy == nil {
@@ -553,16 +596,7 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 		return errors.New(issue)
 	}
 	if !f.accepts(status) {
-		return errors.New("original device is not authorized for confirmed Room work transfer")
-	}
-	a, err := s.store.LoadAgent(id)
-	if err != nil {
-		return err
-	}
-	turn := a.Turn
-	if turn == nil || turn.WorkID != v.WorkID || workExecution(turn) != v.Execution || turn.Status != "failed" || turn.StopIntent == stopIntentUser ||
-		v.Execution.Generation != from || missing && turn.EndKind != memberHistoryMissing || !missing && turn.EndKind != "member_work_pending" {
-		return errors.New("confirmed Room work has no matching pre-release turn")
+		return link.ErrAuthorization
 	}
 	dir := filepath.Join(s.store.dir, "agents", id.MembershipID, from)
 	old, err := readRemote(dir)
@@ -574,8 +608,17 @@ func (s *service) checkMemberTransfer(id MemberIdentity, runner RunnerConfig, fr
 	p := old.Page
 	if old.Binding.MemberIdentity != id || old.Binding.UserID != status.Scope.Account || old.Binding.SpaceID != status.Scope.Space ||
 		old.Device != f.device || old.Host != f.host || old.Choice != reportedChoice(status) || old.Instructions != link.Fingerprint(instructions) ||
-		p == nil || p.PendingOperation == "" || p.Work != v.WorkID || !status.MemberExitMatches(old.Member, *p.recovery(from, turn.EndKind, p.Body)) {
-		return errors.New("original device, configuration or pre-release receipt does not match confirmed Room work")
+		p == nil || p.Work != v.WorkID {
+		return errors.New("original device, configuration or request does not match confirmed Room work")
+	}
+	if p.Interrupted != nil {
+		if !old.matchesInterruptedExit(status) || p.Interrupted.Missing != missing || (!missing && turn.EndKind != memberWorkInterrupted && turn.EndKind != "service_interrupted") {
+			return link.ErrAuthorization
+		}
+		return s.checkInterruptedWork(ctx, dir, old, v)
+	}
+	if !transfer || turn.Status != "failed" || !missing && turn.EndKind != "member_work_pending" || p.PendingOperation == "" || !status.MemberExitMatches(old.Member, *p.recovery(from, turn.EndKind, p.Body)) {
+		return errors.New("confirmed Room work has no matching pre-release turn")
 	}
 	if !status.MemberInput().CanTransfer(p.Selecting, automatic) {
 		return errors.New("original instance does not support confirmed Room work transfer")
@@ -610,34 +653,16 @@ func (s *service) confirmedMemberRequest(p *memberCheckpoint, w workContinuation
 		return "", err
 	}
 	id, page := w.MemberIdentity, w.Pages[0]
-	proof := room.ReadProofs[id.MembershipID]
-	// Only a negotiated selection can receive an intervening correction.
-	if room.RoomIdentity != id.RoomIdentity || room.LatestSeq != p.Through && !p.Selecting ||
-		proof.Confirmation.MemberIdentity != id || proof.Confirmation.ReadReceipt != page.Evidence.Proof ||
-		proof.From != page.From || proof.Snapshot != page.Snapshot.Through || proof.Confirmation.ReadThrough != page.Through ||
-		len(proof.Entries) != len(page.Locations) || len(page.Locations) == 0 {
+	if room.LatestSeq != p.Through && !p.Selecting {
 		return "", errors.New("confirmed Room request changed or unavailable for transfer")
 	}
-	messages := make([]RoomMessage, 0, len(page.Locations))
-	for i, l := range page.Locations {
-		if l.Partition != page.Snapshot.Partition || l.Seq != proof.Entries[i] || l.Seq <= room.ClearedThrough || l.Seq > room.LatestSeq {
-			return "", ErrIdentity
-		}
-		m := room.Messages[l.Seq-room.ClearedThrough-1]
-		if m.Seq != l.Seq || !room.deliverable(m, id) || !plainHumanText(m) {
-			return "", errHistoryAccess
-		}
-		messages = append(messages, m)
+	digest := p.Body
+	if p.Selecting {
+		digest = ""
 	}
-	content := s.roomInputContent(room, id, messages, 0)
-	body, err := marshalInputBody(projectInputBody(content))
+	messages, err := s.confirmedRoomMessages(room, id, page, true, digest)
 	if err != nil {
 		return "", err
-	}
-	result, err := json.Marshal(inputPageResult{Body: body})
-	// A selection checkpoint binds its last page, possibly a notification.
-	if err != nil || inputstream.Digest(result) != page.Evidence.ResultDigest || !p.Selecting && link.Fingerprint(string(body)) != p.Body {
-		return "", errors.New("confirmed Room request does not match the original receipt")
 	}
 	// Keep the original single-message wire representation. A batch must
 	// fit as a whole, including metadata, without preview truncation.
@@ -648,12 +673,12 @@ func (s *service) confirmedMemberRequest(p *memberCheckpoint, w workContinuation
 		Progress      string              `json:"progress"`
 	}{Notifications: notices, Progress: "Work has not started."}
 	if len(messages) == 1 {
-		if _, fits := s.workRequestPreview(messages[0]); !fits {
+		if _, fits := s.workRequestPreview(room.Messages[messages[0].Seq-room.ClearedThrough-1]); !fits {
 			return "", ErrCapacity
 		}
-		request.Request = &content.roomEntries[0]
+		request.Request = &messages[0]
 	} else {
-		request.Requests = content.roomEntries
+		request.Requests = messages
 	}
 	data, err := json.Marshal(request)
 	if len(data) > 128<<10 {
@@ -695,6 +720,9 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job, c
 	old, err := readRemote(filepath.Join(filepath.Dir(t.l.StateDir), rotation.From))
 	if err != nil {
 		return err
+	}
+	if old.Page != nil && old.Page.Interrupted != nil {
+		return t.prepareInterruptedWork(ctx, job, old)
 	}
 	expected := job.Binding
 	expected.Generation = rotation.From
@@ -769,16 +797,55 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job, c
 	if p.Selecting {
 		t.beginSelectionRecovery(job, false)
 	}
-	t.page = &agent.RoomPage{Call: job.Call, Read: func(ctx context.Context) (agent.PageContent, error) {
+	t.page = t.recoveryPage(job.Call, body)
+	return nil
+}
+
+func (t *remoteTurn) recoveryPage(id, body string) *agent.RoomPage {
+	return &agent.RoomPage{Call: id, Read: func(ctx context.Context) (agent.PageContent, error) {
 		if err := t.authorizeMemberRecovery(ctx); err != nil {
 			return agent.PageContent{}, err
 		}
 		return agent.PageContent{Body: body}, nil
 	}, Confirm: func(ctx context.Context, call, received string) error {
-		if call != job.Call || received != body {
+		if call != id || received != body {
 			return ErrIdentity
 		}
 		return t.memberAuthorized(ctx)
 	}}
-	return nil
+}
+
+// Room retains only the last native proof. Earlier pages must still match
+// their full saved results and the Work's per-page evidence.
+func (s *service) confirmedRoomMessages(room RoomSnapshot, id MemberIdentity, page workContinuationPage, last bool, digest string) ([]agentRoomMessage, error) {
+	proof := room.ReadProofs[id.MembershipID]
+
+	if room.RoomIdentity != id.RoomIdentity || len(page.Locations) == 0 || page.Evidence == nil || last && (proof.Confirmation.MemberIdentity != id || proof.Confirmation.ReadReceipt != page.Evidence.Proof ||
+		proof.From != page.From || proof.Snapshot != page.Snapshot.Through || proof.Confirmation.ReadThrough != page.Through ||
+		len(proof.Entries) != len(page.Locations)) {
+		return nil, errors.New("confirmed Room request changed or unavailable for transfer")
+	}
+	messages := make([]RoomMessage, 0, len(page.Locations))
+	for i, l := range page.Locations {
+		if l.Partition != page.Snapshot.Partition || last && l.Seq != proof.Entries[i] || l.Seq <= room.ClearedThrough || l.Seq > room.LatestSeq {
+			return nil, ErrIdentity
+		}
+		m := room.Messages[l.Seq-room.ClearedThrough-1]
+		if m.Seq != l.Seq || !room.deliverable(m, id) || !plainHumanText(m) {
+			return nil, errHistoryAccess
+		}
+		messages = append(messages, m)
+	}
+	content := s.roomInputContent(room, id, messages, 0)
+	body, err := marshalInputBody(projectInputBody(content))
+	if err != nil {
+		return nil, err
+	}
+	result, err := json.Marshal(inputPageResult{Body: body})
+
+	if err != nil || inputstream.Digest(result) != page.Evidence.ResultDigest || last && digest != "" && link.Fingerprint(string(body)) != digest {
+		return nil, errors.New("confirmed Room request does not match the original receipt")
+	}
+
+	return content.roomEntries, nil
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,16 +14,13 @@ import (
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/inputstream"
 )
 
 // The generation reference format is shared by both local backends.
 func storedSessionBackend(store *Store) storedBackend {
 	return newSessionBackend(store)
 }
-
-// Match only the adapter-authored failed-open envelope. Merely mentioning EOF
-// inside arbitrary historical tool output never grants recovery eligibility.
-var transportOpenHistory = regexp.MustCompile(`^DSH member paused; inspect backend failure before continuing\nDSH open during (initialize|session/new|session/resume|model configuration|ready) \((execution exited normally|execution exit status [0-9]+|execution signal: [a-z ]+|process required forced cleanup)\): ACP transport EOF: EOF\nDSH did not open a session$`)
 
 func sessionGenerationForOperation(operation string) string { return "session.json.dsh-" + operation }
 
@@ -153,55 +149,115 @@ func (b dshBackend) latestModelSelection(opts SessionOptions) (dshBackend, error
 	return b, ErrIdentity
 }
 
+// Receipt-backed host outcomes are independent of native turn limits.
+// Neither can cover another error joined during delivery or cleanup.
+func (b dshBackend) workEndKind(err error) string {
+	if err == nil || errors.Is(err, errBackendDisabled) {
+		return ""
+	}
+	reason := ""
+	known := onlyCauses(err, func(e error) bool {
+		if e == errBackendPaused {
+			return true
+		}
+		kind := b.workEndCause(e)
+		if kind == "" || reason != "" && (kind != reason || kind == memberHistoryMissing) {
+			return false
+		}
+		reason = kind
+		return true
+	})
+	if !known {
+		return ""
+	}
+	return reason
+}
+
+func (b dshBackend) workEndCause(err error) string {
+	switch err.(type) {
+	case *inputNotSent:
+		return "input_not_sent"
+	case *memberWorkPending:
+		if b.memberRemote() {
+			return "member_work_pending"
+		}
+		return ""
+	case interface{ Unwrap() []error }, interface{ Unwrap() error }:
+		return "" // Let onlyCauses check each component separately.
+	}
+	if err == errMemberWorkInterrupted && b.memberRemote() {
+		return memberWorkInterrupted
+	}
+	if err == errMemberHistoryMissing && b.memberRemote() {
+		return memberHistoryMissing
+	}
+	switch b.failureFacts(err).Stop {
+	case agent.StopTokenLimit:
+		return "max_tokens"
+	case agent.StopRequestLimit:
+		return "max_turn_requests"
+	case agent.StopRefusal:
+		return "refusal"
+	}
+	return ""
+}
+
+// A joined owned close permits lazy reopening of this same generation only
+// through the adapter's original resume/configuration checks.
+func (b dshBackend) afterOwnedClose() Backend { b.recover = true; return b }
+
+func (b dshBackend) failureFacts(err error) agent.FailureFacts {
+	if checker, ok := b.componentFactory().(agent.FailureClassifier); ok && err != nil {
+		return checker.ClassifyFailure(err)
+	}
+	return agent.FailureFacts{}
+}
+
+// A candidate still needs settlement, current authorization and business
+// receipts. The adapter cannot override host identity or persistence errors.
+var recoveryBarriers = []error{ErrInvalid, ErrIdentity, ErrVersion, ErrRequest, ErrCommitUnknown, ErrStoreClosed, inputstream.ErrCommitUnknown, errRuntimeInspectionFailed}
+
 func (b dshBackend) recoverableFailure(err error) bool {
 	if errors.Is(err, errMemberHistoryMissing) {
 		return b.workEndKind(err) == memberHistoryMissing
 	}
-	if errors.Is(err, errRuntimeInspectionFailed) {
-		return false
-	}
-	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrIdentity) || errors.Is(err, ErrVersion) || errors.Is(err, ErrRequest) || errors.Is(err, ErrCommitUnknown) || errors.Is(err, dsh.ErrCleanupPending) || errors.Is(err, dsh.ErrLocked) || errors.Is(err, dsh.ErrAuthentication) || errors.Is(err, dsh.ErrModelNotFound) || errors.Is(err, dsh.ErrQuotaExceeded) {
-		return false
-	}
-	var status *dsh.HTTPStatusError
-	if errors.As(err, &status) {
-		return status.StatusCode >= 500 || status.StatusCode == 408 || status.StatusCode == 429
-	}
-	// Incompatibility authorizes a recovery candidate, never replacement by
-	// itself. The adapter reference, settlement and business receipts must all
-	// pass the existing rotation gates, including after a failed lazy resume.
-	return errors.Is(err, errComputerCatalogChanged) || errors.Is(err, dsh.ErrTransportClosed) || errors.Is(err, context.Canceled) || errors.Is(err, dsh.ErrCancelled) || errors.Is(err, dsh.ErrRecoveryUnsupported) || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain) || errors.Is(err, dsh.ErrModelUnavailable) ||
-		errors.Is(err, dsh.ErrRateLimited) || errors.Is(err, dsh.ErrDNS) || errors.Is(err, dsh.ErrConnection) || errors.Is(err, dsh.ErrUpstreamTimeout) || errors.Is(err, context.DeadlineExceeded)
-}
-
-// Legacy snapshots retain only safe diagnostics, so recognize only known
-// backend failures. An arbitrary saved error never authorizes replacement.
-func recoverableDSHHistory(agent AgentSnapshot) bool {
-	if agent.Turn != nil && agent.Turn.StopIntent == stopIntentUser {
-		return false
-	}
-	if t := agent.Turn; t != nil && t.WorkID != "" && t.Status == "interrupted" && t.EndKind != "cancelled" && t.EndKind != "service_interrupted" {
-		return false
-	}
-	if agent.Turn == nil || agent.Turn.Status == "completed" || agent.Turn.Status == "interrupted" {
-		return true
-	}
-	err := agent.Turn.Error
-	if strings.Contains(err, "HTTP 4") && !strings.Contains(err, "HTTP 429") && !strings.Contains(err, "HTTP 408") {
-		return false
-	}
-	for _, permanent := range []error{ErrInvalid, ErrIdentity, ErrVersion, ErrRequest, ErrCommitUnknown, dsh.ErrCleanupPending, dsh.ErrLocked, dsh.ErrAuthentication, dsh.ErrModelNotFound, dsh.ErrQuotaExceeded} {
-		if strings.Contains(err, permanent.Error()) {
+	for _, barrier := range recoveryBarriers {
+		if errors.Is(err, barrier) {
 			return false
 		}
 	}
-	return agent.Turn.StopIntent == stopIntentNone && (strings.Contains(err, context.Canceled.Error()) || strings.Contains(err, dsh.ErrCancelled.Error())) ||
-		err == errors.Join(errBackendPaused, errors.New("ACP transport EOF"), errors.New("DSH did not open a session")).Error() ||
-		transportOpenHistory.MatchString(err) ||
-		strings.Contains(err, "cannot inspect owned DSH processes") || strings.Contains(err, dsh.ErrUnavailable.Error()) ||
-		strings.Contains(err, dsh.ErrModelUnavailable.Error()) || strings.Contains(err, dsh.ErrRecoveryUnsupported.Error()) ||
-		strings.Contains(err, dsh.ErrRateLimited.Error()) || strings.Contains(err, dsh.ErrDNS.Error()) || strings.Contains(err, dsh.ErrConnection.Error()) ||
-		strings.Contains(err, dsh.ErrUpstreamTimeout.Error()) || strings.Contains(err, context.DeadlineExceeded.Error()) || strings.Contains(err, "HTTP 5") || strings.Contains(err, "HTTP 429") || strings.Contains(err, "HTTP 408")
+	if errors.Is(err, errComputerCatalogChanged) {
+		return onlyCauses(err, func(e error) bool { return e == errBackendPaused || e == errComputerCatalogChanged })
+	}
+	facts := b.failureFacts(err)
+	return facts.Retryable || facts.Cancelled || contextFailure(err)
+}
+
+func (b dshBackend) recoverableHistory(a AgentSnapshot) bool {
+	t := a.Turn
+	if t == nil {
+		return true
+	}
+	if t.StopIntent == stopIntentUser {
+		return false
+	}
+	if t.Status == "interrupted" {
+		return t.WorkID == "" || t.EndKind == "cancelled" || t.EndKind == "service_interrupted"
+	}
+	if t.Status == "completed" {
+		return true
+	}
+	for _, barrier := range recoveryBarriers {
+		if strings.Contains(t.Error, barrier.Error()) {
+			return false
+		}
+	}
+	if checker, ok := b.componentFactory().(agent.FailureClassifier); ok {
+		facts := checker.ClassifyDiagnostic(t.Error)
+		return facts.Retryable || facts.Cancelled && t.StopIntent == stopIntentNone
+	}
+	diagnostic := strings.TrimPrefix(t.Error, errBackendPaused.Error()+"\n")
+	return diagnostic == context.DeadlineExceeded.Error() || diagnostic == context.Canceled.Error() && t.StopIntent == stopIntentNone
 }
 
 // Failed Open/Resume may return no owned Session. Only independently verified
@@ -381,16 +437,19 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 		// capability gate keeps it idle until remote reconciliation completes.
 		path := filepath.Join(filepath.Dir(opts.StatePath), ref.Directory)
 		localReset := func() bool { return b.selectedFactory().CheckReset(path) == nil }
-		if err := b.selectedFactory().CheckResume(path); err != nil {
+		if b.memberRemote() && agent.Turn != nil && agent.Turn.EndKind == "service_interrupted" {
+			result.remoteExitReady = b.profile.remote.interruptedExit(path, agent.Turn)
+		}
+		if err := b.selectedFactory().CheckResume(path); err != nil && !(result.remoteExitReady != nil && err == codex.ErrPending) {
 			result.blocked = "DSH recovery blocked: " + err.Error()
-			if rotationReady && errors.Is(err, dsh.ErrRecoveryUnsupported) && recoverableDSHHistory(agent) {
+			if rotationReady && b.failureFacts(err).ResumeUnsupported && b.recoverableHistory(agent) {
 				result.recovery = localReset()
 			}
 		} else {
 			result.resume = true
 			// For an already resumable Session the old failed-turn path does not
 			// require a completed rotation; the member's rotation gate still applies.
-			result.recovery = agent.Turn != nil && agent.Turn.Status == "failed" && (recoverableDSHHistory(agent) ||
+			result.recovery = agent.Turn != nil && agent.Turn.Status == "failed" && (b.recoverableHistory(agent) ||
 				b.memberRemote() && agent.Turn.EndKind == memberHistoryMissing && agent.Turn.StopIntent != stopIntentUser) && localReset()
 			result.notice = "DSH original session will resume lazily using current tool identity"
 			opts.CLIPath, opts.CLIEnv = s.cliPath, s.toolEnv(opts.MemberIdentity)
@@ -400,10 +459,10 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 				result.blocked = "DSH recovery configuration unavailable: " + configErr.Error()
 			} else if config.BinaryPath != "" || b.profile.remote != nil {
 				config.ResumeFrozenInstructions = true
-				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil {
+				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil && !(result.remoteExitReady != nil && configErr == codex.ErrPending) {
 					result.blocked = "DSH configuration requires settled Session rotation: " + configErr.Error()
 					result.resume = false
-					result.recovery = rotationReady && (recoverableDSHHistory(agent) || errors.Is(configErr, dsh.ErrRecoveryUnsupported) && s.limitedInputWork(agent)) && localReset()
+					result.recovery = rotationReady && (b.recoverableHistory(agent) || b.failureFacts(configErr).ResumeUnsupported && s.limitedInputWork(agent)) && localReset()
 				}
 			}
 		}
@@ -415,7 +474,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 				(t.Error == errComputerRotation.Error() || t.Error == dshFailure(errComputerCatalogChanged).Error())
 			result.resume = false
 			result.blocked = errComputerCatalogChanged.Error()
-			result.recovery = rotationReady && (failedOpen || recoverableDSHHistory(agent) || s.limitedInputWork(agent)) && b.checkReset(opts, ref.Directory) == nil
+			result.recovery = rotationReady && (failedOpen || b.recoverableHistory(agent) || s.limitedInputWork(agent)) && b.checkReset(opts, ref.Directory) == nil
 		}
 	} else if !ref.Pending && agent.Turn != nil {
 		if s.unifiedInputs && rotationReady && legacySessionAdmissionFailure(opts, agent) {
@@ -601,22 +660,6 @@ func checkGenerationExit(path string, factory agent.Factory) error {
 }
 func isSessionGenerationEntry(name string) bool {
 	return name == "session.json.dsh" || strings.HasPrefix(name, "session.json.dsh-")
-}
-
-// Historical snapshots store safe strings rather than live errors. Only the
-// adapter recognizes its known provider messages; arbitrary text is not shown.
-func backendModelNotice(text string) *ExecutionNotice {
-	switch {
-	case strings.Contains(text, dsh.ErrQuotaExceeded.Error()):
-		return &ExecutionNotice{Code: "model_quota_exhausted", Message: "模型账号额度不足，请检查账号账单或更换模型连接。"}
-	case strings.Contains(text, dsh.ErrAuthentication.Error()):
-		return &ExecutionNotice{Code: "model_authentication", Message: "模型连接验证失败，请在设置中检查模型凭据。"}
-	case strings.Contains(text, dsh.ErrRateLimited.Error()):
-		return &ExecutionNotice{Code: "model_rate_limited", Message: "模型服务请求受限，请稍后重试。"}
-	case strings.Contains(text, dsh.ErrModelNotFound.Error()):
-		return &ExecutionNotice{Code: "model_not_found", Message: "当前模型不可用，请在设置中检查或更换模型。"}
-	}
-	return nil
 }
 
 func initialSessionGeneration(opts SessionOptions) string {

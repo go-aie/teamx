@@ -723,6 +723,12 @@ func TestMemberPageRecovery(t *testing.T) {
 		})
 	}
 	w.v = original
+	w.v.AwaitingProof, w.v.Ready = false, true
+	p.Released = true
+	check(t, true, false)
+	p.Supplemental = true
+	check(t, false, false)
+	p.Supplemental = false
 	if err := os.WriteFile(path, log[:len(log)/2], 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -735,6 +741,8 @@ func TestMemberPageRecovery(t *testing.T) {
 	if err := os.Remove(other); err != nil {
 		t.Fatal(err)
 	}
+	check(t, true, true)
+	w.v, p.Released = original, false
 	check(t, true, true)
 	if err := os.Symlink("unavailable", path); err != nil {
 		t.Fatal(err)

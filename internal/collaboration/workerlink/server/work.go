@@ -81,7 +81,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	// Check the original exit before the next reservation replaces the
 	// owner's last receipt. A completed operation alone is insufficient.
 	if r := job.Recovery; r != nil {
-		if !s.Turns[r.Operation].unreleased(job.Member, job.Runtime, *r) {
+		if !s.Turns[r.Operation].matchesExit(job.Member, job.Runtime, *r) {
 			p.mu.Unlock()
 			return zero, link.ErrAuthorization
 		}
@@ -162,6 +162,9 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 		select {
 		case e := <-op.done:
 			if e.Failure != "" {
+				if pending.Member != "" && e.Interrupted != nil && e.Interrupted.Work == job.Work {
+					return e.Result, e.Interrupted
+				}
 				if pending.Member != "" && e.Failure == link.ErrMemberWorkPending.Error() {
 					return e.Result, link.ErrMemberWorkPending
 				}
@@ -209,18 +212,25 @@ func (s *snapshot) complete(e link.Event) {
 	s.setTurn(e.Operation, t)
 }
 
-// The device returns an empty result with this explicit pre-release failure.
-// Never infer it from an absent claim, a generic failure or missing events.
-func (t turn) unreleased(member, runtime string, r link.MemberRecovery) bool {
+// Match the exact failure, including the native receipt for released work.
+// A generic failed or completed operation cannot authorize continuation.
+func (t turn) matchesExit(member, runtime string, r link.MemberRecovery) bool {
+	var proof *link.WorkExit
+	if r.ExitFailure() == link.WorkInterrupted {
+		proof = r.WorkExit()
+	}
 	return t.Done && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
-		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: r.ExitFailure()})
+		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: r.ExitFailure(), Interrupted: proof})
 }
 
 func (s Status) MemberExitMatches(member string, r link.MemberRecovery) bool {
-	return s.turns[r.Operation].unreleased(member, s.Runtime, r)
+	return s.turns[r.Operation].matchesExit(member, s.Runtime, r)
 }
 
 func (t turn) finishDigest(e link.Event) string {
+	if e.Interrupted != nil {
+		return link.Digest([]any{e.Operation, e.Request, e.Result, e.Failure, e.Interrupted})
+	}
 	if t.Member != "" || t.Runtime != "" {
 		// Only a specific failure can authorize resuming confirmed work.
 		return link.Digest([]any{e.Operation, e.Request, e.Result, e.Failure})
