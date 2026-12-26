@@ -44,7 +44,7 @@ Node 仍须满足前述安装包要求。输出目录及其 `.driver` 目录必�
 
 当前仓库有与本功能无关的 integration／e2e 源文件字段漂移。此入口用 `go list` 的普通／e2e TestGoFiles 差集生成透明的 Go overlay，只保留三个运行中输入进程用例和全部普通包测试源码；不替换生产代码、DSH、正式消费或调度。报告仅证明这一隔离闭包，不能据此宣称整个 e2e suite 可编译。普通组件回归不需要 overlay。
 
-- `group`：开发与评审两个成员在 parallel 调度中同时执行。覆盖只 @A、共同纠偏、只 @人类的背景、无 @ 新任务及 burst 合并。A 已消费时 B 仍保有未读；各自正式读取，核对私有结果、Room 唯一发布／静默、真实工具调用、单个 TeamX／DSH turn 及持久提醒。
+- `group`：开发与评审两个成员在 parallel 调度中同时执行。覆盖只 @A、共同纠偏、只 @人类的背景、无 @ 新任务、连续消息合并和发布请求紧接撤回。A 已消费时 B 仍保有未读；各自正式读取，核对私有结果、Room 唯一发布／静默、真实工具调用、单个 TeamX／DSH turn 及持久提醒。用 `TEAMX_RUNNING_INPUT_CASE=withdraw` 单跑撤回。受控上游让 B 在两次正式读取之间先查一次目录。报告用 `inbox_lists` 单列目录查询，`formal_reads` 只计正式读取。
 - `cli`：复用 L1 的七个检查点／故障场景，使用实际生产 CLI。核对提示的命令入口、模型可见正文、Session flush 和 received，包含证明失败不能前进、超时、token 限额及结束补查后的原调度。
 - `upgrade`：实际安装包创建并正常结清前一输入合同的 Session；真实服务启动识别不兼容，沿原安全轮换接收原输入，保留旧 backend.json。再次重启保留新 generation、已读位置、暂停和新未读；关闭前的 input token 经真实 HTTP 被拒绝。
 

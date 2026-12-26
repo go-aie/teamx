@@ -225,7 +225,7 @@ func TestInputReceiptCorrectionWindows(t *testing.T) {
 func TestInputReceiptCorrectionDisconnect(t *testing.T) {
 	var mu sync.Mutex
 	var proofs []string
-	runRemoteMemberRunningInput(t, func(proxy http.Handler) *httptest.Server {
+	runRemoteMemberRunningInput(t, "read", func(proxy http.Handler) *httptest.Server {
 		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != link.Prefix+"operation" {
 				proxy.ServeHTTP(w, r)

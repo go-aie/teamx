@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
@@ -388,8 +389,11 @@ func TestDSHOwnedCleanupRetainsMemberUntilConfirmed(t *testing.T) {
 	var calls atomic.Int32
 	entered, settled := make(chan struct{}), make(chan struct{})
 	session := &ownedSession{Session: &dshSession{component: &adapterComponent{close: func(context.Context) error {
-		if calls.Add(1) == 1 {
+		switch calls.Add(1) {
+		case 1:
 			return dsh.ErrCleanupPending
+		case 2:
+			return errors.Join(context.DeadlineExceeded, agent.ErrExitPending)
 		}
 		close(entered)
 		<-settled
@@ -411,7 +415,7 @@ func TestDSHOwnedCleanupRetainsMemberUntilConfirmed(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := session.close(); err != nil || calls.Load() != 2 {
+	if err := session.close(); err != nil || calls.Load() != 3 {
 		t.Fatal(err, calls.Load())
 	}
 }

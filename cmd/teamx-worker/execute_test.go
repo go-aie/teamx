@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/builtin/agents/codex"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/persistence"
@@ -360,7 +361,8 @@ func TestSlowTerminalDoesNotBlockWorker(t *testing.T) {
 // creates a native Session or holds onto the page for the next operation.
 type interruptedPageDevice struct {
 	agent.PageComponent
-	opens int
+	opens            int
+	runErr, closeErr error
 }
 
 func (d *interruptedPageDevice) Open(context.Context, agent.Launch, bool) (agent.Component, error) {
@@ -368,14 +370,14 @@ func (d *interruptedPageDevice) Open(context.Context, agent.Launch, bool) (agent
 	return d, nil
 }
 
-func (*interruptedPageDevice) Close(context.Context) error { return nil }
+func (d *interruptedPageDevice) Close(context.Context) error { return d.closeErr }
 
-func (*interruptedPageDevice) RunPage(ctx context.Context, _ []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
+func (d *interruptedPageDevice) RunPage(ctx context.Context, _ []agent.ContentBlock, page *agent.RoomPage) (agent.TurnResult, error) {
 	content, err := page.Read(ctx)
 	if err != nil || content.More || !errors.Is(page.Confirm(ctx, page.Call, content.Body), io.ErrUnexpectedEOF) {
 		return agent.TurnResult{}, link.ErrProtocol
 	}
-	return agent.TurnResult{}, codex.ErrMemberWorkPending
+	return agent.TurnResult{}, errors.Join(codex.ErrMemberWorkPending, d.runErr)
 }
 
 func TestMemberPendingReceiptWithoutSession(t *testing.T) {
@@ -390,7 +392,7 @@ func TestMemberPendingReceiptWithoutSession(t *testing.T) {
 		})
 	}
 	root := t.TempDir()
-	_, err := executor(root)(t.Context(), job, func(_ context.Context, e link.Event) (link.Reply, error) {
+	send := func(_ context.Context, e link.Event) (link.Reply, error) {
 		if e.Call == job.Call && e.Kind == "page" {
 			return link.Reply{Page: &agent.PageContent{Body: "request"}}, nil
 		}
@@ -398,7 +400,8 @@ func TestMemberPendingReceiptWithoutSession(t *testing.T) {
 			return link.Reply{}, io.ErrUnexpectedEOF
 		}
 		return link.Reply{}, link.ErrProtocol
-	})
+	}
+	_, err := executor(root)(t.Context(), job, send)
 	if !errors.Is(err, link.ErrMemberWorkPending) {
 		t.Fatal("missing work outcome", err)
 	}
@@ -435,9 +438,25 @@ func TestMemberPendingReceiptWithoutSession(t *testing.T) {
 	if !errors.Is(err, link.ErrProtocol) || readErr != nil || !bytes.Equal(kept, data) || d.opens != 1 {
 		t.Fatal("unsupported factory replaced original exit", err, readErr)
 	}
-	job.ID, job.Resume = rand.Text(), true
-	if _, err := executor(retry)(t.Context(), job, nil); !errors.Is(err, link.ErrSource) || d.opens != 1 {
+	resume := job
+	resume.ID, resume.Resume = rand.Text(), true
+	if _, err := executor(retry)(t.Context(), resume, nil); !errors.Is(err, link.ErrSource) || d.opens != 1 {
 		t.Fatal("missing native session must stop before Open", err, d.opens)
+	}
+
+	// A page outcome cannot stand in for a missing process exit, whether
+	// the component reported it during RunPage or Close.
+	for _, device := range []*interruptedPageDevice{
+		{runErr: codex.ErrPending}, {runErr: claude.ErrPending}, {closeErr: agent.ErrExitPending},
+	} {
+		dir := t.TempDir()
+		d = device
+		if _, err := executor(dir)(t.Context(), job, send); !errors.Is(err, link.ErrUnsettled) || !errors.Is(err, agent.ErrExitPending) {
+			t.Fatal("lost pending exit", err)
+		}
+		if _, err := recoverMember(dir, turn.Member, turn, ""); !errors.Is(err, link.ErrUnsettled) {
+			t.Fatal("recorded a completed exit", err)
+		}
 	}
 }
 

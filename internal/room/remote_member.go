@@ -311,7 +311,7 @@ func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, 
 		reply.Output = string(body)
 	case membertools.Send:
 		if t.state.Publication != nil {
-			return reply, errors.New(link.PublicationUnknown)
+			return reply, errRemotePublicationUnknown
 		}
 		var q memberMessage
 		args := []byte(e.Input)
@@ -336,7 +336,7 @@ func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, 
 		}
 		sent, err := s.service.postMessage(ctx, msg)
 		if err != nil && (ctx.Err() != nil || errors.Is(err, ErrCommitUnknown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return reply, errors.New(link.PublicationUnknown)
+			return reply, errRemotePublicationUnknown
 		}
 		t.state.Publication = nil
 		if err != nil {
@@ -420,7 +420,7 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		return t.resumeSelection(ctx, job, saved, caps)
 	}
 	if saved != nil && !saved.Confirmed {
-		return errors.New("original Room page awaits proof; restore the original session")
+		return errRemotePageUnconfirmed
 	}
 	if saved == nil && t.page != nil && !job.Resume {
 		// New unread input must not turn an interrupted, already delivered

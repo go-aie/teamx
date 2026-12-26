@@ -144,6 +144,12 @@ type backendRecovery struct {
 	blocked, notice  string
 }
 
+// Only the bare exit check can be deferred to the bound remote receipt.
+// A wrapped or joined error may also report a failed recovery check.
+func (r backendRecovery) permitsResume(err error) bool {
+	return err == nil || r.remoteExitReady != nil && err == agent.ErrExitPending
+}
+
 type activeSessionOutput interface{ currentActivity() *backendDiagnostic }
 type activityRead struct {
 	active       bool

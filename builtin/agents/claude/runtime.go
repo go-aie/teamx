@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 const (
@@ -23,7 +25,7 @@ const (
 var (
 	ErrRuntime     = errors.New("请安装 Claude Code " + Version + " 并检查 binary")
 	ErrLogin       = errors.New("请检查 Claude Code 实例的 OpenCSG 凭据文件及其私有权限")
-	ErrPending     = errors.New("Claude Code process exit unconfirmed")
+	ErrPending     = fmt.Errorf("Claude Code process %w", agent.ErrExitPending)
 	ErrWorkPending = errors.New("Claude Code input recorded before work release")
 	errProof       = errors.New("Claude Code session or native receipt mismatch")
 	errWork        = errors.New("Claude Code turn failed")

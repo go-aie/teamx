@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
@@ -91,7 +92,7 @@ func TestOwnedSessionWaitsForLifecycleSettlement(t *testing.T) {
 func TestBackendClosePreservesSettlementAndDiagnostics(t *testing.T) {
 	failure := errors.New("checkpoint unavailable")
 	for _, input := range []error{
-		nil, failure, dsh.ErrCleanupPending,
+		nil, failure, dsh.ErrCleanupPending, agent.ErrExitPending,
 		&dsh.ClosedError{Err: failure},
 		errors.Join(&dsh.ClosedError{Err: failure}, dsh.ErrCleanupPending),
 		errors.Join(&dsh.ClosedError{Err: failure}, context.Canceled),
@@ -105,6 +106,9 @@ func TestBackendClosePreservesSettlementAndDiagnostics(t *testing.T) {
 		}
 	}
 	joined := errors.Join(dshCloseResult(&dsh.ClosedError{Err: failure}), dshCloseResult(dsh.ErrCleanupPending))
+	if backendCleanupSettled(dshCloseResult(errors.Join(&dsh.ClosedError{Err: failure}, agent.ErrExitPending))) {
+		t.Fatal("pending exit hidden by a settled diagnostic")
+	}
 	if backendCleanupSettled(joined) {
 		t.Fatal("a settled resource hid another resource's pending cleanup")
 	}

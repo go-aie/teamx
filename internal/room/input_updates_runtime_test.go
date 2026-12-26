@@ -92,6 +92,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 			var barrier sync.Once
 			var updates, updated, receipts atomic.Int32
 			var updateMu sync.Mutex
+			var lastReceipt time.Time
 			timings := []float64{}
 			accessHandler := access.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if svc := serving.Load(); svc != nil {
@@ -151,7 +152,15 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				}
 				recorded := httptest.NewRecorder()
 				accessHandler.ServeHTTP(recorded, r)
+				if method == "teamx/received" && recorded.Code == http.StatusOK {
+					updateMu.Lock()
+					lastReceipt = time.Now()
+					updateMu.Unlock()
+				}
 				if r.URL.Path == "/v1/agent/input-updates" {
+					if recorded.Code == http.StatusOK && strings.Contains(recorded.Body.String(), `"unchanged"`) {
+						t.Logf("unchanged_us=%d", time.Since(started).Microseconds())
+					}
 					if mode == "late" && updates.Load() == 3 {
 						barrier.Do(func() {
 							close(ready)
@@ -459,6 +468,10 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 			}
 			updateMu.Lock()
 			durations := append([]float64(nil), timings...)
+			// A retried receipt is not a reliable timestamp for first confirmation.
+			if expected == 2 && receipts.Load() == 2 && !lastReceipt.IsZero() {
+				t.Logf("confirmed_ms=%d", lastReceipt.Sub(room.Messages[1].CreatedAt).Milliseconds())
+			}
 			updateMu.Unlock()
 			rows = append(rows, map[string]any{"mode": mode, "status": "passed", "model_requests": requests.Load(), "queries": updates.Load(), "updated_responses": updated.Load(), "received_calls": receipts.Load(), "read_through": room.Members[0].ReadThrough, "teamx_turns": settled.Agent.TurnNumber, "dsh_turn_starts": starts, "dsh_turn_ends": ends, "logged_reminders": logged, "query_ms": durations, "result": diagnostic.Result.Text})
 		})

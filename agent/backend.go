@@ -84,6 +84,11 @@ type ActivityReader interface {
 	Activity() (TurnResult, bool)
 }
 
+// ErrExitPending means the original execution may still own resources.
+// If Close reports it, retry Close on that component. A resume check may return
+// this error alone when only the original exit receipt is outstanding.
+var ErrExitPending = errors.New("exit unconfirmed")
+
 type Component interface {
 	RunPrompt(context.Context, []ContentBlock) (TurnResult, error)
 	SupportsImages() bool

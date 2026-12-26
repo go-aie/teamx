@@ -199,7 +199,7 @@ func codexBlocker(err error) string {
 		return "请检查服务账号的临时目录权限和磁盘空间。"
 	case errors.Is(err, codex.ErrCommand):
 		return "沙箱无法执行检查命令，请核对本机执行权限。"
-	case errors.Is(err, codex.ErrPending):
+	case errors.Is(err, agent.ErrExitPending):
 		return "预检进程尚未退出，请先在服务机核对并结清原进程。"
 	default:
 		return "请检查服务机的 ChatGPT 登录状态、网络和受管沙箱设置。"

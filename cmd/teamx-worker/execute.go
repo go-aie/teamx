@@ -313,7 +313,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			return result, err
 		}
 		defer func() {
-			if errors.Is(err, codex.ErrPending) || errors.Is(err, claude.ErrPending) {
+			if errors.Is(err, agent.ErrExitPending) {
 				err = errors.Join(err, link.ErrUnsettled)
 			} else {
 				current.Done = true
@@ -405,7 +405,9 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			defer func() { cancel(); <-done }()
 		}
 		r, err := c.(agent.PageComponent).RunPage(ctx, j.Prompt, page)
-		if j.Work != "" && err != nil && !errors.Is(err, codex.ErrPending) && !errors.Is(err, claude.ErrPending) {
+		// No work outcome can replace the missing exit receipt.
+		exitPending := errors.Is(err, agent.ErrExitPending)
+		if j.Work != "" && err != nil && !exitPending {
 			// The component verifies its own settled native history. An arbitrary
 			// turn failure, an old page or a work grant by itself proves nothing.
 			if reader, ok := c.(interface {
@@ -418,7 +420,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 				}
 			}
 		}
-		if scope.Members && j.Member != "" && (errors.Is(err, codex.ErrMemberWorkPending) || errors.Is(err, claude.ErrWorkPending)) {
+		if !exitPending && scope.Members && j.Member != "" && (errors.Is(err, codex.ErrMemberWorkPending) || errors.Is(err, claude.ErrWorkPending)) {
 			err = link.ErrMemberWorkPending
 		}
 		if member {

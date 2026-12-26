@@ -182,6 +182,8 @@ func (s selectionSample) auditNative(t *testing.T, dir string, claude bool, proo
 		turns := reads + 2
 		if s.question == "" && reads == 0 {
 			turns = 1 // Declining all streams closes selection without a work turn.
+		} else if len(proofs) == 1 && reads == 0 {
+			turns = 1 // One directly delivered DM, no supplemental read or second work turn.
 		} else if s.fault == "disable" {
 			turns = reads
 		}

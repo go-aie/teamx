@@ -43,7 +43,10 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 	var credential *dsh.Credential
 	if real {
 		realConfig, credential = runningInputModel(t)
+		report["model"] = realConfig.ModelID
+		report["reasoning_effort"] = realConfig.ReasoningEffort
 	}
+	// Only the forwarding proxy needs the upstream credential.
 	t.Setenv("TEAMX_RUNNING_GROUP_KEY", "synthetic-group")
 	cases := []struct {
 		name                 string
@@ -53,6 +56,7 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 		{"other-member", []string{"@A 方向调整：开发只分析，不修改。请计算 17 + 25，向本 Room 发送一次且仅一次 DEV_RESULT=42。评审 B 保持原任务，不代办、不回复。"}, "DEV_RESULT=42", "REVIEW_ORIGINAL", "DEV_RESULT=42"},
 		{"common", []string{"共同纠偏：现在所有相关工作都只分析，不修改、不发送消息。各自私有结论包含 SCOPE=ANALYZE_ONLY。"}, "SCOPE=ANALYZE_ONLY", "SCOPE=ANALYZE_ONLY", ""},
 		{"context-and-task", []string{"@user 这是给人类的背景：周五开会，Agent 无需回复。", "新增任务：请开发计算 6 * 7 并在 Room 发一次 TASK_RESULT=42，评审继续原只读评审，不代办、不回复。"}, "TASK_RESULT=42", "REVIEW_ORIGINAL", "TASK_RESULT=42"},
+		{"withdraw", []string{"请开发计算 6 * 7 并在 Room 发一次 TASK_RESULT=42。", "撤回刚才的发布请求。开发和评审都不要在 Room 发言，各自的私有结论写明 WITHDRAWN。"}, "WITHDRAWN", "WITHDRAWN", ""},
 	}
 	rows := []any{}
 	for _, tc := range cases {
@@ -235,7 +239,10 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 				finish := "stop"
 				delta := map[string]any{"role": "assistant", "content": result}
 				tool, args := "", map[string]any{}
-				if !original || bytes.Contains(data, []byte("Runtime reminder:")) && !update {
+				if tc.name == "withdraw" && i == 1 && n == 2 {
+					// A directory lookup between reads must not consume either update.
+					tool = "mcp__teamx__inbox_list"
+				} else if !original || bytes.Contains(data, []byte("Runtime reminder:")) && !update {
 					for _, v := range q.Tools {
 						if strings.HasSuffix(v.Function.Name, "inbox_read") {
 							tool = v.Function.Name
@@ -267,7 +274,6 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 				if real {
 					model = realConfig
 					model.APIKeyEnv = "TEAMX_RUNNING_GROUP_KEY"
-					t.Setenv(model.APIKeyEnv, credential.Value)
 				}
 				model.BaseURL = upstream.URL + "/" + agent + "/v1"
 				instructions := "You are " + agent + ", the " + name + ". Complete your own read-only task. Read shared Room inputs formally with inbox_read, including runtime updates. Follow actual user intent, mentions and role; another member's task is not yours. If only context is relevant, continue your own task silently. Use bash only for the configured TeamX CLI send when a user requests YOU to publish a result; send once. Private output is not a Room reply. Never delegate, edit files, inspect environment/credentials, run other shell commands or perform external actions."
@@ -351,13 +357,20 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 				if err := readSnapshot(filepath.Join(roomDir, "agents", id.MembershipID, "dsh-turn.json"), &diag, maxPrivateFileBytes); err != nil {
 					t.Fatal(err)
 				}
-				reads, publishes, historyReads := 0, 0, 0
+				if diag.Result.ToolsTruncated {
+					t.Fatal("incomplete tool evidence", id.AgentID)
+				}
+				reads, publishes, historyReads, inboxLists := 0, 0, 0, 0
 				for _, tool := range diag.Result.Tools {
 					if tool.Status == "in_progress" {
 						continue
 					}
 					if tool.Status != "completed" {
 						t.Fatal("acceptance tool failed", id.AgentID, tool.Title, tool.Status)
+					}
+					if tool.Title == "mcp__teamx__inbox_list" {
+						inboxLists++
+						continue
 					}
 					if strings.HasSuffix(tool.Title, "inbox_read") {
 						reads++
@@ -380,8 +393,11 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 					}
 					publishes++
 				}
-				if reads < 2 || publishes != map[bool]int{false: 0, true: 1}[i == 0 && tc.public != ""] {
+				if snapshot.Members[i].ReadThrough < through || reads != 2 || publishes != map[bool]int{false: 0, true: 1}[i == 0 && tc.public != ""] {
 					t.Fatal("duplicate formal read or publication", id.AgentID, reads, publishes)
+				}
+				if !real && tc.name == "withdraw" && i == 1 && inboxLists != 1 {
+					t.Fatal("expected one directory lookup between formal reads", inboxLists)
 				}
 				want := []string{tc.wantA, tc.wantB}[i]
 				if !strings.Contains(diag.Result.Text, want) {
@@ -392,7 +408,7 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 				if err := readSnapshot(refPath, &ref, maxPrivateFileBytes); err != nil {
 					t.Fatal(err)
 				}
-				memberRows = append(memberRows, map[string]any{"agent": id.AgentID, "model_requests": requests[i].Load(), "formal_reads": reads, "history_reads": historyReads, "publish_calls": publishes, "read_through": snapshot.Members[i].ReadThrough, "teamx_turns": status.Agent.TurnNumber, "runtime_dir": filepath.Join(filepath.Dir(refPath), ref.Directory), "result": diag.Result.Text})
+				memberRows = append(memberRows, map[string]any{"agent": id.AgentID, "model_requests": requests[i].Load(), "formal_reads": reads, "inbox_lists": inboxLists, "history_reads": historyReads, "publish_calls": publishes, "read_through": snapshot.Members[i].ReadThrough, "teamx_turns": status.Agent.TurnNumber, "runtime_dir": filepath.Join(filepath.Dir(refPath), ref.Directory), "result": diag.Result.Text})
 			}
 			if err := svc.close(ctx); err != nil {
 				t.Fatal(err)

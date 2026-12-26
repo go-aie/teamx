@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -370,15 +369,16 @@ func (b dshBackend) checkReset(opts SessionOptions, generation string) error {
 	return errors.Join(checkComputerSettled(opts, generation), savedFactory(dir).CheckReset(dir))
 }
 
+func componentCleanupPending(err error) bool {
+	return errors.Is(err, agent.ErrExitPending) || errors.Is(err, dsh.ErrCleanupPending)
+}
+
 // Preserve both errors.Is diagnostics and the component's independent cleanup fact.
 func dshCloseResult(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, codex.ErrPending) {
-		return &pendingBackendClose{errors.Join(err, dsh.ErrCleanupPending)}
-	}
-	if errors.Is(err, dsh.ErrCleanupPending) {
+	if componentCleanupPending(err) {
 		return &pendingBackendClose{err}
 	}
 	if dsh.CleanupSettled(err) {
@@ -440,7 +440,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 		if b.memberRemote() && agent.Turn != nil && agent.Turn.EndKind == "service_interrupted" {
 			result.remoteExitReady = b.profile.remote.interruptedExit(path, agent.Turn)
 		}
-		if err := b.selectedFactory().CheckResume(path); err != nil && !(result.remoteExitReady != nil && err == codex.ErrPending) {
+		if err := b.selectedFactory().CheckResume(path); !result.permitsResume(err) {
 			result.blocked = "DSH recovery blocked: " + err.Error()
 			if rotationReady && b.failureFacts(err).ResumeUnsupported && b.recoverableHistory(agent) {
 				result.recovery = localReset()
@@ -459,7 +459,7 @@ func (s *service) inspectBackendRecovery(opts SessionOptions, runner RunnerConfi
 				result.blocked = "DSH recovery configuration unavailable: " + configErr.Error()
 			} else if config.BinaryPath != "" || b.profile.remote != nil {
 				config.ResumeFrozenInstructions = true
-				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); configErr != nil && !(result.remoteExitReady != nil && configErr == codex.ErrPending) {
+				if configErr = b.selectedFactory().CheckResumeConfig(launchOptions(config)); !result.permitsResume(configErr) {
 					result.blocked = "DSH configuration requires settled Session rotation: " + configErr.Error()
 					result.resume = false
 					result.recovery = rotationReady && (b.recoverableHistory(agent) || b.failureFacts(configErr).ResumeUnsupported && s.limitedInputWork(agent)) && localReset()

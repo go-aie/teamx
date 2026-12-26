@@ -153,11 +153,15 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		return
 	}
 	// Reuse the ordinary single-DM controls and the selection trace recorder.
-	late := mode == "d6c-claude-finish"
-	withdraw := mode == "d6c-claude-withdraw"
-	if late || withdraw {
-		mode = "d6c-claude-page"
+	var scenario string
+	if i := strings.LastIndexByte(mode, '-'); i >= 0 && (mode[:i] == "d6c-claude" || mode[:i] == "d6b-codex") {
+		switch mode[i+1:] {
+		case "finish", "withdraw", "burst", "unchanged":
+			scenario, mode = mode[i+1:], mode[:i]+"-page"
+		}
 	}
+	late, withdraw := scenario == "finish", scenario == "withdraw"
+	burst, unchanged := scenario == "burst", scenario == "unchanged"
 	var cutProof, cutSend chan bool
 	dropHistory := strings.HasSuffix(mode, "-restart-missing")
 	switch strings.TrimSuffix(mode, "-missing") {
@@ -244,6 +248,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	var sendEvent string
 	var restart func()
 	var heldHistory string
+	var confirmedAt time.Time
 	var limit uint64
 	if threshold {
 		limit = 1
@@ -388,10 +393,24 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 				}
 				if sample != nil && kind != "activity" {
 					out := httptest.NewRecorder()
+					started := time.Now()
 					p.ServeDevice(out, r, "http://"+r.Host)
+					finished := time.Now()
 					var reply link.Reply
 					if json.Unmarshal(out.Body.Bytes(), &reply) != nil || reply.Failure != "" {
 						t.Log("event rejected", kind, out.Code, reply.Failure)
+					} else if historyReady != nil && out.Code == http.StatusOK {
+						if kind == "input_update" && (burst || unchanged) {
+							if reply.Update != nil {
+								t.Error("unexpected supplemental page offer", scenario)
+							}
+							t.Logf("empty_update_us=%d", finished.Sub(started).Microseconds())
+						}
+						if kind == "proof" {
+							mu.Lock()
+							confirmedAt = finished
+							mu.Unlock()
+						}
 					}
 					if holdSend {
 						cutSend <- out.Code == 200 && reply.Failure == ""
@@ -611,26 +630,40 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			checkRestart(false)
 			return
 		}
-		correction, seq := "更正，取消旧代号。请只回复新代号 NEW。", uint64(2)
-		if withdraw {
-			correction = "撤回刚才的请求。不要发送任何消息，保持静默。"
+		supplements := []string{"更正，取消旧代号。请只回复新代号 NEW。"}
+		switch {
+		case unchanged:
+			supplements = nil
+		case burst:
+			supplements = []string{"把旧代号改为 MID。", supplements[0]}
+		case withdraw:
+			supplements[0] = "撤回刚才的请求。不要发送任何消息，保持静默。"
+		case cutProof != nil:
+			supplements[0] = "更正，第二条改为 NEW，取消 OLD。"
 		}
+		seq := uint64(1 + len(supplements))
 		if cutProof != nil {
-			correction, seq = "更正，第二条改为 NEW，取消 OLD。", 3
+			seq++ // FIRST was published before the held history lookup.
 		}
 		start, user := func() (time.Time, PostReceipt) {
 			defer close(updated)
-			d.post(t, sample.question)
+			start := time.Now()
+			user := d.post(t, sample.question)
 			select {
 			case ready := <-historyReady:
 				if !ready {
-					t.Fatal("history_list skipped or rejected before correction")
+					t.Fatal("history_list skipped or rejected before checkpoint")
 				}
 			case <-time.After(time.Minute):
 				t.Fatal("work did not reach history_list")
 			}
-			start := time.Now()
-			user := d.post(t, correction)
+			if unchanged {
+				return start, user
+			}
+			start = time.Now()
+			for _, text := range supplements {
+				user = d.post(t, text)
+			}
 			room, err := d.svc.store.LoadRoom()
 			if err != nil || user.Seq != seq || room.Members[0].ReadThrough != 1 || room.LatestSeq != seq {
 				t.Fatal("correction must remain unread while work is in flight", err)
@@ -659,6 +692,8 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			if err != nil || room.LatestSeq != seq || room.Members[0].ReadThrough != seq {
 				t.Fatal("withdrawal missed or published", err)
 			}
+		} else if unchanged {
+			d.check(t, start, user, "OLD", 2*time.Minute)
 		} else {
 			d.check(t, start, user, "NEW", 2*time.Minute)
 		}
@@ -667,10 +702,20 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		if late && (len(jobs) != 2 || !jobs[0].RunningInput || counts["input_update"] != 0 || counts["send"] != 1 || counts["history_list"] != 0) {
 			t.Fatal("late input crossed the tool-free exit", counts)
 		}
-		if running && !late {
-			checkRunningRead(t, d, dir, inbox, withdraw, *sample, correction, trace, jobs)
+		if burst && (len(jobs) != 2 || !jobs[0].RunningInput || counts["input_update"] == 0) {
+			t.Fatal("missing running input check before burst fallback", counts)
+		}
+		if running && !late && !burst {
+			checkRunningRead(t, d, dir, inbox, withdraw, *sample, supplements, trace, jobs)
 		} else {
-			checkRunningFallback(t, d, dir, claude, inbox, *sample, correction, trace, jobs)
+			checkRunningFallback(t, d, dir, claude, inbox, *sample, supplements, trace, jobs)
+		}
+		if !unchanged {
+			room, err := d.svc.store.LoadRoom()
+			if err != nil || confirmedAt.Before(room.Messages[1].CreatedAt) {
+				t.Fatal("missing confirmation after update", err)
+			}
+			t.Logf("confirmed_ms=%d", confirmedAt.Sub(room.Messages[1].CreatedAt).Milliseconds())
 		}
 		return
 	}
@@ -1717,7 +1762,7 @@ func checkBatchProofs(t *testing.T, trace []link.Event, messages []string, throu
 
 // Each operation must prove its own page. Reusing the native session
 // must not make a later delivery look like an in-turn read.
-func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
+func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bool, sample selectionSample, supplements []string, trace []link.Event, jobs []link.Job) {
 	t.Helper()
 	status := inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id)
 	if status.Agent.TurnNumber != 2 || status.WorkContinuation != nil || status.Agent.Turn.EndKind != "end_turn" || len(jobs) != 2 {
@@ -1732,7 +1777,8 @@ func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bo
 		want, reads = "inbox_read", 2
 	}
 	var proofs []string
-	for i, question := range []string{sample.question, correction} {
+	var through uint64
+	for i, page := range [][]string{{sample.question}, supplements} {
 		job := jobs[i]
 		end := slices.IndexFunc(trace, func(e link.Event) bool { return e.Kind == "finish" })
 		if end < 0 || trace[end].Failure != "" {
@@ -1759,7 +1805,8 @@ func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bo
 		if counts[want] != 1 || counts["page"]+counts["inbox_read"] != 1 || counts["proof"] != 1 {
 			t.Fatal("wrong delivery or proof count")
 		}
-		checkBatchProofs(t, events, []string{question}, uint64(i+1), false)
+		through += uint64(len(page))
+		checkBatchProofs(t, events, page, through, false)
 	}
 	if len(trace) != 0 {
 		t.Fatal("extra events after exit")
@@ -1767,7 +1814,7 @@ func checkRunningFallback(t *testing.T, d remoteDM, dir string, claude, inbox bo
 	sample.auditNative(t, dir, claude, proofs, reads)
 }
 
-func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool, sample selectionSample, correction string, trace []link.Event, jobs []link.Job) {
+func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool, sample selectionSample, supplements []string, trace []link.Event, jobs []link.Job) {
 	t.Helper()
 	status := inspectMember(t, t.Context(), d.svc.target(d.id.MembershipID), d.id)
 	if status.Agent.TurnNumber != 1 || status.WorkContinuation != nil || status.Agent.Turn.EndKind != "end_turn" || len(jobs) != 1 {
@@ -1777,10 +1824,11 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 	if !j.RunningInput || j.Resume || (j.Inbox != nil) != inbox || !d.proxy.Status().CompletedMember(j.ID, j.Member, j.Binding.Generation, link.Digest(j)) {
 		t.Fatal("wrong job or exit")
 	}
-	first, reads := "page", 1
+	first, reads := "page", 0
 	if inbox {
-		first, reads = "inbox_read", 2
+		first, reads = "inbox_read", 1
 	}
+	messages := append([]string{sample.question}, supplements...)
 	var proofs, kinds []string
 	var call string
 	for _, e := range trace {
@@ -1799,17 +1847,21 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 			}
 			call = e.Call
 		case "proof":
-			if call == "" || e.Call != call || len(proofs) >= 2 {
+			if call == "" || e.Call != call || len(proofs) >= len(messages) {
 				t.Fatal("wrong proof call")
 			}
-			checkBatchProofs(t, []link.Event{e}, []string{[]string{sample.question, correction}[len(proofs)]}, uint64(len(proofs)+1), false)
+			checkBatchProofs(t, []link.Event{e}, []string{messages[len(proofs)]}, uint64(len(proofs)+1), false)
 			proofs = append(proofs, e.Body)
 		}
 	}
 	if j.Backend == link.Claude {
 		kinds = slices.DeleteFunc(kinds, func(k string) bool { return k == "authorize" || k == "inbox_authorize" })
 	}
-	want := []string{"claim", first, "proof", "history_list", "input_update", "inbox_read", "proof"}
+	want := []string{"claim", first, "proof", "history_list", "input_update"}
+	if len(supplements) != 0 {
+		want = append(want, "inbox_read", "proof")
+		reads++
+	}
 	if !withdraw {
 		want = append(want, "send")
 	}
@@ -1817,7 +1869,7 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 		t.Fatal("unexpected events", kinds)
 	}
 	w := recoveryWork(t, d)
-	if j.Work != "" && (w.WorkID != j.Work || w.Closure == nil || w.Closure.Execution != w.Origin.Execution || w.Closure.EndKind != "end_turn") {
+	if j.Work == "" || w.WorkID != j.Work || w.Closure == nil || w.Closure.Execution != w.Origin.Execution || w.Closure.EndKind != "end_turn" {
 		t.Fatal("original work did not close")
 	}
 	sample.auditNative(t, dir, j.Backend == link.Claude, proofs, reads)

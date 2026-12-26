@@ -611,7 +611,7 @@ func (s *dshSession) Close(ctx context.Context) error {
 func (s *dshSession) closeOwned() error {
 	for {
 		err := s.Close(context.Background())
-		if !errors.Is(err, dsh.ErrCleanupPending) {
+		if !componentCleanupPending(err) {
 			return err
 		}
 		// Each component Close waits for its bounded cleanup budget. Retain

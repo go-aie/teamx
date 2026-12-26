@@ -779,6 +779,42 @@ done
 
 `publish-restart` 关闭运行中协商，在 FIRST 已提交未回包时重启隔离 Worker。另两项沿用 D6b 的追加页确认前和确认后窗口。`-missing` 在原 Worker 退出后移走隔离会话文件。核对复用或换代、原页回执、FIRST 与 NEW 各一次、原 Work 关闭和设备名额归还。查询历史可重复。结果未知时的阻塞另用上面的 D2j 受控回归。
 
+**三端综合验收与回退（D6d）**　按上面的 D6a、D6b、D6c 对照分别保留真实原生记录、WorkerLink 事件和 Room 结果。下列竞态用例覆盖已提醒未读、提醒后又到达一条消息、同页应答丢失、旧范围分页和工作中断。检查结果中的实际用例与跳过项。
+
+```sh
+go test -race -tags=integration -count=1 -v ./internal/room \
+  -run '^Test(InputUpdates|InputReceiptCorrection|RemoteMember(RunningInput|ProofContinuation|WorkContinuation)|WorkContinuationRecoveryPaths|AutomaticRecoveryRejectsUnknownActions)'
+```
+
+DSH 沿用上面 D6a 的两种入口。日志的 `unchanged_us` 只计服务端无更新查询，`confirmed_ms` 计第 2 条消息创建至第 2 次正式回执处理完成。另用双成员夹具验证连续发出发布请求和撤回。核对每人一次执行、两次正式读取、读至第 3 条、私有结果含 `WITHDRAWN`，且 Room 零发布。允许只读的 `inbox_list` 和历史查询，分别计数。查目录不消耗输入，也不能替代正式读取。额外的 `inbox_read` 即使返回空页仍算多读。工具失败、工具记录截断、撤回后调用 Shell 或公开发言均判失败。分列撤回是否生效和工具调用是否符合要求。
+
+```sh
+out=$(mktemp -d "$PWD/.local/d6d-XXXXXXXX")
+node scripts/agent_running_input_probe/service.mjs group "$out/group"
+# 以下使用真实模型
+TEAMX_INPUT_COMPARISON_CONFIG="$PWD/.teamx/config.toml" TEAMX_RUNNING_INPUT_CASE=withdraw \
+  node scripts/agent_running_input_probe/service.mjs group "$out/withdraw" --real-model
+```
+
+对照模型时用两个独立配置文件及对应的凭据存储，分别指定 `TEAMX_INPUT_COMPARISON_CONFIG`。保持任务、角色指令、DSH、工具和断言一致，轮换执行顺序，每次使用新目录。保留失败样本。核对 `report.json` 中的模型、推理档位、`formal_reads` 和 `inbox_lists`，并从实际请求、原生记录与 Room 消息核对交付顺序和副作用。
+
+远程两端在 D4a 隔离子 shell 内按后端分别执行。短文本私信用 `-page` 和无后缀分别从直接交付与主动读取开始。以下额外场景从直接交付开始。无更新与更正的计时对照按同一后端交替三轮，保留未触发与失败的原始记录。
+
+```sh
+export TEAMX_D4B_OUTPUT="$(mktemp -d "$PWD/.local/d6d-worker-XXXXXXXX")"
+for backend in d6b-codex d6c-claude; do
+  for scenario in unchanged burst withdraw finish; do
+    TEAMX_REMOTE_MEMBER_REAL="$backend-$scenario" go test -tags=e2e -count=1 -v ./internal/room \
+      -run '^TestRemoteMemberManagedReal$' -timeout=5m
+  done
+done
+```
+
+- `unchanged` 在历史查询成功后直接返回。一次位置查询，无追加页，只发布 OLD。跳过历史查询的样本无法测量开销。
+- `burst` 在同一次工具回包前依次提交 MID 和 NEW。第一轮不交接新增页，下一轮用独立 Call 按顺序接收两条，只发布 NEW。检查旧发送尝试及拒绝原因。
+- `withdraw` 要求原执行正式读取撤回且零发布。`finish` 等无工具步骤已退出、退出回执未提交时再追加，由下一轮接收。
+- `empty_update_us` 只计 WorkerLink 服务端返回空更新的处理时间，不含网络。连续两条不符合追加条件时也会返回空更新，须与无消息组分开。`confirmed_ms` 从第一条补充创建计到服务端处理完对应页的成功证明。另列原生步骤、工具、模型活动、发布和设备结清。模型活动无法代表完整网络请求次数。
+
 D4d 的切换对照在同一线程的重启前后依次直接交付单条、强制主动读取两条、直接交付单条。另检查仅通知时自主选流，以及混合群聊和发送中断。五个真实场景都使用上面的隔离子 shell。`claude-group` 另用已配置的内置 DSH。以下受控用例无需模型。
 
 ```sh

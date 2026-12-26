@@ -687,4 +687,4 @@ func (w *worker) Close(ctx context.Context) error {
 	return err
 }
 
-var ErrPending = errors.New("Codex process or command exit unconfirmed")
+var ErrPending = fmt.Errorf("Codex process or command %w", agent.ErrExitPending)

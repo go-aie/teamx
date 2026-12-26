@@ -13,13 +13,17 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
-	"github.com/go-aie/teamx/builtin/agents/codex"
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/codeapi"
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/persistence"
+)
+
+var (
+	errRemotePublicationUnknown = errors.New(link.PublicationUnknown)
+	errRemotePageUnconfirmed    = errors.New("original Room page awaits proof; restore the original session")
 )
 
 type remoteFactory struct {
@@ -147,7 +151,7 @@ func readRemote(dir string) (remoteSession, error) {
 			// Unified input keeps committed messages in the published segments.
 			room, err := readPublishedRoom(filepath.Join(dir, "..", "..", ".."), v.Binding.RoomIdentity)
 			if v.Operation != "" && v.Operation != p.Operation || v.Page != nil && v.Page.Interrupted != nil && p.Operation != v.Page.Interrupted.Operation || err != nil || !p.committed(room, v.Binding.MemberIdentity) {
-				return v, fmt.Errorf("%w: %s (%s)", codex.ErrPending, link.PublicationUnknown, p.ID)
+				return v, fmt.Errorf("%w (%s)", errRemotePublicationUnknown, p.ID)
 			}
 			v.Publication = nil
 		}
@@ -181,14 +185,14 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	}
 	p := m.workers.get(v.Device)
 	if p == nil {
-		return codex.ErrPending
+		return agent.ErrExitPending
 	}
 	status := p.Status()
 	if v.Binding.UserID != status.Scope.Account || v.Binding.SpaceID != status.Scope.Space {
 		return ErrIdentity
 	}
 	if status.Device != v.Device || !v.completed(status) {
-		return codex.ErrPending
+		return agent.ErrExitPending
 	}
 	if v.Member != "" {
 		v.Operation, v.Request = "", ""
@@ -219,7 +223,7 @@ func (f remoteFactory) checkSettled(v remoteSession) error {
 		return ErrIdentity
 	}
 	if v.Operation != "" && (f.proxy == nil || f.device != v.Device || !v.completed(f.proxy.Status())) {
-		return codex.ErrPending
+		return agent.ErrExitPending
 	}
 	return nil
 }
@@ -229,7 +233,7 @@ func (f remoteFactory) CheckReset(dir string) error {
 		return err
 	}
 	if v.Page != nil && !v.Page.Confirmed {
-		return codex.ErrPending
+		return errRemotePageUnconfirmed
 	}
 	return f.checkSettled(v)
 }
@@ -252,7 +256,7 @@ func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 		return ErrIdentity
 	}
 	if v.Operation != "" && (f.proxy == nil || !v.completed(f.proxy.Status())) {
-		return codex.ErrPending
+		return agent.ErrExitPending
 	}
 	return nil
 }
@@ -331,7 +335,7 @@ func (c *remoteComponent) Close(ctx context.Context) error {
 		use, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if c.proxy.WaitSettled(use, c.state.Operation) != nil || !c.state.completed(c.proxy.Status()) {
-			return codex.ErrPending
+			return agent.ErrExitPending
 		}
 		c.state.Operation, c.state.Request = "", ""
 		return c.save()
@@ -369,8 +373,11 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	if c.state.Member != "" && c.state.Operation != "" && c.state.Publication == nil && c.state.completed(c.proxy.Status()) {
 		c.state.Operation, c.state.Request = "", ""
 	}
-	if c.state.Operation != "" || c.state.Publication != nil {
-		return zero, codex.ErrPending
+	if c.state.Publication != nil {
+		return zero, errRemotePublicationUnknown
+	}
+	if c.state.Operation != "" {
+		return zero, agent.ErrExitPending
 	}
 	var base link.Snapshot
 	var applied string
@@ -497,7 +504,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 		}
 	}
 	if c.state.Publication != nil {
-		err = errors.Join(err, errors.New(link.PublicationUnknown))
+		err = errors.Join(err, errRemotePublicationUnknown)
 	}
 	result = link.FinishActivity(result, job.ToolTiming)
 	result.ActivitySummary = true

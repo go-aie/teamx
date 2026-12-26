@@ -241,8 +241,27 @@ func TestRemoteMemberV1PendingSession(t *testing.T) {
 	if err := backend.checkTurnInput(t.Context(), UnreadChanged{MemberIdentity: id, Inbox: &agent.InboxInput{Through: 1}}); !errors.Is(err, ErrIdentity) {
 		t.Fatal("room-text member accepted Inbox", err)
 	}
-	if err := backend.selectedFactory().CheckResumeConfig(launchOptions(launch)); !errors.Is(err, codex.ErrPending) {
-		t.Fatal("expected compatible session awaiting original exit", err)
+	factory := backend.selectedFactory()
+	waiting := backendRecovery{remoteExitReady: func() bool { return false }}
+	for _, err := range []error{factory.CheckResume(dir), factory.CheckResumeConfig(launchOptions(launch))} {
+		if err != agent.ErrExitPending || (backendRecovery{}).permitsResume(err) || !waiting.permitsResume(err) {
+			t.Fatal("expected compatible session awaiting original exit", err)
+		}
+		if waiting.permitsResume(errors.Join(err, ErrIdentity)) || waiting.permitsResume(fmt.Errorf("blocked: %w", err)) {
+			t.Fatal("deferred a recovery failure beyond the original exit")
+		}
+	}
+	// Even after exit, a missing page receipt blocks reset independently.
+	v.Operation, v.Request, v.Page.Confirmed = "", "", false
+	data, err = json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "remote.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := factory.CheckReset(dir); !errors.Is(err, errRemotePageUnconfirmed) || errors.Is(err, agent.ErrExitPending) {
+		t.Fatal("unconfirmed input allowed reset or required another exit", err)
 	}
 	delete(svc.dshProfiles, runner.Profile)
 	if err := svc.memberBackend(runner).CheckRun(); err == nil {
@@ -1124,8 +1143,12 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 		}
 		factory := remoteFactory{device: v.Device, proxy: d.proxy}
 		for _, check := range []func(string) error{factory.CheckResume, factory.CheckReset} {
-			if e := check(dir); msg != want && !errors.Is(e, codex.ErrPending) || msg == want && e != nil {
-				t.Fatal("incorrect publication gate", e)
+			e := check(dir)
+			if msg == want && e != nil {
+				t.Fatal("committed publication blocked", e)
+			}
+			if msg != want && (!errors.Is(e, errRemotePublicationUnknown) || errors.Is(e, agent.ErrExitPending)) {
+				t.Fatal("unknown publication must block independently of exit", e)
 			}
 		}
 		if err = d.m.reconcileClosedWorker(opts, j.Binding.Generation, state.Members[0].Runner); (err == nil) != (msg == want) {
@@ -1289,7 +1312,7 @@ func testRemoteWithoutThread(t *testing.T) {
 	}
 	t.Run("missing-exit", func(t *testing.T) {
 		m := open(t, image)
-		if !d.proxy.Status().Pending(before.Operation) || d.proxy.Status().Capacity != 0 || !errors.Is(m.checkRoomSettled(d.id.RoomID), codex.ErrPending) {
+		if !d.proxy.Status().Pending(before.Operation) || d.proxy.Status().Capacity != 0 || !errors.Is(m.checkRoomSettled(d.id.RoomID), agent.ErrExitPending) {
 			t.Fatal("unjoined operation released")
 		}
 	})
@@ -1517,13 +1540,19 @@ func (d remoteDM) rotateRecovery(t *testing.T, generation string) {
 }
 
 func TestRemoteMemberRunningInput(t *testing.T) {
-	runRemoteMemberRunningInput(t, httptest.NewTLSServer)
+	for _, scenario := range []string{"read", "unread", "after-offer"} {
+		t.Run(scenario, func(t *testing.T) {
+			runRemoteMemberRunningInput(t, scenario, httptest.NewTLSServer)
+		})
+	}
 }
 
-func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptest.Server) {
+func runRemoteMemberRunningInput(t *testing.T, scenario string, serve func(http.Handler) *httptest.Server) {
 	t.Helper()
 	var d remoteDM
 	ready, resume := make(chan struct{}), make(chan struct{})
+	offered, posted := make(chan struct{}), make(chan struct{})
+	var original link.Job
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		fail := func(v ...any) (agent.TurnResult, error) { t.Error(v...); return agent.TurnResult{}, ErrRequest }
 		event := func(e link.Event, ok bool) link.Reply {
@@ -1536,9 +1565,36 @@ func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptes
 			}
 			return v
 		}
-		if j.Runtime != "current" || !j.RunningInput || j.Resume || j.Inbox != nil {
+		if j.Runtime != "current" || !j.RunningInput || j.Inbox != nil {
 			return fail("wrong contract")
 		}
+		publish := func(ok bool) {
+			v := event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"NEW"}`}, ok)
+			if !ok && !strings.Contains(v.Failure, "Message not sent") {
+				t.Error("missing stale reply rejection", v.Failure)
+			}
+		}
+		if j.Resume {
+			if scenario == "read" || j.ID == original.ID || j.Call == original.Call || j.Work == "" || j.Work == original.Work || j.Recovery != nil {
+				return fail("unread input must start independent work")
+			}
+			next := event(link.Event{Kind: "page", Call: j.Call}, true).Page
+			want, through := "correction", uint64(2)
+			if scenario == "after-offer" {
+				want, through = "latest", 3
+			}
+			if next == nil || next.More || !strings.Contains(next.Body, want) {
+				return fail("missing deferred message")
+			}
+			room, err := d.svc.store.LoadRoom()
+			if err != nil || room.Members[0].ReadThrough != through-1 || room.LatestSeq != through {
+				return fail("wrong consumption or stale publication", err)
+			}
+			event(link.Event{Kind: "proof", Call: j.Call, Body: next.Body}, true)
+			publish(true)
+			return agent.TurnResult{StopReason: "end_turn"}, nil
+		}
+		original = j
 		check := link.Event{Kind: "input_update", Call: j.Call}
 		event(check, false)
 		first := event(link.Event{Kind: "page", Call: j.Call}, true)
@@ -1562,14 +1618,26 @@ func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptes
 		if u == nil || u.Stream != roomStreamRef(d.id) || u.Through != 2 || u.Call == j.Call {
 			return fail("wrong update", u)
 		}
+		if scenario == "after-offer" {
+			close(offered)
+			select {
+			case <-ctx.Done():
+				return agent.TurnResult{}, ctx.Err()
+			case <-posted:
+			}
+		}
 		if again := event(check, true).Update; again == nil || *again != *u {
 			return fail("changed offer")
+		}
+		if scenario == "unread" {
+			publish(false)
+			return agent.TurnResult{StopReason: "end_turn"}, nil
 		}
 		read := link.Event{Kind: "inbox_read", Call: u.Call, Input: `{"stream_ref":"other"}`}
 		event(read, false)
 		read.Input = fmt.Sprintf(`{"stream_ref":%q}`, u.Stream)
 		second := event(read, true)
-		if second.Page == nil || second.Page.More || !strings.Contains(second.Page.Body, "correction") {
+		if second.Page == nil || second.Page.More || !strings.Contains(second.Page.Body, "correction") || strings.Contains(second.Page.Body, "latest") {
 			return fail("missing correction")
 		}
 		event(read, false)
@@ -1592,7 +1660,7 @@ func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptes
 		proof.Call = u.Call
 		event(proof, true)
 		event(read, false)
-		event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"NEW"}`}, true)
+		publish(scenario == "read")
 		return agent.TurnResult{StopReason: "end_turn"}, nil
 	}
 	d = newRemoteInstance(t, false, "current", func(p *server.Proxy, key string, scope link.Scope) {
@@ -1609,9 +1677,22 @@ func runRemoteMemberRunningInput(t *testing.T, serve func(http.Handler) *httptes
 	first := recoveryWork(t, d)
 	user := d.post(t, "correction")
 	close(resume)
+	if scenario == "after-offer" {
+		select {
+		case <-offered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no update offered")
+		}
+		user = d.post(t, "latest")
+		close(posted)
+	}
 	d.check(t, time.Now(), user, "NEW", 5*time.Second)
 	w := recoveryWork(t, d)
-	if w.WorkID != first.WorkID || w.Closure == nil || w.Closure.Execution != first.CurrentExecution || w.Closure.EndKind != "end_turn" || len(first.Pages) != 1 {
+	if scenario != "read" {
+		if w.WorkID == first.WorkID || w.Closure == nil || w.Closure.Execution.Turn != 2 || w.Closure.EndKind != "end_turn" {
+			t.Fatal("deferred input did not close on the next turn")
+		}
+	} else if w.WorkID != first.WorkID || w.Closure == nil || w.Closure.Execution != first.CurrentExecution || w.Closure.EndKind != "end_turn" || len(first.Pages) != 1 {
 		t.Fatal("lost original work or changed execution")
 	}
 }
