@@ -842,7 +842,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 				default:
 					return zero, ErrIdentity
 				}
-				if !fresh || (j.Recovery.PreviousFailure != "") != automatic || (j.Recovery.ExitFailure() == link.ErrMemberHistoryMissing.Error()) != (mode == "missing") || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
+				if !fresh || j.Call == old.job.Call || j.ID == old.job.ID || (j.Recovery.PreviousFailure != "") != automatic || (j.Recovery.ExitFailure() == link.ErrMemberHistoryMissing.Error()) != (mode == "missing") || j.Recovery.Operation != old.job.ID || j.Recovery.Request != link.Digest(old.job) || j.Recovery.Call != old.job.Call || j.Recovery.ContextDigest != link.Fingerprint(body) || j.Binding.Generation == old.job.Binding.Generation || j.Resume || body == old.body {
 					return zero, ErrIdentity
 				}
 				for _, bad := range []link.Event{
@@ -1315,10 +1315,11 @@ func testRemoteWithoutThread(t *testing.T) {
 		t.Fatal("original confirmed page rejected")
 	}
 	for name, change := range map[string]func(*memberCheckpoint, *workContinuation){
-		"call":    func(p *memberCheckpoint, _ *workContinuation) { p.Call = rand.Text() },
-		"body":    func(p *memberCheckpoint, _ *workContinuation) { p.Body = link.Fingerprint("truncated") },
-		"member":  func(_ *memberCheckpoint, w *workContinuation) { w.AgentID = "other" },
-		"missing": func(_ *memberCheckpoint, w *workContinuation) { w.Pages[0].Locations = w.Pages[0].Locations[:1] },
+		"call":     func(p *memberCheckpoint, _ *workContinuation) { p.Call = rand.Text() },
+		"body":     func(p *memberCheckpoint, _ *workContinuation) { p.Body = link.Fingerprint("truncated") },
+		"member":   func(_ *memberCheckpoint, w *workContinuation) { w.AgentID = "other" },
+		"evidence": func(_ *memberCheckpoint, w *workContinuation) { w.Pages[0].Evidence = nil },
+		"missing":  func(_ *memberCheckpoint, w *workContinuation) { w.Pages[0].Locations = w.Pages[0].Locations[:1] },
 		"order": func(_ *memberCheckpoint, w *workContinuation) {
 			locations := w.Pages[0].Locations
 			locations[0], locations[1] = locations[1], locations[0]

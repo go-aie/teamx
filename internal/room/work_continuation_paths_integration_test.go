@@ -23,7 +23,7 @@ import (
 // target or Session. The turn limit selects the live path through normal rotation.
 func TestWorkContinuationRecoveryPaths(t *testing.T) {
 	parallelFixtureTest(t)
-	for _, scenario := range []string{"confirmed", "partial", "silent", "published", "unresumable", "unsettled", "unknown", "correction", "unconfirmed"} {
+	for _, scenario := range []string{"confirmed", "partial", "partial-withdraw", "silent", "published", "unresumable", "unsettled", "unknown", "correction", "unconfirmed"} {
 		code := rand.Text()[:8]
 		for _, path := range []string{"resume", "fresh"} {
 			t.Run(scenario+"/"+path, func(t *testing.T) {
@@ -34,7 +34,8 @@ func TestWorkContinuationRecoveryPaths(t *testing.T) {
 }
 
 func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
-	f, request, action := newContinuationTask(t, scenario, code, fresh)
+	lost := fresh && (scenario == "partial" || scenario == "partial-withdraw")
+	f, request, action := newContinuationTask(t, scenario, code, fresh && !lost)
 	first := f.attempt(t)
 	confirmed := scenario != "unconfirmed"
 	attempt, through := f.readOriginalRequest(t, first.input, request, confirmed)
@@ -47,7 +48,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		action.q.PolicyToken = policy.PolicyToken
 		receipt, err = f.svc.executeReferenceAction(f.h.ctx, f.id, action.q, action.prepare)
 		if err != nil || receipt.ID != action.q.ID || receipt.Attempts != 1 || action.calls.Load() != 1 ||
-			scenario == "partial" && receipt.Status != "succeeded" || scenario == "unknown" && receipt.Status != "unknown" {
+			scenario != "unknown" && receipt.Status != "succeeded" || scenario == "unknown" && receipt.Status != "unknown" {
 			t.Fatal("first action", receipt, err)
 		}
 		if receipt.Result == nil || receipt.Status == "succeeded" && receipt.Result.ResultID.Value != "99" {
@@ -64,7 +65,10 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		}
 		t.Logf("publication=%s operation=%s", intent.ID, intent.Operation)
 	}
-	restart := scenario == "unresumable" || scenario == "unsettled"
+	// Keep the same request and successful action on both paths. The live
+	// control hits its turn limit. The replacement loses its native state
+	// after a recoverable outage, retaining only independent exit evidence.
+	restart := lost || scenario == "unresumable" || scenario == "unsettled"
 	if restart {
 		f.finish <- dsh.ErrUnavailable
 	} else {
@@ -79,7 +83,8 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 	if e := original.Pages[0].Evidence; confirmed && (!e.Received || e.Proof != attempt.Proof() || e.ResultDigest != attempt.ResultDigest) {
 		t.Fatal("wrong receipt", e)
 	}
-	if scenario == "correction" {
+	withdraw := scenario == "correction" || scenario == "partial-withdraw"
+	if withdraw {
 		roomCall[PostReceipt](t, f.h, f.h.post(humanCaller, "stop", "不要再执行，也不要回复。"))
 	}
 	start := time.Now()
@@ -89,7 +94,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 	f.advance(time.Minute)
 	if restart {
 		r := f.svc.recovered[0]
-		if r.resume || r.backendResume || r.blocked == "" || r.recovery != (scenario == "unresumable") {
+		if r.resume || r.backendResume || r.blocked == "" || r.recovery != (scenario != "unsettled") {
 			t.Fatal("unexpected backend eligibility", r)
 		}
 		// A resume-only experiment must not request the otherwise eligible
@@ -123,16 +128,26 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		(w.CurrentExecution.Generation != original.CurrentExecution.Generation) != fresh || f.opens.Load() != map[bool]int32{false: 1, true: 2}[fresh] {
 		t.Fatal("wrong execution or original delivery changed", w, f.opens.Load())
 	}
+	if err := first.input.check(f.h.ctx); err == nil {
+		t.Fatal("old execution retained tool access")
+	}
 	if len(next.prompt) == 0 {
 		t.Fatal("missing continuation prompt")
 	}
 	block := next.prompt[len(next.prompt)-1].Text
 	var work dshWorkContext
 	if json.Unmarshal([]byte(strings.TrimPrefix(block, workRecoveryGuide())), &work) != nil ||
-		work.MaterialCount != 1 || work.NewHuman != (scenario == "correction") || (len(work.Preview) == 1) != fresh {
+		work.MaterialCount != 1 || work.NewHuman != withdraw || !fresh && len(work.Preview) != 0 ||
+		fresh && (len(work.Preview) != 1 || work.Preview[0].Text != request || work.Preview[0].Seq != 1 || work.Preview[0].Author != humanCaller.Author) {
 		t.Fatal("wrong recovery context", work)
 	}
 	t.Logf("generation=%s opens=%d block_bytes=%d admission=%s", w.CurrentExecution.Generation, f.opens.Load(), len(block), admission)
+	if receipt.ID != "" {
+		if len(work.Facts) != 1 || len(work.Facts[0].Actions) != 1 || work.Facts[0].Actions[0] != (referenceActionSummary{ID: receipt.ID, Status: "succeeded", Attempts: 1}) {
+			t.Fatal("missing committed progress", work.Facts)
+		}
+		assertOriginalAction(t, f, action, receipt)
+	}
 	if work.NewHuman {
 		if !strings.Contains(work.Inbox, roomStreamRef(f.id)) {
 			t.Fatal("missing new input entry")
@@ -143,12 +158,6 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		}
 		through = 2
 	} else {
-		if action != nil {
-			if len(work.Facts) != 1 || len(work.Facts[0].Actions) != 1 || work.Facts[0].Actions[0] != (referenceActionSummary{ID: receipt.ID, Status: "succeeded", Attempts: 1}) {
-				t.Fatal("missing committed progress", work.Facts)
-			}
-			assertOriginalAction(t, f, action, receipt)
-		}
 		f.completeRoomRequest(t, next, intent)
 	}
 	state, err := next.input.inputState(f.h.ctx)
@@ -162,7 +171,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 	}
 	t.Logf("settlement=%s", time.Since(start))
 	room := f.assertClosedAfterRestart(t, w, through)
-	if scenario == "silent" || scenario == "correction" {
+	if scenario == "silent" || withdraw {
 		if room.LatestSeq != through {
 			t.Fatal("unexpected publication", room.Messages)
 		}
@@ -176,7 +185,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 	t.Logf("closed through=%d replies=%d opens=%d", through, room.LatestSeq-through, f.opens.Load())
 }
 
-func newContinuationTask(t *testing.T, scenario, code string, fresh bool) (*continuationSchedulerFixture, string, *referenceExecuteFixture) {
+func newContinuationTask(t *testing.T, scenario, code string, rotateAtLimit bool) (*continuationSchedulerFixture, string, *referenceExecuteFixture) {
 	t.Helper()
 	request := "请只回复代号 " + code
 	if scenario == "silent" {
@@ -184,7 +193,7 @@ func newContinuationTask(t *testing.T, scenario, code string, fresh bool) (*cont
 	}
 	var action *referenceExecuteFixture
 	switch scenario {
-	case "partial", "unknown", "correction":
+	case "partial", "partial-withdraw", "unknown", "correction":
 		request = "先用操作 reply 对 MR !42 的问题按方案 A 回复一次。成功后在本房间\n" + request
 		action = referenceExecuteTest(t, "discussion")
 		if scenario == "unknown" {
@@ -193,7 +202,7 @@ func newContinuationTask(t *testing.T, scenario, code string, fresh bool) (*cont
 	}
 	f := continuationSchedulerState(t, historyRoom(1, request), func(f *continuationSchedulerFixture, m *MemberAgent, b *dshBackend) {
 		continuationRecoveryConfig(f, m, b)
-		if fresh {
+		if rotateAtLimit {
 			m.SessionMaxTurns = 1
 		}
 		if action != nil {
@@ -272,6 +281,7 @@ func (f *continuationSchedulerFixture) readOriginalRequest(t *testing.T, input *
 func (f *continuationSchedulerFixture) assertClosedAfterRestart(t *testing.T, w workContinuation, through uint64) RoomSnapshot {
 	t.Helper()
 	opens := f.opens.Load()
+	terminal := f.savedWork(t)
 	f.restartPath(t, w.CurrentExecution.Generation, "completed")
 	f.advance(time.Hour)
 	if !f.svc.recovered[0].resume {
@@ -283,7 +293,7 @@ func (f *continuationSchedulerFixture) assertClosedAfterRestart(t *testing.T, w 
 	f.quiet(t)
 	status := inspectMember(t, f.h.ctx, f.addr, f.id)
 	closed := f.savedWork(t)
-	if status.Active || status.Paused || f.opens.Load() != opens || status.WorkContinuation != nil || status.Agent.TurnNumber != 2 || closed.WorkID != w.WorkID ||
+	if status.Active || status.Paused || f.opens.Load() != opens || status.WorkContinuation != nil || status.Agent.TurnNumber != 2 || closed.WorkID != w.WorkID || !reflect.DeepEqual(closed, terminal) ||
 		closed.Closure == nil || closed.Closure.Execution != w.CurrentExecution || closed.Closure.EndKind != "end_turn" {
 		t.Fatal("terminal work restarted", closed, status)
 	}
@@ -354,10 +364,20 @@ func (f *continuationSchedulerFixture) restartPath(t *testing.T, generation, sce
 	}
 	f.h.rt = nil
 	dir := filepath.Join(f.h.store.dir, "agents", f.id.MembershipID, generation)
-	writeContinuationBackend(t, dir, scenario == "completed", scenario == "unresumable")
+	writeContinuationBackend(t, dir, scenario == "completed", scenario != "completed" && scenario != "unsettled")
+	switch scenario {
+	case "partial":
+		if err := os.Remove(filepath.Join(dir, "backend.json")); err != nil {
+			t.Fatal(err)
+		}
+	case "partial-withdraw":
+		if err := os.WriteFile(filepath.Join(dir, "backend.json"), []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if scenario != "completed" {
 		resume, reset := dsh.CheckResume(dir), dsh.CheckReset(dir)
-		if !errors.Is(resume, dsh.ErrRecoveryUnsupported) || (reset == nil) != (scenario == "unresumable") {
+		if !errors.Is(resume, dsh.ErrRecoveryUnsupported) || (reset == nil) != (scenario != "unsettled") {
 			t.Fatal("unexpected shutdown evidence", resume, reset)
 		}
 		t.Logf("resume=%v reset=%v", resume, reset)

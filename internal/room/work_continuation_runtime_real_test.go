@@ -68,6 +68,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				independent := q.Model == "independent"
 				continuation := false
 				tools := 0
+				var lastTool json.RawMessage
 				for _, m := range q.Messages {
 					if strings.Contains(string(m.Content), "Input work continuation:") {
 						continuation = true
@@ -77,6 +78,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 					}
 					if m.Role == "tool" {
 						tools++
+						lastTool = m.Content
 					}
 				}
 				mu.Lock()
@@ -104,6 +106,11 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 					if continuation {
 						command := "cat effect.txt"
 						if tools == 1 {
+							if !bytes.Contains(lastTool, []byte("committed")) {
+								t.Errorf("original effect not verified by the continuation: %s", lastTool)
+								http.Error(w, "unverified effect", http.StatusBadRequest)
+								return
+							}
 							command = "printf finished >> subsequent.txt"
 						}
 						args = map[string]any{"command": command, "description": "Verify original effect and finish only the remaining step"}
@@ -209,6 +216,16 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 			if err := os.Mkdir(independentProfile.Workspace, 0700); err != nil {
 				t.Fatal(err)
 			}
+			resources := newExecutionResources(executionResourceLimits{Sessions: 2})
+			checkReleased := func() {
+				t.Helper()
+				resources.mu.Lock()
+				defer resources.mu.Unlock()
+				if resources.sessions != 0 || len(resources.users) != 0 || len(resources.spaces) != 0 {
+					t.Error("Session capacity not returned after shutdown", resources.sessions)
+				}
+			}
+			defer checkReleased()
 			var opens atomic.Int32
 			var oldDir string
 			start := func() {
@@ -218,6 +235,7 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 					inboxMode = "cli"
 				}
 				config := serviceConfig{unifiedInputs: true, persistentScheduling: true, access: access, endpoint: endpoint, cliPath: runningInputCLI(t), maxTurns: 16, inboxMode: inboxMode, dshTurnTimeout: 4 * time.Minute, dshProfiles: map[string]dshProfile{state.Members[0].Runner.Profile: profile, "independent": independentProfile}}
+				config.executionResources = resources
 				if execution != nil {
 					config.execution = execution.ForSpace(access.space.OwnerUserID, access.space.SpaceID)
 				}
@@ -327,6 +345,19 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				if !backendCleanupSettled(err) {
 					t.Fatal("restart before shutdown settled", err)
 				}
+				checkReleased()
+				if mode == "cli-restart" {
+					// Retain the independent exit receipt and the original workspace,
+					// but make the native Session unavailable before reopening Room.
+					for _, name := range []string{"backend.json", "home"} {
+						if err := os.Rename(filepath.Join(oldDir, name), filepath.Join(dir, "original-"+name)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if dsh.CheckResume(oldDir) == nil || dsh.CheckReset(oldDir) != nil {
+						t.Fatal("expected an unavailable Session with a settled process")
+					}
+				}
 				if mode == "instructions-upgrade" {
 					oldEvidence, err = os.ReadFile(filepath.Join(oldDir, "backend.json"))
 					if err != nil {
@@ -381,8 +412,14 @@ func TestWorkContinuationRealRuntimeFailure(t *testing.T) {
 				t.Fatal("remaining step failed", string(remaining), err)
 			}
 			var receipt workContinuation
-			if err := readSnapshot(filepath.Join(svc.store.dir, "agents", id.MembershipID, "continuation.json"), &receipt, workContinuationBytes); err != nil || receipt.WorkID != root || receipt.AutoResumeAttempts != 1 || receipt.Closure == nil {
+			if err := readSnapshot(filepath.Join(svc.store.dir, "agents", id.MembershipID, "continuation.json"), &receipt, workContinuationBytes); err != nil || receipt.WorkID != root || receipt.AutoResumeAttempts != 1 || receipt.Closure == nil ||
+				receipt.Origin.Execution.Generation != first.CurrentGeneration || receipt.CurrentExecution.Generation != done.CurrentGeneration ||
+				receipt.Closure.Execution != receipt.CurrentExecution || receipt.Closure.EndKind != "end_turn" {
 				t.Fatal(receipt, err)
+			}
+			room, err = svc.store.LoadRoom()
+			if err != nil || room.Members[0].ReadThrough != 1 || room.LatestSeq != 1 {
+				t.Fatal("changed consumption or unexpected publication", err)
 			}
 			other := inspectMember(t, t.Context(), svc.target(otherID.MembershipID), otherID)
 			independentEffect, err := os.ReadFile(filepath.Join(independentProfile.Workspace, "independent.txt"))

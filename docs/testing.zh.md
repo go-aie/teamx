@@ -610,6 +610,17 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Agent 输入工作续办
 
+[同一 Work 独立续办](../internal/room/work_continuation_paths_integration_test.go)先跑两条调度路径和跨执行更正回归。最后一条使用配置中的本机 DSH、真实 Shell 和隔离工作区，模型上游为回环固定响应。CLI 重启组只移走本次测试的原会话，保留退出回执。核对原写入和剩余写入各一次、Work 结清与名额归还。
+
+```sh
+go test -tags=integration -count=3 -v ./internal/room -run '^TestWorkContinuationRecoveryPaths$'
+go test -race -count=1 ./internal/room -run '^Test(HistoryRecoveryFixedViewDirectoryAndContext|RemoteMemberProofContinuation|RemoteMemberRunningInput)$'
+mkdir -p .local
+out=$(mktemp -d "$PWD/.local/d2g-XXXXXXXX")
+TEAMX_WORK_RUNTIME_REAL=1 TEAMX_INPUT_COMPARISON_CONFIG="$PWD/.teamx/config.toml" TEAMX_DSH_OUTPUT="$out/runtime" \
+  go test -race -tags=e2e -count=1 -timeout=12m -v ./internal/room -run '^TestWorkContinuationRealRuntimeFailure$/^(mcp|cli-restart|instructions-upgrade)$'
+```
+
 本地验证实例能力和旧端回退时，先跑 WorkerLink 两端，再跑 Room 的混合设备与恢复场景。夹具在同一连接上提供 Claude Code 和两个 Codex 版本，覆盖重连、预检变化、错实例、退出结清、旧线程、停止与撤权。DSH 用本地装配单独复核。以下命令无需模型账号。
 
 ```sh

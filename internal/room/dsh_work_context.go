@@ -141,16 +141,18 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*ds
 	// Fresh Sessions get a bounded original human-request preview; same-Session
 	// attempts retain their context and receive only progress and valid entries.
 	if fresh {
-		original := map[uint64]bool{}
-		for _, page := range v.Pages {
-			if page.Evidence != nil && page.Kind == "room" && page.Execution == v.Origin.Execution {
-				for _, l := range page.Locations {
-					original[l.Seq] = true
+		// Use the same verified positions as request_read_cursor. A later
+		// attempt may already have consumed a correction to the initial request.
+		delivered := map[uint64]bool{}
+		for _, stream := range streams {
+			if stream.provider == "room" {
+				for _, l := range stream.locations {
+					delivered[l.Seq] = true
 				}
 			}
 		}
 		for _, m := range room.Messages {
-			if original[m.Seq] && workHumanRequest(m) {
+			if delivered[m.Seq] && workHumanRequest(m) {
 				view, fits := s.service.workRequestPreview(m)
 				if len(w.Preview) < 4 && fits {
 					w.Preview = append(w.Preview, view)

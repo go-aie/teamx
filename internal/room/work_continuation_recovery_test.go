@@ -138,6 +138,16 @@ func TestWorkContinuationRecoveryEmptyInboxAndThreshold(t *testing.T) {
 	}
 }
 
+// Backoff starts at the terminal checkpoint, not at fixture setup. A
+// failure before the next Prompt cannot rely on attempt() ticking the clock.
+func (f *continuationSchedulerFixture) advanceToWorkRetry(t *testing.T, status MemberStatus) {
+	t.Helper()
+	if status.WorkContinuation == nil || status.WorkContinuation.NextAt.IsZero() {
+		t.Fatal("missing recovery deadline", status)
+	}
+	f.clock.Store(status.WorkContinuation.NextAt.UnixNano())
+}
+
 func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
 	// Four-slot execution exposed an intermittent recovery-settlement timeout.
 	// Keep the original timing contract serial until that path is isolated.
@@ -170,13 +180,7 @@ func TestWorkContinuationRecoveryFreshOpenFailure(t *testing.T) {
 			readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
 			root := inspectContinuation(t, a.input).WorkID
 			f.finish <- dsh.ErrUnavailable
-			// Work backoff starts at the terminal checkpoint. The fixture clock
-			// has been frozen since setup and Open fails before attempt can tick it.
-			first := f.settled(t, 1)
-			if first.WorkContinuation == nil || first.WorkContinuation.NextAt.IsZero() {
-				t.Fatal("missing recovery deadline", first)
-			}
-			f.clock.Store(first.WorkContinuation.NextAt.UnixNano())
+			f.advanceToWorkRetry(t, f.settled(t, 1))
 			second := f.settled(t, 2)
 			if second.WorkContinuation == nil || second.WorkContinuation.WorkID != root || second.WorkContinuation.AutoResumeAttempts != 0 {
 				t.Fatal(second)
@@ -217,8 +221,7 @@ func TestWorkContinuationRecoveryContinuesOriginalRotation(t *testing.T) {
 	readInputStream(t, a.input, "read", roomStreamRef(f.id), 20, true)
 	root := inspectContinuation(t, a.input).WorkID
 	f.finish <- dsh.ErrUnavailable
-	f.settled(t, 1)
-	f.advance(16 * time.Second)
+	f.advanceToWorkRetry(t, f.settled(t, 1))
 	failed := waitMember(t, f.h.ctx, f.addr, f.id, func(s MemberStatus) bool { return s.Rotation != nil && s.Rotation.Status == "failed" })
 	f.advance(time.Hour)
 	next := f.attempt(t)

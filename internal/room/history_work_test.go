@@ -79,6 +79,17 @@ func TestHistoryRecoveryFixedViewDirectoryAndContext(t *testing.T) {
 	if err != nil || len(blocks) != 1 || !strings.Contains(blocks[0].Text, w.Request) || !strings.Contains(blocks[0].Text, w.Directory) || !strings.Contains(blocks[0].Text, `"request_messages_not_supplied":1`) || strings.Contains(blocks[0].Text, "confirm consumption") {
 		t.Fatal(err, blocks)
 	}
+	// A correction confirmed by the second execution belongs to the same
+	// request when a third execution starts without either private Session.
+	if err := finishContinuationTest(h, s, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	s = admitContinuationTest(t, h, s, true)
+	fresh, err := s.continuationContext(h.ctx, true)
+	if err != nil || fresh.NewHuman || fresh.MaterialCount != 15 || fresh.PreviewOmitted != 0 ||
+		len(fresh.Preview) != 3 || fresh.Preview[2].Seq != 3 || fresh.Preview[2].Text != "NEW_RESTRICTION" {
+		t.Fatal("confirmed correction missing from fresh request", fresh, err)
+	}
 }
 
 func TestHistoryRecoverySurvivesUnrelatedPrefixReclamation(t *testing.T) {
