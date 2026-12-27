@@ -992,8 +992,11 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       row.title.textContent = tool ? `工具 · ${tool.title || tool.id || "未知调用"}` : event.kind === "thought" ? "思考" : "内部回复";
       row.status.textContent = tool ? statuses[tool.status] || tool.status || "状态未记录" : "";
       row.status.hidden = !tool;
+      const running = live && tool?.status === "in_progress";
+      row.status.classList.toggle("running", running);
+      row.status.classList.toggle("failed", tool?.status === "failed");
       const newest = !tool?.id || latest.get(tool.id) === event.seq;
-      duration(row.elapsed, newest ? tool?.elapsedMs : 0, live && tool?.status === "in_progress");
+      duration(row.elapsed, newest ? tool?.elapsedMs : 0, running);
       row.text.textContent = event.text || ""; row.text.hidden = !!tool;
       row.inputLabel.hidden = row.input.hidden = !tool?.input;
       row.outputLabel.hidden = row.output.hidden = !tool?.output;

@@ -123,6 +123,8 @@ try {
     assert.ok(await tool.evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.match(await tool.innerText(),/2分/);
     assert.match(await page.locator('#activity-elapsed').innerText(),/11分/);
+    assert.ok(await page.locator('#activity-previous').evaluate(el=>
+      el.getBoundingClientRect().bottom<=document.getElementById('activity-output-title').getBoundingClientRect().top));
     await page.locator('#activity-previous summary').click();
     assert.equal(await page.locator('#activity-previous-text').innerText(),'此前的工作已完成');
     assert.ok(await page.locator('#activity-body').evaluate(el=>el.scrollWidth<=el.clientWidth));

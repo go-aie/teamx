@@ -257,6 +257,7 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
 .activity-group {
   border-bottom:1px solid var(--line);
 }
+#activity-previous { border-bottom:0; }
 .activity-group>summary, .activity-tool-summary {
   display:flex;
   align-items:center;
@@ -298,6 +299,8 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
   margin:0;
 }
 .activity-event-status { margin-left:auto; }
+.activity-event-status.running { color:var(--accent); }
+.activity-event-status.failed { color:var(--danger); }
 .activity-event-elapsed { font-variant-numeric:tabular-nums; }
 .activity-event-status, .activity-event-elapsed {
   flex-shrink:0;
