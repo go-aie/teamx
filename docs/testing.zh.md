@@ -119,7 +119,7 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 2. **重新开始。** 对需要用户介入的路径，从用户看到的阻塞原因出发，通过正式入口核对原目标和当前授权，实际完成余项，验证已交付的结果只有一份、资源可再次使用。记录入口、人工步骤和耗时。只验证了阻塞时，此项仍未通过。
 3. **自动续办。** 对支持的路径，沿同一 Work 验证无需人工介入即可继续，分别记录原线程复用和换代结果。已有自动路径退化为手动处理仍算回归。
 
-能执行自主命令时，即使不支持自动续办，也要在正常结束后核对进程退出和名额归还。允许共用目录写入时，另测交接。让接手者写入目标，再触发旧执行尝试写入，核对最终内容。
+能执行自主命令时，即使不支持自动续办，也要在正常结束后核对受管任务退出和名额归还。串行 Room 的排队、取消和异常清理见[调度回归](../internal/room/turn_scheduler_test.go)，DSH 取消后等待工具退出见[生命周期回归](../internal/agent/dsh/lifecycle_test.go)。对已确认归属的未结任务验证冲突接手受阻，另测脱离管理后的写入风险。
 
 运行中用户输入的安装包能力验收使用[独立夹具](../scripts/agent_running_input_probe/README.zh.md)：固定 DSH、隔离 ACP profile、本地确定性模型及 SRT 最小文件探针，无真实模型凭据；它不进入日常组件测试，也不代表正式 Inbox 闭环或 Linux 交付通过。
 
@@ -133,10 +133,19 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 ```sh
 TEAMX_DSH_WORKSPACE_HANDOFF=1 go test -tags=e2e ./internal/room \
-  -run '^TestSerialWorkspaceHandoffRealDSH$' -count=1 -v
+  -run '^TestSerialWorkspaceHandoffRealDSH$/^(text|foreground)$' -count=1 -v
 ```
 
-`text` 中 A 只读取输入，`detached` 中 A 还启动一个脱离父命令的写入者。B 接手后写入 `new` 再发信号。读到 `newlate` 表示复现已知后写缺陷，用例会失败。命令未启动、信号缺失或写入者提前过期也不能算作通过。
+`text` 中 A 只读取输入。`foreground` 中 A 的前台命令先写 `old`，B 接手后写 `new`。分别保留 A 的活会话、轮换会话、正常关闭并在同一测试进程内重开服务。核对两名成员的读取游标、实际文件、旧代重置资格及 Session 占用。这里的成功只证明受测正常交接。
+
+**脱离管理的写入反例**单独运行，保留失败断言。
+
+```sh
+TEAMX_DSH_WORKSPACE_HANDOFF=1 go test -tags=e2e ./internal/room \
+  -run '^TestSerialWorkspaceHandoffRealDSH$/^detached$' -count=1 -v
+```
+
+三个交接点都由 B 写入 `new` 后再发信号，等待 A 的旧写入者释放文件锁。读到 `newlate` 表示旧命令仍能改写目标，用例会失败。命令未启动、信号缺失或写入者提前过期都不能算作通过。单凭 Session 释放或文件锁解除也不能证明所有后代已退出。
 
 ## 私信与默认助理
 

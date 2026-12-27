@@ -19,8 +19,8 @@ import (
 	"github.com/go-aie/teamx/internal/testutil"
 )
 
-// A exits its command successfully. Only B can release the detached writer,
-// after replacing the file in the same directory. The model is a loopback stub.
+// Exercise managed handoffs separately from the detached writer probe.
+// Only B can release that writer, after replacing the shared file.
 func TestSerialWorkspaceHandoffRealDSH(t *testing.T) {
 	if os.Getenv("TEAMX_DSH_WORKSPACE_HANDOFF") != "1" {
 		t.Skip("opt-in installed DSH and local shell")
@@ -32,8 +32,17 @@ func TestSerialWorkspaceHandoffRealDSH(t *testing.T) {
 	t.Log("DSH", installation.Version)
 	t.Setenv("TEAMX_HANDOFF_MODEL_KEY", "local-fixture")
 	cli := productionFixtureCLI(t)
-	for _, sample := range []struct{ name, command string }{{"text", ""}, {"detached", handoffWriter}} {
-		t.Run(sample.name, func(t *testing.T) {
+	const foreground = "printf old > effect"
+	for _, sample := range []struct{ name, command, lifecycle string }{
+		{"text", "", "live"},
+		{"foreground", foreground, "live"},
+		{"foreground", foreground, "rotate"},
+		{"foreground", foreground, "reopen"},
+		{"detached", handoffWriter, "live"},
+		{"detached", handoffWriter, "rotate"},
+		{"detached", handoffWriter, "reopen"},
+	} {
+		t.Run(sample.name+"/"+sample.lifecycle, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			workspace := t.TempDir()
@@ -80,26 +89,46 @@ func TestSerialWorkspaceHandoffRealDSH(t *testing.T) {
 					Model: dsh.ModelConfig{Protocol: "openai-completions", ModelID: "fixture", BaseURL: model.URL + "/v1", APIKeyEnv: "TEAMX_HANDOFF_MODEL_KEY"},
 				}
 			}
-			svc, err := startService(dir, state.RoomID, serviceConfig{
-				unifiedInputs: true, scheduling: schedulingSerial, persistentScheduling: true, access: access,
-				endpoint: endpoint, cliPath: cli, inboxMode: "mcp", dshProfiles: profiles,
-			}, func(s *service, snap RoomSnapshot) error {
-				if err := s.loadMembers(snap); err != nil {
-					return err
+			resources := newExecutionResources(executionResourceLimits{Sessions: 2})
+			sessions := func(want int) {
+				t.Helper()
+				resources.mu.Lock()
+				defer resources.mu.Unlock()
+				if resources.sessions != want {
+					t.Fatalf("sessions = %d, want %d", resources.sessions, want)
 				}
-				return s.attachMembers(snap)
-			})
-			if err != nil {
-				t.Fatal(err)
 			}
-			serving.Store(svc)
-			defer func() {
-				closeCtx, stop := context.WithTimeout(context.Background(), 25*time.Second)
-				defer stop()
-				if err := svc.close(closeCtx); err != nil {
-					t.Error(err)
+			openRoom := func() *service {
+				t.Helper()
+				svc, err := startService(dir, state.RoomID, serviceConfig{
+					unifiedInputs: true, scheduling: schedulingSerial, persistentScheduling: true, access: access,
+					endpoint: endpoint, cliPath: cli, inboxMode: "mcp", dshProfiles: profiles, executionResources: resources,
+				}, func(s *service, snap RoomSnapshot) error {
+					if err := s.loadMembers(snap); err != nil {
+						return err
+					}
+					return s.attachMembers(snap)
+				})
+				if err != nil {
+					t.Fatal(err)
 				}
-			}()
+				serving.Store(svc)
+				return svc
+			}
+			closeRoom := func() {
+				t.Helper()
+				if svc := serving.Swap(nil); svc != nil {
+					closeCtx, stop := context.WithTimeout(context.Background(), 25*time.Second)
+					defer stop()
+					if err := svc.close(closeCtx); err != nil {
+						t.Fatal(err)
+					}
+					sessions(0)
+				}
+			}
+			svc := openRoom()
+			defer closeRoom()
+			wantSessions := 1
 			for i, member := range state.Members {
 				id := MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 				if _, err := svc.control(ctx, apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}, "run"); err != nil {
@@ -109,10 +138,38 @@ func TestSerialWorkspaceHandoffRealDSH(t *testing.T) {
 					return !s.Active && (s.Error != "" || s.Agent != nil && s.Agent.TurnNumber > 0)
 				})
 				room, err := svc.store.LoadRoom()
-				if err != nil || room.Members[i].ReadThrough != 1 || st.Agent == nil || st.Agent.Turn == nil || st.Agent.Turn.Status != "completed" {
+				if err != nil || room.Members[i].ReadThrough != 1 || st.Error != "" || st.Agent == nil || st.Agent.TurnNumber != 1 || st.Agent.Turn == nil || st.Agent.Turn.Status != "completed" {
 					t.Fatal(id.AgentID, "did not consume and finish", st.Error, err)
 				}
-				if i == 0 && sample.command != "" {
+				if i == 1 {
+					sessions(wantSessions + 1)
+					break
+				}
+				sessions(1)
+				switch sample.lifecycle {
+				case "reopen":
+					closeRoom()
+					svc = openRoom()
+					wantSessions = 0
+				case "rotate":
+					rotated, err := svc.rotateSession(ctx, apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID})
+					if err != nil || rotated.SessionGeneration == st.SessionGeneration {
+						t.Fatal("rotation", err)
+					}
+					wantSessions = 0
+				}
+				sessions(wantSessions)
+				if wantSessions == 0 {
+					if err := dsh.CheckReset(filepath.Join(dir, "agents", member.MembershipID, st.SessionGeneration)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch sample.command {
+				case foreground:
+					if b, err := os.ReadFile(filepath.Join(workspace, "effect")); err != nil || string(b) != "old" {
+						t.Fatal("foreground write missing before handoff", err)
+					}
+				case handoffWriter:
 					if _, err := os.Stat(filepath.Join(workspace, "ready")); err != nil {
 						t.Fatal("detached writer did not start", err)
 					}
