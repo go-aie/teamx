@@ -164,6 +164,9 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 			}
 			if page.Next == nil {
 				if input.More {
+					// This receive job has settled. The saved More flag keeps
+					// work disabled until a later job confirms the final page.
+					r.StopReason = "end_turn"
 					return nil
 				}
 				break

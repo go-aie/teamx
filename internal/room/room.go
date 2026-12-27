@@ -295,6 +295,24 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 		msg.ReplyTo = seq
 	}
 	// Check freshness after receipt lookup so lost responses are safe to retry.
+	if s := msg.localInput; s != nil {
+		if remote || msg.Caller != agentCallerIdentity(s.storage.id) {
+			return ErrIdentity
+		}
+		if err := s.roomBudgetError(); err != nil {
+			return err
+		}
+		// A later user correction or an unfinished snapshot can invalidate
+		// a reply even after the first page was successfully confirmed.
+		update, err := s.inputUpdates(r.state, s.startSeq)
+		if err != nil {
+			return err
+		}
+		proof := r.state.ReadProofs[msg.Caller.MembershipID]
+		if update.Status != "unchanged" || proof.Snapshot > r.state.Members[author].ReadThrough {
+			return &requestDiagnostic{cause: ErrConflict, Reason: "room_input_pending", Outcome: "not_applied", Message: "Message not sent. Read the pending Room input before replying."}
+		}
+	}
 	if s := msg.memberInput; s != nil {
 		if !remote || msg.Caller != agentCallerIdentity(s.storage.id) || s.checkLifecycle(ctx) != nil {
 			return ErrIdentity

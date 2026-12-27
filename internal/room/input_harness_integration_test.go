@@ -67,7 +67,7 @@ func harnessInbox(ctx context.Context, s *inputSession) (*agent.RoomPage, error)
 		if err != nil {
 			return agent.PageContent{}, err
 		}
-		bound := s.workerStreamPage(page.Call, q)
+		bound := s.workerStreamPage(page.Call, q, roomTextPageBytes)
 		content, err := bound.Read(ctx)
 		if err == nil {
 			page.Confirm = bound.Confirm
@@ -221,7 +221,7 @@ func reopenHarnessReceipt(ctx context.Context, s *inputSession, dir string) erro
 	if a.Execution != s.execution || a.Kind != "room" || state.Calls[q.ID].Request != q || !a.ReceiptRequired || a.Phase != "awaiting_confirmation" && a.Phase != "settled" {
 		return ErrIdentity
 	}
-	page := s.workerStreamPage(q.ID, inputstream.StreamReadRequest{Stream: q.Stream, Limit: q.Limit})
+	page := s.workerStreamPage(q.ID, inputstream.StreamReadRequest{Stream: q.Stream, Limit: q.Limit}, roomTextPageBytes)
 	content, err := page.Read(ctx)
 	if err != nil {
 		return err

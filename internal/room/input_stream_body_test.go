@@ -74,7 +74,7 @@ func TestInputPageEncodingReplayAndTransfer(t *testing.T) {
 				}
 			}
 			for _, fn := range []inputPageRenderer{render, s.renderInputPage} {
-				res, _, release, err := s.readBoundStream(h.ctx, "read", q, fn)
+				res, _, release, err := s.readBoundStream(h.ctx, "read", q, fn, roomTextPageBytes)
 				if release != nil {
 					release()
 				}
@@ -109,5 +109,164 @@ func TestInputPageEncodingReplayAndTransfer(t *testing.T) {
 				t.Fatal("accepted mixed encodings")
 			}
 		})
+	}
+}
+
+// The withdrawal must arrive on the second Call. An interrupted execution
+// keeps its first receipt and may not fold a later arrival into this batch.
+func TestRoomTextPageBudgetAndContinuation(t *testing.T) {
+	parallelFixtureTest(t)
+	room := historyRoom(5, strings.Repeat("x", 14000))
+	room.Messages[2].Text = "撤回，不要回复。"
+	h, s := newUnifiedReaderFixture(t, room, 10*time.Second)
+	s = admitContinuationTest(t, h, s, false)
+	id := s.storage.id
+	q := inputstream.StreamReadRequest{Stream: roomStreamRef(id), Limit: 20}
+	exact, err := s.renderInputPage(inputstream.ReadAttempt{Stream: q.Stream}, s.service.roomInputContent(room, id, room.Messages[:2], 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	smaller, err := s.peekRoom(h.ctx, nil, q.Limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fitRoomText(room, &smaller, len(exact)-1); err != nil || len(smaller.Messages) != 1 || smaller.ScannedThrough != 1 || smaller.Remaining != 19 {
+		t.Fatal("one byte below the two-entry boundary", err)
+	}
+	seen := 0
+	for i, want := range []int{3, 1, 0} {
+		call := []string{"first", "second", "last"}[i]
+		r, _, release, err := s.readBoundStream(h.ctx, call, q, s.renderInputPage, len(exact))
+		if release != nil {
+			release()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := mcp.GetTextFromContent(r.Content[0])
+		var got struct {
+			Entries []struct {
+				Seq  uint64
+				Text string
+			}
+			Remaining int `json:"remaining_entries"`
+		}
+		if len(raw) > len(exact) || i == 0 && raw != string(exact) || json.Unmarshal([]byte(raw), &got) != nil || got.Remaining != want || len(got.Entries) != len(room.Messages)-seen-want {
+			t.Fatal("wrong page", i, len(raw), got.Remaining)
+		}
+		if h.list(t).Members[0].ReadThrough != uint64(seen) {
+			t.Fatal("advanced before receipt")
+		}
+		for _, e := range got.Entries {
+			if e.Seq != room.Messages[seen].Seq || e.Text != room.Messages[seen].Text {
+				t.Fatal("changed or skipped entry", seen)
+			}
+			seen++
+		}
+		digest, err := inputBodyDigest([]byte(raw))
+		if err != nil || s.receiveGroupBodies(h.ctx, call, []string{digest}) != nil || h.list(t).Members[0].ReadThrough != uint64(seen) {
+			t.Fatal("wrong receipt", call, err)
+		}
+		if i == 0 {
+			if err := finishContinuationTest(h, s, "failed"); err != nil {
+				t.Fatal(err)
+			}
+			roomCall[PostReceipt](t, h, h.post(humanCaller, "arrival", "new input"))
+			s = admitContinuationTest(t, h, s, true)
+		}
+	}
+	if next := readInputStream(t, s, "new", q.Stream, 0, true); len(next.Entries) != 1 || next.Remaining != 0 || h.list(t).Members[0].ReadThrough != 6 {
+		t.Fatal("lost later arrival")
+	}
+}
+
+func TestRoomOversizedMessageStopsBeforeHandoff(t *testing.T) {
+	parallelFixtureTest(t)
+	room := historyRoom(3, "ordinary")
+	room.Messages[1].Text = strings.Repeat("\x01", maxTextBytes)
+	h, s := newUnifiedReaderFixture(t, room, 10*time.Second)
+	ref := roomStreamRef(s.storage.id)
+	if v := readInputStream(t, s, "first", ref, 0, true); len(v.Entries) != 1 || v.Remaining != 2 {
+		t.Fatal("expected only the fitting prefix")
+	}
+	for _, call := range []string{"oversized", "retry"} {
+		r, confirm, release, err := s.readBoundStream(h.ctx, call, inputstream.StreamReadRequest{Stream: ref, Limit: 1}, s.renderInputPage, roomTextPageBytes)
+		if release != nil {
+			release()
+		}
+		if err == nil || r != nil || confirm != nil || !strings.Contains(err.Error(), "room_message_too_large") || !strings.Contains(err.Error(), "Room #2") {
+			t.Fatal("bad rejection", err)
+		}
+		if err := s.receiveCall(h.ctx, call); err == nil {
+			t.Fatal("accepted receipt for a rejected read")
+		}
+		if err := s.receiveGroupBodies(h.ctx, call, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := s.inputState(h.ctx)
+	if err != nil || len(st.Attempts) != 1 || !st.Attempts[0].Received || h.list(t).Members[0].ReadThrough != 1 || len(inspectContinuation(t, s).Pages) != 1 || s.finishDelivery() == nil {
+		t.Fatal("unread or work boundary lost", err)
+	}
+}
+
+func TestRoomReplyWaitsForCompleteInput(t *testing.T) {
+	parallelFixtureTest(t)
+	h, s := newUnifiedReaderFixture(t, historyRoom(3, strings.Repeat("x", 14000)), 10*time.Second)
+	id := s.storage.id
+	ref := roomStreamRef(id)
+	caller := agentCallerIdentity(id)
+	h.store.mcpOperations.inboxes = map[MemberIdentity]*mcpInboxSession{id: {service: s.service, id: id, input: s}}
+	post := func(key string) (PostReceipt, error) {
+		msg := h.post(caller, key, "reply")
+		msg.localInput = s.service.localReplyInput(caller)
+		return h.addr.Call[PostReceipt](h.ctx, msg)
+	}
+	blocked := func() {
+		t.Helper()
+		if _, err := post("blocked"); err == nil || !strings.Contains(err.Error(), "room_input_pending") {
+			t.Fatal("published with unread input", err)
+		}
+	}
+	readInputStream(t, s, "first", ref, 0, true)
+	blocked()
+	readInputStream(t, s, "rest", ref, 0, true)
+	sent, err := post("original")
+	if err != nil || sent.Seq != 4 {
+		t.Fatal("reply after last page", sent, err)
+	}
+	roomCall[PostReceipt](t, h, h.post(humanCaller, "supplement", "撤回"))
+	blocked()
+	if retry, err := post("original"); err != nil || retry != sent {
+		t.Fatal("retry lost original receipt", retry, err)
+	}
+}
+
+func TestRoomRejectsMismatchedRenderedPage(t *testing.T) {
+	parallelFixtureTest(t)
+	h, s := unifiedReaderFixture(t, 2)
+	q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id), Limit: 1}
+	for _, change := range []string{"remaining", "sequence", "text"} {
+		render := func(a inputstream.ReadAttempt, p inputPageContent) (json.RawMessage, error) {
+			switch change {
+			case "remaining":
+				p.remaining = 0
+			case "sequence":
+				p.roomEntries[0].Seq++
+			case "text":
+				p.roomEntries[0].Text = "shortened"
+			}
+			return s.renderInputPage(a, p)
+		}
+		r, _, release, err := s.readBoundStream(h.ctx, change, q, render, roomTextPageBytes)
+		if release != nil {
+			release()
+		}
+		if err == nil || r != nil {
+			t.Fatal("handed off mismatched page", change)
+		}
+	}
+	if v := readInputStream(t, s, "retry", q.Stream, 0, true); len(v.Entries) != 2 || v.Remaining != 0 {
+		t.Fatal("lost input after failed preparation")
 	}
 }

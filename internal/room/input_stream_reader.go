@@ -109,6 +109,10 @@ func (s *inputSession) preparePlatformPage(ctx context.Context, a inputstream.Re
 
 // The caller owns the member operation lease through the output handoff.
 func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, render inputPageRenderer) (*mcp.CallToolResult, func(context.Context) error, error) {
+	return s.deliverInputPage(ctx, q, render, 0)
+}
+
+func (s *inputSession) deliverInputPage(ctx context.Context, q inputstream.ReadRequest, render inputPageRenderer, roomBytes int) (*mcp.CallToolResult, func(context.Context) error, error) {
 	var a inputstream.ReadAttempt
 	var err error
 	stage := "lookup"
@@ -150,7 +154,7 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	if previous != nil {
 		a = *previous
 	} else if roomRead {
-		a, err = s.reserveRoom(ctx, q, parent)
+		a, err = s.reserveRoom(ctx, q, parent, roomBytes)
 	} else if _, _, _, sharedErr := s.sharedStream(q.Stream); sharedErr == nil {
 		a, err = s.reserveShared(ctx, q)
 	} else {
@@ -179,11 +183,12 @@ func (s *inputSession) readPage(ctx context.Context, q inputstream.ReadRequest, 
 	}
 	if a.Phase == "reserved" {
 		stage = "prepare"
-		prepare := s.preparePlatformPage
 		if roomRead {
-			prepare = s.prepareRoomPage
+			err = s.prepareRoomPage(ctx, a, render, roomBytes)
+		} else {
+			err = s.preparePlatformPage(ctx, a, render)
 		}
-		if err := prepare(ctx, a, render); err != nil {
+		if err != nil {
 			return fail(err)
 		}
 	}

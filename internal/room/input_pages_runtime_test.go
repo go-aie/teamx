@@ -3,12 +3,12 @@
 package room
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,47 +36,61 @@ func longRoomTexts(shape string) []string {
 		}
 		texts[len(texts)/2] = marker
 		return texts
-	case "batch":
+	case "batch", "late-withdrawal":
 		pad := strings.Repeat("x", 14000)
+		if shape == "late-withdrawal" {
+			return []string{pad, pad, pad, marker, pad}
+		}
 		return []string{pad, pad, marker, pad, pad}
 	default:
 		panic("unknown page shape")
 	}
 }
 
+func longPageReads(mode string) int {
+	switch mode {
+	case "control":
+		return 1
+	case "update-batch", "update-late-withdrawal":
+		return 3
+	default:
+		return 2
+	}
+}
+
 func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIdentity, settled MemberStatus, dir, mode, transport string, initial bool, requests, receipts *atomic.Int32) map[string]any {
 	t.Helper()
-	read := 1
-	if !initial {
-		read = 2
+	read := longPageReads(mode)
+	pending := strings.HasSuffix(mode, "control")
+	expected := longRoomTexts(strings.TrimPrefix(mode, "update-"))
+	through := uint64(len(expected) + 2)
+	if mode == "batch" {
+		through--
 	}
-	pending := mode == "control" || strings.HasSuffix(mode, "batch")
 	prior := settled.SessionGeneration
 	if settled.Agent.TurnNumber != 1 || requests.Load() != int32(read+1) {
 		t.Fatal("unexpected read sequence", requests.Load())
 	}
 	status := inspectMember(t, ctx, svc.target(id.MembershipID), id)
 	if pending {
-		if !settled.Paused || !strings.Contains(settled.Error, "input_page_pending") || !status.Paused || receipts.Load() != int32(read-1) {
-			t.Fatal("missing pending page", status.Error, receipts.Load())
+		through = uint64(read - 1)
+		if !settled.Paused || !strings.Contains(settled.Error, "room_message_too_large") || !status.Paused || settled.Agent.Turn.Status != "failed" {
+			t.Fatal("missing oversized input stop", settled.Error, status.Error, receipts.Load())
 		}
+		read--
 	} else {
-		if settled.Agent.Turn.Status != "completed" || receipts.Load() != 2 {
+		if settled.Agent.Turn.Status != "completed" || receipts.Load() != int32(read) {
 			t.Fatal("incomplete delivery", settled.Error)
 		}
 		if _, err := svc.postMessage(ctx, PostMessage{RoomIdentity: id.RoomIdentity, Caller: humanCaller, ClientMessageID: "follow-up", Text: "continue privately"}); err != nil {
 			t.Fatal(err)
 		}
 		status = waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber >= 2 })
-		if status.Agent.Turn.Status != "completed" || status.SessionGeneration != prior || requests.Load() != 5 || receipts.Load() != 3 {
+		if status.Agent.Turn.Status != "completed" || status.SessionGeneration != prior || requests.Load() != int32(read+3) || receipts.Load() != int32(read+1) {
 			t.Fatal("failed to reuse session", status.Error)
 		}
 	}
 	room, err := svc.store.LoadRoom()
-	through := uint64(read - 1)
-	if !pending {
-		through = 3
-	}
 	if err != nil || room.Members[0].ReadThrough != through {
 		t.Fatal("wrong receipt cursor", err)
 	}
@@ -86,6 +100,7 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 	native := map[string]string{}
 	inspectRunningSession(t, filepath.Join(dir, "room", "agents", id.MembershipID, prior), native)
 	row := map[string]any{"mode": mode, "read_through": through, "pending": pending, "requests": requests.Load()}
+	var delivered []string
 	for i := 1; i <= read; i++ {
 		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("page-%d.json", i)))
 		if err != nil {
@@ -103,17 +118,23 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 		}
 		call := fmt.Sprintf("read-%d", i)
 		text := native[call]
-		if i == read || !strings.HasPrefix(mode, "update-") {
-			if !strings.Contains(body, testutil.Withdrawal) {
-				t.Fatal("withdrawal missing from Room page")
-			}
-		}
-		if pending && i == read {
-			if len(body) < 256 || !strings.Contains(text, "Full formatted result stored at:") || strings.Contains(text, testutil.Withdrawal) || !strings.HasPrefix(text, body[:128]) || !strings.Contains(text, body[len(body)-128:]) {
-				t.Fatal("expected spill without withdrawal", call, len(text))
-			}
-		} else if strings.TrimSuffix(text, "\n") != body {
+		if len(body) > roomTextPageBytes || strings.TrimSuffix(text, "\n") != body {
 			t.Fatal("wrong native result", call)
+		}
+		if initial || i > 1 {
+			var page struct {
+				Entries   []struct{ Text string }
+				Remaining int `json:"remaining_entries"`
+			}
+			if json.Unmarshal([]byte(body), &page) != nil || len(page.Entries) == 0 {
+				t.Fatal("invalid page", call)
+			}
+			for _, entry := range page.Entries {
+				delivered = append(delivered, entry.Text)
+			}
+			if page.Remaining != len(expected)-len(delivered) {
+				t.Fatal("wrong remaining count", call, page.Remaining)
+			}
 		}
 		for n := i + 1; n <= int(requests.Load()); n++ {
 			data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("model-request-%02d.json", n)))
@@ -128,11 +149,7 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 				t.Fatal("bad request", err)
 			}
 			count := 0
-			userMarker := false
 			for _, m := range req.Messages {
-				if m.Role == "user" && bytes.Contains(m.Content, []byte(testutil.Withdrawal)) {
-					userMarker = true
-				}
 				if m.Role == "tool" && m.ID == call {
 					var actual string
 					if json.Unmarshal(m.Content, &actual) != nil || actual != text {
@@ -141,14 +158,22 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 					count++
 				}
 			}
-			if pending && i == read && userMarker != (mode == "batch") {
-				t.Fatal("unexpected withdrawal coverage outside the tool result", n)
-			}
+
 			if count != 1 {
 				t.Fatal("missing or duplicate result", n, call)
 			}
 		}
 		t.Logf("%s page_bytes=%d native_and_request_bytes=%d withdrawal=%t through=%d", call, len(body), len(text), strings.Contains(text, testutil.Withdrawal), through)
+	}
+	if !pending && !slices.Equal(delivered, expected) {
+		t.Fatal("wrong delivered messages", len(delivered))
+	}
+	if pending {
+		rejected := native[fmt.Sprintf("read-%d", read+1)]
+		if !strings.Contains(rejected, "room_message_too_large") || strings.Contains(rejected, testutil.Withdrawal) {
+			t.Fatal("missing refusal or delivered oversized message")
+		}
+		t.Logf("rejected before handoff, through=%d", through)
 	}
 	return row
 }

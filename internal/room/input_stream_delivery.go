@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -18,10 +19,10 @@ func (s *inputSession) readStream(ctx context.Context, call string, data []byte)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return s.readBoundStream(ctx, call, q, s.renderInputPage)
+	return s.readBoundStream(ctx, call, q, s.renderInputPage, roomTextPageBytes)
 }
 
-func (s *inputSession) readBoundStream(ctx context.Context, call string, q inputstream.StreamReadRequest, render inputPageRenderer) (*mcp.CallToolResult, func(context.Context) error, func(), error) {
+func (s *inputSession) readBoundStream(ctx context.Context, call string, q inputstream.StreamReadRequest, render inputPageRenderer, roomBytes int) (*mcp.CallToolResult, func(context.Context) error, func(), error) {
 	if call == "" {
 		return nil, nil, nil, ErrIdentity
 	}
@@ -33,15 +34,23 @@ func (s *inputSession) readBoundStream(ctx context.Context, call string, q input
 		return nil, nil, release, err
 	}
 	var request inputstream.ReadRequest
-	if err = s.coordinate(ctx, func(r inputstream.ExecutionStorage) error {
+	err = s.coordinate(ctx, func(r inputstream.ExecutionStorage) error {
 		var err error
 		request, err = r.BindCall(s.execution, call, q.Stream, q.Limit)
 		return err
-	}); err != nil {
-		return nil, nil, release, err
+	})
+	var result *mcp.CallToolResult
+	if err == nil {
+		result, _, err = s.deliverInputPage(ctx, request, render, roomBytes)
 	}
-	result, _, err := s.readPage(ctx, request, render)
 	if err != nil {
+		// No handoff means there may be no pending receipt to stop a false
+		// success. Preserve the reason even if another stream succeeds later.
+		if roomBytes > 0 && q.Stream == roomStreamRef(s.storage.id) && (errors.Is(err, ErrCapacity) || errors.Is(err, inputstream.ErrCapacity) || errors.Is(err, errWorkContextCapacity)) {
+			s.receiptMu.Lock()
+			s.roomReadStop = err
+			s.receiptMu.Unlock()
+		}
 		return nil, nil, release, err
 	}
 	// A socket/stdout flush only hands off output. Native consumption waits
@@ -101,22 +110,27 @@ func (s *inputSession) receiveCall(ctx context.Context, call string) error {
 	if !ok {
 		return inputstream.ErrExpired
 	}
-	for _, attempt := range state.Attempts {
-		if attempt.Request == binding.Request && attempt.Received {
-			shared := s.storage.store.sharedHandle.Load()
-			if attempt.Shared == nil || shared == nil || shared.view.Load().root.Pages[attempt.ID].State != "protected" {
-				return nil
-			}
-		}
-		if attempt.Request == binding.Request && attempt.Kind == "shared" && (attempt.Phase == "awaiting_confirmation" || attempt.Phase == "settled") {
-			if err := s.confirmShared(ctx, attempt); err != nil {
-				return err
-			}
-			return s.coordinate(ctx, func(r inputstream.ExecutionStorage) error { return r.Receive(s.execution, call) })
-		}
-		if attempt.Request == binding.Request && attempt.Received {
+	// Binding happens before sizing. A rejected Call has no handed-off
+	// page and must never create one while processing a receipt.
+	i := slices.IndexFunc(state.Attempts, func(a inputstream.ReadAttempt) bool { return a.Request == binding.Request })
+	if i < 0 {
+		return inputstream.ErrExpired
+	}
+	attempt := state.Attempts[i]
+	if attempt.Phase != "awaiting_confirmation" && attempt.Phase != "settled" {
+		return inputstream.ErrBlocked
+	}
+	if attempt.Received {
+		shared := s.storage.store.sharedHandle.Load()
+		if attempt.Shared == nil || shared == nil || shared.view.Load().root.Pages[attempt.ID].State != "protected" {
 			return nil
 		}
+	}
+	if attempt.Kind == "shared" {
+		if err := s.confirmShared(ctx, attempt); err != nil {
+			return err
+		}
+		return s.coordinate(ctx, func(r inputstream.ExecutionStorage) error { return r.Receive(s.execution, call) })
 	}
 	release, err := s.acquire(ctx)
 	if release != nil {

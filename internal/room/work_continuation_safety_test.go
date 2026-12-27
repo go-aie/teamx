@@ -615,6 +615,9 @@ func TestWorkContinuationPageCapacityPreventsDelivery(t *testing.T) {
 	if state.Attempts[len(state.Attempts)-1].Phase != "failed_before_output" {
 		t.Fatal("overflow handed off", state)
 	}
+	if !errors.Is(s.finishDelivery(), errWorkContextCapacity) {
+		t.Fatal("capacity stop would close unfinished work")
+	}
 }
 
 func TestWorkContinuationStopIntentStartupCompletesWithoutModel(t *testing.T) {
@@ -839,7 +842,7 @@ func TestWorkContinuationUnhandedCandidatesStopWithoutConsumption(t *testing.T) 
 				var err error
 				switch kind {
 				case "room":
-					page, err = s.reserveRoom(h.ctx, q, nil)
+					page, err = s.reserveRoom(h.ctx, q, nil, roomTextPageBytes)
 				case "shared":
 					page, err = s.reserveShared(h.ctx, q)
 				case "private":
@@ -852,11 +855,12 @@ func TestWorkContinuationUnhandedCandidatesStopWithoutConsumption(t *testing.T) 
 					t.Fatal(err)
 				}
 				if stage == "prepared" {
-					prepare := s.preparePlatformPage
 					if kind == "room" {
-						prepare = s.prepareRoomPage
+						err = s.prepareRoomPage(h.ctx, page, s.renderInputPage, roomTextPageBytes)
+					} else {
+						err = s.preparePlatformPage(h.ctx, page, s.renderInputPage)
 					}
-					if err := prepare(h.ctx, page, s.renderInputPage); err != nil {
+					if err != nil {
 						t.Fatal(err)
 					}
 				}

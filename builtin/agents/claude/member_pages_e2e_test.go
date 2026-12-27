@@ -35,7 +35,10 @@ func TestClaudeMemberPages(t *testing.T) {
 	}
 	testutil.MemberPageSamples(t, func(t *testing.T, s testutil.MemberPageSample) {
 		var requests atomic.Int32
-		id := "toolu_" + rand.Text()
+		ids := make([]string, len(s.Bodies))
+		for i := range ids {
+			ids[i] = "toolu_" + rand.Text()
+		}
 		var reject error
 		if s.ExpectLoss {
 			reject = errProof
@@ -54,10 +57,10 @@ func TestClaudeMemberPages(t *testing.T) {
 				n--
 			}
 			if s.Active {
-				if n == 1 {
-					return toolReply(id, "inbox_read", fmt.Sprintf(`{"stream_ref":%q}`, s.Stream)), nil
+				if int(n) <= len(ids) {
+					return toolReply(ids[n-1], "inbox_read", fmt.Sprintf(`{"stream_ref":%q}`, s.Stream)), nil
 				}
-				n--
+				n -= int32(len(ids))
 			}
 			var q struct {
 				Messages []struct {
@@ -69,28 +72,30 @@ func TestClaudeMemberPages(t *testing.T) {
 				t.Error("unexpected work request")
 				return nil, errProof
 			}
-			found := 0
-			for _, m := range q.Messages {
-				if m.Role != "user" {
-					continue
-				}
-				var text string
-				if !s.Active && json.Unmarshal(m.Content, &text) == nil && text == s.Body {
-					found++
-				}
-				var parts []block
-				if json.Unmarshal(m.Content, &parts) == nil {
-					for _, b := range parts {
-						if s.Active && b.Type == "tool_result" && b.ToolID == id && b.resultText() == s.Body || !s.Active && b.Type == "text" && b.Text == s.Body {
-							found++
+			for i, body := range s.Bodies {
+				found := 0
+				for _, m := range q.Messages {
+					if m.Role != "user" {
+						continue
+					}
+					var text string
+					if !s.Active && json.Unmarshal(m.Content, &text) == nil && text == body {
+						found++
+					}
+					var parts []block
+					if json.Unmarshal(m.Content, &parts) == nil {
+						for _, b := range parts {
+							if s.Active && b.Type == "tool_result" && b.ToolID == ids[i] && b.resultText() == body || !s.Active && b.Type == "text" && b.Text == body {
+								found++
+							}
 						}
 					}
 				}
+				if found != 1 {
+					t.Error("missing or duplicate page in work request", n)
+				}
+				t.Logf("page=%d work=%d request_bytes=%d exact=%t", i+1, n, len(body), found == 1)
 			}
-			if found != 1 {
-				t.Error("missing or duplicate page in work request", n)
-			}
-			t.Logf("work=%d request_bytes=%d exact=%t", n, len(s.Body), found == 1)
 			return privateReply(r), nil
 		})
 		home := s.Replay(t, func(check agent.CheckRoomUpdate) testutil.MemberOpener {
@@ -106,7 +111,7 @@ func TestClaudeMemberPages(t *testing.T) {
 		}, reject)
 		want := int32(0)
 		if s.Active {
-			want++
+			want += int32(len(ids))
 		}
 		if s.Update() {
 			want++
@@ -120,6 +125,7 @@ func TestClaudeMemberPages(t *testing.T) {
 		if reject == nil {
 			return
 		}
+		id := ids[0]
 		saved := session{home: home}
 		if err := persistence.ReadJSON(filepath.Join(home, "claude.json"), &saved.checkpoint, 4<<20); err != nil {
 			t.Fatal(err)
@@ -132,7 +138,7 @@ func TestClaudeMemberPages(t *testing.T) {
 			t.Fatal("wrong receipt state")
 		}
 		last := saved.Pages[len(saved.Pages)-1]
-		if last.Read == nil || last.Read.ID != id || last.Body != digest(s.Body) {
+		if last.Read == nil || last.Read.ID != id || last.Body != digest(s.Bodies[0]) {
 			t.Fatal("lost binding")
 		}
 		for _, row := range rows {
@@ -142,7 +148,7 @@ func TestClaudeMemberPages(t *testing.T) {
 				if !strings.HasPrefix(text, "<persisted-output>") || strings.Contains(text, testutil.Withdrawal) {
 					t.Fatal("expected file reference without withdrawal")
 				}
-				t.Logf("page_bytes=%d native_reference_bytes=%d confirmed=false work_requests_after_read=0", len(s.Body), len(text))
+				t.Logf("page_bytes=%d native_reference_bytes=%d confirmed=false work_requests_after_read=0", len(s.Bodies[0]), len(text))
 				return
 			}
 		}

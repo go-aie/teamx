@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -61,7 +62,25 @@ func (s *inputSession) addRoomCatalog(c *inputstream.Catalog) error {
 	summary := inputstream.StreamSummary{Ref: roomStreamRef(id), Kind: "room", Label: "当前 Room", Hint: strings.Join(hints, "；")}
 	return c.AddRoom(inputstream.Snapshot{Partition: roomPartitionRef(id.RoomIdentity), Revision: state.Revision, Through: state.LatestSeq, Reclaimed: state.ClearedThrough}, summary, records)
 }
-func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadRequest, parent *inputstream.ReadAttempt) (inputstream.ReadAttempt, error) {
+
+// Active reads share the tested JSON body budget across native, MCP and
+// CLI transports. Direct delivery has its own admission check.
+const roomTextPageBytes = 40_000
+
+func (s *inputSession) unfinishedRoomSnapshot(state inputstream.CoordinatorState) uint64 {
+	for i := len(state.Attempts) - 1; i >= 0; i-- {
+		a := state.Attempts[i]
+		if a.Kind == "room" && a.Phase == "settled" {
+			if a.HasMore {
+				return a.Snapshot.Through
+			}
+			return 0
+		}
+	}
+	return s.resumeRoomThrough
+}
+
+func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadRequest, parent *inputstream.ReadAttempt, roomBytes int) (inputstream.ReadAttempt, error) {
 	limit := q.Limit
 	var snapshot *uint64
 	if s.roomThrough != 0 {
@@ -73,19 +92,11 @@ func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadReques
 			return inputstream.ReadAttempt{}, err
 		}
 		if _, simple := state.Calls[q.ID]; simple {
-			for i := len(state.Attempts) - 1; i >= 0; i-- {
-				a := state.Attempts[i]
-				if a.Kind == "room" && a.Phase == "settled" {
-					if a.HasMore {
-						through := a.Snapshot.Through
-						snapshot = &through
-					}
-					break
-				}
+			if through := s.unfinishedRoomSnapshot(state); through != 0 {
+				snapshot = &through
 			}
 		}
-	}
-	if parent != nil {
+	} else {
 		limit = parent.Remaining
 		snapshot = &parent.Snapshot.Through
 	}
@@ -93,7 +104,73 @@ func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadReques
 	if err != nil {
 		return inputstream.ReadAttempt{}, err
 	}
+	if roomBytes > 0 && len(page.Messages) > 0 && len(roomInputNotices(s.service.store.catalog, s.service.info, page.Messages)) == 0 {
+		room, err := s.storage.store.LoadRoom()
+		if err != nil {
+			return inputstream.ReadAttempt{}, err
+		}
+		if err := s.fitRoomText(room, &page, roomBytes); err != nil {
+			return inputstream.ReadAttempt{}, err
+		}
+	}
 	return s.reserveRoomPage(ctx, q, page)
+}
+
+// Only deliverable entries count towards remaining_entries. Room.Read's
+// Remaining is instead the unused part of the caller's count limit.
+func remainingRoomEntries(room RoomSnapshot, id MemberIdentity, through, snapshot uint64) (int, error) {
+	if through < room.ClearedThrough || through > snapshot || snapshot > room.LatestSeq {
+		return 0, ErrReadExpired
+	}
+	remaining := 0
+	for _, m := range room.Messages[through-room.ClearedThrough : snapshot-room.ClearedThrough] {
+		if room.deliverable(m, id) {
+			remaining++
+		}
+	}
+	return remaining, nil
+}
+
+func (s *inputSession) fitRoomText(room RoomSnapshot, page *ReadPage, budget int) error {
+	id := s.storage.id
+	remaining, err := remainingRoomEntries(room, id, page.ScannedThrough, page.SnapshotSeq)
+	if err != nil {
+		return err
+	}
+	content := s.service.roomInputContent(room, id, page.Messages, remaining)
+	total := len(page.Messages) + remaining
+	// Adding a whole entry always costs more than the one digit the
+	// remaining count might lose. Try the full page first for short batches.
+	lo, hi := 0, len(page.Messages)
+	for n := hi; lo < hi; n = lo + (hi-lo+1)/2 {
+		candidate := content
+		candidate.roomEntries = content.roomEntries[:n]
+		candidate.remaining = total - n
+		body, err := s.renderInputPage(inputstream.ReadAttempt{Stream: roomStreamRef(id)}, candidate)
+		if err != nil {
+			return err
+		}
+		if len(body) <= budget {
+			lo = n
+		} else {
+			hi = n - 1
+		}
+	}
+	if lo == 0 {
+		return &requestDiagnostic{cause: ErrCapacity, Reason: "room_message_too_large", Outcome: "not_applied",
+			Message: fmt.Sprintf("Room #%d exceeds the %d-byte tool result budget even alone. It remains unread. Stop affected work until this message can be delivered in full.", page.Messages[0].Seq, budget)}
+	}
+	if lo < len(page.Messages) {
+		page.Remaining += len(page.Messages) - lo
+		page.Messages = page.Messages[:lo]
+		page.ScannedThrough = page.Messages[lo-1].Seq
+	} else if remaining == 0 {
+		// A count limit may have left only invisible entries in this snapshot.
+		page.ScannedThrough = page.SnapshotSeq
+	}
+	page.NextAfter = page.ScannedThrough
+	page.HasMore = page.ScannedThrough < page.SnapshotSeq && page.Remaining > 0
+	return nil
 }
 
 func (s *inputSession) peekRoom(ctx context.Context, snapshot *uint64, limit int) (ReadPage, error) {
@@ -140,39 +217,85 @@ func (s *inputSession) roomEntries(a inputstream.ReadAttempt) ([]RoomMessage, er
 	if err != nil {
 		return nil, err
 	}
-	if a.From < state.ClearedThrough {
+	return state.inputPageEntries(s.storage.id, a)
+}
+
+// Rebuild the exact visible range before freezing a body and again before
+// confirming it. A list of individually valid locations could still skip
+// a withdrawal between the first and last entries.
+func (room RoomSnapshot) inputPageEntries(id MemberIdentity, a inputstream.ReadAttempt) ([]RoomMessage, error) {
+	if room.RoomIdentity != id.RoomIdentity || a.Snapshot.Partition != roomPartitionRef(id.RoomIdentity) {
+		return nil, ErrIdentity
+	}
+	if a.From < room.ClearedThrough || a.Through > room.LatestSeq {
 		return nil, ErrReadExpired
 	}
-	out := []RoomMessage{}
-	for _, l := range a.Entries {
-		if l.Partition != roomPartitionRef(state.RoomIdentity) || l.Seq <= state.ClearedThrough || l.Seq > state.LatestSeq {
-			return nil, ErrIdentity
+	if err := inputstream.ValidateReadRange(a.Snapshot.Partition, a.From, a.Through, a.Snapshot.Through, a.Entries); err != nil {
+		return nil, errors.Join(ErrConflict, err)
+	}
+	out := make([]RoomMessage, 0, len(a.Entries))
+	for _, m := range room.Messages[a.From-room.ClearedThrough : a.Through-room.ClearedThrough] {
+		if room.deliverable(m, id) {
+			if len(out) >= len(a.Entries) || a.Entries[len(out)].Seq != m.Seq {
+				return nil, ErrConflict
+			}
+			out = append(out, m)
 		}
-		m := state.Messages[l.Seq-state.ClearedThrough-1]
-		if !state.deliverable(m, s.storage.id) {
-			return nil, ErrIdentity
-		}
-		out = append(out, m)
+	}
+	if len(out) != len(a.Entries) {
+		return nil, ErrConflict
 	}
 	return out, nil
 }
-func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAttempt, render inputPageRenderer) error {
-	entries, err := s.roomEntries(a)
-	if err != nil {
-		return err
-	}
-	remaining := 0
+
+func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAttempt, render inputPageRenderer, roomBytes int) error {
 	room, err := s.storage.store.LoadRoom()
 	if err != nil {
 		return err
 	}
-	for _, m := range room.Messages {
-		if m.Seq > a.Through && m.Seq <= a.Snapshot.Through && room.deliverable(m, s.storage.id) {
-			remaining++
-		}
+	entries, err := room.inputPageEntries(s.storage.id, a)
+	if err != nil {
+		return err
+	}
+	remaining, err := remainingRoomEntries(room, s.storage.id, a.Through, a.Snapshot.Through)
+	if err != nil {
+		return err
 	}
 	page := s.service.roomInputContent(room, s.storage.id, entries, remaining)
 	notices := s.roomPageNotices(entries, a)
+	if roomBytes > 0 && len(notices) == 0 {
+		// The projection can change between the scan and preparation. Never
+		// shrink an already reserved range or freeze a mismatching result.
+		// Mention labels and event summaries use the business projection.
+		expected := make([]string, len(page.roomEntries))
+		for i, m := range page.roomEntries {
+			expected[i] = m.Text
+		}
+		renderBody := render
+		render = func(a inputstream.ReadAttempt, content inputPageContent) (json.RawMessage, error) {
+			body, err := renderBody(a, content)
+			if err != nil {
+				return nil, err
+			}
+			changed := &inputSourceUnavailable{Reason: "Room page changed before delivery. Read this stream again."}
+			var actual struct {
+				Entries []struct {
+					Seq  uint64
+					Text string
+				} `json:"entries"`
+				Remaining *int `json:"remaining_entries"`
+			}
+			if len(body) > roomBytes || json.Unmarshal(body, &actual) != nil || actual.Remaining == nil || *actual.Remaining != remaining || len(actual.Entries) != len(a.Entries) || (remaining > 0) != a.HasMore {
+				return nil, changed
+			}
+			for i, l := range a.Entries {
+				if actual.Entries[i].Seq != l.Seq || actual.Entries[i].Text != expected[i] {
+					return nil, changed
+				}
+			}
+			return body, nil
+		}
+	}
 	sources := map[uint64]string{}
 	for _, m := range entries {
 		sources[m.Seq] = fmt.Sprintf("Room #%d", m.Seq)
@@ -227,27 +350,16 @@ func (r *Room) ConfirmInput(ctx actorx.Context, msg ConfirmInputRead, reply acto
 		reply.Complete(p.Confirmation, nil)
 		return nil
 	}
-	if err := inputstream.ValidateReadRange(a.Snapshot.Partition, a.From, a.Through, a.Snapshot.Through, a.Entries); err != nil {
-		return errors.Join(ErrConflict, err)
-	}
-	if a.From < r.state.ClearedThrough || inputstream.ValidateCheckpoint(r.state.Members[i].ReadThrough, a.From, r.state.ClearedThrough) != nil || a.Through > r.state.LatestSeq || a.Through > a.Snapshot.Through {
+	if inputstream.ValidateCheckpoint(r.state.Members[i].ReadThrough, a.From, r.state.ClearedThrough) != nil {
 		return ErrReadExpired
 	}
-	expected := []uint64{}
-	for _, m := range r.state.Messages[a.From-r.state.ClearedThrough : a.Through-r.state.ClearedThrough] {
-		if r.state.deliverable(m, msg.MemberIdentity) {
-			expected = append(expected, m.Seq)
-		}
+	entries, err := r.state.inputPageEntries(msg.MemberIdentity, a)
+	if err != nil {
+		return err
 	}
-	actual := []uint64{}
-	for _, l := range a.Entries {
-		if l.Partition != a.Snapshot.Partition {
-			return ErrIdentity
-		}
-		actual = append(actual, l.Seq)
-	}
-	if !slices.Equal(expected, actual) {
-		return ErrConflict
+	actual := make([]uint64, len(entries))
+	for i, m := range entries {
+		actual[i] = m.Seq
 	}
 	if a.Through == a.From {
 		reply.Complete(ReadConfirmation{MemberIdentity: msg.MemberIdentity, ReadReceipt: proof, ReadThrough: a.From, Revision: r.state.Revision}, nil)

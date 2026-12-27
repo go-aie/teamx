@@ -211,7 +211,7 @@ func TestRoomAttachmentMaterialsSelectedRangeAndLifecycle(t *testing.T) {
 	postAttachmentMessage(t, h, "selected", one)
 	postAttachmentMessage(t, h, "outside selected page", one)
 	q := inputstream.ReadRequest{Turn: 1, Stream: roomStreamRef(s.storage.id), ID: "selected", Limit: 1}
-	page, err := s.reserveRoom(h.ctx, q, nil)
+	page, err := s.reserveRoom(h.ctx, q, nil, roomTextPageBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestRoomAttachmentMaterialsScopeAndPlatformDispatch(t *testing.T) {
 	h, s := roomAttachmentReaderFixture(t)
 	one := uploadTestAttachment(t, h.store, 1)
 	postAttachmentMessage(t, h, "local", one)
-	page, err := s.reserveRoom(h.ctx, inputstream.ReadRequest{Turn: 1, Stream: roomStreamRef(s.storage.id), ID: "local"}, nil)
+	page, err := s.reserveRoom(h.ctx, inputstream.ReadRequest{Turn: 1, Stream: roomStreamRef(s.storage.id), ID: "local"}, nil, roomTextPageBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

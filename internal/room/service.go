@@ -1149,7 +1149,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		result, err = s.postMessage(r.Context(), PostMessage{RoomIdentity: req.RoomIdentity, Caller: req.Caller,
-			ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, PlanTasks: req.PlanTasks, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: len(req.Mentions) == 0,
+			localInput: s.localReplyInput(req.Caller), ClientMessageID: req.ClientMessageID, Text: req.Text, ReplyTo: req.ReplyTo, PlanTasks: req.PlanTasks, Mentions: req.Mentions, Attachments: req.Attachments, inferMentions: len(req.Mentions) == 0,
 			WorkspaceRootID: requestWorkspaceRoot(r, req.ServiceInfo, req.Caller), browserReplySeq: s.browserReplySeq(req.Caller)})
 		if err == nil && req.Caller.Kind == "human" && req.ReplyTo != 0 && s.collaborationLead != (MemberIdentity{}) {
 			// Public receipt is already committed. Delivery retries from maintenance.

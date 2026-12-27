@@ -62,6 +62,7 @@ type MemberList struct {
 }
 
 type PostMessage struct {
+	localInput         *inputSession // active local Inbox, only for checking a new reply
 	memberInput        *inputSession // trusted execution for a remote text reply
 	replyTurn          directTurn    // trusted window for implicit private plan replies
 	taskRepository     bool          // trusted classification before entering the Room actor

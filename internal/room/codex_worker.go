@@ -78,16 +78,16 @@ func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) 
 // Preparing the workspace or starting the backend may fail. Until Read
 // there is no input attempt to settle and the original message stays unread.
 func (s *inputSession) workerPage() *agent.RoomPage {
-	return s.workerStreamPage(rand.Text(), inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)})
+	return s.workerStreamPage(rand.Text(), inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}, 0)
 }
-func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadRequest) *agent.RoomPage {
+func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadRequest, roomBytes int) *agent.RoomPage {
 	var sent string
 	var digest string
 	return &agent.RoomPage{Call: call, Read: func(ctx context.Context) (agent.PageContent, error) {
 		if sent != "" {
 			return agent.PageContent{}, ErrIdentity
 		}
-		content, err := s.readWorkerStream(ctx, call, q)
+		content, err := s.readWorkerStream(ctx, call, q, roomBytes)
 		if err != nil {
 			return agent.PageContent{}, err
 		}
@@ -109,9 +109,9 @@ func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadReq
 }
 
 func (s *inputSession) readWorkerPage(ctx context.Context, call string) (agent.PageContent, error) {
-	return s.readWorkerStream(ctx, call, inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)})
+	return s.readWorkerStream(ctx, call, inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}, 0)
 }
-func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inputstream.StreamReadRequest) (agent.PageContent, error) {
+func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inputstream.StreamReadRequest, roomBytes int) (agent.PageContent, error) {
 	if s.private != nil {
 		if err := s.checkPrivateStream(ctx, q.Stream); err != nil {
 			return agent.PageContent{}, err
@@ -140,7 +140,7 @@ func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inpu
 		return s.renderInputPage(a, page)
 	}
 
-	result, _, release, err := s.readBoundStream(ctx, call, q, render)
+	result, _, release, err := s.readBoundStream(ctx, call, q, render, roomBytes)
 	if release != nil {
 		defer release()
 	}

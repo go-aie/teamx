@@ -61,7 +61,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 		if realModel {
 			t.Fatal("long page probes require fixed responses")
 		}
-		modes = []string{"plain", "escaped", "control", "batch", "update-escaped", "update-batch"}
+		modes = []string{"plain", "escaped", "control", "batch", "update-escaped", "update-batch", "update-late-withdrawal", "update-control"}
 	}
 	for _, mode := range modes {
 		if realModel && mode != "pre-step" && mode != "stopping" {
@@ -310,8 +310,20 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				reminder := bytes.Contains(data, []byte("Runtime reminder:"))
 				read := !visibleOriginal || reminder && !visibleUpdate || mode == "late" && n >= 3 && !visibleUpdate
 				if longPages {
-					// A missing marker must not cause an extra read of the same pending page.
-					read = n == 1 || n == 2 && !noUpdate && reminder || n == 4
+					// Ask for the next complete page only after seeing the previous
+					// result. The follow-up starts a separate turn after service restart.
+					read = n == 1 || n == 2 && !noUpdate && reminder || n == int32(longPageReads(mode)+2)
+					for i := len(q.Messages) - 1; i >= 0 && !read; i-- {
+						m := q.Messages[i]
+						if m.Role == "tool" {
+							var body string
+							var page struct {
+								Remaining int `json:"remaining_entries"`
+							}
+							read = json.Unmarshal(m.Content, &body) == nil && json.Unmarshal([]byte(body), &page) == nil && page.Remaining > 0
+							break
+						}
+					}
 				}
 				if read {
 					name := ""

@@ -35,9 +35,12 @@ func TestCodexMemberPages(t *testing.T) {
 	}
 	runtime := CheckedRuntime{binary: binary, auth: auth, id: id}
 	testutil.MemberPageSamples(t, func(t *testing.T, s testutil.MemberPageSample) {
-		call := "call_" + rand.Text()
+		calls := make([]string, len(s.Bodies))
+		for i := range calls {
+			calls[i] = "call_" + rand.Text()
+		}
 		var mu sync.Mutex
-		var requests []string
+		var requests [][]string
 		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/codex/accounts/check" {
 				w.Header().Set("Content-Type", "application/json")
@@ -64,7 +67,10 @@ func TestCodexMemberPages(t *testing.T) {
 				w.WriteHeader(400)
 				return
 			}
-			actual := req.page(call, !s.Active, false)
+			actual := make([]string, len(calls))
+			for i, call := range calls {
+				actual[i] = req.page(call, !s.Active, false)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			n := len(requests)
@@ -76,11 +82,12 @@ func TestCodexMemberPages(t *testing.T) {
 				}
 				n -= 2
 			}
-			if s.Active && n == 0 {
+			if s.Active && n >= 0 && n%2 == 0 && n/2 < len(calls) {
+				call := calls[n/2]
 				respondProbeItem(w, Model, object{"type": "function_call", "namespace": inboxNamespace, "name": "inbox_read", "id": "fc_" + rand.Text(), "call_id": call, "status": "completed", "arguments": fmt.Sprintf(`{"stream_ref":%q}`, s.Stream)})
 				return
 			}
-			respondInboxProbe(w, Model, call, false, false)
+			respondInboxProbe(w, Model, "", false, false)
 		}))
 		defer api.Close()
 		// Keep the pinned member configuration and output budget. Use only the
@@ -104,27 +111,29 @@ func TestCodexMemberPages(t *testing.T) {
 		}, nil)
 		mu.Lock()
 		defer mu.Unlock()
-		phases := []string{"work", "reopen"}
+		want := 2
 		if s.Active {
-			phases = append([]string{"receive"}, phases...)
-		}
-		want := len(phases)
-		if s.Active {
-			want++
+			want += 2 * len(calls)
 		}
 		if s.Update() {
 			want += 2
 		}
 		if len(requests) != want {
-			t.Fatal("unexpected request count", len(requests))
+			t.Fatal("unexpected request count", len(requests), want)
 		}
-		for i, phase := range phases {
-			actual := requests[want-len(phases)+i]
-			t.Logf("%s native_bytes=%d request_bytes=%d exact=%t withdrawal=%t", phase, len(s.Body), len(actual), actual == s.Body, strings.Contains(actual, testutil.Withdrawal))
-			if s.ExpectLoss {
-				checkMiddleOmission(t, actual, s.Body, testutil.Withdrawal, 24000)
-			} else if actual != s.Body {
-				t.Fatal("unexpected projection", phase)
+		for index, body := range s.Bodies {
+			start := want - 2
+			if s.Active {
+				start -= 2*(len(calls)-index) - 1
+			}
+			for n := start; n < want; n++ {
+				actual := requests[n][index]
+				t.Logf("page=%d request=%d native_bytes=%d request_bytes=%d exact=%t withdrawal=%t", index+1, n+1, len(body), len(actual), actual == body, strings.Contains(actual, testutil.Withdrawal))
+				if s.ExpectLoss {
+					checkMiddleOmission(t, actual, body, testutil.Withdrawal, 24000)
+				} else if actual != body {
+					t.Fatal("unexpected projection", n, index)
+				}
 			}
 		}
 	})

@@ -900,7 +900,7 @@ TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.j
 
 验证长页中间的撤回能否进入模型请求。使用真实进程、合成凭据和本机固定响应，无需模型账号。**用例通过也可能表示成功复现正文丢失。** 检查各行的页长、正文匹配、撤回、确认和重开结果，另查 SKIP。没有测试模型能否理解和执行。
 
-[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器保存普通、尖括号和控制字符单条私信、五条私信、群聊五条与中英文混合二十条及运行中追加的实际编码页。随后在独立目录由 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 重放。分别核对原生证明、工作请求和关停后重开原代次的结果。两段各自确认，不代表完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取。
+[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器取普通和尖括号单条私信、五条私信、群聊五条及中英文混合二十条、运行中追加的实际编码页。群聊分别让撤回落在第一页和第二页。控制字符超长单条在首读和追加时都应在交接前失败，不能生成供重放的成功页。随后用 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 在独立目录逐页重放。核对原生证明、工作请求和关停后重开原代次的结果。两段各自确认，不代表完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取，预期仍会丢失撤回。
 
 ```sh
 (
@@ -915,7 +915,7 @@ TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.j
 )
 ```
 
-DSH 先按[服务夹具说明](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)准备锁定依赖和 Node。下列命令各跑六例，对照 MCP 和 CLI。检查 `report.json` 中的 `pending` 与 `read_through`，逐页证据在输出目录和相邻的 `.driver/test.log`。普通长单条和尖括号单条应在首读、追加及重开后保留全文。控制字符单条和五条同页应保留缺证暂停，重启后游标不越过缺证页。
+DSH 先按[服务夹具说明](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)准备锁定依赖和 Node。下列命令各跑八例，对照 MCP 和 CLI。检查 `report.json` 中的 `pending` 与 `read_through`，逐页证据在输出目录和相邻的 `.driver/test.log`。普通和尖括号单条、五条分两页都应保留原文。检查运行中追加的第二页撤回及重开请求。控制字符超长单条应提示 `room_message_too_large`，重启后游标停在首读前或已确认的原消息处。
 
 ```sh
 mkdir -p .local
@@ -927,7 +927,7 @@ done
 
 #### 主动读取的输出预算
 
-三端保留默认配置。普通 Room 纯文本分页可先按 **40,000 B** 复验，统计完整页 JSON 的 UTF-8 字节，包括元数据和必要转义。CLI 还要计入末尾换行。目前读取仍沿用原有条数和消息字节限制，尚未按这个值分页。直接交付单独验证。
+三端保留默认配置。Room 纯文本主动读取以 **40,000 B** 为单页预算，统计完整页 JSON 的 UTF-8 字节，包括元数据和必要转义。CLI 另加末尾换行。直接交付按原选路单独验证。用 `go test ./internal/room -run '^TestRoom(TextPageBudgetAndContinuation|OversizedMessageStopsBeforeHandoff|RejectsMismatchedRenderedPage|ReplyWaitsForCompleteInput)$'` 验证受控小预算、页间中断和拒绝路径。
 
 各端在下表所列版本上分别测量。隔离探针通过调整填充长度定位边界，常规用例保留有余量的成功样本和已知超限样本。升级后应重新测量。
 

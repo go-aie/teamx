@@ -20,7 +20,13 @@ func inputBodyDigest(data []byte) (string, error) {
 // The member's later terminal checkpoint repeats this idempotent join.
 func (s *inputSession) finishDelivery() error {
 	s.storage.store.finishMCPTurn(s.storage.id, s.execution.Turn)
-	return s.confirmationError()
+	return errors.Join(s.roomBudgetError(), s.confirmationError())
+}
+
+func (s *inputSession) roomBudgetError() error {
+	s.receiptMu.Lock()
+	defer s.receiptMu.Unlock()
+	return s.roomReadStop
 }
 
 // Preserve preparation and receipt failures alongside the pending-page barrier so

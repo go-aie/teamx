@@ -11,28 +11,30 @@ import (
 // Rooms keep their prior entry until the separately authorized upgrade.
 // CLI and MCP share this member service and the same durable coordinator.
 type inputSession struct {
-	private          *privateInboxAccess
-	privateReplyTo   uint64 // New human input supersedes the old reply target during mixed recovery.
-	roomDirectory    *inputstream.Directory
-	roomThrough      uint64 // Frozen upper bound for successive native pages.
-	roomHistoryOnly  bool
-	executionContext context.Context // Original turn cancellation, independent of HTTP request lifetime.
-	startSeq         uint64          // Immutable Room admission bound of this execution, not a read cursor.
+	private           *privateInboxAccess
+	privateReplyTo    uint64 // New human input supersedes the old reply target during mixed recovery.
+	roomDirectory     *inputstream.Directory
+	roomThrough       uint64 // Frozen upper bound for successive native pages.
+	resumeRoomThrough uint64 // Unfinished observation from a prior execution of this work.
+	roomHistoryOnly   bool
+	executionContext  context.Context // Original turn cancellation, independent of HTTP request lifetime.
+	startSeq          uint64          // Immutable Room admission bound of this execution, not a read cursor.
 
-	receiptMu  sync.Mutex
-	receiptErr error // Latest receipt result; diagnostics only, never consumption authority.
-	readErr    error // Safe preparation diagnostic while a formal page remains pending.
-	knownMu    sync.Mutex
-	known      map[string]bool
-	owner      *mcpInboxSession
-	unified    bool
-	service    *service
-	storage    *platformInputStorage
-	execution  inputstream.Execution
-	workMu     sync.RWMutex
-	workID     string // Bound by the persisted running checkpoint, never tool arguments.
-	images     bool
-	validate   func(context.Context) error // Original lifecycle/access/Session gate.
+	receiptMu    sync.Mutex
+	receiptErr   error // Latest receipt result; diagnostics only, never consumption authority.
+	roomReadStop error // A tool budget stopped this execution before handoff.
+	readErr      error // Safe preparation diagnostic while a formal page remains pending.
+	knownMu      sync.Mutex
+	known        map[string]bool
+	owner        *mcpInboxSession
+	unified      bool
+	service      *service
+	storage      *platformInputStorage
+	execution    inputstream.Execution
+	workMu       sync.RWMutex
+	workID       string // Bound by the persisted running checkpoint, never tool arguments.
+	images       bool
+	validate     func(context.Context) error // Original lifecycle/access/Session gate.
 }
 
 func (p *platformInputStorage) executionLocked(turn uint64) (inputstream.Execution, error) {
@@ -87,6 +89,15 @@ func newInputSession(ctx context.Context, svc *service, p *platformInputStorage,
 			return nil, ErrIdentity
 		}
 		s.workID = work.WorkID
+		for i := len(work.Pages) - 1; i >= 0; i-- {
+			page := work.Pages[i]
+			if page.Kind == "room" && page.Evidence != nil && page.Evidence.Received {
+				if page.Through < page.Snapshot.Through {
+					s.resumeRoomThrough = page.Snapshot.Through
+				}
+				break
+			}
+		}
 	}
 	if p.generation != "" && p.generation != generation {
 		old, err := p.engine().Execution.State(inputstream.Execution{Generation: p.generation, Turn: turn})

@@ -706,7 +706,7 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 				t.confirmed = false
 				t.input().roomThrough = t.update.Through
 			}
-			t.page = t.input().workerStreamPage(e.Call, q)
+			t.page = t.input().workerStreamPage(e.Call, q, roomTextPageBytes)
 			if t.selection == link.OptionalInput {
 				t.remainingStream = q.Stream
 			}

@@ -56,6 +56,26 @@ func (s *mcpInboxSession) inputFor(ctx context.Context, turn uint64, generation 
 	s.input = input
 	return input, nil
 }
+
+// CLI and MCP both use the generation's Inbox. Take only the session
+// reference here so Room can check freshness after publication deduplication.
+func (s *service) localReplyInput(c Caller) *inputSession {
+	if !s.unifiedInputs || c.Kind != "agent" {
+		return nil
+	}
+	id := MemberIdentity{RoomIdentity: s.info.RoomIdentity, AgentID: c.ID, MembershipID: c.MembershipID}
+	ops := &s.store.mcpOperations
+	ops.mu.Lock()
+	inbox := ops.inboxes[id]
+	ops.mu.Unlock()
+	if inbox == nil || inbox.service != s {
+		return nil
+	}
+	inbox.inputMu.Lock()
+	defer inbox.inputMu.Unlock()
+	return inbox.input
+}
+
 func inputSessionFrom(ctx context.Context) (*inputSession, error) {
 	if s, ok := ctx.Value(inputSessionKey{}).(*inputSession); ok {
 		return s, s.check(ctx)

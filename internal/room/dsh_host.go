@@ -557,6 +557,16 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		runErr = errors.Join(runErr, s.backend.computerMembers().finishResult(s.opts.MemberIdentity, s.computerGeneration, policy.CurrentTurn, runErr))
 		if s.input != nil {
 			runErr = errors.Join(runErr, s.input.finishDelivery())
+			// A remote page job has its own continuation scheduler. A local
+			// successful stop must not close work midway through a Room read.
+			if runErr == nil && runtime.input != inputRoomPage && s.input.unified {
+				state, e := s.input.inputState(context.Background())
+				if e != nil {
+					runErr = e
+				} else if s.input.unfinishedRoomSnapshot(state) != 0 {
+					runErr = errors.New("Room input remains unread. Continue reading the same stream before completing this task.")
+				}
+			}
 		} else if s.inbox != nil {
 			runErr = errors.Join(runErr, s.inbox.confirmationError())
 		}
