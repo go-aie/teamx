@@ -3,10 +3,15 @@ package room
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/go-aie/teamx/internal/platform"
-	"github.com/go-aie/teamx/internal/platform/notification"
+	"strings"
 	"testing"
 	"time"
+
+	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
+	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/notification"
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 func TestInputBusinessProjectionConservesEvidence(t *testing.T) {
@@ -42,5 +47,67 @@ func TestInputReceiptCanonicalDigestMatchesRuntime(t *testing.T) {
 	digest, err := inputBodyDigest(data)
 	if err != nil || digest != "945f363f724118ed6539f230e703d4fb58575c164d461ed400df14ad6380e62b" {
 		t.Fatal(digest, err)
+	}
+}
+
+// The receiver verifies the JSON values. A remote transfer additionally
+// binds the exact delivered bytes and the exact cached envelope.
+func TestInputPageEncodingReplayAndTransfer(t *testing.T) {
+	const legacy = `{"entries":[{"author":{"id":"user","kind":"human"},"created_at":"2026-10-31T01:00:00Z","seq":1,"text":"\u003cx\u003e\u0026撤回"}],"remaining_entries":0}`
+	current := strings.Replace(legacy, `\u003cx\u003e\u0026`, "<x>&", 1)
+	digest, err := inputBodyDigest([]byte(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"legacy", "current"} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newUnifiedReaderFixture(t, historyRoom(1, "<x>&撤回"), 10*time.Second)
+			id := s.storage.id
+			q := inputstream.StreamReadRequest{Stream: roomStreamRef(id)}
+			s.rememberDirectory(inputstream.Directory{Streams: []inputstream.StreamSummary{{Ref: q.Stream}}})
+			want, other := current, legacy
+			render := s.renderInputPage
+			if name == "legacy" {
+				want, other = legacy, current
+				render = func(inputstream.ReadAttempt, inputPageContent) (json.RawMessage, error) {
+					return json.RawMessage(legacy), nil
+				}
+			}
+			for _, fn := range []inputPageRenderer{render, s.renderInputPage} {
+				res, _, release, err := s.readBoundStream(h.ctx, "read", q, fn)
+				if release != nil {
+					release()
+				}
+				if err != nil || mcp.GetTextFromContent(res.Content[0]) != want {
+					t.Fatal("page changed", err, res)
+				}
+			}
+			st, err := s.inputState(h.ctx)
+			if err != nil || len(st.Attempts) != 1 {
+				t.Fatal("page replaced", err)
+			}
+			a := st.Attempts[0]
+			saved, err := s.inputResult(h.ctx, a.ID)
+			if err != nil || string(saved) != `{"body":`+want+`}` || inputstream.Digest(saved) != a.ResultDigest {
+				t.Fatal("cache changed", err, string(saved))
+			}
+			if got, ok := savedTextDigest(saved); !ok || got != digest {
+				t.Fatal("recovery digest changed")
+			}
+			if err := s.receiveGroupBodies(h.ctx, "read", []string{digest}); err != nil {
+				t.Fatal(err)
+			}
+			room, err := h.store.LoadRoom()
+			if err != nil || room.Members[0].ReadThrough != 1 {
+				t.Fatal("missing confirmation", err)
+			}
+			page := workContinuationPage{Snapshot: a.Snapshot, Through: a.Through, Locations: a.Entries, Evidence: &workPageEvidence{Proof: a.Proof(), ResultDigest: a.ResultDigest}}
+			if _, err := s.service.confirmedRoomMessages(room, id, page, true, link.Fingerprint(want)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.service.confirmedRoomMessages(room, id, page, true, link.Fingerprint(other)); err == nil {
+				t.Fatal("accepted mixed encodings")
+			}
+		})
 	}
 }

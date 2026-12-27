@@ -9,24 +9,6 @@ import (
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
-func writeInputJSON(out io.Writer, flush func() error, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	n, err := out.Write(b)
-	if err != nil {
-		return err
-	}
-	if n != len(b) {
-		return io.ErrShortWrite
-	}
-	if flush == nil {
-		return ErrRequest
-	}
-	return flush()
-}
 func runInputCLI(ctx context.Context, args []string, out io.Writer, call func(context.Context, string, []byte) error) error {
 	if len(args) == 0 || args[0] != "inbox" {
 		return ErrRequest

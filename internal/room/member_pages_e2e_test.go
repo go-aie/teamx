@@ -36,12 +36,15 @@ func TestMemberPageSamples(t *testing.T) {
 	}{
 		{"plain", longRoomTexts("plain"), false, true},
 		{"escaped", longRoomTexts("escaped"), false, true},
+		{"control", longRoomTexts("control"), false, true},
+		{"mixed", longRoomTexts("mixed"), false, true},
 		{"batch", longRoomTexts("batch"), false, false},
 		{"group", longRoomTexts("batch"), false, true},
 		{"update-plain", longRoomTexts("plain"), true, true},
 		{"update-escaped", longRoomTexts("escaped"), true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			group := tc.name == "group" || tc.name == "mixed"
 			ready, posted := make(chan struct{}), make(chan struct{})
 			samples := make(chan testutil.MemberPageSample, 1)
 			var d remoteDM
@@ -53,8 +56,7 @@ func TestMemberPageSamples(t *testing.T) {
 					}
 					return v
 				}
-				wantRunning := tc.name != "group"
-				if j.RunningInput != wantRunning || j.Resume || (j.Inbox != nil) != (tc.active && !tc.update) {
+				if j.RunningInput != !group || j.Resume || (j.Inbox != nil) != (tc.active && !tc.update) {
 					t.Error("unexpected delivery mode")
 					return agent.TurnResult{}, ErrRequest
 				}
@@ -98,7 +100,7 @@ func TestMemberPageSamples(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			if tc.name == "group" {
+			if group {
 				status := d.proxy.Status()
 				member := roomMemberTarget{AgentID: "Bob", Device: status.Device, Choice: reportedChoice(status.ForRuntime("current"))}
 				room := createTestGroup(t, d.m, roomSelection{CreateID: "discussion", Group: &roomGroupSelection{

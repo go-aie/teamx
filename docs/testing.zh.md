@@ -900,7 +900,7 @@ TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.j
 
 验证长页中间的撤回能否进入模型请求。使用真实进程、合成凭据和本机固定响应，无需模型账号。**用例通过也可能表示成功复现正文丢失。** 检查各行的页长、正文匹配、撤回、确认和重开结果，另查 SKIP。没有测试模型能否理解和执行。
 
-[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器保存单条私信、五条私信、群聊及运行中追加的实际编码页。随后在独立目录由 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 重放。分别核对原生证明、工作请求和关停后重开原代次的结果。两段各自确认，不代表完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取。
+[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器保存普通、尖括号和控制字符单条私信、五条私信、群聊五条与中英文混合二十条及运行中追加的实际编码页。随后在独立目录由 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 重放。分别核对原生证明、工作请求和关停后重开原代次的结果。两段各自确认，不代表完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取。
 
 ```sh
 (
@@ -915,7 +915,7 @@ TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.j
 )
 ```
 
-DSH 先按[服务夹具说明](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)准备锁定依赖和 Node。下列命令各跑五例，对照 MCP 和 CLI。检查 `report.json` 中的 `pending` 与 `read_through`，逐页证据在输出目录和相邻的 `.driver/test.log`。普通长单条验证重开后的上下文。转义膨胀和五条同页分别验证首页与运行中追加，缺证时重启后应保持暂停。
+DSH 先按[服务夹具说明](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)准备锁定依赖和 Node。下列命令各跑六例，对照 MCP 和 CLI。检查 `report.json` 中的 `pending` 与 `read_through`，逐页证据在输出目录和相邻的 `.driver/test.log`。普通长单条和尖括号单条应在首读、追加及重开后保留全文。控制字符单条和五条同页应保留缺证暂停，重启后游标不越过缺证页。
 
 ```sh
 mkdir -p .local
@@ -925,6 +925,19 @@ for mode in service cli; do
 done
 ```
 
+#### 主动读取的输出预算
+
+三端保留默认配置。普通 Room 纯文本分页可先按 **40,000 B** 复验，统计完整页 JSON 的 UTF-8 字节，包括元数据和必要转义。CLI 还要计入末尾换行。目前读取仍沿用原有条数和消息字节限制，尚未按这个值分页。直接交付单独验证。
+
+各端在下表所列版本上分别测量。隔离探针通过调整填充长度定位边界，常规用例保留有余量的成功样本和已知超限样本。升级后应重新测量。
+
+| 环境 | 默认配置下的相邻样本 | 仅供对照的候选 |
+| --- | --- | --- |
+| Codex 0.179.0 | 48,000 B 全文，48,001 B 已改写，48,100 B 缺撤回 | `tool_output_token_limit=16000` 时 76,800 B 全文，76,801 B 已改写 |
+| Claude Code 2.1.132 | 50,000 个 UTF-16 单元全文，再多一个即转文件 | `MAX_MCP_OUTPUT_TOKENS=37500` 仍转文件，未测得独立 token 上限 |
+| DSH 0.2.3-alpha.4 | 单文本块最多实测 49,984 个 UTF-16 单元，CLI 正文少一个 | `spill-policy.maxInlineTokens=16000` 时分别为 63,984 和 63,983 个单元 |
+
+复测时用相同元数据和中段撤回，调节两侧填充，在边界前后逐个单位检查。分别用英文、中文、跨两个 UTF-16 单元的字符和必须转义的控制字符复核计量。逐调用比对原页、原生正文、工作和重开请求。即使撤回仍在，只要正文有替换就计为不完整。配置候选仅在隔离环境对照，不写入日常运行目录。
 
 ## Scion 协作界面
 

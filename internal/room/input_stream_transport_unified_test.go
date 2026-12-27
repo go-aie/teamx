@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnifiedMCPAuthenticationOutputAndTerminalBarrier(t *testing.T) {
@@ -58,7 +59,7 @@ func TestUnifiedMCPAuthenticationOutputAndTerminalBarrier(t *testing.T) {
 	}
 }
 func TestUnifiedCLIProcessAdapterConfirmsOnlyFrameworkReceipt(t *testing.T) {
-	h, s := unifiedReaderFixture(t, 1)
+	h, s := newUnifiedReaderFixture(t, historyRoom(1, "只读检查 <x>&"), 10*time.Second)
 	svc := s.service
 	svc.inboxMode = "cli"
 	a, _, _ := accessFixture(t)
@@ -93,7 +94,7 @@ func TestUnifiedCLIProcessAdapterConfirmsOnlyFrameworkReceipt(t *testing.T) {
 	if err := runCLIWithInput(context.Background(), args, strings.NewReader(""), &out, io.Discard, env); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(out.Bytes(), []byte("只读检查")) || h.list(t).Members[0].ReadThrough != 0 {
+	if !bytes.Contains(out.Bytes(), []byte("只读检查 <x>&")) || h.list(t).Members[0].ReadThrough != 0 {
 		t.Fatal(out.String())
 	}
 	digest, err := inputBodyDigest(out.Bytes())

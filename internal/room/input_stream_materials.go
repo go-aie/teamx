@@ -198,7 +198,7 @@ func (s *inputSession) prepareInputMaterials(ctx context.Context, a inputstream.
 			}
 		}
 	}
-	data, err := json.Marshal(result)
+	data, err := marshalPageJSON(result)
 	if err != nil {
 		return err
 	}

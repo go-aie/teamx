@@ -1,15 +1,15 @@
 package room
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"github.com/mark3labs/mcp-go/mcp"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 type inputCLIEnvelope struct {
@@ -50,7 +50,10 @@ func runInputHTTPCLI(ctx context.Context, args []string, out io.Writer, env func
 		if err := client.request(ctx, "/v1/inputs", &req, &result); err != nil {
 			return err
 		}
-		return writeInputJSON(out, flush, result)
+		if err := writeOutput(out, append(result, '\n')); err != nil {
+			return err
+		}
+		return flush()
 	})
 }
 func (s *service) serveInputCLI(w http.ResponseWriter, r *http.Request) {
@@ -94,16 +97,29 @@ func (s *service) serveInputCLI(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	var view map[string]any
 	block, ok := result.Content[0].(mcp.TextContent)
-	decoder := json.NewDecoder(bytes.NewReader([]byte(block.Text)))
-	decoder.UseNumber()
-	if !ok || decoder.Decode(&view) != nil {
+	if !ok {
 		writeAPIError(w, ErrInvalid)
 		return
 	}
-	if len(result.Content) > 1 {
-		view["content"] = result.Content[1:]
+	// A text page is already final JSON. Preserve its exact cached encoding.
+	if len(result.Content) == 1 {
+		_, _ = io.WriteString(w, block.Text+"\n")
+		return
 	}
-	_ = json.NewEncoder(w).Encode(view)
+	// Keep the original field values, including escapes on older pages,
+	// when attaching native image blocks to the CLI response.
+	var view map[string]json.RawMessage
+	if json.Unmarshal([]byte(block.Text), &view) != nil || view == nil {
+		writeAPIError(w, ErrInvalid)
+		return
+	}
+	view["content"], err = json.Marshal(result.Content[1:])
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(view)
 }

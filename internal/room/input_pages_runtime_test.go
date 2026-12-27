@@ -19,12 +19,23 @@ import (
 func longRoomTexts(shape string) []string {
 	const marker = testutil.Withdrawal
 	switch shape {
-	case "plain":
-		pad := strings.Repeat("x", (maxTextBytes-len(marker))/2)
+	case "plain", "control":
+		char := "x"
+		if shape == "control" {
+			char = "\x01" // JSON must escape this even when HTML escaping is off.
+		}
+		pad := strings.Repeat(char, (maxTextBytes-len(marker))/2)
 		return []string{pad + marker + pad}
 	case "escaped":
 		pad := strings.Repeat("<>", 3000)
 		return []string{pad + marker + pad}
+	case "mixed":
+		texts := make([]string, 20)
+		for i := range texts {
+			texts[i] = strings.Repeat("中文abc", 220)
+		}
+		texts[len(texts)/2] = marker
+		return texts
 	case "batch":
 		pad := strings.Repeat("x", 14000)
 		return []string{pad, pad, marker, pad, pad}
@@ -39,7 +50,7 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 	if !initial {
 		read = 2
 	}
-	pending := mode != "plain"
+	pending := mode == "control" || strings.HasSuffix(mode, "batch")
 	prior := settled.SessionGeneration
 	if settled.Agent.TurnNumber != 1 || requests.Load() != int32(read+1) {
 		t.Fatal("unexpected read sequence", requests.Load())
@@ -92,7 +103,7 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 		}
 		call := fmt.Sprintf("read-%d", i)
 		text := native[call]
-		if i == read || !pending {
+		if i == read || !strings.HasPrefix(mode, "update-") {
 			if !strings.Contains(body, testutil.Withdrawal) {
 				t.Fatal("withdrawal missing from Room page")
 			}

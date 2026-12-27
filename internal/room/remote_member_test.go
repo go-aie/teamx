@@ -413,7 +413,8 @@ func TestRemoteMemberRoomPageSelection(t *testing.T) {
 	}{
 		{"full", 20, "request", link.AdvanceRoom},
 		{"another-page", 21, "request", link.RequiredRoom},
-		{"escaped-body", 12, strings.Repeat("<", maxTextBytes), link.RequiredRoom},
+		{"html", 12, strings.Repeat("<", maxTextBytes), link.AdvanceRoom},
+		{"escaped-body", 12, strings.Repeat("\x01", maxTextBytes), link.RequiredRoom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, s := newUnifiedReaderFixture(t, historyRoom(tc.count, tc.text), 10*time.Second)

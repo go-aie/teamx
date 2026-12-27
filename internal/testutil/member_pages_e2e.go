@@ -37,7 +37,7 @@ func MemberPageSamples(t *testing.T, run func(*testing.T, MemberPageSample)) {
 	if dir == "" {
 		t.Skip("requires TestMemberPageSamples output")
 	}
-	for _, name := range []string{"plain", "escaped", "batch", "group", "forced-read", "update-plain", "update-escaped"} {
+	for _, name := range []string{"plain", "escaped", "control", "mixed", "batch", "group", "forced-read", "update-plain", "update-escaped"} {
 		t.Run(name, func(t *testing.T) {
 			source := name
 			if name == "forced-read" {
@@ -51,7 +51,7 @@ func MemberPageSamples(t *testing.T, run func(*testing.T, MemberPageSample)) {
 			if name == "forced-read" {
 				s.Active = true
 			}
-			s.ExpectLoss = name == "escaped" || name == "update-escaped" || name == "group" || name == "forced-read"
+			s.ExpectLoss = name == "control" || name == "group" || name == "forced-read"
 			run(t, s)
 		})
 	}

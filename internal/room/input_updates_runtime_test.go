@@ -61,7 +61,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 		if realModel {
 			t.Fatal("long page probes require fixed responses")
 		}
-		modes = []string{"plain", "escaped", "batch", "update-escaped", "update-batch"}
+		modes = []string{"plain", "escaped", "control", "batch", "update-escaped", "update-batch"}
 	}
 	for _, mode := range modes {
 		if realModel && mode != "pre-step" && mode != "stopping" {
@@ -85,7 +85,7 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 					for i, text := range supplement {
 						state.Messages[i].Text = text
 					}
-					noUpdate = mode != "plain"
+					noUpdate = mode == "batch" || mode == "control"
 				}
 			}
 			state.InputLog = &roomLogRoot{Version: 1}

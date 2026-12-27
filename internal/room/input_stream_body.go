@@ -1,6 +1,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -121,17 +122,31 @@ func (s *inputSession) renderInputPage(a inputstream.ReadAttempt, page inputPage
 }
 
 func marshalInputBody(body inputBody) (json.RawMessage, error) {
-	// Reproduce the JSON the delivery cache used to render after decoding
-	// entries. Store exactly those bytes for receipt verification and replay.
-	data, err := json.Marshal(body)
+	// Preserve the entry key order used by existing receipts. Keep integer
+	// coordinates exact when decoding the heterogeneous entries.
+	data, err := marshalPageJSON(body)
 	if err != nil {
 		return nil, err
 	}
 	var rendered inputBody
-	if err := json.Unmarshal(data, &rendered); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&rendered); err != nil {
 		return nil, err
 	}
-	return json.Marshal(rendered)
+	return marshalPageJSON(rendered)
+}
+
+// The cached envelope embeds the body as RawMessage. Escaping HTML at
+// either layer would change the bytes delivered on every read and replay.
+func marshalPageJSON(v any) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 func inputPerson(p notification.Participant) inputAuthor {

@@ -841,9 +841,25 @@ func (s *service) confirmedRoomMessages(room RoomSnapshot, id MemberIdentity, pa
 	if err != nil {
 		return nil, err
 	}
-	result, err := json.Marshal(inputPageResult{Body: body})
-
-	if err != nil || inputstream.Digest(result) != page.Evidence.ResultDigest || last && digest != "" && link.Fingerprint(string(body)) != digest {
+	result, err := marshalPageJSON(inputPageResult{Body: body})
+	if err != nil {
+		return nil, err
+	}
+	resultDigest := inputstream.Digest(result)
+	if resultDigest != page.Evidence.ResultDigest {
+		// Older pages escaped HTML. Match both fingerprints against the
+		// same encoding, even after the original cache has been reclaimed.
+		body, err = json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		result, err = json.Marshal(inputPageResult{Body: body})
+		if err != nil {
+			return nil, err
+		}
+		resultDigest = inputstream.Digest(result)
+	}
+	if resultDigest != page.Evidence.ResultDigest || last && digest != "" && link.Fingerprint(string(body)) != digest {
 		return nil, errors.New("confirmed Room request does not match the original receipt")
 	}
 
