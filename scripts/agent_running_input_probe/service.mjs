@@ -36,7 +36,7 @@ function list(tags){
 // Until unrelated pre-existing e2e files compile together, build a documented
 // closed set. Ordinary package tests and production code are never excluded.
 const ordinary=new Set(list(false));
-const keep=new Set(['input_updates_runtime_test.go','input_updates_group_runtime_test.go','input_updates_upgrade_runtime_test.go','input_updates_delivery_runtime_test.go']);
+const keep=new Set(['input_pages_runtime_test.go','input_updates_runtime_test.go','input_updates_group_runtime_test.go','input_updates_upgrade_runtime_test.go','input_updates_delivery_runtime_test.go']);
 const empty=path.join(driver,'empty_test.go');fs.writeFileSync(empty,'package room\n');
 const excluded=list(true).filter(f=>!ordinary.has(f)&&!keep.has(f));
 const overlay=path.join(driver,'overlay.json');

@@ -896,6 +896,35 @@ TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.j
 
 成本采样独立运行 `TEAMX_WORK_COST=1 go test -tags=integration ./internal/room -run '^TestWorkContinuation(Normal|Shared)PathCost$' -count=1`。区分原子替换次数与磁盘同步次数。该测量不含模型网络和 Session 启动。
 
+### 普通成员长页正文
+
+验证长页中间的撤回能否进入模型请求。使用真实进程、合成凭据和本机固定响应，无需模型账号。**用例通过也可能表示成功复现正文丢失。** 检查各行的页长、正文匹配、撤回、确认和重开结果，另查 SKIP。没有测试模型能否理解和执行。
+
+[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器保存单条私信、五条私信、群聊及运行中追加的实际编码页。随后在独立目录由 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 重放。分别核对原生证明、工作请求和关停后重开原代次的结果。两段各自确认，不代表完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取。
+
+```sh
+(
+  set -eu
+  mkdir -p .local
+  out=$(mktemp -d "$PWD/.local/member-pages-XXXXXXXX")
+  export TEAMX_PAGE_SAMPLES="$out/pages"
+  go test -race -tags=e2e -count=1 -v ./internal/room -run '^TestMemberPageSamples$'
+  TEAMX_D2B_CODEX="$HOME/.codex/packages/app-server-daemon/current/bin/codex" \
+  TEAMX_A8A_CLAUDE="$HOME/.local/bin/claude" \
+    go test -race -tags=e2e -count=1 -v ./builtin/agents/{codex,claude} -run '^Test(Codex|Claude)MemberPages$'
+)
+```
+
+DSH 先按[服务夹具说明](../scripts/agent_running_input_probe/README.zh.md#l2-服务验收)准备锁定依赖和 Node。下列命令各跑五例，对照 MCP 和 CLI。检查 `report.json` 中的 `pending` 与 `read_through`，逐页证据在输出目录和相邻的 `.driver/test.log`。普通长单条验证重开后的上下文。转义膨胀和五条同页分别验证首页与运行中追加，缺证时重启后应保持暂停。
+
+```sh
+mkdir -p .local
+out=$(mktemp -d "$PWD/.local/dsh-pages-XXXXXXXX")
+for mode in service cli; do
+  TEAMX_RUNNING_INPUT_PAGES=1 node scripts/agent_running_input_probe/service.mjs "$mode" "$out/$mode"
+done
+```
+
 
 ## Scion 协作界面
 

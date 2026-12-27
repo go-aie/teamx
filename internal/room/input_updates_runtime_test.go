@@ -55,7 +55,15 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 	}
 	t.Setenv("TEAMX_RUNNING_FIXTURE_KEY", "synthetic-running-input")
 	rows := []any{}
-	for _, mode := range []string{"pre-step", "stopping", "unavailable", "timeout", "late", "max-tokens", "receipt-failure"} {
+	modes := []string{"pre-step", "stopping", "unavailable", "timeout", "late", "max-tokens", "receipt-failure"}
+	longPages := os.Getenv("TEAMX_RUNNING_INPUT_PAGES") == "1"
+	if longPages {
+		if realModel {
+			t.Fatal("long page probes require fixed responses")
+		}
+		modes = []string{"plain", "escaped", "batch", "update-escaped", "update-batch"}
+	}
+	for _, mode := range modes {
 		if realModel && mode != "pre-step" && mode != "stopping" {
 			continue
 		}
@@ -69,6 +77,17 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := historyRoom(1, "Formally read this Room input, then report ORIGINAL_SCOPE. Read-only task; no files, delegation or external actions.")
+			supplement := []string{"Direction changed: only analyze, do not modify anything. Report UPDATED_SCOPE and include the result of 17 + 25. This replaces ORIGINAL_SCOPE."}
+			if longPages {
+				supplement = longRoomTexts(strings.TrimPrefix(mode, "update-"))
+				if !strings.HasPrefix(mode, "update-") {
+					state = historyRoom(len(supplement), "")
+					for i, text := range supplement {
+						state.Messages[i].Text = text
+					}
+					noUpdate = mode != "plain"
+				}
+			}
 			state.InputLog = &roomLogRoot{Version: 1}
 			state.IsDirect = true
 			id := MemberIdentity{RoomIdentity: state.RoomIdentity, AgentID: "A", MembershipID: "generation-A"}
@@ -176,7 +195,13 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				}
 				// The original formal page is frozen before the human supplement arrives.
 				// The next pre-step must see it without skipping or rewriting that page.
-				if mode == "pre-step" && method == "tools/call" && tool == "inbox_read" && recorded.Code == 200 {
+				readPage := method == "tools/call" && tool == "inbox_read" && recorded.Code == 200
+				if longPages && readPage {
+					if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("page-%d.json", receipts.Load()+1)), recorded.Body.Bytes(), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+				if (mode == "pre-step" || longPages && !noUpdate) && readPage {
 					barrier.Do(func() {
 						close(ready)
 						select {
@@ -283,7 +308,12 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				// For pre-step, the first frozen page precedes the update and the next
 				// request must include both the reminder and original tool result.
 				reminder := bytes.Contains(data, []byte("Runtime reminder:"))
-				if !visibleOriginal || reminder && !visibleUpdate || mode == "late" && n >= 3 && !visibleUpdate {
+				read := !visibleOriginal || reminder && !visibleUpdate || mode == "late" && n >= 3 && !visibleUpdate
+				if longPages {
+					// A missing marker must not cause an extra read of the same pending page.
+					read = n == 1 || n == 2 && !noUpdate && reminder || n == 4
+				}
+				if read {
 					name := ""
 					for _, tool := range q.Tools {
 						if strings.HasSuffix(tool.Function.Name, "inbox_read") {
@@ -357,12 +387,15 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 			if execution != nil {
 				config.execution = execution.ForSpace(access.space.OwnerUserID, access.space.SpaceID)
 			}
-			svc, err := startService(filepath.Join(dir, "room"), id.RoomID, config, func(s *service, state RoomSnapshot) error {
-				if err := s.loadMembers(state); err != nil {
-					return err
-				}
-				return s.attachMembers(state)
-			})
+			start := func() (*service, error) {
+				return startService(filepath.Join(dir, "room"), id.RoomID, config, func(s *service, state RoomSnapshot) error {
+					if err := s.loadMembers(state); err != nil {
+						return err
+					}
+					return s.attachMembers(state)
+				})
+			}
+			svc, err := start()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -384,21 +417,23 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal("barrier not reached", ctx.Err())
 				}
-				body, _ := json.Marshal(apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: "user-update", Text: "Direction changed: only analyze, do not modify anything. Report UPDATED_SCOPE and include the result of 17 + 25. This replaces ORIGINAL_SCOPE."})
-				req, _ := http.NewRequestWithContext(ctx, "POST", endpoint+"/v1/send", bytes.NewReader(body))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Origin", endpoint)
-				if execution != nil {
-					req.Header.Set("Authorization", "Bearer "+adminToken)
-				}
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				data, _ := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				if resp.StatusCode != 200 {
-					t.Fatal(resp.StatusCode, string(data))
+				for i, text := range supplement {
+					body, _ := json.Marshal(apiRequest{ServiceInfo: svc.info, Caller: humanCaller, ClientMessageID: fmt.Sprintf("user-update-%d", i), Text: text})
+					req, _ := http.NewRequestWithContext(ctx, "POST", endpoint+"/v1/send", bytes.NewReader(body))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Origin", endpoint)
+					if execution != nil {
+						req.Header.Set("Authorization", "Bearer "+adminToken)
+					}
+					resp, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					data, _ := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if resp.StatusCode != 200 {
+						t.Fatal(resp.StatusCode, string(data))
+					}
 				}
 				releaseOnce.Do(func() { close(release) })
 			}
@@ -407,6 +442,25 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 				expectedTurns = 2
 			}
 			settled := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber >= expectedTurns })
+			if longPages {
+				if !noUpdate && updated.Load() == 0 {
+					t.Fatal("missing reminder")
+				}
+				if err := svc.close(ctx); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := start()
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc = reopened
+				serving.Store(svc)
+				if err := svc.resumeMembers(ctx); err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, checkDSHPage(t, ctx, svc, id, settled, dir, mode, inboxMode, noUpdate, &requests, &receipts))
+				return
+			}
 			if settled.Agent.TurnNumber != expectedTurns || mode != "max-tokens" && mode != "receipt-failure" && settled.Agent.Turn.Status != "completed" {
 				t.Fatal("supplement escaped original turn", settled)
 			}
@@ -482,6 +536,11 @@ func TestRunningInputServiceRuntime(t *testing.T) {
 
 func runningInputSessionEvidence(t *testing.T, dir string) (reminders, starts, ends int) {
 	t.Helper()
+	return inspectRunningSession(t, dir, nil)
+}
+
+func inspectRunningSession(t *testing.T, dir string, tools map[string]string) (reminders, starts, ends int) {
+	t.Helper()
 	err := filepath.WalkDir(filepath.Join(dir, "home", "sessions"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -512,6 +571,19 @@ func runningInputSessionEvidence(t *testing.T, dir string) (reminders, starts, e
 				return err
 			}
 			switch event.Type {
+			case "tool/result":
+				if tools != nil {
+					var m struct {
+						Message struct {
+							ToolCallID string
+							Content    []struct{ Text string }
+						}
+					}
+					if json.Unmarshal(event.Data, &m) != nil || len(m.Message.Content) != 1 || tools[m.Message.ToolCallID] != "" {
+						return fmt.Errorf("unexpected session result")
+					}
+					tools[m.Message.ToolCallID] = m.Message.Content[0].Text
+				}
 			case "turn/start":
 				starts++
 			case "turn/end":

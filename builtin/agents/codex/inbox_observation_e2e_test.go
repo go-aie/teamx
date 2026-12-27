@@ -26,6 +26,19 @@ import (
 // No account, external model or business tool. In particular, a positive test
 // for the long read reproduces a counterexample, not a successful delivery.
 func TestCodexInboxObservation(t *testing.T) {
+	binary, _ := inboxProbeBinary(t)
+	for _, mode := range []string{
+		"short", "plain", "long", "multi", "long-small", "long-large", "long-compact", "multi-large", "inject",
+		"before", "cancel", "turn-end", "nested", "adapter-short-write", "inject-cancel",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			observeInboxRequest(t, binary, mode)
+		})
+	}
+}
+
+func inboxProbeBinary(t *testing.T) (string, runtimeID) {
+	t.Helper()
 	binary := os.Getenv("TEAMX_D2B_CODEX")
 	if binary == "" {
 		t.Skip("requires Codex " + RunningInputVersion)
@@ -38,14 +51,51 @@ func TestCodexInboxObservation(t *testing.T) {
 	if err != nil || id.Version != RunningInputVersion {
 		t.Fatal("unexpected Codex version", id.Version, err)
 	}
-	for _, mode := range []string{
-		"short", "plain", "long", "multi", "long-small", "long-large", "long-compact", "multi-large", "inject",
-		"before", "cancel", "turn-end", "nested", "adapter-short-write", "inject-cancel",
-	} {
-		t.Run(mode, func(t *testing.T) {
-			observeInboxRequest(t, binary, mode)
-		})
+	return binary, id
+}
+
+type inboxProbeRequest struct {
+	Model string
+	Input []struct {
+		Type, Role string
+		Call       string `json:"call_id"`
+		Output     json.RawMessage
+		Content    []struct{ Text string }
 	}
+}
+
+func (req inboxProbeRequest) page(call string, inject, nested bool) string {
+	var actual string
+	for _, item := range req.Input {
+		if inject && actual == "" && item.Role == "user" && len(item.Content) == 1 && strings.HasPrefix(item.Content[0].Text, "{") {
+			actual = item.Content[0].Text
+		}
+		if nested && item.Type == "custom_tool_call_output" && item.Call == call {
+			actual = string(item.Output)
+		}
+		if item.Type == "function_call_output" && item.Call == call {
+			if json.Unmarshal(item.Output, &actual) != nil {
+				var parts []struct{ Text string }
+				if json.Unmarshal(item.Output, &parts) == nil && len(parts) == 1 {
+					actual = parts[0].Text
+				}
+			}
+		}
+	}
+	return actual
+}
+
+func checkMiddleOmission(t *testing.T, actual, body, marker string, half int) {
+	t.Helper()
+	if len(actual) < 2*half || len(actual) >= len(body) || strings.Contains(actual, marker) ||
+		!strings.HasPrefix(actual, body[:half]) || !strings.HasSuffix(actual, body[len(body)-half:]) {
+		t.Fatal("did not reproduce the middle omission")
+	}
+	gap := actual[half : len(actual)-half]
+	if !strings.HasSuffix(gap, " tokens truncated…") {
+		t.Fatal("missing Codex truncation notice")
+	}
+	t.Logf("kept_each_end=%d gap=%q", half, gap)
 }
 
 func observeInboxRequest(t *testing.T, binary, mode string) {
@@ -90,15 +140,7 @@ func observeInboxRequest(t *testing.T, binary, mode string) {
 			w.WriteHeader(http.StatusUpgradeRequired)
 			return
 		}
-		var req struct {
-			Model string
-			Input []struct {
-				Type, Role string
-				Call       string `json:"call_id"`
-				Output     json.RawMessage
-				Content    []struct{ Text string }
-			}
-		}
+		var req inboxProbeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 			w.WriteHeader(400)
@@ -107,23 +149,7 @@ func observeInboxRequest(t *testing.T, binary, mode string) {
 		if req.Model != Model {
 			t.Error("unexpected model", req.Model)
 		}
-		var actual string
-		for _, item := range req.Input {
-			if inject && item.Role == "user" && len(item.Content) == 1 && strings.HasPrefix(item.Content[0].Text, "{") {
-				actual = item.Content[0].Text
-			}
-			if mode == "nested" && item.Type == "custom_tool_call_output" && item.Call == call {
-				actual = string(item.Output)
-			}
-			if item.Type == "function_call_output" && item.Call == call {
-				if json.Unmarshal(item.Output, &actual) != nil {
-					var parts []struct{ Text string }
-					if json.Unmarshal(item.Output, &parts) == nil && len(parts) == 1 {
-						actual = parts[0].Text
-					}
-				}
-			}
-		}
+		actual := req.page(call, inject, mode == "nested")
 		mu.Lock()
 		defer mu.Unlock()
 		requests = append(requests, actual)
@@ -331,15 +357,7 @@ func observeInboxRequest(t *testing.T, binary, mode string) {
 			if mode == "long-small" {
 				half = 12000
 			}
-			if len(actual) < 2*half || len(actual) >= len(body) || strings.Contains(actual, marker) ||
-				!strings.HasPrefix(actual, body[:half]) || !strings.HasSuffix(actual, body[len(body)-half:]) {
-				t.Fatal("did not reproduce the middle omission")
-			}
-			gap := actual[half : len(actual)-half]
-			if !strings.HasSuffix(gap, " tokens truncated…") {
-				t.Fatal("missing Codex truncation notice")
-			}
-			t.Logf("kept_each_end=%d gap=%q", half, gap)
+			checkMiddleOmission(t, actual, body, marker, half)
 		} else if actual != body {
 			t.Fatal("unexpected model input")
 		}
@@ -354,6 +372,11 @@ func respondInboxProbe(w http.ResponseWriter, model, call string, read, nested b
 	} else if read {
 		item = object{"type": "function_call", "namespace": inboxNamespace, "name": "inbox_read", "id": "fc_" + id, "call_id": call, "status": "completed", "arguments": `{"stream_ref":"room"}`}
 	}
+	respondProbeItem(w, model, item)
+}
+
+func respondProbeItem(w http.ResponseWriter, model string, item object) {
+	id := rand.Text()
 	w.Header().Set("Content-Type", "text/event-stream")
 	n := 0
 	send := func(kind string, data object) {
