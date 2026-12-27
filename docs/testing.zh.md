@@ -113,6 +113,14 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 ## Agent 执行观察与退出边界
 
+按[产品保证与验收范围](agent-runtime.zh.md#产品保证与验收范围)选择场景。对同一次中断，分别记录以下结果。
+
+1. **冲突保护。** 缺少退出或业务回执时，原请求和相应占用仍可追踪，未误报成功、重复操作或放行冲突接手。
+2. **重新开始。** 对需要用户介入的路径，从用户看到的阻塞原因出发，通过正式入口核对原目标和当前授权，实际完成余项，验证已交付的结果只有一份、资源可再次使用。记录入口、人工步骤和耗时。只验证了阻塞时，此项仍未通过。
+3. **自动续办。** 对支持的路径，沿同一 Work 验证无需人工介入即可继续，分别记录原线程复用和换代结果。已有自动路径退化为手动处理仍算回归。
+
+能执行自主命令时，即使不支持自动续办，也要在正常结束后核对进程退出和名额归还。允许共用目录写入时，另测交接。让接手者写入目标，再触发旧执行尝试写入，核对最终内容。
+
 运行中用户输入的安装包能力验收使用[独立夹具](../scripts/agent_running_input_probe/README.zh.md)：固定 DSH、隔离 ACP profile、本地确定性模型及 SRT 最小文件探针，无真实模型凭据；它不进入日常组件测试，也不代表正式 Inbox 闭环或 Linux 交付通过。
 
 群聊、CLI 和安全升级／重启使用同目录的 `service.mjs group|cli|upgrade NEW_OUTPUT_DIRECTORY`；真实群聊追加 `--real-model` 并提供已有默认模型配置。入口保存编译闭包、安装摘要和日志。最终安装产物和 Linux SRT 需另行验证。
@@ -120,6 +128,15 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 执行归属的组件回归和微基准位于 `internal/agent/dsh`。真实 native／SRT 工具、后台 job、内部子任务及故障关闭使用 `internal/agent/srt` 的 `TestLinuxExecutionBoundaries`，需 `e2e && linux`、显式 `TEAMX_EXECUTION_BOUNDARIES=1`、普通 UID 和独立锁定运行时，不调用真实模型。两 Session 的扫描配对测量由 `scripts/execution_observation_compare.py` 显式运行，不进入日常测试。
 
 设置 `TEAMX_EXECUTION_RUNTIME_ROOT` 指向隔离运行时，`TEAMX_EXECUTION_REPORT` 指向新的私有报告，再运行 `go test -tags=e2e ./internal/agent/srt -run '^TestLinuxExecutionBoundaries$' -count=1 -timeout=10m`。核对工具进程、内部任务、最终退出和恢复资格。异常退出后资源已收回，仍可能需要换代。扫描开销另用 `go test ./internal/agent/dsh -run '^$' -bench '^BenchmarkProcessSnapshot$' -benchmem -count=3` 测量。
+
+**macOS 串行 Room 共用目录交接**　[专项用例](../internal/room/workspace_handoff_real_test.go)使用已安装的 DSH、Python 3 和本地固定模型上游。按上面的夹具说明配置 `TEAMX_DSH_BINARY_PATH` 和可选的 `TEAMX_DSH_BINARY_ARGS`，或使用 PATH 中的 dsh。在临时工作区运行，无需真实模型凭据。
+
+```sh
+TEAMX_DSH_WORKSPACE_HANDOFF=1 go test -tags=e2e ./internal/room \
+  -run '^TestSerialWorkspaceHandoffRealDSH$' -count=1 -v
+```
+
+`text` 中 A 只读取输入，`detached` 中 A 还启动一个脱离父命令的写入者。B 接手后写入 `new` 再发信号。读到 `newlate` 表示复现已知后写缺陷，用例会失败。命令未启动、信号缺失或写入者提前过期也不能算作通过。
 
 ## 私信与默认助理
 
@@ -174,6 +191,8 @@ TEAMX_SELECTION_BROWSER=1 go test -tags=e2e ./internal/room \
 ## 少量按需 e2e
 
 ### 外部成员
+
+比较成员效果时，在各端共同支持的范围内使用相同业务任务，例如根据中途更正修订答复并正式发布。分别核对模型实际收到的材料、工具操作和目标上的最终结果。记录任务质量、误操作、用户干预、工具调用、重试、耗时和上下文用量。保留失败样本，不临时补提示或代替 Agent 作业务判断。同一后端的[原生对照](agent-runtime.zh.md#接入与复用检查)与跨后端的任务结果分开报告。
 
 `go test ./builtin/agents/codex -run '^TestInjected'` 覆盖原生记录、注入响应丢失和分页恢复。以下测试仅用于隔离 Room 和一次性设备。使用真实模型前确认测试登录、模型额度和授权。故障探针会终止测试进程。
 
@@ -746,6 +765,10 @@ for round in 1 2 3; do
   done
 done
 ```
+
+**Codex 运行中撤回与计时**　沿用上面的隔离环境和输出目录，将 `TEAMX_REMOTE_MEMBER_REAL` 分别设为 `codex-page-withdraw` 和 `codex-inbox-withdraw`，从直接交付和主动读取开始验证撤回。两者都要求两页分别沿原 Call 结清、原 Work 关闭、设备名额归还且零发布。
+
+单条更正和撤回以补充消息在 Room 的创建时刻为零点。`read_callback_ms` 计至 Server 开始处理追加读取，`confirmed_ms` 计至成功处理追加证明，`publication_ms` 计至 Room 消息创建，`closure_ms` 计至观察到执行结束和设备容量恢复。撤回无发布时间。首条主动读取和初次确认不计入追加耗时。原有 `published_ms`、`settled_ms` 从测试提交前起算。原生回合、模型活动、输入与缓存 token 另读原生记录。计时不替代结果、权限和中断证据。
 
 **已有发布后的 Worker 重启（D6b）** 沿用上面的隔离环境和真实模型。让成员先发送 FIRST，在历史查询回包前将第二条回复从 OLD 改为 NEW。两组均等待追加页的原生证明到达，再停止本次测试启动的 Worker。第一组在 Room 确认前中断并保留原线程。第二组在确认落盘后扣留回包，等 Worker 退出后移走测试目录内的原生历史。保持原设备、授权和 Room，等待自动调度及实际退避。
 

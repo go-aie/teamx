@@ -86,7 +86,7 @@ func TestFactoryPublicSessionResumeAndProcessSettlement(t *testing.T) {
 	proof := errors.New("host has no durable input receipt")
 	for _, resume := range []bool{false, true} {
 		host := &sessionHost{launch: launch}
-		session, err := factory.OpenSession(ctx, host, resume)
+		session, err := agent.OpenSession(ctx, factory, host, resume)
 		if session != nil {
 			defer session.Close(context.Background())
 		}

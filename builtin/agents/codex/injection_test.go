@@ -121,8 +121,14 @@ func TestInboxReceipt(t *testing.T) {
 	endWork := strings.Replace(endChoice, "choice", "work", 1)
 	header, _, _ := strings.Cut(head, "\n")
 	header += "\n"
-	if !verify(header+startWork+endWork+strings.TrimPrefix(log, header), false) {
+	supplement := header + startWork + endWork + strings.TrimPrefix(log, header)
+	if !verify(supplement, false) {
 		t.Fatal("rejected adjacent work and read")
+	}
+	// A crash can leave a complete output and no receive-turn completion.
+	interrupted := strings.TrimSuffix(supplement, end)
+	if verify(interrupted, false) || verify(interrupted, true) {
+		t.Fatal("accepted supplemental output before the receive turn ended")
 	}
 	for _, prefix := range []string{"", startWork, startChoice + endChoice, startWork + endWork + startChoice + endChoice} {
 		if verify(header+prefix+strings.TrimPrefix(log, header), false) {

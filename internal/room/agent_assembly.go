@@ -183,10 +183,6 @@ func componentOptions(l agent.Launch) dsh.Options {
 		ObserveActivity: l.ObserveActivity, Limits: dsh.Limits{TextBytes: l.TextBytes, TurnTimeout: l.TurnTimeout}}
 }
 
-func (f fixtureComponentFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
-
 func turnCapabilities(component agent.Component) agent.TurnCapabilities {
 	c := agent.TurnCapabilities{Images: component.SupportsImages()}
 	if private, ok := component.(interface{ AddRedactionSecret(string) }); ok {

@@ -46,9 +46,6 @@ type inspectionRecoveryFactory struct {
 	open func(context.Context, dsh.Options) (dshComponent, error)
 }
 
-func (f inspectionRecoveryFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
 func (f inspectionRecoveryFactory) Open(ctx context.Context, l agent.Launch, _ bool) (agent.Component, error) {
 	return f.open(ctx, componentOptions(l))
 }

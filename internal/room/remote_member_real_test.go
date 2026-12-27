@@ -160,8 +160,6 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			scenario, mode = mode[i+1:], mode[:i]+"-page"
 		}
 	}
-	late, withdraw := scenario == "finish", scenario == "withdraw"
-	burst, unchanged := scenario == "burst", scenario == "unchanged"
 	var cutProof, cutSend chan bool
 	dropHistory := strings.HasSuffix(mode, "-restart-missing")
 	switch strings.TrimSuffix(mode, "-missing") {
@@ -176,8 +174,18 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	running := strings.HasPrefix(mode, "d6b-") || strings.HasPrefix(mode, "d6c-")
 	var historyReady chan bool
 	var updated chan struct{}
+	var inputPath string
 	switch mode {
+	case "codex-inbox-withdraw":
+		scenario, running, inputPath = "withdraw", true, "codex"
+	case "codex-page-withdraw":
+		scenario, running, inputPath = "withdraw", true, "codex-page"
 	case "d6c-claude", "d6c-claude-page", "d6b-codex", "d6b-codex-page", "d6a-claude", "d6a-claude-page", "d6a-codex", "d6a-codex-page":
+		inputPath = mode[4:]
+	}
+	late, withdraw := scenario == "finish", scenario == "withdraw"
+	burst, unchanged := scenario == "burst", scenario == "unchanged"
+	if inputPath != "" {
 		historyReady, updated = make(chan bool, 1), make(chan struct{})
 		sample = &selectionSample{question: "先调用 history_list 核对历史目录，等结果返回后只回复代号 OLD。"}
 		if late {
@@ -186,7 +194,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		if cutProof != nil {
 			sample.question = "先单独发送 FIRST，再调用 history_list 核对历史目录，等结果返回后单独发送 OLD。"
 		}
-		mode = "d4a-" + mode[4:]
+		mode = "d4a-" + inputPath
 	}
 	var comparison, inbox, codexDM bool
 	if path, ok := strings.CutPrefix(mode, "d4a-"); ok {
@@ -248,7 +256,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	var sendEvent string
 	var restart func()
 	var heldHistory string
-	var confirmedAt time.Time
+	var readAt, confirmedAt time.Time
 	var limit uint64
 	if threshold {
 		limit = 1
@@ -406,9 +414,15 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 							}
 							t.Logf("empty_update_us=%d", finished.Sub(started).Microseconds())
 						}
-						if kind == "proof" {
+						// An active start also reads the first page. Keep the
+						// last successful read and proof for the supplement.
+						if kind == "inbox_read" || kind == "proof" {
 							mu.Lock()
-							confirmedAt = finished
+							if kind == "inbox_read" {
+								readAt = started
+							} else {
+								confirmedAt = finished
+							}
 							mu.Unlock()
 						}
 					}
@@ -697,6 +711,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		} else {
 			d.check(t, start, user, "NEW", 2*time.Minute)
 		}
+		settledAt := time.Now()
 		mu.Lock()
 		defer mu.Unlock()
 		if late && (len(jobs) != 2 || !jobs[0].RunningInput || counts["input_update"] != 0 || counts["send"] != 1 || counts["history_list"] != 0) {
@@ -715,7 +730,21 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			if err != nil || confirmedAt.Before(room.Messages[1].CreatedAt) {
 				t.Fatal("missing confirmation after update", err)
 			}
-			t.Logf("confirmed_ms=%d", confirmedAt.Sub(room.Messages[1].CreatedAt).Milliseconds())
+			arrival := room.Messages[1].CreatedAt
+			t.Logf("confirmed_ms=%d", confirmedAt.Sub(arrival).Milliseconds())
+			if running && !late && !burst {
+				if readAt.Before(arrival) || confirmedAt.Before(readAt) || settledAt.Before(confirmedAt) {
+					t.Fatal("invalid supplemental read timeline")
+				}
+				t.Logf("read_callback_ms=%d closure_ms=%d", readAt.Sub(arrival).Milliseconds(), settledAt.Sub(arrival).Milliseconds())
+				if !withdraw {
+					publishedAt := room.Messages[seq].CreatedAt
+					if publishedAt.Before(confirmedAt) || settledAt.Before(publishedAt) {
+						t.Fatal("publication outside confirmed work")
+					}
+					t.Logf("publication_ms=%d", publishedAt.Sub(arrival).Milliseconds())
+				}
+			}
 		}
 		return
 	}
@@ -1829,6 +1858,24 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 		first, reads = "inbox_read", 1
 	}
 	messages := append([]string{sample.question}, supplements...)
+	w := recoveryWork(t, d)
+	if j.Work == "" || w.WorkID != j.Work || w.Closure == nil || w.Closure.Execution != w.Origin.Execution || w.Closure.EndKind != "end_turn" {
+		t.Fatal("original work did not close")
+	}
+	storage, err := d.svc.inputStorage(d.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, exists, err := storage.repository.CurrentState()
+	if err != nil || !exists || !state.Closed || state.Execution != w.Origin.Execution || len(state.Attempts) != len(messages) || len(state.Calls) != len(messages) {
+		t.Fatal("unexpected input consumption on original work", err)
+	}
+	// A closed Work retains only its closure. Match the last coordinator
+	// receipt against Room and each settled request against the wire trace.
+	room, err := d.svc.store.LoadRoom()
+	if err != nil || room.ReadProofs[d.id.MembershipID].Confirmation.ReadReceipt != state.Attempts[len(state.Attempts)-1].Proof() {
+		t.Fatal("wrong final Room receipt", err)
+	}
 	var proofs, kinds []string
 	var call string
 	for _, e := range trace {
@@ -1850,7 +1897,12 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 			if call == "" || e.Call != call || len(proofs) >= len(messages) {
 				t.Fatal("wrong proof call")
 			}
-			checkBatchProofs(t, []link.Event{e}, []string{messages[len(proofs)]}, uint64(len(proofs)+1), false)
+			i := len(proofs)
+			a := state.Attempts[i]
+			if a.Request.ID != call || state.Calls[call].Request != a.Request || !a.Received || a.Phase != "settled" || a.Through != uint64(i+1) {
+				t.Fatal("proof does not match settled work page", i)
+			}
+			checkBatchProofs(t, []link.Event{e}, []string{messages[i]}, a.Through, false)
 			proofs = append(proofs, e.Body)
 		}
 	}
@@ -1867,10 +1919,6 @@ func checkRunningRead(t *testing.T, d remoteDM, dir string, inbox, withdraw bool
 	}
 	if !slices.Equal(kinds, append(want, "finish")) {
 		t.Fatal("unexpected events", kinds)
-	}
-	w := recoveryWork(t, d)
-	if j.Work == "" || w.WorkID != j.Work || w.Closure == nil || w.Closure.Execution != w.Origin.Execution || w.Closure.EndKind != "end_turn" {
-		t.Fatal("original work did not close")
 	}
 	sample.auditNative(t, dir, j.Backend == link.Claude, proofs, reads)
 }

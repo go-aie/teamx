@@ -61,10 +61,6 @@ type policyRealFactory struct {
 	audit *policyRealAudit
 }
 
-func (f policyRealFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
-
 func (f policyRealFactory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
 	c, err := f.Factory.Open(ctx, launch, resume)
 	if c == nil {

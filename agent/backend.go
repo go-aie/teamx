@@ -1,5 +1,5 @@
 // Package agent defines the operations used by the selected member backend.
-// Factories and constructors acquire no resources until OpenSession is called.
+// Factories acquire session resources only in Open.
 package agent
 
 import (
@@ -110,12 +110,11 @@ type Checkpoints interface {
 	StateExists(directory string) (bool, error)
 }
 
-// Factory is the one selection used by live members and saved-session checks.
-// Reference and check operations must not launch execution or change data.
+// Factory opens native components and checks saved sessions and runtimes.
+// Hosts use [SessionReference] and [OpenSession] for the shared lifecycle.
+// Check operations must not launch execution or change data.
 type Factory interface {
-	OpenSession(context.Context, Host, bool) (*Session, error)
 	Open(context.Context, Launch, bool) (Component, error)
-	Reference(Checkpoints, MemberIdentity, string) (Reference, bool, error)
 	CheckResume(string) error
 	CheckReset(string) error
 	CheckResumeConfig(Launch) error

@@ -121,8 +121,9 @@ type dshBackend struct {
 	profile            dshProfile
 	turnTimeout        time.Duration // Service policy; not part of the frozen Room runtime.
 	recover            bool          // Only set by startup after checking normal shutdown evidence.
-	// A narrow seam for offline adapter tests; production uses the selected factory.
-	open func(context.Context, dsh.Options) (dshComponent, error)
+	// Offline tests can bind a restricted transport per session or replace only Open.
+	assemble func(*sessionHost) (agent.Factory, agent.Host)
+	open     func(context.Context, dsh.Options) (dshComponent, error)
 }
 
 // Assignment is a property of the exact membership, not the execution host.
@@ -223,13 +224,13 @@ func (b dshBackend) reference(opts SessionOptions) (sessionReference, bool, erro
 	if path != opts.StatePath {
 		return sessionReference{}, false, ErrIdentity
 	}
-	return b.selectedFactory().Reference(sessionCheckpoints{path: path}, opts.MemberIdentity, path)
+	return readSessionReference(path, opts.MemberIdentity)
 }
 
-// Read the adapter-owned reference without loading Room messages. Callers own
-// the Room directory lock and validate the member identity before choosing path.
+// Callers hold the Store or Room directory lock and validate the member
+// identity before choosing the path. All backends share the same reference.
 func readSessionReference(path string, identity MemberIdentity) (sessionReference, bool, error) {
-	return defaultBackendFactory.Reference(sessionCheckpoints{path: path}, identity, path)
+	return agent.SessionReference(sessionCheckpoints{path: path}, identity, path)
 }
 
 func (b dshBackend) OpenSession(ctx context.Context, opts SessionOptions) (Session, error) {
@@ -269,11 +270,15 @@ func (b dshBackend) openReservedSession(ctx context.Context, opts SessionOptions
 		f.input = func() *inputSession { return s.input }
 		s.backend.factory = f
 	}
-	host := &sessionHost{dshSession: s}
-	runtime, err := s.backend.selectedFactory().OpenSession(ctx, host, b.recover)
+	base := &sessionHost{dshSession: s}
+	factory, host := s.backend.selectedFactory(), agent.Host(base)
+	if b.assemble != nil {
+		factory, host = b.assemble(base)
+	}
+	runtime, err := agent.OpenSession(ctx, factory, host, b.recover)
 	if runtime == nil {
 		release()
-		if !host.prepared {
+		if !base.prepared {
 			return nil, err
 		}
 		if b.recover {

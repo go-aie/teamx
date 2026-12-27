@@ -16,40 +16,45 @@ import (
 
 type resourceFailureFactory struct {
 	agent.Factory
-	partial bool
+	binding       agent.ExecutionBinding
+	calls, closes int
+	partial       bool
+	failure       error
 }
 
-func (f resourceFailureFactory) OpenSession(ctx context.Context, _ agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, resourceFailureHost{}, resume)
-}
-func (f resourceFailureFactory) Open(context.Context, agent.Launch, bool) (agent.Component, error) {
-	if f.partial {
-		return &adapterComponent{}, errors.New("failed after allocation")
+func (f *resourceFailureFactory) Open(_ context.Context, l agent.Launch, resume bool) (agent.Component, error) {
+	f.calls++
+	f.binding = l.ExecutionBinding
+	if resume || l.ExecutionToken == "" {
+		return nil, ErrIdentity
 	}
-	return nil, errors.New("failed before allocation")
+	if !f.partial {
+		return nil, f.failure
+	}
+	return &adapterComponent{close: func(context.Context) error { f.closes++; return nil }}, f.failure
 }
-
-type resourceFailureHost struct{}
-
-func (resourceFailureHost) PrepareOpen(context.Context) (agent.Launch, error) {
-	return agent.Launch{}, nil
-}
-func (resourceFailureHost) Opened(*agent.Artifact) error { return nil }
-func (resourceFailureHost) PrepareTurn(context.Context, agent.Input, agent.TurnCapabilities) (*agent.PreparedTurn, error) {
-	panic("unexpected turn")
-}
-func (resourceFailureHost) Release() {}
 
 func TestExecutionResourcesFailedOpenOwnership(t *testing.T) {
 	for _, partial := range []bool{false, true} {
 		r := newExecutionResources(executionResourceLimits{Sessions: 1})
-		b := dshBackend{executionResources: r, ownerUserID: "user", access: &serverAccess{space: SpaceContext{SpaceID: "space"}}, factory: resourceFailureFactory{partial: partial}}
-		s, err := b.OpenSession(t.Context(), SessionOptions{})
-		if err == nil {
-			t.Fatal("missing open error")
+		store := openTestStore(t, t.TempDir())
+		room := saveTestRoom(t, store)
+		member := room.Members[0]
+		id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
+		access, _, _ := accessFixture(t)
+		factory := &resourceFailureFactory{Factory: defaultBackendFactory, partial: partial, failure: errors.New("open failed")}
+		b := dshBackend{store: store, executionResources: r, ownerUserID: access.space.OwnerUserID, access: access, factory: factory}
+		opts := adapterOptions(store, id)
+		s, err := b.OpenSession(t.Context(), opts)
+		ref, exists, readErr := b.reference(opts)
+		if !errors.Is(err, factory.failure) || factory.calls != 1 {
+			t.Fatal("expected one failed allocation", factory.calls, err)
+		}
+		if readErr != nil || !exists || factory.binding.MemberIdentity != id || factory.binding.Generation != ref.Directory {
+			t.Fatal("failed open did not match the saved generation", readErr, ref, factory.binding)
 		}
 		if partial {
-			if s == nil {
+			if s == nil || len(access.executions) != 1 || factory.closes != 0 {
 				t.Fatal("lost partially allocated session")
 			}
 			if _, err := r.acquireSession("user", "other"); !errors.Is(err, ErrBusy) {
@@ -60,6 +65,9 @@ func TestExecutionResourcesFailedOpenOwnership(t *testing.T) {
 			}
 		} else if s != nil {
 			t.Fatal("unexpected session")
+		}
+		if len(access.executions) != 0 || partial && factory.closes != 1 {
+			t.Fatal("leaked binding or component")
 		}
 		release, err := r.acquireSession("user", "other")
 		if err != nil {

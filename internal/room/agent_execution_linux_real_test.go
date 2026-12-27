@@ -61,9 +61,6 @@ type recordingExecutionFactory struct {
 	record func(any)
 }
 
-func (f recordingExecutionFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
 func (f recordingExecutionFactory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
 	record := func(v any) {
 		raw, _ := json.Marshal(v)

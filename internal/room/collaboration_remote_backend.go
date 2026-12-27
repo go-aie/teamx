@@ -54,12 +54,6 @@ type remoteSession struct {
 	Binding                                     agent.ExecutionBinding
 }
 
-func (f remoteFactory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path string) (agent.Reference, bool, error) {
-	return agent.SessionReference(h, id, path)
-}
-func (f remoteFactory) OpenSession(ctx context.Context, h agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, h, resume)
-}
 func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remoteFactory {
 	if !x.allowsDevice(id) || !m.ownsRemote(x) {
 		return nil

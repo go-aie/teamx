@@ -12,10 +12,6 @@ type factory struct{}
 
 func NewFactory() agent.Factory { return factory{} }
 
-func (f factory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
-
 func (factory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
 	open := component.Open
 	if resume {
@@ -36,10 +32,6 @@ func (factory) CheckResumeConfig(launch agent.Launch) error {
 func (factory) InspectRuntime(ctx context.Context, launch agent.Launch) (agent.RuntimeIdentity, error) {
 	id, err := component.InspectRuntime(ctx, options(launch))
 	return agent.RuntimeIdentity(id), err
-}
-
-func (factory) Reference(host agent.Checkpoints, id agent.MemberIdentity, statePath string) (agent.Reference, bool, error) {
-	return agent.SessionReference(host, id, statePath)
 }
 
 func options(l agent.Launch) component.Options {

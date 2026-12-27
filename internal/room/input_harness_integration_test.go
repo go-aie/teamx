@@ -92,13 +92,13 @@ func harnessSend(ctx context.Context, s *inputSession, text string) error {
 // selected factory below has no access to the Room or to any native adapter.
 type harnessAssembly struct{ harnessFactory }
 
-func (a harnessAssembly) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	h := &harnessHost{sessionHost: host.(*sessionHost)}
+func (a harnessAssembly) bind(host *sessionHost) (agent.Factory, agent.Host) {
+	h := &harnessHost{sessionHost: host}
 	f := a.harnessFactory
 	f.target = func() receiptTarget { return h.target }
 	f.send = func(ctx context.Context, text string) error { return harnessSend(ctx, h.input, text) }
 	f.reopen = func(ctx context.Context) error { return reopenHarnessReceipt(ctx, h.input, h.dir) }
-	return f.OpenSession(ctx, h, resume)
+	return f, h
 }
 
 type harnessDriver struct {
@@ -115,13 +115,6 @@ type harnessFactory struct {
 	reopen func(context.Context) error
 }
 
-func (f harnessFactory) OpenSession(ctx context.Context, host agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, host, resume)
-}
-
-func (harnessFactory) Reference(c agent.Checkpoints, id agent.MemberIdentity, path string) (agent.Reference, bool, error) {
-	return agent.SessionReference(c, id, path)
-}
 func (harnessFactory) CheckResume(string) error             { return errors.ErrUnsupported }
 func (harnessFactory) CheckResumeConfig(agent.Launch) error { return errors.ErrUnsupported }
 func (harnessFactory) CheckReset(string) error              { return errors.ErrUnsupported }
@@ -131,6 +124,9 @@ func (harnessFactory) InspectRuntime(context.Context, agent.Launch) (agent.Runti
 func (f harnessFactory) Open(_ context.Context, l agent.Launch, resume bool) (agent.Component, error) {
 	if resume || f.target == nil || f.send == nil || f.reopen == nil || l.ExecutionBinding.Generation == "" {
 		return nil, errors.ErrUnsupported
+	}
+	if !reflect.DeepEqual(l, agent.Launch{ExecutionBinding: l.ExecutionBinding, StateDir: l.StateDir}) {
+		return nil, errors.New("receiver got more than its execution binding and state directory")
 	}
 	f.opens.Add(1)
 	return &harnessComponent{harnessFactory: f, binding: l.ExecutionBinding, dir: l.StateDir}, nil
@@ -363,7 +359,8 @@ func runMinimalHarness(t *testing.T, mode string) {
 		continuationRecoveryConfig(f, m, b)
 		m.SessionMaxTurns = 1
 		b.isDirect, f.svc.isDirect = true, true
-		b.open, b.factory = nil, harnessAssembly{harnessFactory{harnessDriver: driver}}
+		a := harnessAssembly{harnessFactory{harnessDriver: driver}}
+		b.open, b.factory, b.assemble = nil, a, a.bind
 		b.profile.managedModel = true // No provider credential for the in-process script.
 		b.ownerUserID, b.executionResources = b.access.space.OwnerUserID, resources
 	})

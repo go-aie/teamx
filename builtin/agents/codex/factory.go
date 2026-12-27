@@ -69,12 +69,6 @@ type factory struct {
 func NewFactory(binary, auth string, bind func(agent.Launch) CLI) agent.Factory {
 	return factory{required: DefaultSelection(), binary: binary, auth: auth, bind: bind}
 }
-func (f factory) OpenSession(ctx context.Context, h agent.Host, resume bool) (*agent.Session, error) {
-	return agent.OpenSession(ctx, f, h, resume)
-}
-func (factory) Reference(h agent.Checkpoints, id agent.MemberIdentity, path string) (agent.Reference, bool, error) {
-	return agent.SessionReference(h, id, path)
-}
 
 type state struct {
 	Inbox                                                         *inboxReceipt `json:",omitempty"`
