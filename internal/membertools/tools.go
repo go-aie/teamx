@@ -34,7 +34,7 @@ func InboxDescription(name string) string {
 	if name == "inbox_list" {
 		return "List saved readable input streams without consuming. First request: optional limit (default 10, max 20). More: only the returned directory cursor. First-screen streams can be read directly. Empty arguments refresh the directory."
 	}
-	return "Formally read the oldest pending entries of one selected stream. Only stream_ref and optional limit. Repeat after success for the next batch; choose another stream when appropriate. remaining_entries counts entries still pending in this stream's fixed observation. Reading is distinct from business completion or action authority."
+	return "Formally read the oldest pending entries of one selected stream. Only stream_ref and optional limit. Repeat after success for the next batch; choose another stream when appropriate. remaining_entries counts pending entries in this stream's fixed observation, including a split Room message until text_part.final is true. Reading is distinct from business completion or action authority."
 }
 
 const (

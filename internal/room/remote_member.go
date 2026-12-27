@@ -696,7 +696,7 @@ func (p *memberCheckpoint) matchesWork(w workContinuation, from string, missing 
 		return false
 	}
 	page := w.Pages[0]
-	return page.ID == p.PendingPage && page.ID == inputstream.Ref("page_", inputMember(w.MemberIdentity), page.Execution, p.Call) &&
+	return page.Segment == nil && page.ID == p.PendingPage && page.ID == inputstream.Ref("page_", inputMember(w.MemberIdentity), page.Execution, p.Call) &&
 		page.Execution == w.Origin.Execution && page.Kind == "room" && page.Stream == roomStreamRef(w.MemberIdentity) &&
 		len(page.Locations) > 0 && page.Through == p.Through && page.Snapshot.Through == p.Through && page.Evidence != nil && page.Evidence.Received
 }

@@ -120,7 +120,7 @@ func (s *inputSession) continuationHistoryCursor(ctx context.Context, limit int)
 	byRef := map[string]int{}
 	streams := []historyStream{}
 	for _, page := range v.Pages {
-		if page.Evidence == nil || len(page.Locations) == 0 {
+		if page.Evidence == nil || page.Segment.Partial() || len(page.Locations) == 0 {
 			continue
 		}
 		index, exists := byRef[page.Stream]

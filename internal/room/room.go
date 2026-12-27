@@ -456,6 +456,9 @@ func (r *Room) Clear(ctx actorx.Context, msg ClearMessages, reply actorx.Reply[C
 	next.TaskPlans = maps.Clone(next.TaskPlans)
 	maps.DeleteFunc(next.TaskPlans, func(seq uint64, _ taskPlanRequest) bool { return seq <= msg.ThroughSeq })
 	for i := range next.Members {
+		if p := next.ReadProofs[next.Members[i].MembershipID]; p.Segment != nil && msg.ThroughSeq > p.From {
+			delete(next.ReadProofs, next.Members[i].MembershipID)
+		}
 		next.Members[i].ReadThrough = max(next.Members[i].ReadThrough, msg.ThroughSeq)
 	}
 	return commitRoom(r, ctx, next, reply, result, func() {
@@ -523,6 +526,14 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 			return ReadPage{}, ErrRequest
 		}
 		from = r.state.Members[i].ReadThrough
+		if p := r.state.ReadProofs[msg.Caller.MembershipID]; p.Segment != nil {
+			if !msg.Peek {
+				return ReadPage{}, ErrBusy
+			}
+			if msg.After == nil {
+				snapshot = min(snapshot, p.Snapshot)
+			}
+		}
 		if msg.After != nil {
 			if msg.Peek && msg.SnapshotSeq != nil && *msg.After >= from {
 				from = *msg.After

@@ -21,7 +21,7 @@ the discovered inbox_list/inbox_read tools. Follow the Session's transport instr
 		return scopedCommandHelp(referenceCommandHelp{
 			"inbox read --stream REF [--limit N] [--json]", "Formally read the oldest pending entries of one selected stream.",
 			"--stream: returned stream_ref; optional --limit 1-10000 (default 20). --json is optional; output is JSON.",
-			"entries, remaining_entries in this stream's fixed observation, optional context/stop_reason/followups and images.",
+			"entries, remaining_entries in this stream's fixed observation, optional context/stop_reason/followups and images. A split Room message stays pending until text_part.final is true.",
 			"teamx inbox read --stream RETURNED_STREAM_REF --limit 20", "Execute one inbox read per shell tool call and wait for its result. Full delivery is confirmed through the Session's execution bridge; failed or short output is not consumption. Repeat the same stream after success for the next batch; do not retry a successful read expecting the same batch. Reading differs from business completion and action authority. Requires the Session's CLI input transport and execution binding; MCP Sessions use discovered inbox_read. No peek, read-id, turn, filter or read cursor arguments.",
 		}), true
 	default:

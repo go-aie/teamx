@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-aie/actorx"
 	"github.com/go-aie/teamx/internal/app/platforms"
@@ -104,16 +105,18 @@ func (s *inputSession) reserveRoom(ctx context.Context, q inputstream.ReadReques
 	if err != nil {
 		return inputstream.ReadAttempt{}, err
 	}
+	var segment *inputstream.TextSegment
 	if roomBytes > 0 && len(page.Messages) > 0 && len(roomInputNotices(s.service.store.catalog, s.service.info, page.Messages)) == 0 {
 		room, err := s.storage.store.LoadRoom()
 		if err != nil {
 			return inputstream.ReadAttempt{}, err
 		}
-		if err := s.fitRoomText(room, &page, roomBytes); err != nil {
+		segment, err = s.fitRoomText(room, &page, roomBytes)
+		if err != nil {
 			return inputstream.ReadAttempt{}, err
 		}
 	}
-	return s.reserveRoomPage(ctx, q, page)
+	return s.reserveRoomPage(ctx, q, page, segment)
 }
 
 // Only deliverable entries count towards remaining_entries. Room.Read's
@@ -131,24 +134,15 @@ func remainingRoomEntries(room RoomSnapshot, id MemberIdentity, through, snapsho
 	return remaining, nil
 }
 
-func (s *inputSession) fitRoomText(room RoomSnapshot, page *ReadPage, budget int) error {
-	id := s.storage.id
-	remaining, err := remainingRoomEntries(room, id, page.ScannedThrough, page.SnapshotSeq)
-	if err != nil {
-		return err
-	}
-	content := s.service.roomInputContent(room, id, page.Messages, remaining)
-	total := len(page.Messages) + remaining
-	// Adding a whole entry always costs more than the one digit the
-	// remaining count might lose. Try the full page first for short batches.
-	lo, hi := 0, len(page.Messages)
+// Try the full page first, including any shorter final-part metadata.
+// All remaining candidates grow monotonically with entry or rune count.
+func (s *inputSession) fittingPrefix(count, budget int, candidate func(int) inputPageContent) (int, error) {
+	a := inputstream.ReadAttempt{Stream: roomStreamRef(s.storage.id)}
+	lo, hi := 0, count
 	for n := hi; lo < hi; n = lo + (hi-lo+1)/2 {
-		candidate := content
-		candidate.roomEntries = content.roomEntries[:n]
-		candidate.remaining = total - n
-		body, err := s.renderInputPage(inputstream.ReadAttempt{Stream: roomStreamRef(id)}, candidate)
+		body, err := s.renderInputPage(a, candidate(n))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if len(body) <= budget {
 			lo = n
@@ -156,21 +150,49 @@ func (s *inputSession) fitRoomText(room RoomSnapshot, page *ReadPage, budget int
 			hi = n - 1
 		}
 	}
-	if lo == 0 {
-		return &requestDiagnostic{cause: ErrCapacity, Reason: "room_message_too_large", Outcome: "not_applied",
-			Message: fmt.Sprintf("Room #%d exceeds the %d-byte tool result budget even alone. It remains unread. Stop affected work until this message can be delivered in full.", page.Messages[0].Seq, budget)}
+	return lo, nil
+}
+
+func (s *inputSession) fitRoomText(room RoomSnapshot, page *ReadPage, budget int) (*inputstream.TextSegment, error) {
+	id := s.storage.id
+	remaining, err := remainingRoomEntries(room, id, page.ScannedThrough, page.SnapshotSeq)
+	if err != nil {
+		return nil, err
 	}
-	if lo < len(page.Messages) {
-		page.Remaining += len(page.Messages) - lo
-		page.Messages = page.Messages[:lo]
-		page.ScannedThrough = page.Messages[lo-1].Seq
+	content := s.service.roomInputContent(room, id, page.Messages, remaining)
+	total := len(page.Messages) + remaining
+	prior := room.ReadProofs[id.MembershipID]
+	var segment *inputstream.TextSegment
+	n := 0
+	if prior.Segment == nil {
+		n, err = s.fittingPrefix(len(page.Messages), budget, func(n int) inputPageContent {
+			candidate := content
+			candidate.roomEntries = content.roomEntries[:n]
+			candidate.remaining = total - n
+			return candidate
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if n == 0 {
+		segment, err = s.fitRoomSegment(content, total, budget, prior)
+		if err != nil {
+			return nil, err
+		}
+		n = 1
+	}
+	if n < len(page.Messages) {
+		page.Remaining += len(page.Messages) - n
+		page.Messages = page.Messages[:n]
+		page.ScannedThrough = page.Messages[n-1].Seq
 	} else if remaining == 0 {
 		// A count limit may have left only invisible entries in this snapshot.
 		page.ScannedThrough = page.SnapshotSeq
 	}
 	page.NextAfter = page.ScannedThrough
-	page.HasMore = page.ScannedThrough < page.SnapshotSeq && page.Remaining > 0
-	return nil
+	page.HasMore = segment.Partial() || page.ScannedThrough < page.SnapshotSeq && page.Remaining > 0
+	return segment, nil
 }
 
 func (s *inputSession) peekRoom(ctx context.Context, snapshot *uint64, limit int) (ReadPage, error) {
@@ -181,7 +203,7 @@ func (s *inputSession) peekRoom(ctx context.Context, snapshot *uint64, limit int
 // The Room scan precedes the member commit. Recheck the native publication
 // under the same Store lock used by SaveRoom's protection check: either clear
 // commits first and no page is reserved, or the durable page blocks clear.
-func (s *inputSession) reserveRoomPage(ctx context.Context, q inputstream.ReadRequest, page ReadPage) (inputstream.ReadAttempt, error) {
+func (s *inputSession) reserveRoomPage(ctx context.Context, q inputstream.ReadRequest, page ReadPage, segment *inputstream.TextSegment) (inputstream.ReadAttempt, error) {
 	id := s.storage.id
 	entries := []inputstream.Location{}
 	for _, m := range page.Messages {
@@ -206,8 +228,13 @@ func (s *inputSession) reserveRoomPage(ctx context.Context, q inputstream.ReadRe
 		if inputstream.ValidateCheckpoint(native.Members[member].ReadThrough, page.FromExclusive, native.ClearedThrough) != nil {
 			return ErrReadExpired
 		}
+		snapshot := inputstream.Snapshot{Partition: roomPartitionRef(id.RoomIdentity), Revision: page.Revision, Through: page.SnapshotSeq, Reclaimed: page.ClearedThrough}
+		owned := inputstream.OwnedPage{Segment: segment, Snapshot: snapshot, From: page.FromExclusive, Through: page.ScannedThrough, Entries: entries, Remaining: page.Remaining, HasMore: segment.Partial() || page.ScannedThrough < page.SnapshotSeq}
+		if segment == nil && native.ReadProofs[id.MembershipID].Segment != nil {
+			return ErrConflict
+		}
 		var err error
-		a, err = r.ReserveOwned(s.execution, q, roomStreamRef(id), inputstream.OwnedPage{Snapshot: inputstream.Snapshot{Partition: roomPartitionRef(id.RoomIdentity), Revision: page.Revision, Through: page.SnapshotSeq, Reclaimed: page.ClearedThrough}, From: page.FromExclusive, Through: page.ScannedThrough, Entries: entries, Remaining: page.Remaining, HasMore: page.ScannedThrough < page.SnapshotSeq})
+		a, err = r.ReserveOwned(s.execution, q, roomStreamRef(id), owned)
 		return err
 	})
 	return a, err
@@ -227,11 +254,12 @@ func (room RoomSnapshot) inputPageEntries(id MemberIdentity, a inputstream.ReadA
 	if room.RoomIdentity != id.RoomIdentity || a.Snapshot.Partition != roomPartitionRef(id.RoomIdentity) {
 		return nil, ErrIdentity
 	}
-	if a.From < room.ClearedThrough || a.Through > room.LatestSeq {
-		return nil, ErrReadExpired
-	}
+	// A malformed range conflicts even if its endpoints are also stale.
 	if err := inputstream.ValidateReadRange(a.Snapshot.Partition, a.From, a.Through, a.Snapshot.Through, a.Entries); err != nil {
 		return nil, errors.Join(ErrConflict, err)
+	}
+	if a.From < room.ClearedThrough || a.Snapshot.Through > room.LatestSeq {
+		return nil, ErrReadExpired
 	}
 	out := make([]RoomMessage, 0, len(a.Entries))
 	for _, m := range room.Messages[a.From-room.ClearedThrough : a.Through-room.ClearedThrough] {
@@ -263,6 +291,22 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 	}
 	page := s.service.roomInputContent(room, s.storage.id, entries, remaining)
 	notices := s.roomPageNotices(entries, a)
+	if part := a.Segment; part != nil {
+		changed := &inputSourceUnavailable{Reason: "Room message changed before delivery. Read this stream again."}
+		if roomBytes <= 0 || len(notices) != 0 || room.ReadProofs[s.storage.id.MembershipID].checkSegment(a) != nil {
+			return changed
+		}
+		text := page.roomEntries[0].Text
+		if part.Size != len(text) || part.Digest != s.segmentDigest(text) || !utf8.ValidString(text[part.Start:part.End]) {
+			return changed
+		}
+		if part.Partial() {
+			remaining++
+		}
+		page.roomEntries[0].Text = text[part.Start:part.End]
+		page.part = &roomTextPart{Number: part.Number, Final: !part.Partial()}
+		page.remaining = remaining
+	}
 	if roomBytes > 0 && len(notices) == 0 {
 		// The projection can change between the scan and preparation. Never
 		// shrink an already reserved range or freeze a mismatching result.
@@ -282,6 +326,7 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 				Entries []struct {
 					Seq  uint64
 					Text string
+					Part *roomTextPart `json:"text_part"`
 				} `json:"entries"`
 				Remaining *int `json:"remaining_entries"`
 			}
@@ -289,7 +334,9 @@ func (s *inputSession) prepareRoomPage(ctx context.Context, a inputstream.ReadAt
 				return nil, changed
 			}
 			for i, l := range a.Entries {
-				if actual.Entries[i].Seq != l.Seq || actual.Entries[i].Text != expected[i] {
+				entry := actual.Entries[i]
+				if entry.Seq != l.Seq || entry.Text != expected[i] || (entry.Part != nil) != (a.Segment != nil) ||
+					entry.Part != nil && (entry.Part.Number != a.Segment.Number || entry.Part.Final == a.Segment.Partial()) {
 					return nil, changed
 				}
 			}
@@ -350,12 +397,18 @@ func (r *Room) ConfirmInput(ctx actorx.Context, msg ConfirmInputRead, reply acto
 		reply.Complete(p.Confirmation, nil)
 		return nil
 	}
-	if inputstream.ValidateCheckpoint(r.state.Members[i].ReadThrough, a.From, r.state.ClearedThrough) != nil {
-		return ErrReadExpired
-	}
 	entries, err := r.state.inputPageEntries(msg.MemberIdentity, a)
 	if err != nil {
 		return err
+	}
+	if inputstream.ValidateCheckpoint(r.state.Members[i].ReadThrough, a.From, r.state.ClearedThrough) != nil {
+		return ErrReadExpired
+	}
+	if err := r.state.ReadProofs[msg.MembershipID].checkSegment(a); err != nil {
+		return err
+	}
+	if a.Segment != nil && (!a.ReceiptRequired || len(a.ResultDigest) != 64) {
+		return ErrConflict
 	}
 	actual := make([]uint64, len(entries))
 	for i, m := range entries {
@@ -366,10 +419,15 @@ func (r *Room) ConfirmInput(ctx actorx.Context, msg ConfirmInputRead, reply acto
 		return nil
 	}
 	next := r.candidate()
-	next.Members[i].ReadThrough = a.Through
+	if !a.Segment.Partial() {
+		next.Members[i].ReadThrough = a.Through
+	}
 	count, _ := r.unread(next.Members[i])
-	result := ReadConfirmation{MemberIdentity: msg.MemberIdentity, ReadReceipt: proof, ReadThrough: a.Through, UnreadCount: count, Revision: next.Revision + 1}
+	result := ReadConfirmation{MemberIdentity: msg.MemberIdentity, ReadReceipt: proof, ReadThrough: next.Members[i].ReadThrough, UnreadCount: count, Revision: next.Revision + 1}
 	p := roomReadProof{Confirmation: result, From: a.From, Snapshot: a.Snapshot.Through, Entries: actual}
+	if a.Segment.Partial() {
+		p.Segment = a.Segment
+	}
 	p.Digest = p.digest()
 	if next.ReadProofs == nil {
 		next.ReadProofs = map[string]roomReadProof{}

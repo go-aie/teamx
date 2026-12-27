@@ -1,8 +1,22 @@
 package inputstream
 
+// TextSegment binds a single entry's projected UTF-8 byte range to the
+// preceding native receipt. Only the owning adapter chooses the boundaries.
+type TextSegment struct {
+	Number   int    `json:"number"`
+	Start    int    `json:"start"`
+	End      int    `json:"end"`
+	Size     int    `json:"size"`
+	Digest   string `json:"digest"`
+	Previous string `json:"previous,omitempty"`
+}
+
+func (s *TextSegment) Partial() bool { return s != nil && s.End < s.Size }
+
 // OwnedPage is supplied only by an authoritative domain adapter. The
 // coordinator owns delivery, never that adapter's cursor or publication root.
 type OwnedPage struct {
+	Segment       *TextSegment
 	Snapshot      Snapshot
 	From, Through uint64
 	Entries       []Location
@@ -41,7 +55,7 @@ func (r *Repository) ReserveOwned(e Execution, q ReadRequest, stream string, p O
 	if stream == "" || p.Snapshot.Partition == "" || ValidateReadRange(p.Snapshot.Partition, p.From, p.Through, p.Snapshot.Through, p.Entries) != nil || len(p.Entries) > 100 || p.Remaining < 0 {
 		return ReadAttempt{}, ErrInvalid
 	}
-	a := ReadAttempt{Kind: "room", ID: Ref("page_", r.member, e, key), Execution: e, Request: q, Stream: stream, Snapshot: p.Snapshot, From: p.From, Through: p.Through, Entries: p.Entries, Remaining: p.Remaining, HasMore: p.HasMore, Phase: "reserved", Limit: q.Limit}
+	a := ReadAttempt{Kind: "room", Segment: p.Segment, ID: Ref("page_", r.member, e, key), Execution: e, Request: q, Stream: stream, Snapshot: p.Snapshot, From: p.From, Through: p.Through, Entries: p.Entries, Remaining: p.Remaining, HasMore: p.HasMore, Phase: "reserved", Limit: q.Limit}
 	if a.HasMore && a.Remaining > 0 {
 		a.Next = Ref("read_cursor_", a.ID, a.Through)
 	}

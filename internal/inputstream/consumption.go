@@ -72,6 +72,7 @@ type MaterialUsage struct {
 	Bytes, Nanos  int64
 }
 type ReadAttempt struct {
+	Segment          *TextSegment  `json:"segment,omitempty"`
 	Shared           *SharedPage   `json:"shared,omitempty"`
 	ReceiptRequired  bool          `json:"receipt_required,omitempty"`
 	Received         bool          `json:"received,omitempty"`
@@ -103,6 +104,9 @@ func (a ReadAttempt) Key() string {
 	return a.Request.ID
 }
 func (a ReadAttempt) Proof() string {
+	if a.Segment != nil {
+		return Ref("confirmation_", a.ID, a.Execution, a.Stream, a.Snapshot, a.From, a.Through, a.Entries, a.Segment, a.ResultDigest)
+	}
 	return Ref("confirmation_", a.ID, a.Execution, a.Stream, a.Snapshot, a.From, a.Through, a.Entries)
 }
 

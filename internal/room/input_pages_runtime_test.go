@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -50,7 +49,9 @@ func longRoomTexts(shape string) []string {
 func longPageReads(mode string) int {
 	switch mode {
 	case "control":
-		return 1
+		return 3
+	case "update-control":
+		return 4
 	case "update-batch", "update-late-withdrawal":
 		return 3
 	default:
@@ -61,35 +62,27 @@ func longPageReads(mode string) int {
 func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIdentity, settled MemberStatus, dir, mode, transport string, initial bool, requests, receipts *atomic.Int32) map[string]any {
 	t.Helper()
 	read := longPageReads(mode)
-	pending := strings.HasSuffix(mode, "control")
+
 	expected := longRoomTexts(strings.TrimPrefix(mode, "update-"))
 	through := uint64(len(expected) + 2)
-	if mode == "batch" {
+	if initial {
 		through--
 	}
 	prior := settled.SessionGeneration
 	if settled.Agent.TurnNumber != 1 || requests.Load() != int32(read+1) {
 		t.Fatal("unexpected read sequence", requests.Load())
 	}
-	status := inspectMember(t, ctx, svc.target(id.MembershipID), id)
-	if pending {
-		through = uint64(read - 1)
-		if !settled.Paused || !strings.Contains(settled.Error, "room_message_too_large") || !status.Paused || settled.Agent.Turn.Status != "failed" {
-			t.Fatal("missing oversized input stop", settled.Error, status.Error, receipts.Load())
-		}
-		read--
-	} else {
-		if settled.Agent.Turn.Status != "completed" || receipts.Load() != int32(read) {
-			t.Fatal("incomplete delivery", settled.Error)
-		}
-		if _, err := svc.postMessage(ctx, PostMessage{RoomIdentity: id.RoomIdentity, Caller: humanCaller, ClientMessageID: "follow-up", Text: "continue privately"}); err != nil {
-			t.Fatal(err)
-		}
-		status = waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber >= 2 })
-		if status.Agent.Turn.Status != "completed" || status.SessionGeneration != prior || requests.Load() != int32(read+3) || receipts.Load() != int32(read+1) {
-			t.Fatal("failed to reuse session", status.Error)
-		}
+	if settled.Agent.Turn.Status != "completed" || receipts.Load() != int32(read) {
+		t.Fatal("incomplete delivery", settled.Error)
 	}
+	if _, err := svc.postMessage(ctx, PostMessage{RoomIdentity: id.RoomIdentity, Caller: humanCaller, ClientMessageID: "follow-up", Text: "continue privately"}); err != nil {
+		t.Fatal(err)
+	}
+	status := waitMember(t, ctx, svc.target(id.MembershipID), id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber >= 2 })
+	if status.Agent.Turn.Status != "completed" || status.SessionGeneration != prior || requests.Load() != int32(read+3) || receipts.Load() != int32(read+1) {
+		t.Fatal("failed to reuse session", status.Error)
+	}
+
 	room, err := svc.store.LoadRoom()
 	if err != nil || room.Members[0].ReadThrough != through {
 		t.Fatal("wrong receipt cursor", err)
@@ -99,8 +92,8 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 	}
 	native := map[string]string{}
 	inspectRunningSession(t, filepath.Join(dir, "room", "agents", id.MembershipID, prior), native)
-	row := map[string]any{"mode": mode, "read_through": through, "pending": pending, "requests": requests.Load()}
-	var delivered []string
+	row := map[string]any{"mode": mode, "read_through": through, "pending": false, "requests": requests.Load()}
+	var delivered roomSampleDelivery
 	for i := 1; i <= read; i++ {
 		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("page-%d.json", i)))
 		if err != nil {
@@ -122,19 +115,11 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 			t.Fatal("wrong native result", call)
 		}
 		if initial || i > 1 {
-			var page struct {
-				Entries   []struct{ Text string }
-				Remaining int `json:"remaining_entries"`
+			first := uint64(1)
+			if !initial {
+				first++
 			}
-			if json.Unmarshal([]byte(body), &page) != nil || len(page.Entries) == 0 {
-				t.Fatal("invalid page", call)
-			}
-			for _, entry := range page.Entries {
-				delivered = append(delivered, entry.Text)
-			}
-			if page.Remaining != len(expected)-len(delivered) {
-				t.Fatal("wrong remaining count", call, page.Remaining)
-			}
+			delivered.check(t, body, first, expected)
 		}
 		for n := i + 1; n <= int(requests.Load()); n++ {
 			data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("model-request-%02d.json", n)))
@@ -165,15 +150,51 @@ func checkDSHPage(t *testing.T, ctx context.Context, svc *service, id MemberIden
 		}
 		t.Logf("%s page_bytes=%d native_and_request_bytes=%d withdrawal=%t through=%d", call, len(body), len(text), strings.Contains(text, testutil.Withdrawal), through)
 	}
-	if !pending && !slices.Equal(delivered, expected) {
-		t.Fatal("wrong delivered messages", len(delivered))
-	}
-	if pending {
-		rejected := native[fmt.Sprintf("read-%d", read+1)]
-		if !strings.Contains(rejected, "room_message_too_large") || strings.Contains(rejected, testutil.Withdrawal) {
-			t.Fatal("missing refusal or delivered oversized message")
-		}
-		t.Logf("rejected before handoff, through=%d", through)
+	if delivered.seen != len(expected) {
+		t.Fatal("wrong delivered messages", delivered.seen)
 	}
 	return row
+}
+
+// Verify exactly one ordered copy of each original message across calls.
+type roomSampleDelivery struct {
+	seen, part int
+	prefix     string
+}
+
+func (d *roomSampleDelivery) check(t *testing.T, body string, first uint64, texts []string) int {
+	t.Helper()
+	var page struct {
+		Entries   []inputRoomBody
+		Remaining *int `json:"remaining_entries"`
+	}
+	if json.Unmarshal([]byte(body), &page) != nil || len(page.Entries) == 0 {
+		t.Fatal("invalid Room page")
+	}
+	for _, e := range page.Entries {
+		if d.seen >= len(texts) || e.Seq != first+uint64(d.seen) || e.Text == "" {
+			t.Fatal("wrong entry", e.Seq)
+		}
+		d.prefix += e.Text
+		if e.Part != nil {
+			d.part++
+			if len(page.Entries) != 1 || e.Part.Number != d.part || !strings.HasPrefix(texts[d.seen], d.prefix) {
+				t.Fatal("wrong text part", d.part)
+			}
+			if !e.Part.Final {
+				continue
+			}
+		} else if d.part != 0 {
+			t.Fatal("missing final text part")
+		}
+		if d.prefix != texts[d.seen] {
+			t.Fatal("changed message", d.seen)
+		}
+		d.seen++
+		d.prefix, d.part = "", 0
+	}
+	if page.Remaining == nil || *page.Remaining != len(texts)-d.seen {
+		t.Fatal("wrong remaining count")
+	}
+	return *page.Remaining
 }

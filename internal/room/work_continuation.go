@@ -49,16 +49,17 @@ type workContinuationOrigin struct {
 }
 
 type workContinuationPage struct {
-	Provider  string                  `json:"provider,omitempty"`
-	Shared    *inputstream.SharedPage `json:"shared,omitempty"`
-	ID        string                  `json:"page_id"`
-	Execution inputstream.Execution   `json:"execution"`
-	Kind      string                  `json:"kind,omitempty"`
-	Stream    string                  `json:"stream_ref"`
-	Snapshot  inputstream.Snapshot    `json:"snapshot"`
-	Locations []inputstream.Location  `json:"locations"`
-	From      uint64                  `json:"from"`
-	Through   uint64                  `json:"through"`
+	Segment   *inputstream.TextSegment `json:"segment,omitempty"`
+	Provider  string                   `json:"provider,omitempty"`
+	Shared    *inputstream.SharedPage  `json:"shared,omitempty"`
+	ID        string                   `json:"page_id"`
+	Execution inputstream.Execution    `json:"execution"`
+	Kind      string                   `json:"kind,omitempty"`
+	Stream    string                   `json:"stream_ref"`
+	Snapshot  inputstream.Snapshot     `json:"snapshot"`
+	Locations []inputstream.Location   `json:"locations"`
+	From      uint64                   `json:"from"`
+	Through   uint64                   `json:"through"`
 	// Evidence is copied from the original coordinator before Begin replaces it.
 	// A candidate has no Evidence. A high cursor is never delivery evidence.
 	Evidence *workPageEvidence `json:"evidence,omitempty"`
@@ -104,6 +105,9 @@ func (v workContinuation) validate(id MemberIdentity) error {
 	}
 	for _, p := range v.Pages {
 		limit := inputstream.PlatformReadLimit
+		if p.Segment != nil && (p.Kind != "room" || len(p.Locations) != 1 || !validRoomSegment(p.Segment) || p.Evidence != nil && !p.Evidence.ReceiptRequired) {
+			return ErrInvalid
+		}
 		if p.Kind == "room" {
 			limit = 100
 		}
@@ -151,7 +155,7 @@ func (v workContinuation) validate(id MemberIdentity) error {
 		}
 		if e := p.Evidence; e != nil {
 			digest, err := hex.DecodeString(e.ResultDigest)
-			a := inputstream.ReadAttempt{ID: p.ID, Execution: p.Execution, Stream: p.Stream, Snapshot: p.Snapshot, From: p.From, Through: p.Through, Entries: p.Locations}
+			a := inputstream.ReadAttempt{Segment: p.Segment, ResultDigest: e.ResultDigest, ID: p.ID, Execution: p.Execution, Stream: p.Stream, Snapshot: p.Snapshot, From: p.From, Through: p.Through, Entries: p.Locations}
 			if e.Proof != a.Proof() || err != nil || len(digest) != 32 || e.ReceiptRequired && !e.Received {
 				return ErrInvalid
 			}
@@ -350,7 +354,7 @@ func (s *inputSession) recordContinuationPage(ctx context.Context, a inputstream
 		if v.WorkID != s.inputWorkID() || v.CurrentExecution != s.execution || v.Closure != nil {
 			return ErrIdentity
 		}
-		page := workContinuationPage{ID: a.ID, Execution: a.Execution, Kind: a.Kind, Stream: a.Stream, Snapshot: a.Snapshot, Locations: a.Entries, From: a.From, Through: a.Through, Shared: a.Shared}
+		page := workContinuationPage{Segment: a.Segment, ID: a.ID, Execution: a.Execution, Kind: a.Kind, Stream: a.Stream, Snapshot: a.Snapshot, Locations: a.Entries, From: a.From, Through: a.Through, Shared: a.Shared}
 		if a.Kind == "" {
 			for provider, bound := range p.repository.ExistingSnapshots() {
 				if bound.Partition == a.Snapshot.Partition {
@@ -396,7 +400,7 @@ func (p *platformInputStorage) captureContinuationEvidenceLocked(v *workContinua
 				continue
 			}
 			found = true
-			if page.Execution != a.Execution || page.Stream != a.Stream || page.Snapshot != a.Snapshot || page.From != a.From || page.Through != a.Through || !slices.Equal(page.Locations, a.Entries) {
+			if !reflect.DeepEqual(page.Segment, a.Segment) || page.Execution != a.Execution || page.Stream != a.Stream || page.Snapshot != a.Snapshot || page.From != a.From || page.Through != a.Through || !slices.Equal(page.Locations, a.Entries) {
 				return ErrConflict
 			}
 			if a.Phase == "settled" && (!a.ReceiptRequired || a.Received) {

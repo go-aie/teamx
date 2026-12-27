@@ -92,7 +92,7 @@ func newInputSession(ctx context.Context, svc *service, p *platformInputStorage,
 		for i := len(work.Pages) - 1; i >= 0; i-- {
 			page := work.Pages[i]
 			if page.Kind == "room" && page.Evidence != nil && page.Evidence.Received {
-				if page.Through < page.Snapshot.Through {
+				if page.Segment.Partial() || page.Through < page.Snapshot.Through {
 					s.resumeRoomThrough = page.Snapshot.Through
 				}
 				break

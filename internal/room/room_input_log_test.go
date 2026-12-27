@@ -286,7 +286,7 @@ func TestRoomInputClearBetweenScanAndReservation(t *testing.T) {
 	page := roomCall[ReadPage](t, h, ReadMessages{RoomIdentity: h.id, Caller: agentCallerIdentity(s.storage.id), Mode: ReadUnread, Peek: true, Limit: 2})
 	roomCall[ClearReceipt](t, h, ClearMessages{RoomIdentity: h.id, Caller: humanCaller, ThroughSeq: 1})
 	q := inputstream.ReadRequest{Turn: 1, Stream: roomStreamRef(s.storage.id), ID: "stale-scan"}
-	if _, err := s.reserveRoomPage(h.ctx, q, page); !errors.Is(err, ErrReadExpired) {
+	if _, err := s.reserveRoomPage(h.ctx, q, page, nil); !errors.Is(err, ErrReadExpired) {
 		t.Fatal("stale scan reserved", err)
 	}
 	progress, err := s.inputState(h.ctx)

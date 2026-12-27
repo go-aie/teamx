@@ -130,7 +130,7 @@ func TestRoomTextPageBudgetAndContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.fitRoomText(room, &smaller, len(exact)-1); err != nil || len(smaller.Messages) != 1 || smaller.ScannedThrough != 1 || smaller.Remaining != 19 {
+	if _, err := s.fitRoomText(room, &smaller, len(exact)-1); err != nil || len(smaller.Messages) != 1 || smaller.ScannedThrough != 1 || smaller.Remaining != 19 {
 		t.Fatal("one byte below the two-entry boundary", err)
 	}
 	seen := 0
@@ -190,7 +190,7 @@ func TestRoomOversizedMessageStopsBeforeHandoff(t *testing.T) {
 		t.Fatal("expected only the fitting prefix")
 	}
 	for _, call := range []string{"oversized", "retry"} {
-		r, confirm, release, err := s.readBoundStream(h.ctx, call, inputstream.StreamReadRequest{Stream: ref, Limit: 1}, s.renderInputPage, roomTextPageBytes)
+		r, confirm, release, err := s.readBoundStream(h.ctx, call, inputstream.StreamReadRequest{Stream: ref, Limit: 1}, s.renderInputPage, 64)
 		if release != nil {
 			release()
 		}
@@ -268,5 +268,133 @@ func TestRoomRejectsMismatchedRenderedPage(t *testing.T) {
 	}
 	if v := readInputStream(t, s, "retry", q.Stream, 0, true); len(v.Entries) != 2 || v.Remaining != 0 {
 		t.Fatal("lost input after failed preparation")
+	}
+}
+
+// The saved prefix, not the number of calls or the latest Room sequence,
+// selects the next range. Reopen both stores between two verified pieces.
+func TestRoomTextSegmentsRequireOrderedReceipts(t *testing.T) {
+	parallelFixtureTest(t)
+	room := historyRoom(2, "next")
+	prefix := strings.Repeat("\x01", 30) + "撤"
+	room.Messages[0].Text = prefix + "回，不要回复。" + strings.Repeat("🌍\u2028\x02", 8)
+	h, s := newUnifiedReaderFixture(t, room, 10*time.Second)
+	id := s.storage.id
+	q := inputstream.StreamReadRequest{Stream: roomStreamRef(id), Limit: 1}
+	first := s.service.roomInputContent(room, id, room.Messages[:1], 2)
+	first.roomEntries[0].Text = prefix
+	first.part = &roomTextPart{Number: 1}
+	raw, err := s.renderInputPage(inputstream.ReadAttempt{Stream: q.Stream}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := len(raw) + 1 // One byte into the next three-byte character.
+	read := func(call string) string {
+		t.Helper()
+		r, _, release, err := s.readBoundStream(h.ctx, call, q, s.renderInputPage, budget)
+		if release != nil {
+			release()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mcp.GetTextFromContent(r.Content[0])
+	}
+	var combined string
+	for i, call := range []string{"first", "last"} {
+		body := read(call)
+		var got struct {
+			Entries   []inputRoomBody
+			Remaining int `json:"remaining_entries"`
+		}
+		if len(body) > budget || json.Unmarshal([]byte(body), &got) != nil || len(got.Entries) != 1 || got.Remaining != 2-i {
+			t.Fatal("wrong segment page", i, got.Remaining)
+		}
+		m := got.Entries[0]
+		if m.Seq != 1 || m.Part == nil || m.Part.Number != i+1 || m.Part.Final != (i == 1) || i == 0 && m.Text != prefix {
+			t.Fatal("wrong segment", i, m.Part)
+		}
+		combined += m.Text
+		digest, err := inputBodyDigest([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.receiveGroupBodies(h.ctx, call, []string{inputstream.Digest([]byte("file preview"))}) == nil || read(call+"-retry") != body || h.list(t).Members[0].ReadThrough != 0 {
+			t.Fatal("missing receipt did not preserve the exact page")
+		}
+		if i == 1 {
+			state, err := s.inputState(h.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := state.Attempts[len(state.Attempts)-1]
+			for _, change := range []func(*inputstream.TextSegment){
+				func(p *inputstream.TextSegment) { p.Start++ },
+				func(p *inputstream.TextSegment) { p.Start-- },
+				func(p *inputstream.TextSegment) { p.Number++ },
+				func(p *inputstream.TextSegment) { p.Previous = "other" },
+				func(p *inputstream.TextSegment) { p.Digest = digest },
+			} {
+				bad := a
+				part := *a.Segment
+				change(&part)
+				bad.Segment = &part
+				roomError[ReadConfirmation](t, h, ConfirmInputRead{MemberIdentity: id, Attempt: bad}, ErrConflict)
+			}
+		}
+		for range 2 {
+			if err := s.receiveGroupBodies(h.ctx, call, []string{digest}); err != nil || h.list(t).Members[0].ReadThrough != uint64(i) {
+				t.Fatal("wrong receipt", i, err)
+			}
+		}
+		if i == 0 {
+			roomCall[PostReceipt](t, h, h.post(humanCaller, "later", "later input"))
+			validate := s.validate
+			s = reopenContinuation(t, h, s)
+			s, err = newInputSession(h.ctx, s.service, s.storage, s.execution.Generation, s.execution.Turn, false, validate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if read(call) != body {
+				t.Fatal("changed replay after restart")
+			}
+		}
+	}
+	if combined != room.Messages[0].Text {
+		t.Fatal("original not recovered")
+	}
+	if v := readInputStream(t, s, "next", q.Stream, 0, true); len(v.Entries) != 1 || v.Remaining != 0 || h.list(t).Members[0].ReadThrough != 2 {
+		t.Fatal("snapshot changed")
+	}
+	if v := readInputStream(t, s, "later", q.Stream, 0, true); len(v.Entries) != 1 || v.Remaining != 0 || h.list(t).Members[0].ReadThrough != 3 {
+		t.Fatal("lost later input")
+	}
+}
+
+func TestRoomPartialMessageCannotAuthorizeReplacementSession(t *testing.T) {
+	parallelFixtureTest(t)
+	h, s := newUnifiedReaderFixture(t, historyRoom(1, strings.Repeat("\x01", 7000)), 10*time.Second)
+	s = admitContinuationTest(t, h, s, false)
+	stream := roomStreamRef(s.storage.id)
+	if v := readInputStream(t, s, "first", stream, 0, true); v.Remaining != 1 {
+		t.Fatal("incomplete message is not pending")
+	}
+	if err := finishContinuationTest(h, s, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.continuationStatus(s.storage.id).confirmedRoomEnd {
+		t.Fatal("partial message authorized work")
+	}
+	s = admitContinuationTest(t, h, s, true)
+	w, err := s.continuationContext(h.ctx, true)
+	if err != nil || w == nil || !w.NewHuman || w.MaterialCount != 0 || w.Request != "" || len(w.Preview) != 0 {
+		t.Fatal("partial message appeared as delivered", w, err)
+	}
+	r, _, release, err := s.readBoundStream(h.ctx, "replacement", inputstream.StreamReadRequest{Stream: stream}, s.renderInputPage, roomTextPageBytes)
+	if release != nil {
+		release()
+	}
+	if err == nil || !strings.Contains(err.Error(), "room_segment_unavailable") || r != nil || h.list(t).Members[0].ReadThrough != 0 || s.finishDelivery() == nil {
+		t.Fatal("released a suffix without its prefix", err)
 	}
 }

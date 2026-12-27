@@ -49,7 +49,7 @@ func TestMemberPageSamples(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			group := tc.name == "group" || tc.name == "mixed" || tc.name == "late-withdrawal"
-			blocked := strings.HasSuffix(tc.name, "control")
+			blocked := tc.name == "update-control"
 			var mu sync.Mutex
 			var bodies []string
 			var lastCall string
@@ -66,7 +66,7 @@ func TestMemberPageSamples(t *testing.T) {
 					}
 					return v
 				}
-				if j.RunningInput != !group || j.Resume != (len(bodies) > 0) || j.Call == lastCall || (j.Inbox != nil) != (tc.active && !tc.update) {
+				if j.RunningInput != (!group && len(bodies) == 0) || j.Resume != (len(bodies) > 0) || j.Call == lastCall || (j.Inbox != nil) != (tc.active && !tc.update) {
 					t.Error("unexpected delivery mode")
 					return agent.TurnResult{}, ErrRequest
 				}
@@ -94,6 +94,12 @@ func TestMemberPageSamples(t *testing.T) {
 						return ""
 					}
 					event(link.Event{Kind: "proof", Call: call, Body: p.Body})
+					if tc.name == "control" && p.More {
+						state, err := d.svc.store.LoadRoom()
+						if err != nil || state.Members[0].ReadThrough != 0 {
+							t.Error("advanced on incomplete message", err)
+						}
+					}
 					more = p.More
 					if more {
 						if v, err := send(ctx, link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"history_list"}, Input: "{}"}); err != nil || v.Failure == "" {
@@ -169,30 +175,15 @@ func TestMemberPageSamples(t *testing.T) {
 				if err != nil || state.Members[0].ReadThrough != last.Seq || state.LatestSeq != last.Seq {
 					t.Fatal("receipt", err)
 				}
-				seen := 0
-				for i, body := range s.Bodies {
-					var page struct {
-						Entries []struct {
-							Text string
-							Seq  uint64
-						}
-						Remaining int `json:"remaining_entries"`
-					}
-					if json.Unmarshal([]byte(body), &page) != nil || len(page.Entries) == 0 {
-						t.Fatal("wrong page")
-					}
-					for _, e := range page.Entries {
-						if seen >= len(tc.texts) || e.Text != tc.texts[seen] || e.Seq != last.Seq-uint64(len(tc.texts)-seen-1) {
-							t.Fatal("changed message", seen)
-						}
-						seen++
-					}
-					if page.Remaining != len(tc.texts)-seen {
-						t.Fatal("wrong remaining", page.Remaining)
-					}
-					t.Logf("page=%d active=%t update=%t bytes=%d remaining=%d", i+1, s.Active, s.Update(), len(body), page.Remaining)
+				if status.Paused {
+					t.Fatal("unexpected pause", status.Error)
 				}
-				if seen != len(tc.texts) {
+				var delivered roomSampleDelivery
+				for i, body := range s.Bodies {
+					remaining := delivered.check(t, body, last.Seq-uint64(len(tc.texts)-1), tc.texts)
+					t.Logf("page=%d active=%t update=%t bytes=%d remaining=%d", i+1, s.Active, s.Update(), len(body), remaining)
+				}
+				if delivered.seen != len(tc.texts) {
 					t.Fatal("missing input")
 				}
 				data, err := json.Marshal(s)
