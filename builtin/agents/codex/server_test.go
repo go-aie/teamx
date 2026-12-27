@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/membertools"
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestReceiptRequiresExactNativeRecord(t *testing.T) {
@@ -142,10 +143,14 @@ func TestWorkerActivity(t *testing.T) {
 		updates = append(updates, r)
 	}}
 	w.activity.Store(a)
-	s := server{activity: a, in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(input))}
+	var out strings.Builder
+	s := server{activity: a, in: &out, lines: bufio.NewScanner(strings.NewReader(input))}
 	_, r, err := s.run(t.Context(), "thread", "worker", "call", "work", func(context.Context, []string, string, Check) (string, error) { return "secret", nil })
 	if err != nil || r.Text != "完成" || len(updates) != 7 {
 		t.Fatal(err, r, len(updates))
+	}
+	if !strings.Contains(out.String(), `"permissions":"worker"`) || strings.Contains(out.String(), `"environments"`) {
+		t.Fatal("assignment lost its execution environment", out.String())
 	}
 	events := a.snapshot().Events
 	if len(events) != 4 || updates[0].Events[0].Text != "测试" || events[0].Text != "测试中" || updates[2].Events[1].Tool.Status != "in_progress" || events[1].Tool.Title != "go test" || events[1].Tool.Status != "failed" || events[1].Tool.Output != "退出码 1" || events[2].Tool.Status != "completed" || events[3].Text != "完成" {
@@ -294,11 +299,36 @@ func TestMemberToolAdmission(t *testing.T) {
 	}
 }
 
+func TestRoomMemberNativeTools(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := worker{factory: factory{binary: binary}}
+	w.tool = func(context.Context, string, string, string) (string, error) { return "", errProof }
+	for _, inbox := range []bool{false, true} {
+		w.inbox = inbox
+		settings, _, err := w.appServerSettings(t.Context(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct{ Features map[string]any }
+		if err := toml.Unmarshal([]byte(settings), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		for _, feature := range []string{"shell_tool", "unified_exec", "image_generation", "view_image"} {
+			if cfg.Features[feature] != false {
+				t.Fatalf("inbox=%v: %s not disabled", inbox, feature)
+			}
+		}
+	}
+}
+
 func TestMemberToolCallbacks(t *testing.T) {
 	// The native thread retains its registration on resume. Neither the request
 	// nor a global list of known tools may select the activity title.
 	const attach = `{"id":1,"result":{"account":{"type":"chatgpt"}}}
-{"id":2,"result":{"thread":{"id":"thread"},"model":"` + Model + `","modelProvider":"openai","cwd":".","approvalPolicy":"never","activePermissionProfile":{"id":"worker"},"sandbox":{"type":"workspaceWrite","networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}}}
+{"id":2,"result":{"thread":{"id":"thread"},"model":"` + Model + `","modelProvider":"openai","cwd":".","approvalPolicy":"never","activePermissionProfile":{"id":"receive"},"sandbox":{"type":"readOnly","networkAccess":false}}}
 {"id":3,"result":{}}
 {"id":4,"result":{"data":[{"name":"apps"},{"name":"plugins"},{"name":"hooks"},{"name":"remote_plugin"}]}}
 {"id":5,"result":{"turn":{"id":"t"}}}
@@ -306,8 +336,16 @@ func TestMemberToolCallbacks(t *testing.T) {
 	for _, id := range []string{"", "thread"} {
 		w := worker{v: state{Thread: id, Workspace: ".", Model: "gpt-6.1-terra", Effort: "high"}}
 		s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(attach))}
-		if _, err := w.attach(&s, "worker"); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		if _, err := w.attach(&s, "receive"); err == nil || !strings.Contains(err.Error(), "mismatch") {
 			t.Fatal("wrong model", err)
+		}
+		w.v.Model = Model
+		w.tools = membertools.RoomTextV1()
+		w.tool = func(context.Context, string, string, string) (string, error) { return "", errProof }
+		writable := strings.Replace(attach, "readOnly", "workspaceWrite", 1)
+		s = server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(writable))}
+		if _, err := w.attach(&s, "worker"); err == nil || !strings.Contains(err.Error(), "mismatch") {
+			t.Fatal("accepted writable Room sandbox", err)
 		}
 	}
 	const request = `{"id":6,"method":"item/tool/call","params":{"threadId":"thread","turnId":"t","callId":"c","tool":"send","title":"private","arguments":{"text":"消息","reply_to":1}}}
@@ -357,6 +395,9 @@ func TestMemberToolCallbacks(t *testing.T) {
 			}
 			s.memberTool = w.tool
 			_, _, err = s.run(t.Context(), th.ID, "worker", "page", "body", nil)
+			if strings.Count(out.String(), `"permissions":"receive"`) != 2 || !strings.Contains(out.String(), `"environments":[]`) {
+				t.Fatal("expected read-only thread and turn without local execution", out.String())
+			}
 			events := s.activity.snapshot().Events
 			if err != nil || calls != 1 || !strings.Contains(out.String(), `"success":true`) || len(events) != 1 || events[0].Tool.Title != tc.title || events[0].Tool.Status != "completed" {
 				t.Fatal(err, calls, events, out.String())

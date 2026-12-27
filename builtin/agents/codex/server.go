@@ -154,13 +154,18 @@ type toolRequest struct {
 	Arguments                                 json.RawMessage
 }
 
-func (s *server) run(ctx context.Context, id, profile, call, body string, cli CLI) (turn string, r agent.TurnResult, err error) {
+func (s *server) run(ctx context.Context, id, phase, call, body string, cli CLI) (turn string, r agent.TurnResult, err error) {
 	var start struct{ Turn struct{ ID string } }
-	params := object{"threadId": id, "clientUserMessageId": call, "permissions": profile, "input": []object{{"type": "text", "text": body}}}
-	if s.inbox != nil {
-		if profile != "receive" || cli != nil || s.memberTool != nil || s.publish != nil {
+	params := object{"threadId": id, "clientUserMessageId": call, "permissions": phase, "input": []object{{"type": "text", "text": body}}}
+	// The phase gates callbacks. Both Room phases run without local execution.
+	if s.inbox != nil && phase != "receive" || s.memberTool != nil && phase != "worker" {
+		return "", r, errProof
+	}
+	if s.inbox != nil || s.memberTool != nil {
+		if cli != nil || s.publish != nil {
 			return "", r, errProof
 		}
+		params["permissions"] = "receive"
 		params["environments"] = []object{}
 	}
 	err = s.call("turn/start", params, &start)
@@ -200,7 +205,7 @@ func (s *server) run(ctx context.Context, id, profile, call, body string, cli CL
 		}
 		if m.ID != nil {
 			var q toolRequest
-			if profile != "worker" && s.inbox == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
+			if phase != "worker" && s.inbox == nil || m.Method != "item/tool/call" || json.Unmarshal(m.Params, &q) != nil || q.ThreadID != id || q.TurnID != turn || q.CallID == "" || seen[q.CallID] {
 				return turn, r, errors.New("unauthorized Codex tool request")
 			}
 			seen[q.CallID] = true

@@ -30,13 +30,6 @@ func memberGrant(t *testing.T) (*Proxy, string, string, link.Job) {
 		t.Fatal(err)
 	}
 	job := link.Job{ID: rand.Text(), Member: scope.Member, Binding: b, Call: rand.Text(), Instructions: "DM"}
-	return p, key, session, job
-}
-
-// Both calls are valid for the same member. Neither has read a page.
-// Cancel before claim and verify that only the winner was ever reserved.
-func TestMemberLastSlot(t *testing.T) {
-	p, key, session, job := memberGrant(t)
 	device := link.Fingerprint(key)
 	h := link.Hello{Protocol: link.Protocol, Scope: p.current.Scope, Host: "device", OS: "darwin", Arch: "arm64", Adapter: "codex/v1", Capability: link.MemberCapability, MaxWorkers: 1}
 	s, code := p.handle(t.Context(), device, "connect", link.Request{Session: session, Hello: &h})
@@ -46,6 +39,14 @@ func TestMemberLastSlot(t *testing.T) {
 	if _, code := p.handle(t.Context(), device, "report", link.Request{Session: session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Version: "0.179.0"}}); code != 200 {
 		t.Fatal(code)
 	}
+	return p, key, session, job
+}
+
+// Both calls are valid for the same member. Neither has read a page.
+// Cancel before claim and verify that only the winner was ever reserved.
+func TestMemberLastSlot(t *testing.T) {
+	p, key, session, job := memberGrant(t)
+	device, h := link.Fingerprint(key), p.current.Hello
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	peer := job
@@ -119,9 +120,7 @@ func TestMemberReplyAuthorization(t *testing.T) {
 				}
 				return link.Reply{}, nil
 			}
-			p.current.Session = session
 			p.current.setTurn(job.ID, turn{Claimed: true, Request: link.Digest(job)})
-			p.lastSync = time.Now()
 			p.work[job.ID] = op
 			event := link.Event{Operation: job.ID, ID: rand.Text(), Kind: kind, Call: job.Call}
 			if kind == "proof" {
@@ -157,7 +156,7 @@ func TestMemberReplyAuthorization(t *testing.T) {
 					return
 				}
 				if rr.Body.Len() != 0 || rr.Code != 401 {
-					t.Errorf("%s after revoke: status=%d bytes=%d", e.Kind, rr.Code, rr.Body.Len())
+					t.Fatalf("%s after revoke: status=%d bytes=%d", e.Kind, rr.Code, rr.Body.Len())
 				}
 			}
 			exit := link.Event{Operation: job.ID, Kind: "finish", ID: rand.Text(), Request: link.Digest(job), Result: agent.TurnResult{StopReason: "end_turn"}}

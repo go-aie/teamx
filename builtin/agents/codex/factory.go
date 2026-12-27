@@ -391,7 +391,7 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 		settings = pythonConfig()
 	}
 	settings = w.v.selection().config(settings)
-	if w.inbox {
+	if w.tool != nil || w.inbox {
 		settings = strings.Replace(settings, "[features]", "[features]\nshell_tool=false\nunified_exec=false\nimage_generation=false\nview_image=false", 1)
 	}
 	if w.inbox || w.updates != nil {
@@ -561,7 +561,9 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 			tools = append(tools, inboxTools())
 		}
 		s.memberTitles = titles
-		return w.attachTools(s, profile, tools)
+		// Recheck read-only permissions even when resuming a formerly
+		// writable thread. Work enables Room callbacks on this same sandbox.
+		return w.attachTools(s, "receive", tools)
 	}
 	if w.send != nil {
 		return w.attachTools(s, profile, []object{sendTool()})

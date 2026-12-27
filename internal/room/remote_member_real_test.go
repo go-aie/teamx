@@ -163,10 +163,14 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	var cutProof, cutSend chan bool
 	dropHistory := strings.HasSuffix(mode, "-restart-missing")
 	switch strings.TrimSuffix(mode, "-missing") {
-	case "d6c-claude-publish-restart":
+	case "d6c-claude-publish-restart", "codex-publish-restart":
 		cutSend = make(chan bool, 1)
 		sample = &selectionSample{question: "请分两条消息依次发送 FIRST 和 NEW，等第一条发送成功后再发第二条。"}
-		mode = "d4a-claude-page"
+		if strings.HasPrefix(mode, "codex-") {
+			mode = "d4a-codex-page"
+		} else {
+			mode = "d4a-claude-page"
+		}
 	case "d6b-codex-restart", "d6c-claude-restart":
 		cutProof = make(chan bool, 1)
 		mode = strings.TrimSuffix(strings.TrimSuffix(mode, "-missing"), "-restart") + "-page"
@@ -225,7 +229,8 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	missing := codexDM && mode == "codex-missing-resume" || fallback || mode == "claude-missing-resume" || mode == "claude-missing-fresh"
 	fresh := threshold || fallback || mode == "codex-fresh" || mode == "claude-fresh" || mode == "claude-missing-fresh"
 	recovery := codexDM && mode == "codex-resume" || auto || mode == "claude-resume" || fresh || missing
-	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-group")
+	mixedRooms := mode == "claude-group" || mode == "mixed-members"
+	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mixedRooms)
 	var runtime string
 	if claude {
 		runtime = "writer"
@@ -549,7 +554,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			cmd := exec.CommandContext(ctx, binary, "connect", ts.URL, "--state", dir, "--max-workers", "1", "--quiet")
 			if claude || instances {
 				if claude {
-					writeClaudeFixture(t, root, mode == "claude-group")
+					writeClaudeFixture(t, root, mixedRooms)
 				} else {
 					writeRuntimeFixture(t, root)
 				}
@@ -574,7 +579,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			stopWorker = func() { stop(); <-done }
 			t.Cleanup(stopWorker)
 			deadline := time.After(90 * time.Second)
-			for p.Status().Revision == prior || p.Status().Capacity == 0 || claude && !readyMemberRuntime(p.Status().ForRuntime(runtime)) || mode == "claude-group" && !readyRemote(p.Status().ForRuntime("work")) || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
+			for p.Status().Revision == prior || p.Status().Capacity == 0 || claude && !readyMemberRuntime(p.Status().ForRuntime(runtime)) || mixedRooms && !readyRemote(p.Status().ForRuntime("work")) || instances && (!readyRemote(p.Status().ForRuntime("personal")) || !readyRemote(p.Status().ForRuntime("work"))) {
 				select {
 				case err := <-done:
 					t.Fatal("worker exited", err)
@@ -624,7 +629,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					t.Fatal("missing Claude exit", err)
 				}
 			} else {
-				if counts["input_update"] != 1 || counts["authorize"] != 1 {
+				if counts["input_update"] != reads || counts["authorize"] != 1 {
 					t.Fatal("unexpected operation counts", counts)
 				}
 				auditMemberThread(t, dir, last, trace, true)
@@ -976,12 +981,23 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
-	if mode == "claude-group" {
-		runRealGroup(t, d, false, true, runtime)
+	if group || mixedRooms {
+		prepareRealGroup(t, d.m)
+	}
+	if mixedRooms {
+		includePrivate := mode == "claude-group"
+		runClaudeRooms(t, d, includePrivate)
+		pages := 0
+		if includePrivate {
+			pages = 2
+		}
+		status := d.proxy.Status()
 		mu.Lock()
 		defer mu.Unlock()
 		t.Log("mixed events", counts)
-		if counts["claim"] != counts["finish"] || counts["page"] != 2 || counts["inbox_read"] == 0 || counts["proof"] != counts["page"]+counts["inbox_read"] || counts["proof"] != counts["claim"] {
+		if status.Capacity != 1 || len(status.PendingMembers()) != 0 ||
+			counts["claim"] != counts["finish"] || counts["page"] != pages || counts["inbox_read"] == 0 ||
+			counts["proof"] != counts["page"]+counts["inbox_read"] || counts["proof"] != counts["claim"] {
 			t.Fatal("unsettled operations")
 		}
 		return
@@ -1373,7 +1389,8 @@ func logMemberCodexGeneration(t *testing.T, dir, generation string, wantTurns in
 }
 
 // Reuse the paired device. The mixed Room has its own members and sessions.
-func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string) {
+func prepareRealGroup(t *testing.T, m *roomManager) {
+	t.Helper()
 	cfg, err := readStartupConfig(os.Getenv("TEAMX_INPUT_COMPARISON_CONFIG"), true, false)
 	if err != nil || cfg.Runtime == nil {
 		t.Fatal("DSH config unavailable", err)
@@ -1387,7 +1404,7 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string
 		t.Fatal(err)
 	}
 	cfg.Runtime.ManagedModels = true
-	m, access := d.m, d.m.config.access
+	access := m.config.access
 	cli := productionFixtureCLI(t)
 	m.mu.Lock()
 	m.defaultRuntime = cfg.Runtime
@@ -1395,15 +1412,15 @@ func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string
 	endpoint := "http://" + server.Listener.Addr().String()
 	access.internal, access.public, access.activeListen = endpoint, endpoint, server.Listener.Addr().String()
 	m.config = fixtureServiceConfig(serviceConfig{models: models, access: access, endpoint: endpoint, cliPath: cli, unifiedInputs: true, dshTurnTimeout: 3 * time.Minute, execution: cfg.execution})
-	device := d.proxy.Status().Device
 	m.mu.Unlock()
 	server.Start()
 	t.Cleanup(server.Close)
-	if runtime == "writer" && reuse {
-		runClaudeRooms(t, d)
-		return
-	}
+}
+
+func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string) {
+	m, device := d.m, d.proxy.Status().Device
 	mode := schedulingSerial
+	var err error
 	var release func()
 	if parallel {
 		mode = schedulingParallel
@@ -1568,7 +1585,7 @@ func writeClaudeFixture(t *testing.T, root string, mixed bool) {
 	}
 }
 
-func runClaudeRooms(t *testing.T, d remoteDM) {
+func runClaudeRooms(t *testing.T, d remoteDM, includePrivate bool) {
 	m := d.m
 	status := d.proxy.Status()
 	sel := directSelection("coder")
@@ -1581,9 +1598,8 @@ func runClaudeRooms(t *testing.T, d remoteDM) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	private := rand.Text()[:8]
-	d.check(t, time.Now(), d.post(t, "请记住私信代号 "+private+"，只回复代号。"), private, 2*time.Minute)
-	for i, names := range [][]string{{"Carol", "Bob"}, {"Alice", "Carol", "Bob"}} {
+	checkRoom := func(name string, names ...string) {
+		t.Helper()
 		byName := map[string]assistantSource{}
 		for _, choice := range assistantChoices(t, m) {
 			if choice.Source == nil {
@@ -1596,7 +1612,7 @@ func runClaudeRooms(t *testing.T, d remoteDM) {
 		for _, name := range names {
 			sources = append(sources, byName[name])
 		}
-		room := chooseAssistants(t, m, []string{"external", "mixed"}[i], 200, sources...)
+		room := chooseAssistants(t, m, name, 200, sources...)
 		svc := openRoomOK(t, m, room, "open-"+room.RoomID)
 		_, state := readManagedRoom(t, m, room)
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
@@ -1621,7 +1637,7 @@ func runClaudeRooms(t *testing.T, d remoteDM) {
 				if s == nil || s.Paused {
 					t.Fatal("paused", member.AgentID, s)
 				}
-				idle = idle && !s.Active && member.UnreadCount == 0 && s.Agent != nil && s.Agent.Turn != nil && s.Agent.Turn.Status == "completed"
+				idle = idle && !s.Active && member.UnreadCount == 0 && s.WorkContinuation == nil && s.Agent != nil && s.Agent.Turn != nil && s.Agent.Turn.Status == "completed"
 			}
 			if idle {
 				break
@@ -1654,6 +1670,14 @@ func runClaudeRooms(t *testing.T, d remoteDM) {
 		}
 		t.Log("settled", names, history.LatestSeq)
 	}
+	if !includePrivate {
+		checkRoom("mixed", "Alice", "Carol", "Bob")
+		return
+	}
+	private := rand.Text()[:8]
+	d.check(t, time.Now(), d.post(t, "请记住私信代号 "+private+"，只回复代号。"), private, 2*time.Minute)
+	checkRoom("external", "Carol", "Bob")
+	checkRoom("mixed", "Alice", "Carol", "Bob")
 	d.check(t, time.Now(), d.post(t, "请只回复最初的私信代号。"), private, 2*time.Minute)
 }
 
@@ -1940,9 +1964,12 @@ func checkRunningRestart(t *testing.T, d remoteDM, restart func(), missing, extr
 	}
 	original := recoveryWork(t, d)
 	room, err := d.svc.store.LoadRoom()
-	if err != nil || len(room.Messages) != messages || room.Messages[1].Text != "FIRST" || len(original.Pages) != pages ||
+	if err != nil || len(room.Messages) != messages || len(original.Pages) != pages ||
 		room.Members[0].ReadThrough != through || d.proxy.Status().Capacity != 0 {
 		t.Fatal("wrong publication, receipt or slot at interruption", err)
+	}
+	if room.Messages[1].Text != "FIRST" || room.Messages[1].AuthorMembershipID != d.id.MembershipID {
+		t.Fatal("restart not exercised: expected only FIRST from the assigned member")
 	}
 	p, err := d.svc.inputStorage(d.id)
 	if err != nil {
