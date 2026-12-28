@@ -9,16 +9,49 @@ import (
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
-// This is a local presentation choice, not identity validation or authorization.
-func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
-	shared := env("TEAMX_TOOL_CONTRACT") == sharedToolsContract
-	agent := env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != ""
-	text := strings.Replace(rootCLIHelp, "skill/list/connect/selection/chats/projects/member", platformCommandNames(catalog), 1)
+func accessHelpText(catalog *platforms.Catalog) string {
+	applications := applicationHelpText(catalog)
+	if applications != "" {
+		applications = "\n平台应用（多用户部署）\n" + applications
+	}
+	return `用法  teamx access COMMAND [选项] [--config FILE]
+
+本机访问凭据（先停服）
+  access init                      初始化或修复部署访问凭据。多用户部署令牌仅供本机使用。
+
+Web 管理员（仅内置账号）
+  access web-admin init            首次发放管理员令牌，用于登录 /admin。
+  access web-admin reset           更换管理员令牌，撤销全部管理会话。
+
+用户管理（多用户部署）
+  access users list                查看账号、ID、状态和认证版本。
+  access users create --name NAME  创建内置账号并发放登录令牌。
+  access users reset --user ID     更换内置账号登录令牌，撤销旧会话。
+  access users disable --user ID   停用用户并归档其空间。
+  access users enable --user ID    结清后恢复用户登录权限。
+` + applications + `
+除 access init 外，请在服务运行时以服务账号执行。新令牌只显示一次，请妥善保存。
+默认使用当前 teamx 命令对应的已安装服务。可用 --config FILE 显式指定 config.toml。
+示例  teamx access users list --config /path/to/config.toml
+`
+}
+
+func applicationHelpText(catalog *platforms.Catalog) string {
+	var text string
 	for _, d := range catalog.Definitions() {
 		if d.OAuthApplications != nil {
 			text += d.OAuthApplications.Help
 		}
 	}
+	return text
+}
+
+// This is a local presentation choice, not identity validation or authorization.
+func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
+	shared := env("TEAMX_TOOL_CONTRACT") == sharedToolsContract
+	agent := env("TEAMX_AGENT_ID") != "" || env("TEAMX_MEMBERSHIP_ID") != ""
+	text := strings.Replace(rootCLIHelp, "skill/list/connect/selection/chats/projects/member", platformCommandNames(catalog), 1)
+	text += applicationHelpText(catalog)
 	if agent {
 		text = `Usage: teamx COMMAND [--help]
 Member business commands:

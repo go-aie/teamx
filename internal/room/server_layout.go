@@ -102,15 +102,22 @@ func defaultServerDirectories(goos, userHome string) (root, home string, err err
 	}
 }
 
+func readServerInstallation(root string) (serverInstallation, error) {
+	var saved serverInstallation
+	if err := readSnapshot(filepath.Join(root, "installation.json"), &saved, 16<<10); err != nil {
+		return saved, err
+	}
+	if saved.Version != 1 || saved.InstanceID == "" || saved.ServerRoot != root || !filepath.IsAbs(saved.Home) {
+		return saved, errors.New("invalid installation registration; cannot select home")
+	}
+	return saved, nil
+}
+
 // Registration takes precedence over new defaults, including after uninstall.
 func selectedServerHome(root, goos, userHome string) (string, error) {
 	if root != "" {
-		var saved serverInstallation
-		err := readSnapshot(filepath.Join(root, "installation.json"), &saved, 16<<10)
+		saved, err := readServerInstallation(root)
 		if err == nil {
-			if saved.Version != 1 || saved.InstanceID == "" || saved.ServerRoot != root || !filepath.IsAbs(saved.Home) {
-				return "", errors.New("invalid installation registration; cannot select home")
-			}
 			return saved.Home, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {

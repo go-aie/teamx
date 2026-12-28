@@ -355,7 +355,7 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.URL = &copyURL
 	// Control-plane operations remain available while any runtime is in setup,
 	// starting or failed. Execution credentials have no control-plane rights.
-	if path == "/healthz" && prefix == "" || path == "/v1/spaces" || strings.HasPrefix(path, "/v1/spaces/") || strings.HasPrefix(path, "/v1/deployment/") || strings.HasPrefix(path, "/v1/access/") && (path != "/v1/access/session" || s.access.users != nil) || strings.HasPrefix(path, "/ui/") || path == "/access" {
+	if webAdminRoute(path) || path == "/healthz" && prefix == "" || path == "/v1/spaces" || strings.HasPrefix(path, "/v1/spaces/") || strings.HasPrefix(path, "/v1/deployment/") || strings.HasPrefix(path, "/v1/access/") && (path != "/v1/access/session" || s.access.users != nil) || strings.HasPrefix(path, "/ui/") || path == "/access" {
 		s.access.wrap(http.HandlerFunc(s.serveDirectory)).ServeHTTP(w, r)
 		return
 	}

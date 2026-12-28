@@ -13,7 +13,7 @@ import (
 )
 
 func applicationControl() *platforms.OAuthApplications {
-	return &platforms.OAuthApplications{Provider: "gitlab", GrantProvider: func(stored string) bool { return stored == "" || stored == "gitlab" }, Path: "/v1/deployment/gitlab-applications", Command: "gitlab-applications", Help: "  access gitlab-applications     List/configure/settle hosted OAuth applications locally (--config FILE)\n", StorageFile: "gitlab-applications.json", CallbackPath: CallbackPath, Open: openApplicationCatalog, Prepare: prepareServiceApplication, ParseCommand: parseApplicationCommand, PrepareCommand: prepareApplicationCommand, Decode: decodeApplicationUpdate}
+	return &platforms.OAuthApplications{Provider: "gitlab", GrantProvider: func(stored string) bool { return stored == "" || stored == "gitlab" }, Path: "/v1/deployment/gitlab-applications", Command: "gitlab-applications", Help: "  access gitlab-applications       管理托管 OAuth 应用（list、configure、settle）\n", StorageFile: "gitlab-applications.json", CallbackPath: CallbackPath, Open: openApplicationCatalog, Prepare: prepareServiceApplication, ParseCommand: parseApplicationCommand, PrepareCommand: prepareApplicationCommand, Decode: decodeApplicationUpdate}
 }
 func parseApplicationCommand(args []string, stderr io.Writer) (platforms.ApplicationCommand, error) {
 	action := "list"
@@ -24,10 +24,17 @@ func parseApplicationCommand(args []string, stderr io.Writer) (platforms.Applica
 	flags := flag.NewFlagSet("access gitlab-applications", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: teamx access gitlab-applications [list|configure|settle] --config FILE [--input FILE|--application ID]")
+		fmt.Fprintln(stderr, "Usage: teamx access gitlab-applications [list|configure|settle] [--config FILE] [--input FILE|--application ID]")
 		flags.PrintDefaults()
 	}
-	path := flags.String("config", "", "deployment config.toml")
+	var path string
+	flags.Func("config", "指定部署的 config.toml，默认从当前 teamx 的安装登记读取", func(value string) error {
+		if value == "" {
+			return errors.New("--config 需要文件路径")
+		}
+		path = value
+		return nil
+	})
 	inputPath := flags.String("input", "", "private 0600 application JSON file (configure)")
 	id := flags.String("application", "", "application ID (settle)")
 	if err := flags.Parse(args); err != nil {
@@ -36,11 +43,11 @@ func parseApplicationCommand(args []string, stderr io.Writer) (platforms.Applica
 		}
 		return platforms.ApplicationCommand{}, err
 	}
-	if flags.NArg() != 0 || *path == "" || action != "list" && action != "configure" && action != "settle" {
+	if flags.NArg() != 0 || action != "list" && action != "configure" && action != "settle" {
 		return platforms.ApplicationCommand{}, platforms.ErrApplicationRequest
 	}
 
-	return platforms.ApplicationCommand{Action: action, ConfigPath: *path, InputPath: *inputPath, ApplicationID: *id}, nil
+	return platforms.ApplicationCommand{Action: action, ConfigPath: path, InputPath: *inputPath, ApplicationID: *id}, nil
 }
 func prepareApplicationCommand(command platforms.ApplicationCommand, data []byte, redirect string, newID func() (string, error)) ([]byte, error) {
 	var err error

@@ -42,7 +42,7 @@ func TestServiceInitialConfigLocalAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, info bytes.Buffer
-	if err := writeServiceInstallResult(serviceRegistration{Home: home}, map[string]any{}, &out, &info); err != nil || !strings.Contains(info.String(), "access users create") || strings.Contains(info.String(), "admin-token") {
+	if err := writeServiceInstallResult(serviceRegistration{Home: home, Platform: "linux", Root: "/custom root", User: "teamx"}, map[string]any{}, &out, &info); err != nil || !strings.Contains(info.String(), "access users create") || !strings.Contains(info.String(), "sudo -u 'teamx' '/custom root/current/bin/teamx' access web-admin init") || strings.Contains(info.String(), "--config") || strings.Contains(info.String(), "admin-token") {
 		t.Fatal("missing local account guidance", err)
 	}
 }

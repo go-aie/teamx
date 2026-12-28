@@ -25,7 +25,7 @@ func runApplicationManagement(args []string, stdout, stderr io.Writer, control *
 	if command.Help {
 		return nil
 	}
-	c, err := readStartupConfig(command.ConfigPath, true, false)
+	c, err := readAccessConfig(command.ConfigPath)
 	if err != nil {
 		return err
 	}

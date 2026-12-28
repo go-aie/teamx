@@ -45,6 +45,36 @@ func TestInstalledServiceCommandFollowsCurrentAndCustomRoot(t *testing.T) {
 	if got := installedServiceRoot(command); got != want {
 		t.Fatalf("installed root = %q, want %q", got, want)
 	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, "config.toml")
+	serviceTestFile(t, config, hostedServiceSeed, 0600)
+	uid := max(os.Geteuid(), 1)
+	r := serviceRegistration{Version: 1, InstallationID: "test-instance", Root: want, Home: home, Platform: runtime.GOOS, UID: uid, Unit: "/etc/systemd/system/teamx.service"}
+	if runtime.GOOS == "darwin" {
+		r.UserHome = home
+		r.Unit = filepath.Join(home, "Library/LaunchAgents/com.teamx.server.plist")
+	}
+	if err := writeServiceRegistration(r); err != nil {
+		t.Fatal(err)
+	}
+	installation := serverInstallation{Version: 1, InstanceID: r.InstallationID, ServerRoot: want, Home: home}
+	if err := writeServiceJSON(filepath.Join(want, "installation.json"), installation); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := installedAccessConfig(command, uid); err != nil || got != config {
+		t.Fatal("registered access config", got, err)
+	}
+	if _, err := installedAccessConfig(command, uid+1); err == nil {
+		t.Fatal("selected config for another account")
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
+		if _, err := loadServiceRegistration(want); err == nil {
+			t.Fatal("access discovery granted lifecycle permissions")
+		}
+	}
 	if err := os.Remove(current); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +83,16 @@ func TestInstalledServiceCommandFollowsCurrentAndCustomRoot(t *testing.T) {
 	}
 	if got := installedServiceRoot(command); got != want {
 		t.Fatalf("upgraded root = %q, want %q", got, want)
+	}
+	if got, err := installedAccessConfig(command, uid); err != nil || got != config {
+		t.Fatal("changed home after upgrade", got, err)
+	}
+	installation.InstanceID = "another-instance"
+	if err := writeServiceJSON(filepath.Join(want, "installation.json"), installation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installedAccessConfig(command, uid); err == nil {
+		t.Fatal("accepted inconsistent installation records")
 	}
 	portable := filepath.Join(t.TempDir(), "bin", "teamx")
 	serviceTestFile(t, portable, "fixture", 0755)

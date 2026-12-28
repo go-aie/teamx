@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TeamX · 用户管理</title>
+  <link rel="icon" type="image/svg+xml" href="/ui/brand-mark.svg">
+  <link rel="stylesheet" href="/ui/access.css">
+  <link rel="stylesheet" href="/ui/admin.css">
+  <script type="module" src="/ui/admin.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><img class="brand-mark" src="/ui/brand-mark.svg" width="48" height="50" alt="">TeamX</div>
+    <button class="text-button" id="logout" hidden>退出管理</button>
+  </header>
+  <form id="login-form" class="login-form" method="post" autocomplete="off" hidden>
+    <label for="token">Web 管理员令牌</label>
+    <input class="field-control" id="token" type="password" placeholder="输入或粘贴管理员令牌" required autocomplete="off" spellcheck="false" aria-describedby="feedback">
+    <button class="primary" id="login-submit">登录用户管理</button>
+  </form>
+  <p id="feedback" role="status"></p>
+  <section id="directory" hidden aria-labelledby="title">
+    <div class="list-toolbar">
+      <h1 id="title">用户管理</h1>
+      <button id="refresh" class="icon-button" aria-label="刷新用户列表" title="刷新用户列表" data-refresh-icon></button>
+    </div>
+    <form id="create" autocomplete="off">
+      <input class="field-control" id="name" aria-label="账号名" placeholder="新账号名" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}" autocapitalize="none" spellcheck="false" aria-describedby="name-hint">
+      <button class="primary">创建用户</button>
+    </form>
+    <p class="field-hint" id="name-hint">1–64 位，可用小写字母、数字、点、下划线和连字符，以字母或数字开头。</p>
+    <p id="restart" role="alert" hidden>用户目录写入结果未确认。请联系部署者重启服务，再核对账号状态。</p>
+    <ul id="users" aria-label="用户列表"></ul>
+    <p id="empty" hidden>尚未创建用户</p>
+  </section>
+</main>
+<dialog id="receipt" aria-labelledby="issued">
+  <h2 id="issued"></h2>
+  <p>令牌仅显示一次。请妥善保存，私下交给该用户。</p>
+  <code id="secret"></code>
+  <div class="actions">
+    <button id="copy" class="secondary-button">复制令牌</button>
+    <button class="primary" id="done">完成</button>
+  </div>
+</dialog>
+</body>
+</html>

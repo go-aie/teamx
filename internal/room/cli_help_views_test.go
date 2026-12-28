@@ -21,6 +21,46 @@ func helpMemberEnv() map[string]string {
 	return map[string]string{"TEAMX_ENDPOINT": "http://127.0.0.1:1", "TEAMX_ROOM_ID": "room", "TEAMX_ROOM_INSTANCE": "instance", "TEAMX_SERVICE_EPOCH": "epoch", "TEAMX_AGENT_ID": "agent", "TEAMX_MEMBERSHIP_ID": "membership"}
 }
 
+func TestAccessHelpAndExplicitTarget(t *testing.T) {
+	empty, err := platforms.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitlab, err := platforms.NewCatalog(gitlabplatform.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, catalog := range []*platforms.Catalog{empty, gitlab} {
+		for _, args := range [][]string{{"access"}, {"access", "--help"}, {"access", "-h"}} {
+			var out bytes.Buffer
+			if err := RunWithCatalog(args, &out, io.Discard, catalog); err != nil {
+				t.Fatal(err)
+			}
+			text := out.String()
+			for _, want := range []string{"access init", "access web-admin init", "access users list", "--config FILE", "/admin"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("missing %q in %s", want, text)
+				}
+			}
+			if strings.Contains(text, "gitlab-applications") != (catalog == gitlab) {
+				t.Fatal("wrong application selection", text)
+			}
+		}
+	}
+	for _, args := range [][]string{{"access", "init"}, {"access", "users", "list"}, {"access", "web-admin", "init"}, {"access", "gitlab-applications", "list"}} {
+		var help bytes.Buffer
+		if err := RunWithCatalog(append(args, "--help"), &help, &help, gitlab); err != nil || !strings.Contains(help.String(), "[--config FILE]") {
+			t.Fatal(args, err, help.String())
+		}
+		if err := RunWithCatalog(args, io.Discard, io.Discard, gitlab); err == nil || !strings.Contains(err.Error(), "--config") {
+			t.Fatal("unregistered executable selected a deployment", args, err)
+		}
+		if err := RunWithCatalog(append(args, "--config="), io.Discard, io.Discard, gitlab); err == nil || !strings.Contains(err.Error(), "需要文件路径") {
+			t.Fatal("empty explicit config fell back to discovery", args, err)
+		}
+	}
+}
+
 func TestRootHelpAudienceAndSelection(t *testing.T) {
 	empty, err := platforms.NewCatalog()
 	if err != nil {

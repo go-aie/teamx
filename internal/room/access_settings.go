@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -219,11 +218,7 @@ func (a *serverAccess) confirmToken(token string) bool {
 	}
 	hash := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare(hash[:], a.admin[:]) != 1 {
-		a.attempts++
-		if a.attempts >= 5 {
-			a.retryAfter = a.now().Add(time.Minute)
-			a.attempts = 0
-		}
+		a.failedLogin(a.now())
 		return false
 	}
 	a.attempts = 0

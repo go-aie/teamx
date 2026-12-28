@@ -7,6 +7,9 @@ import "embed"
 //go:embed assets/access.css
 //go:embed assets/access.html
 //go:embed assets/access.mjs
+//go:embed assets/admin.css
+//go:embed assets/admin.html
+//go:embed assets/admin.mjs
 //go:embed assets/agent-names.mjs
 //go:embed assets/app.js
 //go:embed assets/application.mjs

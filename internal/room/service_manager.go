@@ -64,6 +64,31 @@ func installedServiceRoot(executable string) string {
 	return ""
 }
 
+// Only the invoked installation selects an implicit access target. A portable
+// binary or a broken registration must never fall back to another deployment.
+func installedAccessConfig(executable string, uid int) (string, error) {
+	root := installedServiceRoot(executable)
+	if root == "" {
+		return "", errors.New("当前 teamx 命令未关联已安装的服务")
+	}
+	r, err := readServiceRegistration(root)
+	if err != nil {
+		return "", err
+	}
+	if uid != r.UID {
+		return "", fmt.Errorf("请以登记的服务账号 %s 运行", r.User)
+	}
+	path := filepath.Join(r.Home, "config.toml")
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved != path {
+		return "", errors.New("配置路径指向登记目录以外的位置或符号链接")
+	}
+	return path, nil
+}
+
 func writeServiceInstallResult(r serviceRegistration, status map[string]any, stdout, stderr io.Writer) error {
 	c, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), true, false)
 	if err != nil {
@@ -71,7 +96,11 @@ func writeServiceInstallResult(r serviceRegistration, status map[string]any, std
 	}
 	if c.Deployment.Mode == "multi-user" {
 		if c.Deployment.Authentication.local() {
-			fmt.Fprintf(stderr, "\nTeamX 已安装并启动。请以服务账号在本机创建用户，妥善保存仅显示一次的登录令牌。\n  teamx access users create --name alice --config '%s'\n用户打开 %s 并使用自己的登录令牌登录，在本人空间配置模型。\n", strings.ReplaceAll(c.path, "'", "'\\''"), serviceBrowserURL(c))
+			command := serviceShellQuote(filepath.Join(r.Root, "current", "bin", "teamx"))
+			if r.Platform == "linux" {
+				command = "sudo -u " + serviceShellQuote(r.User) + " " + command
+			}
+			fmt.Fprintf(stderr, "\nTeamX 已安装并启动。请按需选择一种方式管理用户，妥善保存仅显示一次的令牌。\n  本机创建用户    %s access users create --name alice\n  初始化 Web 管理  %s access web-admin init\n管理员登录 %s/admin，普通用户登录 %s 后在本人空间配置模型。\n", command, command, serviceBrowserURL(c), serviceBrowserURL(c))
 			return writeJSON(stdout, status)
 		}
 		fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 使用部署配置的账号登录；管理令牌仅用于服务机器上的部署管理。\n3. 在本人空间按页面提示配置模型。\n", serviceBrowserURL(c))
@@ -189,23 +218,33 @@ func newServiceRegistration(root, home, account string) (serviceRegistration, er
 }
 
 func loadServiceRegistration(root string) (serviceRegistration, error) {
+	r, err := readServiceRegistration(root)
+	if err == nil && r.Platform == "linux" && os.Geteuid() != 0 {
+		return r, errors.New("system service operations require root and the registered system unit")
+	}
+	return r, err
+}
+
+// Reading the installation binding is also needed by the ordinary service
+// account. Service lifecycle commands retain their separate privilege check.
+func readServiceRegistration(root string) (serviceRegistration, error) {
 	var r serviceRegistration
 	if err := readSnapshot(filepath.Join(root, "service.json"), &r, 32<<10); err != nil {
 		return r, err
 	}
-	var installation serverInstallation
-	if err := readSnapshot(filepath.Join(root, "installation.json"), &installation, 16<<10); err != nil {
+	installation, err := readServerInstallation(root)
+	if err != nil {
 		return r, err
 	}
-	if r.Version != 1 || r.Root != root || r.Platform != runtime.GOOS || r.Home != installation.Home || r.InstallationID != installation.InstanceID || installation.ServerRoot != root || r.UID == 0 {
+	if r.Version != 1 || r.Root != root || r.Platform != runtime.GOOS || r.Home != installation.Home || r.InstallationID != installation.InstanceID || r.UID <= 0 {
 		return r, errors.New("service registration does not match the installation")
 	}
 	if _, err := recordedServiceComposition(r.Composition); err != nil {
 		return r, err
 	}
 	if r.Platform == "linux" {
-		if r.Unit != "/etc/systemd/system/teamx.service" || os.Geteuid() != 0 {
-			return r, errors.New("system service operations require root and the registered system unit")
+		if r.Unit != "/etc/systemd/system/teamx.service" {
+			return r, errors.New("unexpected system service unit in installation registration")
 		}
 	} else if r.UID != os.Getuid() || r.Unit != filepath.Join(r.UserHome, "Library/LaunchAgents/com.teamx.server.plist") {
 		return r, errors.New("LaunchAgent does not belong to the current user")

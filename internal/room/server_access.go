@@ -98,9 +98,8 @@ type serverAccess struct {
 	sessionStore          snapshotWriter
 	renewal               *accessSessionRenewal
 	executions            map[[32]byte]executionBinding
-	attempts              int
-	retryAfter            time.Time
-	now                   func() time.Time
+	loginThrottle
+	now func() time.Time
 }
 
 func randomAccessToken() (string, error) {
@@ -386,12 +385,30 @@ func (a *serverAccess) issueExecution(binding executionBinding) (string, func(),
 	return token, func() { a.mu.Lock(); delete(a.executions, hash); a.mu.Unlock() }, nil
 }
 
-func (a *serverAccess) failedLoginLocked() {
+type loginThrottle struct {
+	attempts   int
+	retryAfter time.Time
+}
+
+func (a *loginThrottle) failedLogin(now time.Time) {
 	a.attempts++
 	if a.attempts >= 5 {
-		a.retryAfter = a.now().Add(time.Minute)
+		a.retryAfter = now.Add(time.Minute)
 		a.attempts = 0
 	}
+}
+
+func readLoginToken(w http.ResponseWriter, r *http.Request) ([32]byte, bool) {
+	var input struct {
+		Token string `json:"token"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+		accessError(w, 400, "invalid_request")
+		return [32]byte{}, false
+	}
+	return tokenDigest(input.Token), true
 }
 
 func (a *serverAccess) wrap(next http.Handler) http.Handler {
@@ -422,6 +439,10 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), accessContextKey{}, a))
+		if webAdminRoute(r.URL.Path) {
+			auth.serveWebAdmin(w, r, origin)
+			return
+		}
 		if auth.users != nil {
 			if strings.HasPrefix(r.URL.Path, "/v1/deployment/") {
 				auth.serveUserManagement(w, r)
@@ -511,17 +532,10 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				accessError(w, 403, "invalid_origin")
 				return
 			}
-			var input struct {
-				Token string `json:"token"`
-			}
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
-				accessError(w, 400, "invalid_request")
+			hash, ok := readLoginToken(w, r)
+			if !ok {
 				return
 			}
-			hash := sha256.Sum256([]byte(input.Token))
-			input.Token = ""
 			if auth.localAccounts() {
 				auth.loginLocal(w, r, hash)
 				return
@@ -538,7 +552,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				return
 			}
 			if subtle.ConstantTimeCompare(hash[:], a.admin[:]) != 1 {
-				a.failedLoginLocked()
+				a.failedLogin(now)
 				accessError(w, 401, "unauthorized")
 				return
 			}
@@ -833,14 +847,26 @@ func requestOperator(r *http.Request) string {
 func runAccessInit(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("access init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	path := flags.String("config", "", "private config.toml path")
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: teamx access init [--config FILE]")
+		fmt.Fprintln(stderr, "停服后初始化或修复本机访问凭据。内置账号的 Web 管理员令牌请用 teamx access web-admin init 发放。")
+		flags.PrintDefaults()
+	}
+	path := accessConfigFlag(flags)
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
-	if *path == "" || flags.NArg() != 0 {
+	if flags.NArg() != 0 {
 		return ErrRequest
 	}
-	abs, err := filepath.Abs(*path)
+	selected, err := accessConfigPath(*path)
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(selected)
 	if err != nil {
 		return err
 	}
@@ -852,7 +878,7 @@ func runAccessInit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer unlockDirectory(lock)
-	startup, loadErr := readStartupConfig(abs, false, false)
+	startup, loadErr := readStartupConfig(abs, *path == "", false)
 	if loadErr != nil {
 		return loadErr
 	}

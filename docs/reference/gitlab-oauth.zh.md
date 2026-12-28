@@ -21,11 +21,11 @@
 }
 ```
 
-在服务所在机器以同一账号运行[管理命令](../../internal/app/builtinplatforms/gitlab/application_control.go)，核对应用状态为 `active`、回调地址匹配、权限范围符合预期。
+在服务所在机器以同一账号运行[管理命令](../../internal/app/builtinplatforms/gitlab/application_control.go)，核对应用状态为 `active`、回调地址匹配、权限范围符合预期。安装版自动使用当前命令所属实例的配置。使用独立二进制或需指定配置时，追加 `--config /absolute/config.toml`。
 
 ```sh
-teamx access gitlab-applications configure --config /absolute/config.toml --input /private/path/gitlab-application.json
-teamx access gitlab-applications list --config /absolute/config.toml
+teamx access gitlab-applications configure --input /private/path/gitlab-application.json
+teamx access gitlab-applications list
 ```
 
 首次登记由服务生成本地应用 ID。部署 Home 的 `gitlab-applications.json` 保存明文应用凭据，应保护文件及整份备份。用户令牌仍由各自空间保管。升级后检查应用身份、版本和原授权的可用性。
@@ -34,7 +34,7 @@ teamx access gitlab-applications list --config /absolute/config.toml
 
 - 先用 `list` 查看受影响的空间授权和在途操作。将原应用公开元数据放回 `application`，外层 `version` 填本次读取的 `application_version`。更新密钥时填写新 `secret`。停用时将 `status` 设为 `disabled`，可省略 `secret` 保留原值，重新启用设为 `active`。使用原 `configure` 命令提交。
 - 更换实例、Client ID、所有者、回调或最大权限范围须登记新应用。旧授权不自动转移。本地状态更新和 GitLab 远端撤销分别核验。
-- 更新超时先查 `list`。若新版本已保存但旧操作尚未退出，使用 `teamx access gitlab-applications settle --config /absolute/config.toml --application APPLICATION_ID` 等待原应用结清。保存结果未知时保留文件，重启后重新核实。刷新或撤销请求已经发出但结果不明时禁止直接重发。
+- 更新超时先查 `list`。若新版本已保存但旧操作尚未退出，使用 `teamx access gitlab-applications settle --application APPLICATION_ID` 等待原应用结清。保存结果未知时保留文件，重启后重新核实。刷新或撤销请求已经发出但结果不明时禁止直接重发。
 
 ## 个人账号隔离验收
 

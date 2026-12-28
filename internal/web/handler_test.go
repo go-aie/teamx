@@ -25,6 +25,9 @@ func TestAssets(t *testing.T) {
 			if name == "assets/space-loading.html" {
 				asset = "/space-loading"
 			}
+			if name == "assets/admin.html" {
+				asset = "/admin"
+			}
 			if name == "assets/access.html" {
 				asset = "/access"
 			}

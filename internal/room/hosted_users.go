@@ -86,6 +86,7 @@ type hostedUserSnapshot struct {
 	Version        int            `json:"version"`
 	InstallationID string         `json:"installation_id"`
 	Source         [2]string      `json:"source"`
+	WebAdminDigest string         `json:"web_admin_digest,omitempty"`
 	Users          []externalUser `json:"users"`
 }
 
@@ -94,6 +95,7 @@ type hostedUsers struct {
 	failed         bool
 	home           string
 	saved          hostedUserSnapshot
+	webAdmin       webAdminSessions // volatile, guarded together with the durable credential by mu
 	writer         snapshotWriter
 	gatewayChanges map[string]chan struct{} // Broadcast credential availability to setup workers.
 }
@@ -102,6 +104,9 @@ type hostedUsers struct {
 // pruning can modify a registered deployment. Local accounts belong to this
 // installation. OpenCSG binds accounts to the configured issuer.
 func (c externalAuthConfig) checkSource(saved hostedUserSnapshot) error {
+	if saved.WebAdminDigest != "" && (saved.Source != [2]string{"local", saved.InstallationID} || !validAccessToken(saved.WebAdminDigest)) {
+		return ErrIdentity
+	}
 	if saved.Source == ([2]string{}) && len(saved.Users) == 0 {
 		return nil
 	}
@@ -220,7 +225,7 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 	if u.saved.Version != 1 || u.saved.InstallationID != installation {
 		return nil, ErrIdentity
 	}
-	digests := map[string]bool{}
+	digests := map[string]bool{u.saved.WebAdminDigest: true}
 	ids, keys := map[string]bool{}, map[[3]string]bool{}
 	for _, entry := range u.saved.Users {
 		key := externalIdentityKey(entry.Identity)

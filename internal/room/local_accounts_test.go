@@ -300,6 +300,14 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 				if hostedRequest(s, "/v1/access/login", map[string]string{"token": admin}, cookie, "").Code != 403 {
 					t.Fatal("token login accepted by external deployment")
 				}
+				for _, path := range []string{"/admin", "/admin/users", "/admin/login"} {
+					if w := hostedRequest(s, path, nil, cookie, ""); w.Code != 404 {
+						t.Fatal("external deployment exposed Web management", path, w.Code)
+					}
+				}
+				if w := hostedRequest(s, "/v1/deployment/web-admin/init", struct{}{}, nil, admin); w.Code != 404 {
+					t.Fatal("external deployment accepted Web administrator initialization", w.Code)
+				}
 				other = externalAuthConfig{Provider: "local"}
 			}
 			if err := s.closeWithTimeout(); err != nil {
@@ -320,6 +328,11 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 		})
 	}
 	a, admin, h := accessFixture(t)
+	for _, path := range []string{"/admin", "/admin/users", "/admin/login"} {
+		if w := accessRequest(h, "POST", path, "", "http://127.0.0.1:8088", "{}", nil); w.Code != 404 {
+			t.Fatal("personal deployment exposed Web management", path, w.Code)
+		}
+	}
 	if w := accessRequest(h, "GET", "/v1/access/method", "", "", "", nil); strings.Contains(w.Body.String(), "local") {
 		t.Fatal("personal deployment advertised local accounts")
 	}

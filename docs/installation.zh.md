@@ -210,7 +210,7 @@ hub_origin = "https://hub.opencsg.com"
 allowed_subjects = ["已验证的 OIDC sub"]
 ```
 
-新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。用户使用各自的令牌登录，自行配置模型。
+新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。部署者可在本机初始化独立的 [Web 管理员](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#web-用户管理)，通过 `/admin` 管理用户。用户使用各自的令牌登录，自行配置模型。
 
 若要向所有已认证的 OpenCSG 账号开放，可在此节增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
 
@@ -252,7 +252,7 @@ HTTPS 代理可参考包内 `share/teamx/service/Caddyfile.example`。配置 `se
 
 个人版可在安全设置更换令牌，或自定义至少 12 个字符的访问密码；常见密码和明显连续、重复组合会被拒绝。请复制保存。更改 token 会撤销浏览器会话，重启 Server 也需重新登录。常驻安装始终要求登录。
 
-token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 Cookie。个人版人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机用 `teamx access init --config <home>/config.toml` 显式修复，保持原所有者 ID；已有损坏文件需先处理，命令不覆盖它。
+token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 Cookie。个人版人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机以服务账号执行 `teamx access init` 修复，保持原所有者 ID。已有损坏文件需先处理，命令不覆盖它。安装版默认从当前命令的安装登记定位配置，独立二进制请显式指定 `--config <home>/config.toml`。各类访问管理命令见 `teamx access --help`。
 
 ### 模型与平台的后续设置
 

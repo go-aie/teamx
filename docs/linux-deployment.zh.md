@@ -183,7 +183,7 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 ### 内置账号与本机管理
 
-新建 Linux 多用户部署时可以选择内置账号。安装前将第 4 节示例中的整个认证节替换为以下内容。保留 `mode = "multi-user"`、HTTPS 代理和 Linux SRT 配置，将安装命令中的模型端点换成实际使用的模型服务 origin。已登记用户的实例不能直接切换认证来源。
+新建 Linux 多用户部署时可以选择内置账号。安装前将第 4 节示例中的整个认证节替换为以下内容。保留 `mode = "multi-user"`、HTTPS 代理和 Linux SRT 配置，将安装命令中的模型端点换成实际使用的模型服务 origin。已初始化 Web 管理员或已登记用户的实例不能直接切换认证来源。
 
 ```toml
 [deployment.authentication]
@@ -191,13 +191,16 @@ provider = "local"
 # session_max_age = "168h"
 ```
 
-无需 IAM 应用、回调、Hub、外部准入名单或 Gateway Key。服务启动后，在部署机上以服务账号运行以下命令。按实际安装路径调整 `config.toml` 和命令路径。
+无需 IAM 应用、回调、Hub、外部准入名单或 Gateway Key。服务启动后，在部署机上以服务账号运行以下命令。也可以直接[初始化 Web 管理员](#web-用户管理)，在浏览器中创建用户。
+
+`teamx access --help` 可查看各类命令。安装版通过当前 `teamx` 所属的安装登记定位 `config.toml`，支持自定义安装根和数据目录。以下示例使用默认命令路径和服务账号。
 
 ```sh
-config=/var/lib/teamx/config.toml
-sudo -u teamx /usr/local/bin/teamx access users create --name alice --config "$config"
-sudo -u teamx /usr/local/bin/teamx access users list --config "$config"
+sudo -u teamx /usr/local/bin/teamx access users create --name alice
+sudo -u teamx /usr/local/bin/teamx access users list
 ```
+
+需要指定实例时，请在命令末尾加 `--config FILE`，例如 `teamx access users list --config /srv/teamx/config.toml`。显式路径优先。独立二进制或安装登记不一致时，命令会提示核对配置，不会从工作目录或其他安装中猜测目标。
 
 账号名唯一，使用 1 至 64 个小写英文字母、数字、点、下划线或连字符，首字符为字母或数字。重复创建同名账号会被拒绝。创建命令只显示一次 `token`，服务仅保存摘要。请将令牌私下交给对应用户，避免把命令输出写入日志。
 
@@ -207,16 +210,36 @@ sudo -u teamx /usr/local/bin/teamx access users list --config "$config"
 
 ```sh
 user_id='替换为列表中的 owner_...'
-sudo -u teamx /usr/local/bin/teamx access users reset --user "$user_id" --config "$config"
-sudo -u teamx /usr/local/bin/teamx access users disable --user "$user_id" --config "$config"
-sudo -u teamx /usr/local/bin/teamx access users enable --user "$user_id" --config "$config"
+sudo -u teamx /usr/local/bin/teamx access users reset --user "$user_id"
+sudo -u teamx /usr/local/bin/teamx access users disable --user "$user_id"
+sudo -u teamx /usr/local/bin/teamx access users enable --user "$user_id"
 ```
 
 - `reset` 更换登录令牌，撤销旧会话、事件流和执行凭据，结清并重启该用户原先运行的空间。用户 ID、空间归属和停用状态保留。新令牌也只显示一次。
 - 如果创建或重置时连接中断、输出丢失，先用 `list` 核对账号名、ID、状态和 `auth_version`。若 `requires_restart` 为真，先重启服务再核对。已建账号的令牌无法找回，确认后显式重置。若提示旧任务尚未结清，请先核对服务状态。
 - `disable` 停用用户并归档其空间。结清尚未完成时 `enable` 会被拒绝，检查服务状态并重试停用。重新启用后，用户可登录并在“管理空间”中恢复所需空间。
 
-OpenCSG 部署也可使用 `list`、`disable` 和 `enable`。创建和重置令牌仅适用于内置账号。当前用户管理仅通过本机 CLI 提供，浏览器不使用部署管理令牌。
+OpenCSG 部署也可使用 `list`、`disable` 和 `enable`。创建和重置令牌仅适用于内置账号。两种部署的浏览器均不使用本机部署管理令牌。
+
+#### Web 用户管理
+
+仅 `provider = "local"` 的多用户部署提供 `/admin`。只用本机 CLI 管理用户时可以跳过初始化。需要 Web 管理时，在服务启动后用服务账号运行一次以下命令。`access init` 用于停服时初始化或修复本机访问凭据，Web 管理员令牌由 `access web-admin init` 单独发放。
+
+```sh
+sudo -u teamx /usr/local/bin/teamx access web-admin init
+```
+
+命令只显示一次独立的管理员 `token`，服务仅保存摘要。重复执行 `init` 不会替换已有令牌。请妥善保存令牌，打开部署的 HTTPS 地址（例如 `https://assistant.example.com/admin`），输入管理员令牌登录。请勿输入本机部署管理令牌或普通用户令牌。
+
+可查看用户列表、创建用户、重置用户令牌、停用和恢复用户。操作与 `access users` 共用同一份用户目录和撤权流程。创建和重置时，请在关闭对话框前保存用户令牌。若发放中断，先刷新列表核对账号名、ID、状态和认证版本，确认令牌遗失后再重置。管理会话不能访问业务空间、平台凭据或本机部署接口。**管理员可以重置并取得任意用户的新登录令牌，请仅向可信管理者授予此权限。**
+
+“退出管理”只撤销当前管理会话。管理会话最多保留 4 个，有效期为 1 小时或更短的 `session_max_age`，服务重启后需重新登录。遗失管理员令牌或需要撤销全部管理会话时，在部署机执行下列命令。普通用户的令牌和会话不受影响。
+
+```sh
+sudo -u teamx /usr/local/bin/teamx access web-admin reset
+```
+
+若管理员令牌发放结果不确定，请先核对服务状态，按提示重启服务。首次初始化可以重试 `init`，若已初始化且未取得令牌，请显式执行 `reset` 更换令牌。
 
 ### 可选的私有远程 Worker
 

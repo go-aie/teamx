@@ -57,10 +57,21 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 			"installation_id": a.installationID, "deployment_mode": "multi-user"})
 		return
 	}
+	if r.URL.Path == "/v1/deployment/web-admin/init" || r.URL.Path == "/v1/deployment/web-admin/reset" {
+		a.issueWebAdminToken(w, r)
+		return
+	}
 	if r.URL.Path != "/v1/deployment/users" {
 		http.NotFound(w, r)
 		return
 	}
+	a.serveManagedUsers(w, r, nil)
+}
+
+// Both entry points authenticate before dispatch. Recheck a revocable browser
+// session after reading the body and waiting for concurrent administration.
+func (a *serverAccess) serveManagedUsers(w http.ResponseWriter, r *http.Request, recheck func() bool) {
+	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodGet {
 		a.users.mu.Lock()
 		type userView struct {
@@ -97,6 +108,10 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 	}
 	a.spaces.adminMu.Lock()
 	defer a.spaces.adminMu.Unlock()
+	if recheck != nil && !recheck() {
+		accessError(w, 401, "unauthorized")
+		return
+	}
 	if input.Action != "" {
 		credential, err := a.spaces.issueLocalCredential(r.Context(), input)
 		if errors.Is(err, errCredentialSettlement) {

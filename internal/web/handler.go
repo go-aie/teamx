@@ -18,6 +18,8 @@ func Serve(w http.ResponseWriter, r *http.Request) bool {
 		file, contentType = "assets/authentication-recovery.html", "text/html; charset=utf-8"
 	case "/space-loading":
 		file, contentType = "assets/space-loading.html", "text/html; charset=utf-8"
+	case "/admin":
+		file, contentType = "assets/admin.html", "text/html; charset=utf-8"
 	case "/access":
 		file, contentType = "assets/access.html", "text/html; charset=utf-8"
 	case "/":
@@ -55,6 +57,9 @@ func Serve(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	if r.URL.Path == "/admin" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if r.URL.Path == "/authentication-recovery" {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Retry-After", "1")

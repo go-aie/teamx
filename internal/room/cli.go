@@ -450,18 +450,22 @@ func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.
 		case "upgrade":
 			return fmt.Errorf("请使用 teamx service upgrade；参数和示例见 teamx service upgrade --help")
 		case "access":
-			if len(args) > 1 {
-				if control := catalog.ApplicationCommand(args[1]); control != nil {
-					return runApplicationManagement(args[2:], stdout, stderr, control)
-				}
+			if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
+				_, err := io.WriteString(stdout, accessHelpText(catalog))
+				return err
 			}
-			if len(args) > 1 && args[1] == "users" {
-				return runUserManagement(args[2:], stdout, stderr)
-			}
-			if len(args) > 1 && args[1] == "init" {
+			switch args[1] {
+			case "init":
 				return runAccessInit(args[2:], stdout, stderr)
+			case "users":
+				return runUserManagement(args[2:], stdout, stderr)
+			case "web-admin":
+				return runWebAdmin(args[2:], stdout, stderr)
 			}
-			return ErrRequest
+			if control := catalog.ApplicationCommand(args[1]); control != nil {
+				return runApplicationManagement(args[2:], stdout, stderr, control)
+			}
+			return fmt.Errorf("%w: 未知访问管理命令 %q，请使用 teamx access --help", ErrRequest, args[1])
 		case "init", "doctor":
 			return runBundleWithCatalog(args[0], args[1:], stdout, stderr, catalog)
 		case "bundle":

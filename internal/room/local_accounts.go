@@ -72,7 +72,7 @@ func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request, hash [
 	}
 	entry, err := a.users.authenticateLocal(hash)
 	if errors.Is(err, ErrIdentity) {
-		a.failedLoginLocked()
+		a.failedLogin(a.now())
 		a.mu.Unlock()
 		accessError(w, 401, "unauthorized")
 		return
