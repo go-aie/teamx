@@ -40,22 +40,32 @@ type memberLarkInput struct {
 }
 
 func (q memberLarkInput) valid(backend string) bool {
+	// Notification acceptance uses one distinct message per group.
+	return len(q.Messages) == len(q.Chats) && q.validSample(backend, 300) &&
+		(len(q.Chats) == 1 || q.Texts[0] != q.Texts[1])
+}
+
+func (q memberLarkInput) validSample(backend string, maxSeconds int64) bool {
 	if !q.Allow || q.Backend != backend || q.Model == "" || q.Profile == "" || q.Brand != "feishu" ||
 		!strings.HasPrefix(q.App, "cli_") || q.Tenant == "" || !settings.NativeID(q.User, "ou_") ||
-		q.Start <= 0 || q.End-q.Start <= 10 || q.End-q.Start > 300 || q.End >= time.Now().Unix() {
+		q.Start <= 0 || q.End-q.Start <= 10 || q.End-q.Start > maxSeconds || q.End >= time.Now().Unix() {
 		return false
 	}
-	if len(q.Chats) < 1 || len(q.Chats) > 2 {
+	if len(q.Chats) < 1 || len(q.Chats) > 2 || len(q.Chats) != len(q.Names) ||
+		len(q.Messages) == 0 || len(q.Messages) != len(q.Texts) {
 		return false
 	}
-	for _, values := range [][]string{q.Chats, q.Names, q.Messages, q.Texts} {
-		if len(values) != len(q.Chats) || len(values) == 2 && values[0] == values[1] {
+	if len(q.Chats) == 2 && (q.Chats[0] == q.Chats[1] || q.Names[0] == q.Names[1]) {
+		return false
+	}
+	for i, id := range q.Chats {
+		if !settings.NativeID(id, "oc_") ||
+			!validText(q.Names[i]) || strings.ContainsAny(q.Names[i], "「」\r\n") {
 			return false
 		}
 	}
-	for i, id := range q.Chats {
-		if !settings.NativeID(id, "oc_") || !settings.NativeID(q.Messages[i], "om_") ||
-			!validText(q.Names[i]) || strings.ContainsAny(q.Names[i], "「」\r\n") ||
+	for i, id := range q.Messages {
+		if !settings.NativeID(id, "om_") || slices.Contains(q.Messages[:i], id) ||
 			!validText(q.Texts[i]) || len(q.Texts[i]) > 512 || strings.ContainsAny(q.Texts[i], "\r\n\"\\<>&") || strings.Contains(strings.Join(q.Names, ""), q.Texts[i]) {
 			return false
 		}
@@ -276,8 +286,17 @@ func TestRemoteMemberLarkScope(t *testing.T) {
 		t.Fatal("accepted missing destination authorization")
 	}
 	q.Allow = true
-	if !q.valid("codex") || q.valid("claude") {
+	if !q.valid("codex") || q.valid("claude") || q.validRead("codex") {
 		t.Fatal("wrong destination authorization")
+	}
+	discussion := q
+	discussion.Chats, discussion.Names = q.Chats[:1], q.Names[:1]
+	if !discussion.validRead("codex") || discussion.validRead("claude") || discussion.valid("codex") {
+		t.Fatal("single-group discussion must only authorize the selected reader")
+	}
+	discussion.Messages = []string{q.Messages[0], q.Messages[0]}
+	if discussion.validRead("codex") {
+		t.Fatal("duplicate message IDs cannot prove distinct source messages")
 	}
 	s := q.sample(true, true)
 	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -181,17 +180,22 @@ func TestCodeAcceptanceAndOriginalResponsibilityRework(t *testing.T) {
 		t.Run(map[bool]string{false: "before-handoff", true: "after-handoff"}[after], func(t *testing.T) {
 			h, a, v := codeAcceptanceFixture(t)
 			before := h.r.Snapshot()
-			// Read the published version from a second clone, never from the author cwd.
-			lead := filepath.Join(t.TempDir(), "lead")
-			remote := h.g.git("remote", "get-url", "origin")
-			for _, args := range [][]string{{"clone", remote, lead}, {"-C", lead, "checkout", "--detach", before.Delivery.Commit}} {
-				if b, e := exec.Command("git", args...).CombinedOutput(); e != nil {
-					t.Fatal(string(b), e)
+			// Reuse the Lead's independent clone across both author versions.
+			lead := &preparationGit{t: t, dir: t.TempDir()}
+			lead.git("clone", "--no-checkout", h.g.git("remote", "get-url", "origin"), ".")
+			verify := func(e Execution, files ...string) {
+				t.Helper()
+				if e.Delivery.ReviewSnapshot == nil || e.Delivery.ReviewSnapshot.Head.ID != e.Delivery.Commit {
+					t.Fatal("review and delivery disagree", e.DeliveryID)
+				}
+				lead.git("checkout", "--detach", e.Delivery.Commit)
+				for _, name := range files {
+					if b, err := os.ReadFile(filepath.Join(lead.dir, name+".txt")); err != nil || string(b) != name {
+						t.Fatal("independent checkout", e.DeliveryID, name, string(b), err)
+					}
 				}
 			}
-			if b, e := os.ReadFile(filepath.Join(lead, "one.txt")); e != nil || string(b) != "one" {
-				t.Fatal(string(b), e)
-			}
+			verify(before, "one")
 			acceptCodeFixture(t, h, "ready", "ready_for_review")
 			if after {
 				submitCodeFixture(t, h, "handoff", "ready")
@@ -217,11 +221,19 @@ func TestCodeAcceptanceAndOriginalResponsibilityRework(t *testing.T) {
 			if err := h.r.Review(t.Context(), "review-two", h.r.Worker(), h.r.Snapshot().Revision, in); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.r.DeliverRevision(t.Context(), "delivery-two", "agent:worker/original-membership", h.r.Snapshot().Revision, "delivery-one", reviewDelivery(h)); err != nil {
+			delivery := reviewDelivery(h)
+			delivery.Changes = []string{"one.txt", "two.txt"}
+			if err := h.r.DeliverRevision(t.Context(), "delivery-two", "agent:worker/original-membership", h.r.Snapshot().Revision, "delivery-one", delivery); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.r.Finish(t.Context(), "stale-finish", codeReviewer(h), taskapi.Submit, "delivery-two", "ready"); err == nil {
 				t.Fatal("old acceptance reused")
+			}
+			revised := h.r.Snapshot()
+			lead.git("fetch", "origin", revised.Delivery.Branch)
+			verify(revised, "one", "two")
+			if revised.Delivery.Commit == before.Delivery.Commit || revised.Delivery.ReviewSnapshot.Review != before.Delivery.ReviewSnapshot.Review {
+				t.Fatal("rework must advance the original review")
 			}
 			acceptCodeFixture(t, h, "ready-two", "ready_for_review")
 			submitCodeFixture(t, h, "handoff-two", "ready-two")

@@ -4412,14 +4412,29 @@ test("remote direct creation keeps only usable selections and refreshes model an
   select.value=device.ID;await select.emit("change");
   assert.match(hint.textContent,/推理强度配置 high/);
   const choice={...device.Choice,runtime:"work"};
-  device.Runtimes=[{Runtime:"personal",Failure:"login"},{Runtime:"work",Ready:true,Model:device.Model,Effort:"high",Choice:choice}];
+  const writer={backend:"claude",runtime:"writer",model:"text",effort:""};
+  device.Runtimes=[{Runtime:"personal",Failure:"login"},{Runtime:"work",Ready:true,Model:device.Model,Effort:"high",Choice:choice},
+    {Runtime:writer.runtime,Backend:writer.backend,Ready:true,Model:writer.model,Choice:writer}];
   device.Used=1;
   await refresh.emit("click");
   assert.ok(create.disabled && select.value==="");
-  assert.deepEqual(select.children.slice(1).map(o=>o.textContent),["mac · Codex · work","mac · Codex · personal · 登录失效"]);
+  assert.deepEqual(select.children.slice(1).map(o=>o.textContent),["mac · Codex · work","mac · Claude Code · writer","mac · Codex · personal · 登录失效"]);
   select.value=device.ID+"/work";await select.emit("change");
   assert.match(hint.textContent,/work.*OpenAI.*等待名额/);
   ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
+  ui.el("direct-sends").checked=true;
+  // A shared device offer does not carry a send selection across runtimes.
+  select.value=device.ID+"/writer";await select.emit("change");
+  assert.match(hint.textContent,/writer.*OpenCSG/);
+  assert.equal(ui.el("direct-reads-option").hidden,false);
+  assert.equal(ui.el("direct-reads").checked,false);
+  assert.equal(ui.el("direct-sends").checked,false);
+  ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
+  assert.equal(ui.el("direct-sends-option").hidden,true);
+  select.value=device.ID+"/work";await select.emit("change");
+  assert.equal(ui.el("direct-reads").checked,false);
+  ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
+  assert.equal(ui.el("direct-sends-option").hidden,false);
   ui.el("direct-sends").checked=true;
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;

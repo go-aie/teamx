@@ -154,6 +154,10 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	}
 	notificationSend := mode == "codex-lark-notification-send"
 	larkSend := mode == "codex-lark-send" || notificationSend
+	readFixture := mode == "codex-lark-read-fixture" || mode == "claude-lark-read-fixture"
+	if readFixture {
+		mode = strings.TrimSuffix(mode, "-fixture")
+	}
 	larkRead := mode == "codex-lark-read" || mode == "claude-lark-read"
 	if larkRead || larkSend {
 		sample = &selectionSample{}
@@ -659,7 +663,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			return
 		}
 		backend, _, _ := strings.Cut(mode, "-")
-		runLarkMemberRead(t, d, runtime, backend)
+		runLarkMemberRead(t, d, runtime, backend, readFixture)
 		mu.Lock()
 		defer mu.Unlock()
 		if counts["read_messages"] == 0 || counts["send"] != 1 || len(jobs) != 1 || jobs[0].Tools != link.MemberReadTools || !d.proxy.Status().CompletedMember(jobs[0].ID, jobs[0].Member, jobs[0].Binding.Generation, link.Digest(jobs[0])) {

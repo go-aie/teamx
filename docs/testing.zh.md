@@ -893,7 +893,37 @@ go test -tags=integration -race -count=1 -v ./internal/room -run '^TestRemoteMem
 TEAMX_REMOTE_MEMBER_REAL=d4c go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateRecoveryReal$' -timeout=60m
 ```
 
-**[飞书群消息逐次确认发送](../internal/room/remote_member_send_real_test.go)**　macOS 上先用本地 CLI 夹具运行 `go test -tags=integration ./internal/room -run '^TestRemoteMember(GroupSend|NotificationSend)$' -count=1`，不使用真实账号或模型。
+#### 飞书群消息只读查询
+
+[受控查询](../internal/room/remote_member_lark_read_integration_test.go)验证分页、停用和旧游标拒绝。内置成员使用已保存的目标引用，另验原文和前后各五分钟的上下文。两者都无需真实账号或模型。
+
+```sh
+go test -tags=integration -count=1 -v ./internal/room -run '^Test(RemoteMemberLarkRead|LarkSavedTargetExactEntryRead)$'
+```
+
+**合成跨页更正，真实模型。** 以下两种模式会产生模型用量。获准后在上面的 D4a 隔离子 shell 内分别运行，每次使用独立输出目录。用例只访问本地模拟的飞书 CLI，无需飞书账号或私有样本。真实 Worker 和模型自行查群、翻页、归纳并在私信发布。
+
+```sh
+export TEAMX_D4B_OUTPUT="$(mktemp -d "$PWD/.local/member-correction-XXXXXXXX")"
+TEAMX_REMOTE_MEMBER_REAL=claude-lark-read-fixture \
+  go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+```
+
+测 Codex 时改用 `codex-lark-read-fixture`。自动检查两页原文、两条 ID、正式发布和退出回执。另查输出目录中的 `room.json`，核对周五 16:00 和 18 人来自第二页，河西店东门和陈禾来自第一页，旧时间和旧名额均未沿用。若答复还复述了已作废的条件，单独记录是否符合“只写最终安排”。只通过自动检查还不能判定归纳正确。
+
+[真实飞书查询](../internal/room/remote_member_lark_read_real_test.go)会产生模型用量。先明确获准的本人账号、群、时段、设备和模型去向。沿用上面的 D4a 隔离子 shell，每端单独运行一次。独立核对整个窗口，只选本人发送的短测试文字。在下文通知样本的私有 JSON 中，`chats`、`names` 只列一个群，`message_ids` 和 `texts` 依发送时间逐条对应。单条样本沿用 11～300 秒窗口。分页用例允许 2～5 条、11 秒至 7 天，要求每页一条。通知样本的范围不变。
+
+```sh
+export TEAMX_D4B_OUTPUT="$(mktemp -d "$PWD/.local/member-read-XXXXXXXX")"
+TEAMX_REMOTE_MEMBER_REAL=claude-lark-read TEAMX_MEMBER_LARK_READ_INPUT=/absolute/private/claude.json \
+  go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m
+```
+
+测 Codex 时改用 `codex-lark-read` 和对应的授权文件、独立输出目录。用例检查实际页、完整性、原 ID、私信发布和退出回执。另对照原文复核每条引用和结论，区分消息自述与已证实的事实。验证更正时选择前后页确有变更的窗口，核对未修改的条件仍保留。不要提交私有样本或会话记录。
+
+#### 飞书群消息逐次确认发送与通知订阅
+
+[飞书群消息逐次确认发送](../internal/room/remote_member_send_real_test.go)在 macOS 上先用本地 CLI 夹具运行 `go test -tags=integration ./internal/room -run '^TestRemoteMember(GroupSend|NotificationSend)$' -count=1`，不使用真实账号或模型。
 
 真实验收会付费调用 Codex，并以本人身份向指定群发送一条文字。仅在用户分别授权模型、目标账号、群、正文、一次发送和只读核对后运行。沿用 D4a 的隔离子 shell、D4b 的私有绝对路径 `TEAMX_D4B_OUTPUT` 和本机 `/opt/homebrew/bin/lark-cli`。将 `profile`、`expected_user_id`、`group_id`、`group_name`、`body` 和 `dispatch_record` 写入私有 JSON。最后一项是本次授权独占的、尚不存在的绝对文件路径。两轮之间由用例核对草稿并代入已授权的确认。保留派发文件和独立回执，出现中断时先核对原记录，不换路径重发。
 

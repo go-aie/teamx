@@ -630,11 +630,12 @@ func codeEntryRealHub(t *testing.T, builtin, derived bool) {
 		r := waitTask(task)
 		initial := r.Snapshot()
 		integration := derived && task.NativeID == localtasks.IntegrationID
+		assigned := codeHandoffTask(t, initial)
 		if integration {
-			if !strings.Contains(initial.HandoffText, plan.Acceptance) {
+			if assigned.Acceptance != plan.Acceptance {
 				t.Fatal("missing final acceptance")
 			}
-		} else if !strings.Contains(initial.HandoffText, plan.Tasks[index].Body) {
+		} else if assigned.Body != plan.Tasks[index].Body {
 			t.Fatal("worker handoff changed the approved task", names[index])
 		}
 		directory := initial.CodePreparation.Request.Directory

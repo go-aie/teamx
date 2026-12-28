@@ -122,11 +122,29 @@ func restartBuiltinManager(t *testing.T, m *roomManager) *roomManager {
 	return restored
 }
 
+// The handoff starts with JSON followed by preparation details. Compare
+// decoded fields so escaped text and repeated shared requirements are unambiguous.
+func codeHandoffTask(t *testing.T, e collaboration.Execution) taskapi.Task {
+	t.Helper()
+	var input struct {
+		Assignment collaboration.Assignment
+		Task       taskapi.Task
+	}
+	if err := json.NewDecoder(strings.NewReader(e.HandoffText)).Decode(&input); err != nil {
+		t.Fatal("decode assignment handoff", err)
+	}
+	if input.Assignment != e.Assignment || input.Task.Ref != e.Assignment.Task {
+		t.Fatal("handoff changed assignment or task", e.Assignment.ID)
+	}
+	return input.Task
+}
+
 func TestBuiltinCollaborationRoom(t *testing.T) {
+	const firstBody = "First body\nKeep \"A\" & \"B\"."
 	m, in, dir, code := builtinRoomFixture(t)
 	owner := localtasks.Owner{RoomIdentity: in.Source, Human: in.Caller.ID, Space: m.collaborationSpaceID()}
 	p, err := (localtasks.Plan{Document: localtasks.Document{Title: "Frozen project", Body: "shared instructions"}, Tasks: []localtasks.PlanTask{
-		{Key: "first", Document: localtasks.Document{Title: "First", Body: "First body"}},
+		{Key: "first", Document: localtasks.Document{Title: "First", Body: firstBody}},
 		{Key: "final", DependsOn: []string{"first"}, Document: localtasks.Document{Title: "Final", Body: "Final body"}},
 	}}).Package()
 	if err != nil {
@@ -341,7 +359,7 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	q := collaborationExecutionRequest{ServiceInfo: ServiceInfo{RoomIdentity: id, ServiceEpoch: m.epoch}, Caller: in.Caller}
 	svc, r, d := pauseFirstBuiltinWorker(t, m, q)
 	e := r.Snapshot()
-	if !strings.Contains(e.HandoffText, "shared instructions") || !strings.Contains(e.HandoffText, "First body") {
+	if !strings.Contains(e.HandoffText, "shared instructions") || codeHandoffTask(t, e).Body != firstBody {
 		t.Fatal(e.HandoffText)
 	}
 	material := taskSetRequest{ServiceInfo: svc.info, Caller: agentCallerIdentity(r.Worker()), Action: "material"}
@@ -355,7 +373,7 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 		return
 	}
 	file, err := readMaterial()
-	if err != nil || !strings.Contains(string(file.Data), "First body") || strings.Contains(string(file.Data), "Final body") {
+	if err != nil || !strings.Contains(string(file.Data), firstBody) || strings.Contains(string(file.Data), "Final body") {
 		t.Fatal("worker material", err)
 	}
 	finishBuiltinTask(t, m, id, d, r)
