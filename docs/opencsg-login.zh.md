@@ -1,6 +1,6 @@
 # OpenCSG 登录
 
-多用户版统一使用 OpenCSG IAM 的 OAuth／OIDC 授权码登录，配置名称为 `provider = "opencsg"`，登录按钮显示「使用 OpenCSG 登录」。TeamX 使用独立应用直接接入 IAM。个人版继续使用原登录方式；多用户认证保留 Provider 扩展点，其他用户管理方式可独立接入。
+选择 OpenCSG 的多用户部署使用 IAM 的 OAuth／OIDC 授权码登录，配置名称为 `provider = "opencsg"`，登录按钮显示「使用 OpenCSG 登录」。TeamX 使用独立应用直接接入 IAM。个人版继续使用原登录方式。无需 IAM 的新部署可选择[内置账号与本机管理](linux-deployment.zh.md#内置账号与本机管理)。
 
 ## 应用与部署配置
 

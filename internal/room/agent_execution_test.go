@@ -38,14 +38,18 @@ func TestMultiUserDevelopmentSelectionRetainsExecutionChecks(t *testing.T) {
 		c.Deployment.Mode = "multi-user"
 		c.Deployment.Execution.Kind = "srt"
 		c.Deployment.Execution.Manifest = filepath.Join(t.TempDir(), "missing.json")
-		c.Deployment.Authentication.Provider = "opencsg"
-		c.Deployment.Authentication.AllowedSubjects = []string{"admitted"}
-		err := selectAgentExecution(t.Context(), &c)
-		if err == nil || c.execution != nil {
-			t.Fatal("incomplete hosted execution became available", err)
-		}
-		if gated := strings.Contains(err.Error(), "release builds"); gated != (version == "v1.0.0") {
-			t.Fatalf("wrong admission boundary for %s: %v", version, err)
+		for _, auth := range []externalAuthConfig{{Provider: "opencsg", AllowedSubjects: []string{"admitted"}}, {Provider: "local"}} {
+			c.Deployment.Authentication = auth
+			err := selectAgentExecution(t.Context(), &c)
+			if err == nil || c.execution != nil {
+				t.Fatal("incomplete hosted execution became available", err)
+			}
+			if gated := strings.Contains(err.Error(), "release builds"); gated != (version == "v1.0.0") {
+				t.Fatalf("wrong admission boundary for %s on %s: %v", auth.Provider, version, err)
+			}
+			if version == "dev-123abc" && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("did not reach SRT manifest check for %s: %v", auth.Provider, err)
+			}
 		}
 	}
 }

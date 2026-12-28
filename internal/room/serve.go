@@ -125,6 +125,9 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		homeLock = lock
 		if layout.Root != "" {
+			if err := checkBundleIdentity(layout.Home); err != nil {
+				return err
+			}
 			if err := registerServerInstallation(layout); err != nil {
 				return err
 			}
@@ -159,7 +162,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return err
 	}
 	selectedFactories := options.deployment.factories
-	if startup.Deployment.Mode == "multi-user" {
+	if startup.Deployment.Mode == "multi-user" && !startup.Deployment.Authentication.local() {
 		if selectedFactories.authentication == nil {
 			return errors.New("authentication binding missing")
 		}

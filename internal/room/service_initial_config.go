@@ -49,7 +49,11 @@ func readServiceInitialConfig(path string) (map[string]any, error) {
 		return nil, errors.New("initial deployment config requires deployment.mode personal or multi-user")
 	}
 	if c.Deployment.Mode == "multi-user" {
-		if _, err := c.Deployment.Authentication.provider(); err != nil {
+		if auth := c.Deployment.Authentication; auth.local() {
+			if err := auth.validateAdmission(); err != nil {
+				return nil, err
+			}
+		} else if _, err := auth.provider(); err != nil {
 			return nil, err
 		}
 	} else if c.Deployment.Authentication.Provider != "" || c.Deployment.GitLab.Enabled {

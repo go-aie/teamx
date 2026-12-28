@@ -52,6 +52,23 @@ test("login waits for the session and method before showing or focusing either f
   }
 });
 
+test("local account login enters the authenticated default Space without saving the token",async()=>{
+  const writes=[];
+  const ui=await launch(async(path,body)=>{
+    if(path==="/v1/access/method")return {status:200,data:{method:"token",provider:"local"}};
+    if(path==="/v1/access/login"){writes.push(body);return {status:200,data:{deployment_managed:true}};}
+    return {status:401,data:{}};
+  });
+  assert.equal(ui.el("login-form").hidden,false);
+  assert.equal(ui.el("sso-login-form").hidden,true);
+  ui.el("token").value="user-token";
+  await ui.el("login-form").emit("submit");
+  assert.deepEqual(writes,[{token:"user-token"}]);
+  assert.equal(ui.el("token").value,"");
+  assert.equal(ui.saved.size,0);
+  assert.deepEqual(ui.navigation,["/"]);
+});
+
 test("OpenCSG starts a same-origin POST then navigates outside the form CSP",async()=>{
   const writes=[];
   const target="https://iam.opencsg.example/login/oauth/authorize?client_id=teamx&state=per-attempt";

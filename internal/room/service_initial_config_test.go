@@ -26,6 +26,27 @@ client_id = "teamx-client"
 allowed_subjects = ["server-proven-subject"]
 `
 
+func TestServiceInitialConfigLocalAccounts(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.toml")
+	base, _, _ := strings.Cut(hostedServiceSeed, "provider =")
+	seed := base + "provider = 'local'\n"
+	for _, extra := range []string{"allow_all_authenticated=true", "allowed_subjects=['alice']", "hub_origin='https://hub.example'", "issuer='https://iam.example'", "client_id='client'", "client_secret_file='/private/secret'", "session_max_age='0s'"} {
+		serviceTestFile(t, path, seed+extra, 0600)
+		if _, err := readServiceInitialConfig(path); err == nil {
+			t.Fatal("local configuration accepted", extra)
+		}
+	}
+	serviceTestFile(t, path, seed, 0600)
+	if _, err := readServiceInitialConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	var out, info bytes.Buffer
+	if err := writeServiceInstallResult(serviceRegistration{Home: home}, map[string]any{}, &out, &info); err != nil || !strings.Contains(info.String(), "access users create") || strings.Contains(info.String(), "admin-token") {
+		t.Fatal("missing local account guidance", err)
+	}
+}
+
 func TestServiceInitialConfigAllowsExplicitOpenAuthentication(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "open.toml")
 	serviceTestFile(t, p, strings.Replace(hostedServiceSeed, `allowed_subjects = ["server-proven-subject"]`, `allow_all_authenticated = true`, 1), 0600)

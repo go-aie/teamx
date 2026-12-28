@@ -231,6 +231,9 @@ func (s *spaceServer) initialSpaceModel(record SpaceRecord) (ModelParameters, st
 func (a *serverAccess) defaultModelSource() (ModelParameters, string, <-chan struct{}) {
 	authority := a.authority()
 	if authority.users != nil {
+		if authority.config.Deployment.Authentication.local() {
+			return ModelParameters{}, "", nil
+		}
 		key, changed, err := authority.users.gatewayKey(a.space.OwnerUserID)
 		if err != nil {
 			key = ""

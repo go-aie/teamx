@@ -10,7 +10,7 @@ const rootCLIHelp = `Usage: teamx COMMAND [--help]
   service                       Manage the background service (teamx service --help)
   init | doctor                 Prepare files/auth or diagnose a distribution (--bundle-root, --home; model setup is in the browser)
   access init --config FILE     Initialize the fixed operator and private admin-token file
-  access users                  Manage hosted user admission locally (--config FILE)
+  access users                  List, disable or enable hosted users. Local accounts also support create and reset (--config FILE)
   serve                         Start the authenticated service
   extensions check              Check selected declarations without starting services
   skill usage                   Read TeamX interface and execution guidance

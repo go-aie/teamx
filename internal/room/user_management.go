@@ -5,13 +5,21 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"github.com/go-aie/teamx/internal/authn"
 	"io"
 	"maps"
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/go-aie/teamx/internal/authn"
 )
+
+type userManagementInput struct {
+	Action string `json:"action,omitempty"`
+	Name   string `json:"name,omitempty"`
+	UserID string `json:"user_id,omitempty"`
+	Status string `json:"status,omitempty"`
+}
 
 // Deployment administration is deliberately separate from browser/business
 // authentication. Only the local machine with its private token can enter.
@@ -57,12 +65,19 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 		a.users.mu.Lock()
 		type userView struct {
 			User
-			Identity       authn.Identity `json:"external_identity"`
-			DefaultSpaceID string         `json:"default_space_id"`
+			Name           string          `json:"name,omitempty"`
+			Identity       *authn.Identity `json:"external_identity,omitempty"`
+			DefaultSpaceID string          `json:"default_space_id"`
 		}
 		entries := make([]userView, 0, len(a.users.saved.Users))
 		for _, entry := range a.users.saved.Users {
-			entries = append(entries, userView{entry.User, entry.Identity, entry.DefaultSpace.ID})
+			view := userView{User: entry.User, DefaultSpaceID: entry.DefaultSpace.ID}
+			if a.localAccounts() {
+				view.Name = entry.Identity.Subject
+			} else {
+				view.Identity = &entry.Identity
+			}
+			entries = append(entries, view)
 		}
 		requiresRestart := a.users.failed
 		a.users.mu.Unlock()
@@ -73,10 +88,7 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 		w.WriteHeader(405)
 		return
 	}
-	var input struct {
-		UserID string `json:"user_id"`
-		Status string `json:"status"`
-	}
+	var input userManagementInput
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -85,6 +97,23 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 	}
 	a.spaces.adminMu.Lock()
 	defer a.spaces.adminMu.Unlock()
+	if input.Action != "" {
+		credential, err := a.spaces.issueLocalCredential(r.Context(), input)
+		if errors.Is(err, errCredentialSettlement) {
+			accessError(w, 503, "credential_changed_settlement_pending")
+			return
+		}
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		_ = writeJSON(w, credential)
+		return
+	}
+	if input.Name != "" || !validOperatorID(input.UserID) {
+		writeAPIError(w, ErrRequest)
+		return
+	}
 	if input.Status == "active" && !a.spaces.userSettled(input.UserID) {
 		writeAPIError(w, ErrBusy)
 		return

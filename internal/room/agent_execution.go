@@ -29,8 +29,8 @@ func selectAgentExecution(ctx context.Context, c *startupConfig, plannedEndpoint
 		if c.Deployment.Execution.Kind != "srt" {
 			return errors.New("multi-user deployment requires SRT execution")
 		}
-		if c.Deployment.Authentication.Provider == "" || !c.Deployment.Authentication.AllowAllAuthenticated && len(c.Deployment.Authentication.AllowedSubjects) == 0 {
-			return errors.New("multi-user deployment requires an authentication provider and explicit admission policy")
+		if err := c.Deployment.Authentication.validateAdmission(); err != nil {
+			return err
 		}
 		// Development installations may exercise the complete hosted combination
 		// before release acceptance. Keep the release gate independent of runtime

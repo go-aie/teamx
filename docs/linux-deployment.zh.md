@@ -87,7 +87,7 @@ sudo apt-get install bubblewrap=0.9.0-1build1 socat=1.8.0.0-4build3 ripgrep=14.1
 
 ## 4. 首次配置与安装
 
-在目标机创建仅管理员可读的 `/srv/teamx-secrets/initial.toml`，目录 `0700`、文件 `0600`。多用户开发验收示例：
+在目标机创建仅管理员可读的 `/srv/teamx-secrets/initial.toml`，目录 `0700`、文件 `0600`。以下是 OpenCSG 多用户开发验收配置。选择[内置账号](#内置账号与本机管理)时保留相同的 HTTPS 和多用户设置，将整个认证节换成下文的本地配置。
 
 ```sh
 sudo install -d -m 700 /srv/teamx-secrets
@@ -122,7 +122,7 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 
 内置默认模型使用文本和图片输入、`context_window = 1048576`、`max_tokens = 32768`、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。这些参数随新用户和新空间的默认模型一同初始化；已有模型通过模型设置管理，服务启动不会自动改写。
 
-个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。新建空间使用本人网关默认模型并自动验证，各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
+个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。OpenCSG 用户已有本人网关 Key 时，新建空间自动验证默认模型。内置账号用户自行设置模型。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
 
 多个空间同时验证时，会有界等待共享 DSH 验证槽位；仅重试尚未开始执行的 `admission/busy`，不自动重放已进入执行或清理失败的验证。
 
@@ -147,7 +147,7 @@ sudo bash /srv/teamx-delivery/install.sh --archive "$TEAMX_ARCHIVE" \
 
 安装器创建或复用专用普通账号，校验完整包、宿主依赖和真实 namespace，准备私有 home、安装登记、执行描述与 systemd，并启动认证检查。无需先运行 `start init`；不要以 root 长期运行 `serve`。同一稳定命令和固定服务名只管理一个登记实例。
 
-## 5. HTTPS 与 OpenCSG
+## 5. HTTPS 与用户登录
 
 宿主原生 Caddy 示例（替换域名与端口，保留其他站点）：
 
@@ -179,7 +179,44 @@ systemctl is-enabled teamx.service
 curl -fsS https://assistant.example.com/v1/access/method
 ```
 
-`service status` 应认证到正确 installation ID；多用户控制面 `ready` 表示可以登录，不表示每个空间已配置模型。真实浏览器还需完成 OpenCSG 回调、本人空间的模型文本／工具验证，再检查消息、空间与业务权限。多用户部署 token 仅用于本机管理，不能填入网页当作业务用户登录。
+`service status` 应认证到正确 installation ID；多用户控制面 `ready` 表示可以登录，不表示每个空间已配置模型。用浏览器完成所选方式的登录，在本人空间验证模型的文本和工具调用，再检查消息、空间与业务权限。多用户部署 token 仅用于本机管理，不能填入网页当作业务用户登录。
+
+### 内置账号与本机管理
+
+新建 Linux 多用户部署时可以选择内置账号。安装前将第 4 节示例中的整个认证节替换为以下内容。保留 `mode = "multi-user"`、HTTPS 代理和 Linux SRT 配置，将安装命令中的模型端点换成实际使用的模型服务 origin。已登记用户的实例不能直接切换认证来源。
+
+```toml
+[deployment.authentication]
+provider = "local"
+# session_max_age = "168h"
+```
+
+无需 IAM 应用、回调、Hub、外部准入名单或 Gateway Key。服务启动后，在部署机上以服务账号运行以下命令。按实际安装路径调整 `config.toml` 和命令路径。
+
+```sh
+config=/var/lib/teamx/config.toml
+sudo -u teamx /usr/local/bin/teamx access users create --name alice --config "$config"
+sudo -u teamx /usr/local/bin/teamx access users list --config "$config"
+```
+
+账号名唯一，使用 1 至 64 个小写英文字母、数字、点、下划线或连字符，首字符为字母或数字。重复创建同名账号会被拒绝。创建命令只显示一次 `token`，服务仅保存摘要。请将令牌私下交给对应用户，避免把命令输出写入日志。
+
+用户在 HTTPS 登录页输入自己的令牌，首次登录自动进入默认空间，按页面提示配置模型与平台连接。浏览器会话默认有效 7 天，最长 30 天，修改有效期后原会话需要重新登录。每用户最多保留 4 个会话，超出时撤销本人最早的会话。退出仅结束当前会话。
+
+后续操作使用 `list` 返回的稳定 `id`。按需单独运行对应命令。
+
+```sh
+user_id='替换为列表中的 owner_...'
+sudo -u teamx /usr/local/bin/teamx access users reset --user "$user_id" --config "$config"
+sudo -u teamx /usr/local/bin/teamx access users disable --user "$user_id" --config "$config"
+sudo -u teamx /usr/local/bin/teamx access users enable --user "$user_id" --config "$config"
+```
+
+- `reset` 更换登录令牌，撤销旧会话、事件流和执行凭据，结清并重启该用户原先运行的空间。用户 ID、空间归属和停用状态保留。新令牌也只显示一次。
+- 如果创建或重置时连接中断、输出丢失，先用 `list` 核对账号名、ID、状态和 `auth_version`。若 `requires_restart` 为真，先重启服务再核对。已建账号的令牌无法找回，确认后显式重置。若提示旧任务尚未结清，请先核对服务状态。
+- `disable` 停用用户并归档其空间。结清尚未完成时 `enable` 会被拒绝，检查服务状态并重试停用。重新启用后，用户可登录并在“管理空间”中恢复所需空间。
+
+OpenCSG 部署也可使用 `list`、`disable` 和 `enable`。创建和重置令牌仅适用于内置账号。当前用户管理仅通过本机 CLI 提供，浏览器不使用部署管理令牌。
 
 ### 可选的私有远程 Worker
 
@@ -271,7 +308,7 @@ sudo /usr/local/bin/teamx service restore --server-root /opt/teamx \
 
 在同一候选归档上逐项记录环境和结果。开发包允许人工验证，正式版本仍受多用户发布条件限制。
 
-- 核对普通账号 systemd、SRT、外部 HTTPS、代理长连接与整机重启后的访问。检查 [OpenCSG 登录与续期](opencsg-login.zh.md)，分别验证第二个真实账号的首次使用、交叉访问拒绝、停用与撤权传播。
+- 核对普通账号 systemd、SRT、外部 HTTPS、代理长连接与整机重启后的访问。按部署选择检查 [OpenCSG 登录与续期](opencsg-login.zh.md)或[内置账号登录与重置](#内置账号与本机管理)。分别验证第二个真实账号的首次使用、交叉访问拒绝、停用与撤权传播。
 - 在隔离的原绝对路径恢复整份备份。覆盖保留多个 release 时的清单容量，核对原 User、Space、模型凭据和运行时身份，再验证新消息能续接原私有 Session。备份成功或兼容预检通过都不足以证明续接。
 - 按所选平台验证授权、刷新、通知和工具，托管 GitLab 还需核对[共享应用及空间授权](reference/gitlab-oauth.zh.md)。单账号成功不能推断多账号隔离。容量、长时观察和故障恢复分开报告。
 

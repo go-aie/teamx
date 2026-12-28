@@ -203,13 +203,17 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 		if err := s.openApplicationCatalogs(); err != nil {
 			return nil, err
 		}
-		access.users.mu.Lock()
-		reserved := append([]externalUser{}, access.users.saved.Users...)
-		access.users.mu.Unlock()
-		for _, entry := range reserved {
-			if err := s.publishDefaultSpaceLocked(entry); err != nil {
-				s.cancel()
-				return nil, err
+		// A local reservation is not a login. Leave unpublished Spaces dormant
+		// until their owner presents the token, including across restarts.
+		if !access.config.Deployment.Authentication.local() {
+			access.users.mu.Lock()
+			reserved := append([]externalUser{}, access.users.saved.Users...)
+			access.users.mu.Unlock()
+			for _, entry := range reserved {
+				if err := s.publishDefaultSpaceLocked(entry); err != nil {
+					s.cancel()
+					return nil, err
+				}
 			}
 		}
 		// The process lock proves no old runtime remains. Complete a disable
@@ -224,34 +228,7 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 				}
 			}
 		}
-		if assembly.factories.authentication == nil {
-			return nil, errors.New("authentication binding missing")
-		}
-		provider, err := assembly.factories.authentication(access.config.Deployment.Authentication)
-		if err != nil {
-			return nil, err
-		}
-		if renewable, ok := provider.(authn.RenewableProvider); ok {
-			access.renewal, err = newAccessSessionRenewal(s.ctx, access, renewable)
-			if err != nil {
-				return nil, err
-			}
-			if err := access.renewal.restore(); err != nil {
-				access.renewal.cancel()
-				return nil, err
-			}
-		} else if err := access.restoreSessions(); err != nil {
-			return nil, err
-		}
-		access.login, err = newExternalLogin(provider, access.public, s.admitExternal)
-		if err != nil {
-			return nil, err
-		}
-		if access.renewal != nil {
-			access.login.admitRenewable = s.admitRenewable
-		}
-		if err := s.configureModelDefaults(provider); err != nil {
-			s.cancel()
+		if err := s.openHostedLogin(); err != nil {
 			return nil, err
 		}
 	}
@@ -268,6 +245,40 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 	access.spaces = s
 	initialized = true
 	return s, nil
+}
+
+func (s *spaceServer) openHostedLogin() error {
+	access := s.access
+	if access.localAccounts() {
+		return access.restoreSessions()
+	}
+	if s.assembly.factories.authentication == nil {
+		return errors.New("authentication binding missing")
+	}
+	provider, err := s.assembly.factories.authentication(access.config.Deployment.Authentication)
+	if err != nil {
+		return err
+	}
+	if renewable, ok := provider.(authn.RenewableProvider); ok {
+		access.renewal, err = newAccessSessionRenewal(s.ctx, access, renewable)
+		if err != nil {
+			return err
+		}
+		if err := access.renewal.restore(); err != nil {
+			access.renewal.cancel()
+			return err
+		}
+	} else if err := access.restoreSessions(); err != nil {
+		return err
+	}
+	access.login, err = newExternalLogin(provider, access.public, s.admitExternal)
+	if err != nil {
+		return err
+	}
+	if access.renewal != nil {
+		access.login.admitRenewable = s.admitRenewable
+	}
+	return s.configureModelDefaults(provider)
 }
 
 func spaceRoute(id string) string { return "/s/" + id }
@@ -314,7 +325,7 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/" && prefix == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		if s.access.renewal != nil && r.Header.Get("Authorization") == "" {
+		if (s.access.renewal != nil || s.access.localAccounts()) && r.Header.Get("Authorization") == "" {
 			origin, valid := s.access.requestOrigin(r)
 			if !valid || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin {
 				accessError(w, 403, "invalid_origin")
@@ -350,13 +361,17 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Authenticate before Space ownership/state checks, without holding s.mu.
 	// Routing hints alone never authorize a request or consume OAuth state.
-	if s.access.renewal != nil && r.Header.Get("Authorization") == "" {
+	if (s.access.renewal != nil || s.access.localAccounts()) && r.Header.Get("Authorization") == "" {
 		origin, ok := s.access.requestOrigin(r)
 		if !ok || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin {
 			accessError(w, 403, "invalid_origin")
 			return
 		}
 		if _, err := s.access.authenticateBrowserHTTP(w, r); err != nil {
+			if s.access.localAccounts() && errors.Is(err, errLoginRequired) && path == "/" && r.Method == http.MethodGet {
+				http.Redirect(w, r, "/access", http.StatusSeeOther)
+				return
+			}
 			writeBrowserAuthenticationError(w, r, err)
 			return
 		}

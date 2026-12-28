@@ -296,22 +296,8 @@ func (o *accessSessionRenewal) install(login authn.Login, subject userSubject, o
 		if previous, ok := next[old]; ok && previous.Subject.UserID == subject.UserID {
 			delete(next, old)
 		}
-		count := 0
-		var oldest [32]byte
-		var created time.Time
-		for key, entry := range next {
-			if entry.Subject.UserID == subject.UserID {
-				count++
-				if created.IsZero() || entry.renewal.Created.Before(created) {
-					oldest, created = key, entry.renewal.Created
-				}
-			}
-		}
-		if count >= maxUserSessions {
-			delete(next, oldest)
-		}
-		if len(next) >= maxHostedSessions {
-			return errSessionCapacity
+		if err := makeHostedSessionRoom(next, subject.UserID); err != nil {
+			return err
 		}
 		next[tokenDigest(token)] = s
 		return nil

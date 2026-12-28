@@ -385,6 +385,15 @@ func (a *serverAccess) issueExecution(binding executionBinding) (string, func(),
 	a.mu.Unlock()
 	return token, func() { a.mu.Lock(); delete(a.executions, hash); a.mu.Unlock() }, nil
 }
+
+func (a *serverAccess) failedLoginLocked() {
+	a.attempts++
+	if a.attempts >= 5 {
+		a.retryAfter = a.now().Add(time.Minute)
+		a.attempts = 0
+	}
+}
+
 func (a *serverAccess) wrap(next http.Handler) http.Handler {
 	var queryCatalog *platforms.Catalog
 	if owner, ok := next.(interface{ accountQueryCatalog() *platforms.Catalog }); ok {
@@ -419,10 +428,18 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				return
 			}
 			if r.URL.Path == "/v1/access/method" && r.Method == http.MethodGet {
+				if auth.localAccounts() {
+					_ = writeJSON(w, map[string]string{"method": "token", "provider": "local"})
+					return
+				}
 				_ = writeJSON(w, map[string]string{"method": "external", "provider": auth.config.Deployment.Authentication.Provider, "login_url": externalLoginPath})
 				return
 			}
 			if r.URL.Path == externalLoginPath || r.URL.Path == externalCallbackPath {
+				if auth.localAccounts() {
+					http.NotFound(w, r)
+					return
+				}
 				if auth.login == nil {
 					accessError(w, 503, "login_unavailable")
 					return
@@ -430,7 +447,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				auth.login.ServeHTTP(w, r)
 				return
 			}
-			if r.URL.Path == "/v1/access/login" || strings.HasPrefix(r.URL.Path, "/v1/access/settings") {
+			if r.URL.Path == "/v1/access/login" && !auth.localAccounts() || strings.HasPrefix(r.URL.Path, "/v1/access/settings") {
 				accessError(w, 403, "deployment_managed")
 				return
 			}
@@ -494,17 +511,6 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				accessError(w, 403, "invalid_origin")
 				return
 			}
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if a.disabled {
-				accessError(w, 400, "login_disabled")
-				return
-			}
-			now := a.now()
-			if now.Before(a.retryAfter) {
-				accessError(w, 429, "login_rate_limited")
-				return
-			}
 			var input struct {
 				Token string `json:"token"`
 			}
@@ -516,12 +522,23 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			}
 			hash := sha256.Sum256([]byte(input.Token))
 			input.Token = ""
+			if auth.localAccounts() {
+				auth.loginLocal(w, r, hash)
+				return
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.disabled {
+				accessError(w, 400, "login_disabled")
+				return
+			}
+			now := a.now()
+			if now.Before(a.retryAfter) {
+				accessError(w, 429, "login_rate_limited")
+				return
+			}
 			if subtle.ConstantTimeCompare(hash[:], a.admin[:]) != 1 {
-				a.attempts++
-				if a.attempts >= 5 {
-					a.retryAfter = now.Add(time.Minute)
-					a.attempts = 0
-				}
+				a.failedLoginLocked()
 				accessError(w, 401, "unauthorized")
 				return
 			}

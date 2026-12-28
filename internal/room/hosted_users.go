@@ -28,12 +28,28 @@ type externalAuthConfig struct {
 	SessionMaxAge         string   `toml:"session_max_age"`
 }
 
+func (c externalAuthConfig) local() bool { return c.Provider == "local" }
+
+func (c externalAuthConfig) validateAdmission() error {
+	if c.local() {
+		if c.Issuer != "" || c.HubOrigin != "" || c.ClientID != "" || c.ClientSecretFile != "" || c.AllowAllAuthenticated || len(c.AllowedSubjects) != 0 {
+			return errors.New("local authentication accepts only pre-created accounts and no external provider settings")
+		}
+		_, err := c.sessionMaxAge()
+		return err
+	}
+	if c.Provider == "" || !c.AllowAllAuthenticated && len(c.AllowedSubjects) == 0 {
+		return errors.New("multi-user deployment requires an authentication provider and explicit admission policy (allowed_subjects or allow_all_authenticated)")
+	}
+	return nil
+}
+
 func (c externalAuthConfig) provider() (authn.Provider, error) {
 	if _, err := c.sessionMaxAge(); err != nil {
 		return nil, err
 	}
-	if !c.AllowAllAuthenticated && len(c.AllowedSubjects) == 0 {
-		return nil, errors.New("authentication requires allowed_subjects or explicit allow_all_authenticated")
+	if err := c.validateAdmission(); err != nil {
+		return nil, err
 	}
 	if c.Provider != "opencsg" {
 		return nil, errors.New("multi-user deployment requires an explicit supported authentication provider")
@@ -63,6 +79,7 @@ type externalUser struct {
 	// The immutable reservation precedes publishing spaces.json. Retry/restart
 	// completes this exact default Space, never mints a second user or Space.
 	DefaultSpace SpaceRecord `json:"default_space"`
+	TokenDigest  string      `json:"token_digest,omitempty"`
 }
 
 type hostedUserSnapshot struct {
@@ -79,6 +96,41 @@ type hostedUsers struct {
 	saved          hostedUserSnapshot
 	writer         snapshotWriter
 	gatewayChanges map[string]chan struct{} // Broadcast credential availability to setup workers.
+}
+
+// Check the persisted source before first-access, bundle refresh or session
+// pruning can modify a registered deployment. Local accounts belong to this
+// installation. OpenCSG binds accounts to the configured issuer.
+func (c externalAuthConfig) checkSource(saved hostedUserSnapshot) error {
+	if saved.Source == ([2]string{}) && len(saved.Users) == 0 {
+		return nil
+	}
+	switch {
+	case c.local():
+		if saved.Source == ([2]string{"local", saved.InstallationID}) {
+			return nil
+		}
+	case c.Provider == "opencsg":
+		if saved.Source == ([2]string{"opencsg", strings.TrimRight(c.Issuer, "/")}) {
+			return nil
+		}
+	case saved.Source[0] != "local" && saved.Source[0] != "opencsg":
+		return nil
+	}
+	return errors.New("saved authentication source does not match the configured provider or authority")
+}
+
+func checkBundleIdentity(home string) error {
+	if _, err := os.Lstat(filepath.Join(home, "multi-user-registration.json")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	c, err := readStartupConfig(filepath.Join(home, "config.toml"), true, false)
+	if err != nil {
+		return err
+	}
+	return checkDeploymentRoot(c)
 }
 
 func checkDeploymentRoot(c startupConfig) error {
@@ -104,6 +156,13 @@ func checkDeploymentRoot(c startupConfig) error {
 			}
 		} else if err != nil {
 			return err
+		} else {
+			var saved hostedUserSnapshot
+			if err := readIdentitySnapshot(filepath.Join(home, "users.json"), &saved); err == nil {
+				return c.Deployment.Authentication.checkSource(saved)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil
@@ -161,6 +220,7 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 	if u.saved.Version != 1 || u.saved.InstallationID != installation {
 		return nil, ErrIdentity
 	}
+	digests := map[string]bool{}
 	ids, keys := map[string]bool{}, map[[3]string]bool{}
 	for _, entry := range u.saved.Users {
 		key := externalIdentityKey(entry.Identity)
@@ -170,11 +230,18 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 		if !validOperatorID(entry.ID) || entry.AuthVersion == 0 || entry.Status != "active" && entry.Status != "disabled" || ids[entry.ID] || keys[key] || key[0] == "" || key[1] == "" || key[2] == "" || entry.DefaultSpace.OwnerUserID != entry.ID || !validSpaceID(entry.DefaultSpace.ID) {
 			return nil, ErrIdentity
 		}
+		if key[0] == "local" {
+			if !validAccessToken(entry.TokenDigest) || digests[entry.TokenDigest] || !validLocalName(key[2]) || key[2] != entry.Identity.DisplayName {
+				return nil, ErrIdentity
+			}
+			digests[entry.TokenDigest] = true
+		} else if entry.TokenDigest != "" {
+			return nil, ErrIdentity
+		}
 		ids[entry.ID], keys[key] = true, true
 	}
-	if auth := c.Deployment.Authentication; auth.Provider == "opencsg" && u.saved.Source != ([2]string{}) &&
-		u.saved.Source != ([2]string{"opencsg", strings.TrimRight(auth.Issuer, "/")}) {
-		return nil, errors.New("saved authentication source does not match the configured OpenCSG issuer")
+	if err := c.Deployment.Authentication.checkSource(u.saved); err != nil {
+		return nil, err
 	}
 	var spaces spaceDirectory
 	err = readIdentitySnapshot(filepath.Join(home, "spaces.json"), &spaces)
@@ -225,7 +292,7 @@ func (u *hostedUsers) reserve(identity authn.Identity, admission externalAuthCon
 	if u.failed {
 		return externalUser{}, ErrCommitUnknown
 	}
-	if identity.Provider == "" || identity.Authority == "" || identity.Subject == "" ||
+	if admission.local() || identity.Provider == "local" || identity.Provider == "" || identity.Authority == "" || identity.Subject == "" ||
 		!admission.AllowAllAuthenticated && !slices.Contains(admission.AllowedSubjects, identity.Subject) {
 		return externalUser{}, ErrIdentity
 	}
@@ -243,17 +310,15 @@ func (u *hostedUsers) reserve(identity authn.Identity, admission externalAuthCon
 				next := u.saved
 				next.Users = slices.Clone(next.Users)
 				next.Users[i] = entry
-				if err := u.writer.save(filepath.Join(u.home, "users.json"), next, maxPrivateFileBytes); err != nil {
-					if errors.Is(err, ErrCommitUnknown) {
-						u.failed = true
-					}
-					return externalUser{}, err
-				}
-				u.saved = next
+				return entry, u.saveLocked(next)
 			}
 			return entry, nil
 		}
 	}
+	return u.addLocked(identity, "")
+}
+
+func (u *hostedUsers) addLocked(identity authn.Identity, digest string) (externalUser, error) {
 	user, err := newOpaqueID()
 	if err != nil {
 		return externalUser{}, err
@@ -263,55 +328,65 @@ func (u *hostedUsers) reserve(identity authn.Identity, admission externalAuthCon
 		return externalUser{}, err
 	}
 	home := filepath.Join(u.home, "spaces", space)
-	entry := externalUser{User: User{ID: "owner_" + user, Status: "active", AuthVersion: 1}, Identity: identity}
+	entry := externalUser{User: User{ID: "owner_" + user, Status: "active", AuthVersion: 1}, Identity: identity, TokenDigest: digest}
 	entry.DefaultSpace = SpaceRecord{ID: space, OwnerUserID: entry.ID, Name: "默认空间", Status: "active", Version: 1, Roots: spaceRoots{home, filepath.Join(home, "data"), filepath.Join(home, "teams")}}
 	next := u.saved
-	next.Source = source
+	next.Source = [2]string{identity.Provider, identity.Authority}
 	next.Users = append(slices.Clone(next.Users), entry)
+	return entry, u.saveLocked(next)
+}
+
+func (u *hostedUsers) saveLocked(next hostedUserSnapshot) error {
 	if err := u.writer.save(filepath.Join(u.home, "users.json"), next, maxPrivateFileBytes); err != nil {
 		if errors.Is(err, ErrCommitUnknown) {
 			u.failed = true
 		}
-		return externalUser{}, err
+		return err
 	}
 	u.saved = next
-	return entry, nil
+	return nil
 }
 
 // A local disable increments the durable authentication version before any
 // runtime cancellation. Failure/unknown never grants a new session.
 func (u *hostedUsers) setStatus(id, status string) (externalUser, error) {
+	if status != "active" && status != "disabled" {
+		return externalUser{}, ErrRequest
+	}
+	return u.changeAuthentication(id, status, "")
+}
+
+// A reset replaces only the digest. The new version and credential are always
+// published together, including when the user is currently disabled.
+func (u *hostedUsers) changeAuthentication(id, status, digest string) (externalUser, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.failed {
 		return externalUser{}, ErrCommitUnknown
 	}
-	if status != "active" && status != "disabled" {
-		return externalUser{}, ErrRequest
-	}
-	next := u.saved
-	next.Users = slices.Clone(next.Users)
-	for i, entry := range next.Users {
+	for i, entry := range u.saved.Users {
 		if entry.ID != id {
 			continue
 		}
-		if entry.Status == status {
-			return entry, nil
+		if digest != "" {
+			if entry.Identity.Provider != "local" {
+				return externalUser{}, ErrIdentity
+			}
+			entry.TokenDigest = digest
+		} else {
+			if entry.Status == status {
+				return entry, nil
+			}
+			entry.Status = status
 		}
 		if entry.AuthVersion == ^uint64(0) {
 			return externalUser{}, ErrInvalid
 		}
-		entry.Status = status
 		entry.AuthVersion++
+		next := u.saved
+		next.Users = slices.Clone(next.Users)
 		next.Users[i] = entry
-		if err := u.writer.save(filepath.Join(u.home, "users.json"), next, maxPrivateFileBytes); err != nil {
-			if errors.Is(err, ErrCommitUnknown) {
-				u.failed = true
-			}
-			return externalUser{}, err
-		}
-		u.saved = next
-		return entry, nil
+		return entry, u.saveLocked(next)
 	}
 	return externalUser{}, ErrIdentity
 }
@@ -411,40 +486,46 @@ func (s *spaceServer) admitExternal(ctx context.Context, w http.ResponseWriter, 
 	if err != nil {
 		return err
 	}
-	a := s.access
+	return s.access.issueHostedSession(w, userSubject{entry.ID, entry.AuthVersion}, externalSessionLifetime, identity.ValidUntil)
+}
+
+// Non-renewable sessions are issued only after the default Space is durable.
+func (a *serverAccess) issueHostedSession(w http.ResponseWriter, subject userSubject, age time.Duration, until time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.authorizeSubject(userSubject{entry.ID, entry.AuthVersion}); err != nil {
-		return err
+	if err := a.authorizeSubject(subject); err != nil {
+		return errLoginRequired
+	}
+	now := a.now()
+	if !until.IsZero() && until.Before(now.Add(age)) {
+		age = until.Sub(now)
+		if age <= 0 {
+			return errLoginRequired
+		}
 	}
 	token, err := randomAccessToken()
 	if err != nil {
-		return err
+		return errSessionStorage
 	}
 	next := maps.Clone(a.sessions)
 	for key, session := range next {
-		if !a.now().Before(session.expires) {
+		if !now.Before(session.expires) {
 			delete(next, key)
 		}
 	}
-	if len(next) >= maxAccessSessions {
+	if a.localAccounts() {
+		if err := makeHostedSessionRoom(next, subject.UserID); err != nil {
+			return err
+		}
+	} else if len(next) >= maxAccessSessions {
 		return ErrBusy
 	}
-	next[tokenDigest(token)] = accessSession{Subject: userSubject{entry.ID, entry.AuthVersion}, expires: a.now().Add(externalSessionLifetime)}
-	if !identity.ValidUntil.IsZero() {
-		session := next[tokenDigest(token)]
-		if !a.now().Before(identity.ValidUntil) {
-			return ErrIdentity
-		}
-		if identity.ValidUntil.Before(session.expires) {
-			session.expires = identity.ValidUntil
-			next[tokenDigest(token)] = session
-		}
-	}
+	next[tokenDigest(token)] = accessSession{Subject: subject, expires: now.Add(age)}
 	if err := a.replaceSessions(next); err != nil {
-		return err
+		return errSessionStorage
 	}
-	http.SetCookie(w, a.cookie(token, int(externalSessionLifetime/time.Second)))
+	a.attempts = 0
+	http.SetCookie(w, a.cookie(token, max(1, int(age/time.Second))))
 	return nil
 }
 

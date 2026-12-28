@@ -119,6 +119,9 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		}
 		managedBinary = filepath.Join(layout.Root, "current", "bin", "dsh")
 	}
+	if err := checkBundleIdentity(*home); err != nil {
+		return err
+	}
 	pending, err := homeHasPendingReset(*home)
 	if err != nil {
 		return err

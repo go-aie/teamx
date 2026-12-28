@@ -210,6 +210,8 @@ hub_origin = "https://hub.opencsg.com"
 allowed_subjects = ["已验证的 OIDC sub"]
 ```
 
+新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。用户使用各自的令牌登录，自行配置模型。
+
 若要向所有已认证的 OpenCSG 账号开放，可在此节增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
 
 配合 `--execution srt` 及上述监听端口的 `--srt-endpoint` 使用。正式版本在多用户生产门槛关闭前仍拒绝启动；`dev`／`dev-*` 开发版本允许在全新业务根开展人工验收，仍须通过 Linux、SRT、明确账号准入及完整执行检查，不代表发布支持。首次配置先于个人身份登记写入；中断保留已选组合，重复输入只能与已有设置一致，不能将已有个人 home 改绑为多用户。常规重装／修复可省略该参数，升级始终沿用原配置。OpenCSG IAM 应用须登记该公开域名下准确的 `/v1/access/sso/callback`，并原样返回动态 `state`；认证服务拒绝回调时，TeamX 不会取得登录身份。应用、私有 Secret 和既有部署的配置要求，见 [OpenCSG 登录](https://github.com/go-aie/teamx/blob/main/docs/opencsg-login.zh.md)。
@@ -218,7 +220,9 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 ### 登录并选择 Agent
 
-打开安装输出的 Server 地址，默认 `http://127.0.0.1:8088`。管理 token 文件路径由安装输出提示，默认是私有 home 的 `auth/admin-token`；在部署机读取该文件，将内容填入网页登录框。Linux 文件属于专用服务账号，读取时需要 sudo。
+打开安装输出的 Server 地址，默认 `http://127.0.0.1:8088`。多用户部署按所选方式使用 OpenCSG 登录或输入分配给本人的登录令牌，部署管理令牌仅供本机管理。
+
+个人部署的管理 token 文件路径由安装输出提示，默认是私有 home 的 `auth/admin-token`；在部署机读取该文件，将内容填入网页登录框。Linux 文件属于专用服务账号，读取时需要 sudo。
 
 全新个人部署使用原生执行时，可以选择「接入外部 Agent」。无需先准备设备或在 Server 填写模型和 API Key。进入「＋ → 新建私信 → 管理设备」，[完成配对](#安装-teamx-worker)并授权成员任务，返回后刷新并选中在线设备。仅使用外部 Agent 时，服务不会启动默认助理或加载团队模板。已有内置模型需要修复、数据待迁移或采用多用户部署时，按原设置页提示处理。
 
@@ -246,9 +250,9 @@ Linux 远程初次配置可使用 SSH 隧道：`ssh -L 8088:127.0.0.1:8088 HOST`
 
 HTTPS 代理可参考包内 `share/teamx/service/Caddyfile.example`。配置 `server.public_base_url` 和明确的 `server.trusted_proxies` IP，保留规范 Host，向 loopback 转发单值 `X-Forwarded-Proto: https`。不支持子路径、别名 origin 或转发 Host。证书续期、防火墙和代理由部署者管理，安装命令不修改它们。
 
-可在安全设置更换令牌，或自定义至少 12 个字符的访问密码；常见密码和明显连续、重复组合会被拒绝。请复制保存。更改 token 会撤销浏览器会话，重启 Server 也需重新登录。常驻安装始终要求登录。
+个人版可在安全设置更换令牌，或自定义至少 12 个字符的访问密码；常见密码和明显连续、重复组合会被拒绝。请复制保存。更改 token 会撤销浏览器会话，重启 Server 也需重新登录。常驻安装始终要求登录。
 
-token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 Cookie。人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。已有实例凭据丢失时，停服后在部署机用 `teamx access init --config <home>/config.toml` 显式修复，保持原所有者 ID；已有损坏文件需先处理，命令不覆盖它。
+token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 Cookie。个人版人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机用 `teamx access init --config <home>/config.toml` 显式修复，保持原所有者 ID；已有损坏文件需先处理，命令不覆盖它。
 
 ### 模型与平台的后续设置
 

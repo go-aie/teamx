@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,11 +18,11 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
-	home := t.TempDir()
+func startConfiguredHostedServer(t *testing.T, home string, admission externalAuthConfig) (*spaceServer, string, func()) {
+	t.Helper()
 	config := map[string]any{
 		"server":     map[string]any{"listen": "127.0.0.1:0", "public_base_url": "https://teamx.example", "trusted_proxies": []string{"127.0.0.1"}},
-		"deployment": map[string]any{"mode": "multi-user", "authentication": externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}}},
+		"deployment": map[string]any{"mode": "multi-user", "authentication": admission},
 		"runtime":    testTeamDefinition(t).Runtime,
 	}
 	path := filepath.Join(home, "config.toml")
@@ -32,18 +33,25 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := initializeTeamTemplates(resetSeedForTest(t), teamDefaultsPath(path)); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(teamDefaultsPath(path)); os.IsNotExist(err) {
+		if err := initializeTeamTemplates(resetSeedForTest(t), teamDefaultsPath(path)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	selection := personalDeployment(controlledActivationFactory(nil, nil))
-	selection.factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return hostedProviderFixture{}, nil }
+	if admission.local() {
+		selection.factories.authentication = nil
+	} else {
+		selection.factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return hostedProviderFixture{}, nil }
+	}
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	t.Cleanup(cancel)
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
 		done <- runConfiguredServer(ctx, []string{"--home", home}, io.Discard, io.Discard, serverOptions{
 			deployment:      &selection,
+			probe:           successfulModelProbe,
 			platformCatalog: defaultPlatformCatalog(),
 			// This test verifies shared host assembly, not Linux SRT acceptance.
 			execution: func(_ context.Context, c *startupConfig, _ ...string) error { return checkDeploymentRoot(*c) },
@@ -69,7 +77,7 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("bootstrap timeout")
 	}
-	defer func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		select {
 		case err := <-done:
@@ -79,7 +87,8 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 		case <-time.After(35 * time.Second):
 			t.Error("shutdown timeout")
 		}
-	}()
+	})
+	t.Cleanup(stop)
 	// CLI uses an internal loopback endpoint. Publish the actual test listener
 	// in this private test configuration without changing the running service.
 	config["server"].(map[string]any)["listen"] = endpoint[len("http://"):]
@@ -87,6 +96,13 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	return selection.spaces, path, stop
+}
+
+func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
+	home := t.TempDir()
+	s, path, _ := startConfiguredHostedServer(t, home, externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}})
+	endpoint := s.access.internal
 	var out bytes.Buffer
 	if err := runUserManagement([]string{"list", "--config", path}, &out, io.Discard); err != nil {
 		t.Fatal(err)

@@ -70,6 +70,10 @@ func writeServiceInstallResult(r serviceRegistration, status map[string]any, std
 		return err
 	}
 	if c.Deployment.Mode == "multi-user" {
+		if c.Deployment.Authentication.local() {
+			fmt.Fprintf(stderr, "\nTeamX 已安装并启动。请以服务账号在本机创建用户，妥善保存仅显示一次的登录令牌。\n  teamx access users create --name alice --config '%s'\n用户打开 %s 并使用自己的登录令牌登录，在本人空间配置模型。\n", strings.ReplaceAll(c.path, "'", "'\\''"), serviceBrowserURL(c))
+			return writeJSON(stdout, status)
+		}
 		fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 使用部署配置的账号登录；管理令牌仅用于服务机器上的部署管理。\n3. 在本人空间按页面提示配置模型。\n", serviceBrowserURL(c))
 		return writeJSON(stdout, status)
 	}

@@ -283,7 +283,11 @@ $("login-form").addEventListener("submit", async event => {
   $("login-feedback").hidden = true; $("token").removeAttribute("aria-invalid");
   try {
     const token = $("token").value.trim(); $("token").value = ""; hideToken();
-    await request("/v1/access/login", {token}); feedback(""); await showSession();
+    const session = await request("/v1/access/login", {token});
+    // Local accounts can start in another user's old URL. Enter through the
+    // authenticated default route, which also handles a still-starting Space.
+    if (session.deployment_managed) { location.replace("/"); return; }
+    feedback(""); await showSession();
   } catch (error) {
     if ($("login").hidden) feedback(error.message);
     else {

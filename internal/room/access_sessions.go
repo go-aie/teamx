@@ -27,6 +27,38 @@ type accessSessionSnapshot struct {
 	Sessions map[string]savedAccessSession `json:"sessions"`
 }
 
+func makeHostedSessionRoom(next map[[32]byte]accessSession, userID string) error {
+	count := 0
+	var oldest [32]byte
+	var created time.Time
+	for key, entry := range next {
+		if entry.Subject.UserID == userID {
+			count++
+			start := entry.expires // local sessions all have the same lifetime
+			if entry.renewal != nil {
+				start = entry.renewal.Created
+			}
+			if created.IsZero() || start.Before(created) {
+				oldest, created = key, start
+			}
+		}
+	}
+	if count >= maxUserSessions {
+		delete(next, oldest)
+	}
+	if len(next) >= maxHostedSessions {
+		return errSessionCapacity
+	}
+	return nil
+}
+
+func (a *serverAccess) sessionLimits() (int, int64) {
+	if a.localAccounts() {
+		return maxHostedSessions, maxHostedSessionBytes
+	}
+	return maxAccessSessions, maxAccessSessionBytes
+}
+
 func (a *serverAccess) sessionPath() string {
 	return filepath.Join(filepath.Dir(a.config.path), "auth", "browser-sessions.json")
 }
@@ -36,6 +68,12 @@ func (a *serverAccess) sessionPath() string {
 func (a *serverAccess) sessionBinding() string {
 	if a.users != nil {
 		c := a.config.Deployment.Authentication
+		if c.local() {
+			// A lifetime change invalidates the old fixed-duration sessions.
+			age, _ := c.sessionMaxAge()
+			hash := sha256.Sum256([]byte(a.installationID + "\x00local\x00" + age.String()))
+			return hex.EncodeToString(hash[:])
+		}
 		hash := sha256.Sum256([]byte(a.installationID + "\x00multi-user\x00" + c.Provider + "\x00" + c.Issuer + "\x00" + c.ClientID))
 		return hex.EncodeToString(hash[:])
 	}
@@ -44,7 +82,8 @@ func (a *serverAccess) sessionBinding() string {
 }
 
 func (a *serverAccess) restoreSessions() error {
-	data, file, err := readSettingsFile(a.sessionPath())
+	limit, size := a.sessionLimits()
+	data, file, err := readSettingsFileLimit(a.sessionPath(), size)
 	if err != nil || file == nil {
 		return err
 	}
@@ -56,7 +95,7 @@ func (a *serverAccess) restoreSessions() error {
 		Version int    `json:"version"`
 		Binding string `json:"binding"`
 	}
-	if len(data) > maxAccessSessionBytes || json.Unmarshal(data, &header) != nil {
+	if int64(len(data)) > size || json.Unmarshal(data, &header) != nil {
 		return errors.New("invalid browser sessions file")
 	}
 	var saved accessSessionSnapshot
@@ -84,7 +123,7 @@ func (a *serverAccess) restoreSessions() error {
 	default:
 		return errors.New("invalid browser sessions version")
 	}
-	if len(saved.Sessions) > maxAccessSessions {
+	if len(saved.Sessions) > limit {
 		return errors.New("invalid browser sessions file")
 	}
 	next := map[[32]byte]accessSession{}
@@ -111,7 +150,8 @@ func (a *serverAccess) replaceSessions(next map[[32]byte]accessSession) error {
 	for hash, session := range next {
 		saved.Sessions[hex.EncodeToString(hash[:])] = savedAccessSession{session.Subject, session.expires}
 	}
-	if err := a.sessionStore.save(a.sessionPath(), saved, maxAccessSessionBytes); err != nil {
+	_, size := a.sessionLimits()
+	if err := a.sessionStore.save(a.sessionPath(), saved, size); err != nil {
 		return fmt.Errorf("save browser sessions: %w", err)
 	}
 	a.sessions = next
