@@ -54,6 +54,45 @@ Lark 可复用已有配置；缺少应用时，展开「修复连接 → 通过 
 
 重新登录或添加已有平台不会自动扩大旧只读绑定。账号、应用权限、成员许可和具体业务授权在实际操作时分别核验，不借用另一账号，也不回退为机器人发送。
 
+### 远程普通成员的群通知
+
+**仅供个人部署按指定成员和连接启用，默认关闭。** 目前通过订阅配置 API 接入，使用普通纯文本私信。上述对话接入、平台快捷开关和默认接收范围不适用于这种私信。请先确认授权将指定群的消息交给所选设备和模型服务，自动唤醒会产生模型用量。
+
+1. 核对飞书账号、私信成员和 Worker。已验收的版本为 Codex 0.179.0 和 Claude Code 2.1.132，设备需支持 Inbox 选流和原会话续选。使用独立的文本私信，不能同时开启平台只读查询或逐次确认发送。
+2. 服务启动时设置 `TEAMX_REMOTE_MEMBER_NOTIFICATIONS=<membership_id>/<platform_id>`，用实际成员和连接 ID 替换两项。此设置只允许该组合配置订阅，不创建订阅。未设置或改为其他组合会阻止原组合继续交付。
+3. 由用户通过 `/v1/platform/notifications/configure` 保存 `lark/messages`，指定该 Room 和成员 Inbox。关闭私聊，选择指定群并接收群内全部消息，确认首次起点。只交付完整群文字。遇到无法交付的类型或附件时，来源保留该条待投消息，后续投递可能受阻。
+4. 要暂停，请按原订阅 ID 和当前版本把 `enabled` 设为 `false`。已送达的内容无法收回。若选读时中断，请在原会话继续或停止原工作。通知不会授予向飞书发送、回复或其他写入权限。
+
+<details>
+<summary>首次订阅一个群的 API 示例</summary>
+
+替换尖括号内的值，使用当前用户身份向 `/v1/platform/notifications/configure` 提交 POST 请求。示例从保存时开始接收。先读取 `/v1/platform/notifications` 核对该成员和连接尚无订阅。更新已有订阅时，使用读回的 ID、版本和完整配置。
+
+```json
+{
+  "service_epoch": "<service_epoch>",
+  "caller": {"kind": "human", "id": "<user_id>"},
+  "room_id": "<room_id>",
+  "room_instance": "<room_instance>",
+  "provider": "lark",
+  "channel": "messages",
+  "subscription_id": "",
+  "subscription_version": 0,
+  "config": {
+    "enabled": true,
+    "platform_id": "<platform_id>",
+    "target": {"mode": "inbox", "agent_id": "<agent_id>", "membership_id": "<membership_id>"},
+    "private": {"enabled": false},
+    "groups": {"enabled": true, "scope": "specified", "chat_ids": ["<oc_开头的群ID>"], "message_mode": "all"},
+    "backfill_seconds": 0
+  }
+}
+```
+
+</details>
+
+双群验收使用已建索引的测试消息。仅通知时，成员可以选择不读或保持静默。只希望某一群的正文进入模型时，请只订阅该群。对话中的选读要求由成员理解，无法代替订阅范围。
+
 ### 远程普通成员的只读私信
 
 个人部署的隔离验收可在服务端设置 `TEAMX_REMOTE_MEMBER_READS=1`，默认关闭。使用支持只读查询的 Worker，新建私信时勾选「使用平台只读查询」，再在助理设置的「平台只读查询」中开启已核验的飞书账号。已有纯文本私信和普通房间不会获得该权限。

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -21,7 +22,6 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink/server"
 	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/platform/lark"
-	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
 // Only comparisons substitute the delivery policy. Eligibility, visibility
@@ -108,6 +108,12 @@ func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt
 
 func (s selectionSample) synthetic(t *testing.T, d remoteDM, members []MemberState) lark.State {
 	h := s.fixture(t, d, members)
+	// Only synthetic comparison cases exercise replacement sessions.
+	if s.fresh {
+		adapter := d.m.notificationAdapters[lark.MessagesSourceID]
+		adapter.RemoteTextTransfer = true
+		d.m.notificationAdapters[lark.MessagesSourceID] = adapter
+	}
 	cfg := privateSubscription(t, d, h, []string{"oc_release", "oc_duty"})
 	searchConfigHTTP(t, h, nil, cfg)
 	h.clock.add(3 * time.Second)
@@ -161,21 +167,17 @@ func (s selectionSample) fixture(t *testing.T, d remoteDM, members []MemberState
 
 func privateSubscription(t *testing.T, d remoteDM, h *larkHarness, ids []string) lark.Config {
 	t.Helper()
-	adapter := d.m.notificationAdapters[lark.MessagesSourceID]
-	member, connection := d.id, h.c.ID
-	adapter.SupportsRemoteText = func(owner RoomIdentity, target notification.Target, platformID string) bool {
-		return owner == member.RoomIdentity && target == platformMemberTarget(member) && platformID == connection
-	}
-	d.m.notificationAdapters[lark.MessagesSourceID] = adapter
 	cfg := lark.DefaultConfig(h.c.ID)
 	cfg.Target = inboxTarget(d.id)
 	cfg.Private.Enabled = false
 	cfg.Groups = lark.GroupConfig{Enabled: true, Scope: "specified", ChatIDs: ids, MessageMode: "all"}
 	d.m.mu.Lock()
+	disabled := d.m.checkSourceTargetLocked(t.Context(), d.id.RoomIdentity, cfg.Target, lark.MessagesSourceID, h.c.ID)
+	d.m.config.environment = append([]string{"TEAMX_REMOTE_MEMBER_NOTIFICATIONS=" + d.id.MembershipID + "/" + h.c.ID}, d.m.config.environment...)
 	wrong := d.m.checkSourceTargetLocked(t.Context(), d.id.RoomIdentity, cfg.Target, lark.MessagesSourceID, "another-platform")
 	unscoped := d.m.checkNotificationTargetLocked(t.Context(), d.id.RoomIdentity, cfg.Target)
 	d.m.mu.Unlock()
-	if wrong == nil || unscoped == nil || canUseTools(h.members[0]) || canReceiveNotifications(h.members[0]) {
+	if disabled == nil || wrong == nil || unscoped == nil || canUseTools(h.members[0]) || canReceiveNotifications(h.members[0]) {
 		t.Fatal("private grant escaped its scope")
 	}
 	checkPrivatePeer(t, d, h.c.ID, h.members[0].Runner)
@@ -649,19 +651,29 @@ func TestRemoteMemberPrivateRecovery(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			s := selectionSample{question: privateQuestion, code: rand.Text()[:8], other: rand.Text()[:8], fault: fault, advance: fault != "room" && fault != "disable", fresh: fault == "target" || fault == "cancel"}
 			runtime := ""
-			if s.fresh {
+			if s.fresh || fault == "room" {
 				runtime = "writer"
 			}
 			d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
 				ts := httptest.NewTLSServer(p)
 				t.Cleanup(ts.Close)
-				if s.fresh {
-					t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, s.execute(t), link.Report{Agent: link.Claude, Version: "test", Model: "text"}, runtime))
+				if runtime != "" {
+					t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, s.execute(t), link.Report{Agent: link.Claude, Version: "2.1.132", Model: "text"}, runtime))
 				} else {
 					t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, s.execute(t)))
 				}
 			})
 			_, q := s.start(t, d)
+			if fault == "room" {
+				// Claude supports synthetic transfers. The real source has
+				// only been accepted for recovery in the original session.
+				pending := waitRemoteWorkPending(t, t.Context(), d)
+				before := recoveryWork(t, d)
+				_, err := d.svc.rotateSession(t.Context(), apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, OperationID: strings.Repeat("a", 32), FromGeneration: pending.CurrentGeneration})
+				if !errors.Is(err, link.ErrAuthorization) || !reflect.DeepEqual(before, recoveryWork(t, d)) {
+					t.Fatal("replacement session acquired private work", err)
+				}
+			}
 			if fault == "room" || fault == "cross" || fault == "target" || fault == "cancel" || fault == "disable" {
 				s.recover(t, &d, func() {}, q)
 				return
@@ -693,9 +705,7 @@ func TestRemoteMemberPrivateRecovery(t *testing.T) {
 					t.Fatal("missing exit", done.Error)
 				}
 				if fault == "revoke" {
-					adapter := d.m.notificationAdapters[lark.MessagesSourceID]
-					adapter.SupportsRemoteText = nil
-					d.m.notificationAdapters[lark.MessagesSourceID] = adapter
+					d.m.config.environment = []string{"TEAMX_REMOTE_MEMBER_NOTIFICATIONS="}
 				} else {
 					// A different version of the same subscription must not
 					// authorize the old Work, even for the same account.

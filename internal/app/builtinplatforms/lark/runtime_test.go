@@ -37,8 +37,8 @@ func TestMessagesRuntimeBindsWithoutReadingAndFencesAccountAndCredentials(t *tes
 	if err != nil || host.reads != 0 || unbound.Reader != nil || runtime.Source == unbound || runtime.Source.Schema() != lark.SearchSchema {
 		t.Fatal("runtime binding changed static source or accessed runtime state", err, host.reads)
 	}
-	if runtime.SupportsRemoteText != nil {
-		t.Fatal("production Feishu subscriptions must not enable remote text delivery")
+	if runtime.SupportsRemoteText == nil || runtime.AcceptRemoteText == nil || runtime.RemoteTextTransfer {
+		t.Fatal("Feishu notifications require the original session")
 	}
 	saved := lark.State{RoomIdentity: owner, Binding: binding}
 	wantError := errors.New("account unavailable")
@@ -96,4 +96,35 @@ func TestMessagesRuntimeBindsWithoutReadingAndFencesAccountAndCredentials(t *tes
 	if err := runtime.CheckLoaded(owner); !errors.Is(err, notification.ErrInvalid) {
 		t.Fatal("malformed loaded state accepted", err)
 	}
+}
+
+func TestRemoteTextRequiresCompleteMessageInSelectedGroup(t *testing.T) {
+	runtime, err := larkplatform.BindRuntime(&lark.SearchSource{}, &runtimeHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := lark.State{Search: &lark.SearchProgress{}, Config: lark.DefaultConfig("connection")}
+	state.Binding.Account.Instance = lark.Origin("feishu")
+	state.Config.Private.Enabled = false
+	state.Config.Groups = lark.GroupConfig{Enabled: true, Scope: "specified", ChatIDs: []string{"oc_selected"}, MessageMode: "all"}
+	chat := notification.Context{Type: "group", ID: platform.ExternalID{Value: "oc_selected"}}
+	content := notification.Content{Text: "message", Conversation: &chat}
+	item := notification.Item{Key: "key", Content: &content}
+	check := func(kind string, want bool) {
+		t.Helper()
+		state.Inbox = map[string]lark.Entry{item.Key: {Item: item, Message: lark.Message{Type: kind, ChatID: chat.ID.Value}}}
+		if runtime.AcceptRemoteText(state, &item) != want {
+			t.Fatalf("unexpected remote admission for %s in %s", kind, chat.Type)
+		}
+	}
+	check("text", true)
+	check("post", false)
+	chat.ID.Value = "oc_other"
+	check("text", false)
+	chat.ID.Value, chat.Type = "oc_selected", "p2p"
+	check("text", false)
+	chat.Type, content.Truncated = "group", true
+	check("text", false)
+	content.Truncated, content.Attachments = false, []notification.Attachment{{Type: "image"}}
+	check("text", false)
 }

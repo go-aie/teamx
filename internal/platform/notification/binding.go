@@ -37,9 +37,12 @@ type Runtime struct {
 	Source      Source
 	Admit       func(context.Context, State) (Scope, error)
 	CheckLoaded func(platform.RoomIdentity) error
-	// SupportsRemoteText optionally declares support for this destination.
-	// It must be pure. The host still checks all live access and delivery gates.
+	// SupportsRemoteText declares eligible destinations. AcceptRemoteText
+	// checks native scope and, on delivery, the actual pending item. Both
+	// checks must be pure. Session replacement needs separate acceptance.
 	SupportsRemoteText func(owner platform.RoomIdentity, target Target, platformID string) bool
+	AcceptRemoteText   func(State, *Item) bool
+	RemoteTextTransfer bool
 }
 
 // Bind performs no I/O or resource acquisition. Only NewRunner/Step may start

@@ -15,16 +15,21 @@ import (
 )
 
 func (m *roomManager) supportsRemoteText(id MemberIdentity, source notification.SourceID, platformID string) bool {
-	supports := m.notificationAdapters[source].SupportsRemoteText
-	return supports != nil && platformID != "" && supports(id.RoomIdentity, platformMemberTarget(id), platformID)
+	// A server opt-in names one exact membership and connection. A saved
+	// subscription still owns the account, group range and current version.
+	adapter := m.notificationAdapters[source]
+	return m.remoteDirectEnabled() && !m.config.hostTools.restricted && m.config.access.config.Deployment.Mode != "multi-user" &&
+		adapter.SupportsRemoteText != nil && adapter.AcceptRemoteText != nil && platformID != "" &&
+		adapter.SupportsRemoteText(id.RoomIdentity, platformMemberTarget(id), platformID) &&
+		environmentValue(m.config.environment, "TEAMX_REMOTE_MEMBER_NOTIFICATIONS") == id.MembershipID+"/"+platformID
 }
 
-func (m *roomManager) privateRecipient(id MemberIdentity, source notification.SourceID, platformID string) func(MemberState) bool {
+func (m *roomManager) privateRecipient(id MemberIdentity, source notification.SourceID, platformID string, check func() bool) func(MemberState) bool {
 	return func(v MemberState) bool {
 		if canReceiveNotifications(v) {
 			return true
 		}
-		if !m.supportsRemoteText(id, source, platformID) || !m.remoteDirectEnabled() ||
+		if !m.supportsRemoteText(id, source, platformID) ||
 			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads {
 			return false
 		}
@@ -33,7 +38,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 			return false
 		}
 		f := svc.dshProfiles[v.Runner.Profile].remote
-		return f != nil && f.member == id && f.device == v.Runner.Device && f.canSelect()
+		return f != nil && f.member == id && f.device == v.Runner.Device && f.canSelect() && (check == nil || check())
 	}
 }
 
@@ -42,7 +47,7 @@ func (f *remoteFactory) canSelect() bool {
 		return false
 	}
 	st := f.status()
-	return st.MemberInput().Selection && f.accepts(st)
+	return st.MemberInput().PrivateNotifications && f.accepts(st)
 }
 
 // This is an observation, never an independent grant. Recheck the saved
@@ -53,6 +58,7 @@ type privateInboxAccess struct {
 	subscription string
 	version      uint64
 	binding      notification.AccountBinding
+	transfer     bool
 }
 
 func (f *remoteFactory) privateAccess() (*privateInboxAccess, error) {
@@ -78,7 +84,8 @@ func (f *remoteFactory) privateAccess() (*privateInboxAccess, error) {
 		if err != nil {
 			return nil, err
 		}
-		if sub == nil || !sub.Config.Enabled || sub.Retired || sub.Config.Target != target || sub.SubscriptionID == "" ||
+		adapter := m.notificationAdapters[source]
+		if sub == nil || !adapter.AcceptRemoteText(sub.State, nil) || !sub.Config.Enabled || sub.Retired || sub.Config.Target != target || sub.SubscriptionID == "" ||
 			sub.SubscriptionID != meta.Key.SubscriptionID || sub.SubscriptionVersion != meta.Version {
 			return nil, link.ErrAuthorization
 		}
@@ -86,7 +93,7 @@ func (f *remoteFactory) privateAccess() (*privateInboxAccess, error) {
 		if err != nil || accountBinding(acc) != sub.Binding {
 			return nil, link.ErrAuthorization
 		}
-		access = &privateInboxAccess{f.member, source, sub.SubscriptionID, sub.SubscriptionVersion, sub.Binding}
+		access = &privateInboxAccess{f.member, source, sub.SubscriptionID, sub.SubscriptionVersion, sub.Binding, adapter.RemoteTextTransfer}
 	}
 	return access, nil
 }
@@ -423,7 +430,7 @@ func (s *inputSession) privateHistoryEntry(l inputstream.Location) (InboxEntry, 
 // confirmed private notifications. Never infer a transfer from missing
 // history, a partially read page, or a previous recovery attempt.
 func (p memberCheckpoint) transferableSelection(w workContinuation, a *privateInboxAccess, from string, missing bool, turn uint64) bool {
-	if missing || p.More || w.Origin.Execution.Generation != from || w.Origin.Execution.Turn != turn || !p.matchesSelection(w, a) {
+	if a == nil || !a.transfer || missing || p.More || w.Origin.Execution.Generation != from || w.Origin.Execution.Turn != turn || !p.matchesSelection(w, a) {
 		return false
 	}
 	if len(w.Pages[0].Locations) != 1 || w.Pages[0].Through != p.Through {

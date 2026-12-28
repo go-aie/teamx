@@ -1033,6 +1033,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 	writer := status.ForRuntime("writer").MemberInput()
 	a, b := status.ForRuntime("a").MemberInput(), status.ForRuntime("b").MemberInput()
 	if !writer.CanTransfer(true, true) || writer.RunningInput || !a.RunningInput || b.RunningInput ||
+		!a.PrivateNotifications || b.PrivateNotifications || writer.PrivateNotifications ||
 		a.Transfer || a.BoundResume || !a.SelectionRecovery || !b.SelectionRecovery || !p.offers(fresh) {
 		t.Fatal("cross-runtime input capability", writer, a, b)
 	}

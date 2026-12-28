@@ -107,7 +107,7 @@ extension.Extension{
 
 `New` 只构造 `Source`，提供版本、严格解码和 `NewRunner`。Compose 校验来源与 Provider／channel 一致、名称无冲突。`Bind` 返回 `notification.Runtime`，只连接依赖，不做 I/O。静态检查不调用 Bind。实际采集由服务完成加载检查后的 Runner 开始。
 
-`Runtime.SupportsRemoteText` 可按 Room、目标成员和平台连接声明该来源支持的远程文本交付范围。省略时默认关闭。该函数必须是纯判断，不得访问 `RuntimeHost`。Room 仍负责核对成员、设备、订阅版本和当前授权。当前只有隔离验收启用此能力。
+远程普通成员的文本订阅默认关闭。来源须同时提供两个纯判断，均不得访问 `RuntimeHost`。`Runtime.SupportsRemoteText` 判断 Room、目标成员和连接是否适用。`Runtime.AcceptRemoteText` 核对原生订阅范围，在实际投递时还会收到待投的 `Item`。Room 另行核对部署选择、成员、设备、订阅版本和账号。混合选读中断后默认只允许原会话续选。新会话接手须另有 `RemoteTextTransfer` 和设备能力，[飞书](lark.zh.md#远程普通成员的群通知)未开放该路径。
 
 `RuntimeHost` 只提供当前 Provider 的账号快照与当前来源的订阅快照，不提供 manager、Store、写入或直接投递入口。`Account` 含账号身份、代际、版本及 CLI 凭据引用，不含 token。这些方法只能在 `Admit`／`CheckLoaded` 内同步调用；二者在宿主原准入锁内执行，不得等待网络或启动任务。Runner 使用 `StepHost.Read` 得到固定查询 scope，离开准入锁后执行查询，再用 `Commit` 检查保存版本和 scope；不要从 Runner 回调 RuntimeHost。
 

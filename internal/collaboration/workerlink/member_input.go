@@ -11,6 +11,7 @@ type MemberInput struct {
 	WorkRecovery                        bool
 	Inbox, Selection, SelectionRecovery bool
 	Transfer, BoundResume, RunningInput bool
+	PrivateNotifications                bool
 	selectionTransfer                   bool
 }
 
@@ -30,11 +31,13 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 		c.Transfer = q.MemberRecovery
 		c.BoundResume = c.Transfer && q.MemberResume
 		c.selectionTransfer = c.Transfer
+		c.PrivateNotifications = r.Version == "2.1.132"
 	case "codex":
 		// One protocol covers both the bound reproof and replacement.
 		// A mixed selection still requires the original Codex thread.
 		c.Transfer = q.MemberInbox && q.CodexRecovery && codex.SupportsPageRecovery(r.Version)
 		c.BoundResume = c.Transfer
+		c.PrivateNotifications = r.Version == "0.179.0"
 		c.WorkRecovery = q.WorkRecovery && q.MemberInbox && codex.SupportsPageRecovery(r.Version)
 		c.RunningInput = q.MemberInbox && q.RunningInput && codex.SupportsRunningInput(r.Version)
 	default:
@@ -43,6 +46,8 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	c.Inbox = q.MemberInbox
 	c.Selection = c.Inbox && q.MemberSelection
 	c.SelectionRecovery = c.Selection && q.SelectionRecovery
+	// Notification acceptance is independent of running input and single-page recovery.
+	c.PrivateNotifications = c.PrivateNotifications && c.SelectionRecovery
 	return c
 }
 

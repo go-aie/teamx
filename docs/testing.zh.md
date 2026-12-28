@@ -901,15 +901,15 @@ TEAMX_REMOTE_MEMBER_REAL=d4c go test -tags=e2e -count=1 -v ./internal/room -run 
 TEAMX_REMOTE_MEMBER_REAL=codex-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
 ```
 
-**[A10b 飞书群消息](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。
+**[远程成员飞书群通知](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。每端按顺序运行混合选读、仅通知、确认 Room 后重启、确认群消息后重启、禁用订阅。首个失败后停止该端。新会话接手未开放。测试只在隔离 Manager 中指定成员与连接，使用正式来源判断。复验时固定已授权的 CLI 版本，核对 `TEAMX_CODEX_BINARY` 实际指向 Codex 0.179.0，Claude Code 使用 2.1.132。
 
 ```sh
 go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkScope$'
-TEAMX_REMOTE_MEMBER_REAL=a10b-fixture-claude TEAMX_A10B_SINGLE=1 go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
-TEAMX_REMOTE_MEMBER_REAL=a10b-claude TEAMX_A10B_INPUT=/absolute/private/claude.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
+TEAMX_REMOTE_MEMBER_REAL=lark-notifications-fixture-claude TEAMX_LARK_NOTIFICATIONS_SINGLE=1 go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
+TEAMX_REMOTE_MEMBER_REAL=lark-notifications-claude TEAMX_LARK_NOTIFICATIONS_INPUT=/absolute/private/claude.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkReal$' -timeout=25m
 ```
 
-- 本地夹具省略 `TEAMX_A10B_SINGLE` 时用两个群。真实模式按私有 JSON 中的群列表决定范围。沿用本机 `/opt/homebrew/bin/lark-cli`，仅查询指定群。无需发送、回复、私聊或修改日常服务配置。
+- 本地夹具省略 `TEAMX_LARK_NOTIFICATIONS_SINGLE` 时用两个群。真实模式按私有 JSON 中的群列表决定范围。沿用本机 `/opt/homebrew/bin/lark-cli`，仅查询指定群。无需发送、回复、私聊或修改日常服务配置。
 - 文件提供 `profile`、`brand`（`feishu`）、`app_id`、`tenant_key`、`open_id`，以及 `backend`、`model` 和 `allow_local_worker_model_and_room`。只有本人批准样本及所选去向后才设为 `true`。每个后端独立选取测试消息，禁用真实业务任务。不要把凭据放入文件。
 - `chats`、`names`、`message_ids`、`texts` 为按群对应的数组。选一或两个群，每群一条可区分的单行纯文本，第一群为目标。优先使用“本次代号是 ABC123”这类专用样本，其余文本按原文核对。单群不证明跨群选择。仅本人发送的样本不证明他人消息行为。
 - `start` 和 `end` 为历史 Unix 秒，窗口为 11～300 秒。将样本放入首轮搜索范围（至 `end - 10`）。混合选读和受控测试首轮每页一条。其余场景及补查至 `end` 的请求沿用正式批量大小。两轮合计必须覆盖全部样本并有重复命中，核对原生标识、归属和正文后才允许交付。

@@ -814,9 +814,16 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 						return s.target(member.MembershipID).Call[MemberStatus](ctx, ControlMember{MemberIdentity: id, Action: "rotate", OperationID: req.OperationID, FromGeneration: req.FromGeneration, Reason: req.RotationReason, Cancel: req.Cancel, Resume: req.Resume, Replenish: r.Replenish})
 					}
 				}
-				if s.unifiedInputs && member.Runner.Device != "" && (req.automatic && action == "rotate" || execution.SessionResetRequired && !req.automatic) {
+				// A pre-release interruption permits an in-place resume. Check
+				// transfer before a manual rotation can strand that work.
+				pending := execution.WorkContinuation != nil && execution.Agent != nil &&
+					execution.Agent.Turn != nil && execution.Agent.Turn.EndKind == "member_work_pending"
+				checkTransfer := action == "rotate" && (req.automatic || pending) || execution.SessionResetRequired && !req.automatic
+				if s.unifiedInputs && member.Runner.Device != "" && checkTransfer {
 					from := req.FromGeneration
-					if !req.automatic {
+					if !req.automatic && pending {
+						from = execution.CurrentGeneration
+					} else if !req.automatic {
 						from = execution.SessionGeneration
 					}
 					if err := s.checkMemberTransfer(id, member.Runner, from, req.automatic, req.recovering); err != nil {

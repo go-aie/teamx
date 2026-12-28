@@ -165,7 +165,7 @@ func (m *roomManager) admitPlatformNotificationLocked(ctx context.Context, state
 	if err != nil || entry.Status != "ready" {
 		return scope, notification.ErrIdentity
 	}
-	if err := m.checkSourceTargetLocked(ctx, meta.Key.Owner, meta.Target, meta.Key.Source, meta.PlatformID); err != nil {
+	if err := m.checkSubscriptionTargetLocked(ctx, state); err != nil {
 		return scope, roomNotificationError(err)
 	}
 	if meta.Target.Mode == "shared_inbox" {
@@ -209,8 +209,21 @@ func (m *roomManager) commitPlatformNotification(ctx context.Context, meta notif
 	owner := meta.Key.Owner
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(owner)
-	if m.notificationAdapters[meta.Key.Source].SupportsRemoteText != nil {
-		if item.Route.Target != meta.Target || item.Source.SubscriptionID != meta.Key.SubscriptionID || item.Source.Provider != meta.Key.Source.Provider || item.Source.Channel != meta.Key.Source.Channel || m.checkSourceTargetLocked(ctx, owner, meta.Target, meta.Key.Source, meta.PlatformID) != nil {
+	if accept := m.notificationAdapters[meta.Key.Source].AcceptRemoteText; accept != nil {
+		// Existing local backlogs retain their original route. Check the
+		// actual destination before admitting a remote delivery.
+		target := item.Route.Target
+		id := MemberIdentity{RoomIdentity: owner, AgentID: target.AgentID, MembershipID: target.MembershipID}
+		eligible := m.privateRecipient(id, meta.Key.Source, meta.PlatformID, func() bool {
+			state, ok := m.notifications.StateLocked(meta.Key)
+			if !ok || target != meta.Target {
+				return false
+			}
+			current := state.Metadata()
+			return current.Enabled && !current.Retired && current.Version == meta.Version &&
+				current.PlatformID == meta.PlatformID && current.Target == target && accept(state, &item)
+		})
+		if err := m.checkInboxTargetLocked(ctx, owner, target, eligible); err != nil {
 			m.mu.Unlock()
 			return notification.ErrIdentity
 		}

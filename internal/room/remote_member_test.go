@@ -1528,8 +1528,8 @@ func (d *remoteDM) reopenRecovery(t *testing.T) {
 	d.m.notifications.Clock = old.notifications.Clock
 	// Keep the new manager's source and host bindings on restart.
 	for source, adapter := range d.m.notificationAdapters {
-		if supports := old.notificationAdapters[source].SupportsRemoteText; supports != nil {
-			adapter.SupportsRemoteText = supports
+		if old.notificationAdapters[source].RemoteTextTransfer {
+			adapter.RemoteTextTransfer = true
 			d.m.notificationAdapters[source] = adapter
 		}
 	}

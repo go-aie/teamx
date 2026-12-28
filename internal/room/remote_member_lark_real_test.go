@@ -65,36 +65,33 @@ func (q memberLarkInput) valid(backend string) bool {
 
 func TestRemoteMemberLarkReal(t *testing.T) {
 	mode := os.Getenv("TEAMX_REMOTE_MEMBER_REAL")
-	backend, ok := strings.CutPrefix(mode, "a10b-")
+	backend, ok := strings.CutPrefix(mode, "lark-notifications-")
 	if !ok {
-		t.Skip("explicit A10b backend and private sample required")
+		t.Skip("explicit Lark notification backend and private sample required")
 	}
 	backend, fixture := strings.CutPrefix(backend, "fixture-")
 	if backend != "claude" && backend != "codex" {
-		t.Fatal("choose one A10b backend")
+		t.Fatal("choose one Lark notification backend")
 	}
 	var q memberLarkInput
 	if fixture {
 		q = memberLarkFixture()
-		if os.Getenv("TEAMX_A10B_SINGLE") == "1" {
+		if os.Getenv("TEAMX_LARK_NOTIFICATIONS_SINGLE") == "1" {
 			q.Chats, q.Names, q.Messages, q.Texts = q.Chats[:1], q.Names[:1], q.Messages[:1], q.Texts[:1]
 		}
 		t.Log("local Lark CLI fixture, real model")
 	} else {
-		path := os.Getenv("TEAMX_A10B_INPUT")
+		path := os.Getenv("TEAMX_LARK_NOTIFICATIONS_INPUT")
 		if !filepath.IsAbs(path) {
-			t.Fatal("absolute private TEAMX_A10B_INPUT required")
+			t.Fatal("absolute private TEAMX_LARK_NOTIFICATIONS_INPUT required")
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil || json.Unmarshal(raw, &q) != nil || !q.valid(backend) {
-			t.Fatal("invalid A10b source, sample, or destination")
+			t.Fatal("invalid Lark notification source, sample, or destination")
 		}
 		t.Log("real Feishu search, real model")
 	}
 	cases := []string{"mixed", "notice", "room", "target", "disable"}
-	if backend == "claude" {
-		cases = append(cases, "fresh")
-	}
 	for _, name := range cases {
 		if !t.Run(name, func(t *testing.T) {
 			s := q.sample(fixture, name == "mixed")
@@ -102,8 +99,6 @@ func TestRemoteMemberLarkReal(t *testing.T) {
 			case "mixed":
 			case "notice":
 				s.question = ""
-			case "fresh":
-				s.fault, s.fresh = "target", true
 			default:
 				s.fault = name
 			}
@@ -304,6 +299,29 @@ func TestRemoteMemberLarkScope(t *testing.T) {
 			t.Fatal("accepted wrong native identity")
 		}
 		meta := state.Metadata()
+		for _, scope := range []string{"private", "all", "mentions"} {
+			cfg := state.Config
+			switch scope {
+			case "private":
+				cfg.Private.Enabled = true
+			case "all":
+				cfg.Groups.Scope = "all"
+			case "mentions":
+				cfg.Groups.MessageMode, cfg.Groups.AtMe = "mentions", true
+			}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.m.configureSelectedNotification(t.Context(), meta.Key, meta.Version, raw); !errors.Is(err, ErrIdentity) {
+				t.Fatal("unexpected remote scope", scope, err)
+			}
+		}
+		changed := state.PendingItems()[0]
+		changed.Text = "different text"
+		if err := d.m.commitPlatformNotification(t.Context(), meta, changed); !errors.Is(err, notification.ErrIdentity) {
+			t.Fatal("delivery accepted a substituted body", err)
+		}
 		meta.PlatformID = "another-platform"
 		if err := d.m.commitPlatformNotification(t.Context(), meta, state.PendingItems()[0]); !errors.Is(err, notification.ErrIdentity) {
 			t.Fatal("delivery did not recheck the platform connection", err)

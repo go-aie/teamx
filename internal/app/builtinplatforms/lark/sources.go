@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
@@ -25,6 +26,10 @@ func BindRuntime(source notification.Source, host notification.RuntimeHost) (not
 	}
 	return notification.Runtime{
 		Source: &bound,
+		SupportsRemoteText: func(_ platform.RoomIdentity, target notification.Target, _ string) bool {
+			return target.Mode == "inbox" && target.Valid()
+		},
+		AcceptRemoteText: acceptRemoteText,
 		Admit: func(_ context.Context, state notification.State) (notification.Scope, error) {
 			s, ok := state.(lark.State)
 			if !ok {
@@ -73,4 +78,24 @@ func BindSource(source notification.Source, bindings SourceBindings) (notificati
 		return &bound, nil
 	}
 	return nil, fmt.Errorf("lark: unsupported notification source %T", source)
+}
+
+// Use the native message type and verified group, never a rendered excerpt
+// or the directory label. Unsupported items remain with the source.
+func acceptRemoteText(state notification.State, item *notification.Item) bool {
+	s, ok := state.(lark.State)
+	if !ok || s.Search == nil || s.Retired || s.Binding.Account.Instance != lark.Origin("feishu") ||
+		s.Config.Private.Enabled || !s.Config.Groups.Enabled || s.Config.Groups.Scope != "specified" ||
+		s.Config.Groups.MessageMode != "all" || len(s.Config.Groups.ChatIDs) == 0 {
+		return false
+	}
+	if item == nil {
+		return true
+	}
+	entry, ok := s.Inbox[item.Key]
+	m, c := entry.Message, item.Content
+	return ok && s.Config.Enabled && reflect.DeepEqual(entry.Item, *item) &&
+		m.Type == "text" && !m.Deleted && s.Config.Includes("group", m.ChatID) &&
+		c != nil && c.Conversation != nil && c.Conversation.Type == "group" && c.Conversation.ID.Value == m.ChatID &&
+		!c.Truncated && !c.MetadataTruncated && len(c.Attachments) == 0
 }

@@ -151,9 +151,22 @@ func (s *service) stopInboxLocked(ctx context.Context, membership string) error 
 // Query admission also checks targets when no backlog exists. Collaboration
 // state and model budgets do not participate in notification admission.
 func (m *roomManager) checkNotificationTargetLocked(ctx context.Context, owner RoomIdentity, target notification.Target) error {
-	return m.checkSourceTargetLocked(ctx, owner, target, notification.SourceID{}, "")
+	return m.checkInboxTargetLocked(ctx, owner, target, canReceiveNotifications)
 }
 func (m *roomManager) checkSourceTargetLocked(ctx context.Context, owner RoomIdentity, target notification.Target, source notification.SourceID, platformID string) error {
+	id := MemberIdentity{RoomIdentity: owner, AgentID: target.AgentID, MembershipID: target.MembershipID}
+	return m.checkInboxTargetLocked(ctx, owner, target, m.privateRecipient(id, source, platformID, nil))
+}
+
+func (m *roomManager) checkSubscriptionTargetLocked(ctx context.Context, state notification.State) error {
+	meta := state.Metadata()
+	id := MemberIdentity{RoomIdentity: meta.Key.Owner, AgentID: meta.Target.AgentID, MembershipID: meta.Target.MembershipID}
+	return m.checkInboxTargetLocked(ctx, meta.Key.Owner, meta.Target, m.privateRecipient(id, meta.Key.Source, meta.PlatformID, func() bool {
+		return m.notificationAdapters[meta.Key.Source].AcceptRemoteText(state, nil)
+	}))
+}
+
+func (m *roomManager) checkInboxTargetLocked(ctx context.Context, owner RoomIdentity, target notification.Target, eligible func(MemberState) bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -180,7 +193,7 @@ func (m *roomManager) checkSourceTargetLocked(ctx context.Context, owner RoomIde
 			return err
 		}
 	}
-	if !memberEligible(roster, target.AgentID, target.MembershipID, m.privateRecipient(id, source, platformID)) {
+	if !memberEligible(roster, target.AgentID, target.MembershipID, eligible) {
 		return ErrIdentity
 	}
 	return nil
