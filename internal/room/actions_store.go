@@ -343,9 +343,12 @@ func (s *Store) beginReferenceActionWithBasis(id MemberIdentity, q referenceActi
 			return s.referenceReceiptLocked(id, u, a), false, nil
 		}
 		sameContent := equivalentActionContent(q.Input, i.ContentDigest, a.Request.Input, a.Inspection.ContentDigest)
-		samePreparedContent := i.ContentDigest != "" && sameContent && access.Account == a.Access.Account && sameNativeTarget(request.Target, a.Target)
+		// A new confirmation has a new Room sequence. It cannot replace an
+		// unresolved group send on the same account with the same text.
+		groupSend := q.Operation == platform.OperationMessageSend && a.Request.Operation == q.Operation && request.Target.Object.Type == "chat"
+		sameTargetContent := (i.ContentDigest != "" || groupSend) && sameContent && access.Account == a.Access.Account && sameNativeTarget(request.Target, a.Target)
 		sameCapabilityContent := (spec.BindingEvidence != "" || a.Spec.BindingEvidence != "") && sameContent
-		if a.Status == "unknown" && (samePreparedContent || sameCapabilityContent || q.sameBusiness(a.Request) || (sameActionSource(q.Authority, a.Request.Authority) && sameContent)) {
+		if a.Status == "unknown" && (sameTargetContent || sameCapabilityContent || q.sameBusiness(a.Request) || (sameActionSource(q.Authority, a.Request.Authority) && sameContent)) {
 			return referenceActionReceipt{}, false, conflictReason("id", "the authorization already has an uncertain write", "Read actions read; do not change ID, platform or operation to resend.")
 		}
 	}

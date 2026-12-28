@@ -199,6 +199,9 @@ func constrainToolRequest(ctx context.Context, req toolsRequest) (toolsRequest, 
 			return req, ErrIdentity
 		}
 		req.Tool, req.platformID = entry.entry, entry.platformID
+		if scope, ok := ctx.Value(memberSendKey{}).(*memberSendScope); ok {
+			req.memberRead = scope.grant
+		}
 	}
 	return req, nil
 }
@@ -275,12 +278,14 @@ func (m *roomManager) toolListLocked(ctx context.Context, req toolsRequest) ([]a
 		return nil, 0, err
 	}
 	if req.memberRead != nil {
-		allowed := map[string]bool{}
+		allowed := map[string]string{}
 		for _, d := range m.toolDefinitions() {
-			allowed[d.Name] = m.platformCatalog.MemberRead(d.Provider) != nil
+			if m.platformCatalog.MemberRead(d.Provider) != nil {
+				allowed[d.Name] = d.Provider
+			}
 		}
 		f.Bindings = slices.DeleteFunc(f.Bindings, func(b tool.Binding) bool {
-			return !allowed[b.Tool] || b.ActionAuthorization != nil || len(b.CapabilityEvidence) != 0
+			return allowed[b.Tool] == "" || !validMemberActions(b.ActionAuthorization, req.memberRead.sends && m.memberSendProvider(allowed[b.Tool])) || len(b.CapabilityEvidence) != 0
 		})
 	}
 	selections, err := m.selectionsLocked(f, req.Caller)
@@ -294,6 +299,10 @@ func (m *roomManager) toolListLocked(ctx context.Context, req toolsRequest) ([]a
 			entries[i] = agentToolEntry{Name: e.Name, ToolType: e.ToolType, Description: m.platformCatalog.MemberReadDescription(e.Provider), PlatformName: e.PlatformName, Username: e.Username, Status: e.Status, UnavailableReason: e.UnavailableReason, Capabilities: []string{}}
 			if e.UnavailableReason == "" && e.Name != "" {
 				entries[i].Capabilities = []string{"read"}
+				if req.memberRead.sends && e.ConfiguredActions != nil {
+					entries[i].Capabilities = append(entries[i].Capabilities, "group_send")
+					entries[i].Description += "。可通过 propose_send 核对并提交群消息草稿"
+				}
 				entries[i].Skill = `tools_skill({"entry":"` + e.Name + `"})`
 			}
 		}

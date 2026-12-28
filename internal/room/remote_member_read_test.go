@@ -24,6 +24,10 @@ import (
 
 func (d remoteDM) readBinding(t *testing.T, enabled bool) string {
 	t.Helper()
+	return d.platformBinding(t, enabled, false)
+}
+func (d remoteDM) platformBinding(t *testing.T, enabled, send bool) string {
+	t.Helper()
 	m := d.m
 	m.mu.Lock()
 	file, e := m.platforms.Load()
@@ -40,6 +44,9 @@ func (d remoteDM) readBinding(t *testing.T, enabled bool) string {
 	rev := f.TargetRevisions[toolBindingKey(b)]
 	q := toolBindingChange{RoomIdentity: d.id.RoomIdentity, Caller: humanCaller, ServiceEpoch: m.epoch, ExpectedBindingRevision: &rev, Binding: b, Enabled: enabled}
 	if enabled {
+		if send {
+			q.Binding.ActionAuthorization = &tool.ActionAuthorization{Version: 1, Revision: 1, Grants: []tool.ActionGrant{{Operation: "message.send", TargetKind: "object", ObjectType: "chat"}}}
+		}
 		q.PlatformVersion = c.Version
 		q.ReadDevice = d.proxy.Status().Device
 	}

@@ -4365,7 +4365,7 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.ok(refresh.disabled && select.disabled && create.disabled);
   assert.equal(hint.textContent,before);
   assert.equal(select.children.length,3);
-  device.ReadDM=true;
+  device.ReadDM=true;device.SendDM=true;
   device.Model="gpt-6.1-sol";
   list={devices:[legacy,{...device,ID:"c".repeat(64),Name:"办公电脑",Online:false},device,
     {...device,ID:"d".repeat(64),Name:"办公电脑",Revoked:true,Authorized:false}]};
@@ -4379,7 +4379,11 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(hint.textContent,"gpt-6.1-sol · 在线 · 等待名额");
   assert.equal(ui.el("direct-reads-option").hidden,false);
   assert.equal(ui.el("direct-reads").checked,false);
-  ui.el("direct-reads").checked=true;
+  assert.equal(ui.el("direct-sends-option").hidden,true);
+  ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
+  assert.equal(ui.el("direct-sends-option").hidden,false);
+  assert.equal(ui.el("direct-sends").checked,false);
+  ui.el("direct-sends").checked=true;
   assert.equal(create.disabled,false);
   device.Used=0;
   const reload=refresh.emit("click");
@@ -4392,6 +4396,7 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(create.disabled,false);
   device.Online=false;await refresh.emit("click");
   assert.equal(ui.el("direct-reads-option").hidden,true);
+  assert.equal(ui.el("direct-sends").checked,false);
   assert.equal(ui.el("direct-reads").checked,false);
   assert.equal(select.value,"");
   assert.ok(create.disabled);
@@ -4414,11 +4419,12 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.deepEqual(select.children.slice(1).map(o=>o.textContent),["mac · Codex · work","mac · Codex · personal · 登录失效"]);
   select.value=device.ID+"/work";await select.emit("change");
   assert.match(hint.textContent,/work.*OpenAI.*等待名额/);
-  ui.el("direct-reads").checked=true;
+  ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
+  ui.el("direct-sends").checked=true;
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
   assert.deepEqual(request.member_choice,choice);
-  assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.member_reads,true);assert.equal(request.team_id,undefined);
+  assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.member_reads,true);assert.equal(request.member_sends,true);assert.equal(request.team_id,undefined);
 });
 
 test("a pending default selects once when ready, while late DM Inbox reads cannot populate a Room",async()=>{

@@ -152,8 +152,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	larkSend := mode == "codex-lark-send"
 	larkRead := mode == "codex-lark-read" || mode == "claude-lark-read"
-	if larkRead {
+	if larkRead || larkSend {
 		sample = &selectionSample{}
 	}
 	discussion := mode == "codex-discussion" || mode == "claude-discussion" ||
@@ -250,9 +251,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		runtime = "personal"
 	}
 	interrupt := recovery || mode == "proof" || mode == "claude-proof"
-	reads := mode == "read" || mode == "claude-read" || larkRead
+	reads := mode == "read" || mode == "claude-read" || larkRead || larkSend
 	readProvider := ""
-	if larkRead {
+	if larkRead || larkSend {
 		readProvider = "lark"
 	} else if reads {
 		readProvider = "gmail"
@@ -286,7 +287,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	if threshold {
 		limit = 1
 	}
-	d := newRemoteInstanceLimit(t, readProvider, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteWithTools(t, readProvider, runtime, limit, larkSend, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if historyReady != nil && !running || cutSend != nil {
 				r.Header.Del(link.ClaudeRunningInputHeader)
@@ -633,13 +634,22 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
-	if larkRead {
+	if larkRead || larkSend {
 		defer func() {
 			mu.Lock()
 			defer mu.Unlock()
 			sample.save(t, d, dir, claude, trace, jobs)
-			t.Log("read events", counts)
+			t.Log("platform events", counts)
 		}()
+		if larkSend {
+			runLarkMemberSend(t, &d)
+			mu.Lock()
+			defer mu.Unlock()
+			if counts["propose_send"] != 1 || counts["send_approved"] != 1 || counts["send"] != 1 || len(jobs) != 2 || jobs[0].Tools != link.MemberSendTools || jobs[1].Tools != link.MemberSendTools {
+				t.Fatal("missing proposal, send or formal publication")
+			}
+			return
+		}
 		backend, _, _ := strings.Cut(mode, "-")
 		runLarkMemberRead(t, d, runtime, backend)
 		mu.Lock()

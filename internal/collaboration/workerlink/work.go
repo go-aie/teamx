@@ -39,6 +39,7 @@ const MemberCapability = "codex-member/r0"
 const PublicationUnknown = "Publication outcome unknown. Stop and reconcile the original message before continuing."
 
 const MemberTools = "room-text/v1"
+const MemberSendTools = "room-send/v1"
 const MemberReadTools = "room-read/v1"
 
 // MemberOwner is stable across generation changes. Never use the R0
@@ -115,7 +116,7 @@ func (s Scope) AllowsJob(j Job) bool {
 			return false
 		}
 	}
-	if j.Tools != "" && (j.Tools != MemberReadTools || !s.Members || j.Member == "" || !j.BriefActivity) {
+	if j.Tools != "" && (j.Tools != MemberReadTools && (j.Tools != MemberSendTools || j.Backend != "") || !s.Members || j.Member == "" || !j.BriefActivity) {
 		return false
 	}
 	if r := j.Recovery; r != nil {
@@ -328,7 +329,7 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 		req.Header.Set(ManagedCodexHeader, ManagedCodexMode)
 	}
 	client := c.Client
-	if e.Kind == "cli" && len(e.Args) == 1 && membertools.IsRead(e.Args[0]) {
+	if e.Kind == "cli" && len(e.Args) == 1 && (membertools.IsRead(e.Args[0]) || membertools.IsSendAction(e.Args[0])) {
 		read := *client
 		read.Timeout = time.Minute
 		client = &read
@@ -568,7 +569,7 @@ func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
 	case "page", "proof":
 		return len(e.Call) == 26 && len(e.Body) <= 4<<20
 	case "cli":
-		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (membertools.AllowsRoomTextV1(e.Args[0]) || tools == MemberReadTools && membertools.IsRead(e.Args[0]))
+		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (membertools.AllowsRoomTextV1(e.Args[0]) || (tools == MemberReadTools || tools == MemberSendTools) && membertools.IsRead(e.Args[0]) || tools == MemberSendTools && membertools.IsSendAction(e.Args[0]))
 	}
 	return false
 }

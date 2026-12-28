@@ -345,6 +345,8 @@ func (b dshBackend) sessionToolEnv(opts SessionOptions, lead bool) (map[string]s
 func (b dshBackend) sessionGuides(lead bool) (string, string) {
 	r := b.runtimeBinding()
 	switch {
+	case r.tools == toolsRoomSend:
+		return remoteSendGuide, ""
 	case r.tools == toolsRoomRead:
 		return remoteReadGuide, ""
 	case r.tools == toolsRoomText:

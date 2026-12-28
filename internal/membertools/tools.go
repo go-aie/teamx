@@ -99,3 +99,32 @@ func RoomReadV1() []Definition { return slices.Concat(roomTextV1, readTools) }
 func IsRead(name string) bool {
 	return slices.ContainsFunc(readTools, func(d Definition) bool { return d.Name == name })
 }
+
+const (
+	ProposeSend  = "propose_send"
+	SendApproved = "send_approved"
+	CheckSend    = "check_send"
+)
+
+var sendTools = []Definition{
+	{Name: ProposeSend, Title: "提交群消息草稿", Description: "For a user-requested group send, publish the exact text and verified destination in this Room for confirmation. Use a group_send entry from tools_list and the chat_id supplied by the user or found in a query. This is your Room reply. Stop and wait for the human.",
+		Schema: `{"type":"object","additionalProperties":false,"required":["entry","chat_id","body"],"properties":{"entry":{"type":"string"},"chat_id":{"type":"string"},"body":{"type":"string","description":"Exact plain text, up to 4096 UTF-8 bytes."}}}`},
+	{Name: SendApproved, Title: "按确认发送群消息", Description: "Send the preceding proposal once only when the next human message is exactly 确认发送. No arguments. On uncertainty use check_send only. Never replace or resend.",
+		Schema: `{"type":"object","additionalProperties":false,"properties":{}}`},
+	{Name: CheckSend, Title: "核对群消息", Description: "Read the saved group send and check the original group, sender and text without sending. Defaults to the latest send. Unknown remains paused.",
+		Schema: `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"}}}`},
+}
+
+func RoomSendV1() []Definition {
+	defs := slices.Concat(roomTextV1, readTools, sendTools)
+	for i := range defs {
+		if defs[i].Name == ToolsList {
+			defs[i].Title = "查看授权工具"
+			defs[i].Description = "Discover entries, account status and capabilities including group_send."
+		}
+	}
+	return defs
+}
+func IsSendAction(name string) bool {
+	return slices.ContainsFunc(sendTools, func(d Definition) bool { return d.Name == name })
+}

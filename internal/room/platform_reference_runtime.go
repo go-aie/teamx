@@ -140,7 +140,16 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 		}
 		return m.checkReferenceAccessLocked(callCtx, req, access)
 	}
-	check := func(ctx context.Context) error { m.mu.Lock(); defer m.mu.Unlock(); return commitCheck(ctx) }
+	check := func(ctx context.Context) error {
+		if scope, ok := callCtx.Value(memberSendKey{}).(*memberSendScope); ok {
+			if access.ActionAuthorizationVersion != scope.grant.action || scope.check(ctx) != nil {
+				return ErrIdentity
+			}
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return commitCheck(ctx)
+	}
 	host := platforms.ReferenceHost{Context: callCtx, Runtime: m.connectionProviders[provider].Runtime, Access: access, Account: a, Input: input, Standalone: standalone, Transport: m.platformHTTP, Check: check, CommitCheck: commitCheck, Close: closeCall, Request: ErrRequest, Conflict: ErrConflict, Identity: ErrIdentity,
 		Read: m.sourceAccountRead(id.RoomIdentity, a),
 		Acquire: func(ctx context.Context, d time.Duration) (context.Context, platform.AccessCredential, func() error, error) {

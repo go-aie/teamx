@@ -372,7 +372,7 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			if member.ModelSelection != nil || len(member.ToolEnv) != 0 || len(resources) != 0 || !equalWorkspace(w, workspaceConfig{Root: "workspaces"}) {
 				return e, invalidField("members", fmt.Sprintf("成员 %s 仅支持纯文本，不能指定内置模型、工具环境或共享资源。", member.ID))
 			}
-			runner, choice, err := m.selectMemberDevice(device, configured.Runner.Runtime, selection.MemberReads)
+			runner, choice, err := m.selectMemberDevice(device, configured.Runner.Runtime, selection.MemberReads, selection.MemberSends)
 			if err == nil && choice != selection.deviceChoice(i) {
 				return e, conflictReason("member_device", "设备模型或推理强度已变化，未创建会话。", "请刷新后重新确认。")
 			}
@@ -416,7 +416,7 @@ func validSelection(s roomSelection) bool {
 		return false
 	}
 	if g := s.Group; g != nil {
-		if s.MemberReads || s.MemberDevice != "" || s.Collaboration || s.IsDirect || s.AgentRoleID != "" || s.TeamID != "" || s.CreateID == defaultAssistantCreateID || len(g.Members) == 0 || len(g.Members) > maxMembers {
+		if s.MemberSends || s.MemberReads || s.MemberDevice != "" || s.Collaboration || s.IsDirect || s.AgentRoleID != "" || s.TeamID != "" || s.CreateID == defaultAssistantCreateID || len(g.Members) == 0 || len(g.Members) > maxMembers {
 			return false
 		}
 		if g.Sources != nil && (len(g.Sources) != len(g.Members) || !validAssistantSources(g.Sources)) {
@@ -434,7 +434,7 @@ func validSelection(s roomSelection) bool {
 		}
 		return true
 	}
-	if s.MemberReads && s.MemberDevice == "" {
+	if s.MemberSends && (!s.MemberReads || s.MemberChoice.Backend != "") || s.MemberReads && s.MemberDevice == "" {
 		return false
 	}
 	if s.MemberDevice != "" {
@@ -467,6 +467,7 @@ func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) 
 	if s.MemberDevice != "" {
 		r := memberRunner(s.MemberDevice, host).withChoice(s.MemberChoice)
 		r.MemberReads = s.MemberReads
+		r.MemberSends = s.MemberSends
 		return r
 	}
 	return managedRunner(c, agentID)

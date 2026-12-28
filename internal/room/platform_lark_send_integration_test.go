@@ -212,6 +212,12 @@ func TestLarkSendStandaloneCommonContract(t *testing.T) {
 			if _, err = run(q); err == nil || calls.Load() != 2 {
 				t.Fatal("unknown replayed", err)
 			}
+			if kind == "chat" {
+				q.Authority.RoomSeq = ownerPost.Seq
+				if _, err = run(q); err == nil || calls.Load() != 2 {
+					t.Fatal("identical unresolved send replaced with new authority", err)
+				}
+			}
 			// Ownership evidence requires an actual human message and invalidates on account changes.
 			access := larkReferenceAccess(id, a, platform.SourceRef{})
 			if ok, err := h.svc.store.actionAccountOwner(id, access, 0, 1); err != nil || ok {

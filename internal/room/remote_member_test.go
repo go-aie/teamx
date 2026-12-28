@@ -49,6 +49,13 @@ func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*s
 }
 func newRemoteInstanceLimit(t *testing.T, provider, runtime string, limit uint64, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
+	return newRemoteWithTools(t, provider, runtime, limit, false, connect)
+}
+func newRemoteWithTools(t *testing.T, provider, runtime string, limit uint64, sends bool, connect func(*server.Proxy, string, link.Scope)) remoteDM {
+	t.Helper()
+	if sends {
+		t.Setenv("TEAMX_REMOTE_MEMBER_SENDS", "1")
+	}
 	reads := provider != ""
 	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
 	if reads {
@@ -90,6 +97,7 @@ func newRemoteInstanceLimit(t *testing.T, provider, runtime string, limit uint64
 	sel.MemberDevice = device
 	sel.MemberChoice = reportedChoice(p.Status().ForRuntime(runtime))
 	sel.MemberReads = reads
+	sel.MemberSends = sends
 	room, err := m.create(sel)
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +115,7 @@ func newRemoteInstanceLimit(t *testing.T, provider, runtime string, limit uint64
 		expected.Kind = link.Claude
 	}
 	expected.MemberReads = reads
+	expected.MemberSends = sends
 	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
 	}

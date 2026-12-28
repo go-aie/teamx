@@ -21,6 +21,7 @@ import (
 )
 
 type toolCatalogView struct {
+	MemberSend bool `json:"member_send,omitempty"`
 	MemberRead bool `json:"member_read,omitempty"`
 	tool.Definition
 	Actions []platform.ActionSpec `json:"actions,omitempty"`
@@ -29,7 +30,7 @@ type toolCatalogView struct {
 func (m *roomManager) toolCatalogViewLocked() []toolCatalogView {
 	views := []toolCatalogView{}
 	for _, d := range m.toolDefinitions() {
-		v := toolCatalogView{Definition: d, MemberRead: m.platformCatalog.MemberRead(d.Provider) != nil}
+		v := toolCatalogView{Definition: d, MemberSend: m.memberSendProvider(d.Provider), MemberRead: m.platformCatalog.MemberRead(d.Provider) != nil}
 		if caps, err := m.referenceCapabilities(d.Provider); err == nil {
 			for _, cap := range caps.Actions {
 				if cap.Spec.RequiresAuthorization {
@@ -206,7 +207,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.ReadDevice != "" {
-			if _, ok := m.workerManagementOrigin(r); !ok || !req.Enabled || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) || req.Binding.ActionAuthorization != nil || len(req.Binding.CapabilityEvidence) != 0 {
+			if _, ok := m.workerManagementOrigin(r); !ok || !req.Enabled || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) || !validMemberActions(req.Binding.ActionAuthorization, true) || len(req.Binding.CapabilityEvidence) != 0 {
 				writeAPIError(w, ErrIdentity)
 				return
 			}

@@ -442,7 +442,7 @@ func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy
 		c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
 		// Production offers all supported protocols on the connection.
 		c.RunningInput, c.CodexRecovery = true, true
-		c.MemberRead, c.MemberRecovery, c.MemberResume = true, true, true
+		c.MemberSend, c.MemberRead, c.MemberRecovery, c.MemberResume = true, true, true, true
 	}
 	c.Execute = execute
 	if reports != nil {
@@ -704,7 +704,7 @@ func TestRemoteMultiDeviceRecovery(t *testing.T) {
 	stopB := connectControlled(t, ts, workers[b], keys[b], scope, 2)
 	stopC := connectControlled(t, ts, workers[unselected], keys[unselected], scope, 4)
 	dm := roomManager{config: serviceConfig{access: m.config.access, unifiedInputs: true}, workers: m.workers, defaultRuntime: m.defaultRuntime}
-	if _, _, err := dm.selectMemberDevice(b, "", false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
+	if _, _, err := dm.selectMemberDevice(b, "", false, false); err == nil || !strings.Contains(err.Error(), "仅限指定仓库") {
 		t.Fatal("expected repository restriction on private conversation", err)
 	}
 	config := launchRemotePair(t, m, in, card, workers[b], workers[a])

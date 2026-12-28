@@ -85,11 +85,7 @@ func SendActions(reader SendReader, write SendWriter, disabled string) map[platf
 		if q.Target.Object.Type == "user" {
 			chatID = q.Target.Containers[0].ID.Value
 		}
-		// Message wire uses {text}, whereas action input uses {body}.
-		var text struct {
-			Text string `json:"text"`
-		}
-		if e != nil || !message.valid() || message.ID != id || message.Deleted || message.ChatID != chatID || message.Type != "text" || message.ParentID != "" || message.RootID != "" || message.ThreadID != "" || message.Sender.Type != "user" || message.Sender.IDType != "open_id" || message.Sender.ID != a.Account.ID.Value || message.Sender.TenantKey != a.Account.Tenant.Value || decode([]byte(message.Body.Content), &text) != nil || text.Text != input.Body {
+		if e != nil || message.ID != id || !matchesSentText(message, a.Account, chatID, input.Body) {
 			r.ReasonCode = "send_verification_failed"
 			return r, nil
 		}
@@ -202,4 +198,42 @@ func (p *Pinned) SendText(ctx context.Context, target platform.TargetIdentity, b
 		return "", failure("invalid_response")
 	}
 	return wire.Data.ID, nil
+}
+
+func matchesSentText(m Message, account platform.AccountIdentity, chatID, body string) bool {
+	var text struct {
+		Text string `json:"text"`
+	}
+	return m.valid() && !m.Deleted && m.ChatID == chatID && m.Type == "text" && m.ParentID == "" && m.RootID == "" && m.ThreadID == "" && m.Sender.Type == "user" && m.Sender.IDType == "open_id" && m.Sender.ID == account.ID.Value && m.Sender.TenantKey == account.Tenant.Value && decode([]byte(m.Body.Content), &text) == nil && text.Text == body
+}
+
+// A complete observation is evidence, never a substitute for a missing send
+// receipt. Even one identical message could have been posted independently.
+func (p *Pinned) GroupSendMatches(ctx context.Context, target platform.TargetIdentity, body string, at time.Time) ([]string, error) {
+	if !validSendIdentity(target, p.Account) || target.Object.Type != "chat" || at.IsZero() {
+		return nil, failure("invalid_group")
+	}
+	q := MessagesRequest{ChatID: target.Object.ID.Value, Start: at.Add(-3 * time.Minute).Unix(), End: min(time.Now().Unix()+1, at.Add(3*time.Minute).Unix()), PageSize: 50}
+	ids := []string{}
+	seen := map[string]bool{}
+	for range 10 {
+		page, err := p.client.messagePage(ctx, p.Account, q, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range page.Items {
+			if seen[m.ID] {
+				return nil, failure("invalid_response")
+			}
+			seen[m.ID] = true
+			if matchesSentText(m, p.Account, q.ChatID, body) {
+				ids = append(ids, m.ID)
+			}
+		}
+		if !page.HasMore {
+			return ids, nil
+		}
+		q.PageToken = page.PageToken
+	}
+	return nil, failure("incomplete_group_history")
 }

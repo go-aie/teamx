@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
@@ -156,7 +157,11 @@ func BindActions(host ActionHost, capabilities func(lark.SendReader, lark.ReplyW
 		}
 		caps.Actions[op] = cap
 	}
-	return platformtools.ActionSession{Access: access, Capabilities: caps, Check: check, Close: func() {
+	return platformtools.ActionSession{GroupSendMatches: func(ctx context.Context, target platform.TargetIdentity, body string, at time.Time) ([]string, error) {
+		ctx, finish := merge(ctx)
+		defer finish()
+		return pin.GroupSendMatches(ctx, target, body, at)
+	}, Access: access, Capabilities: caps, Check: check, Close: func() {
 		leaseMu.Lock()
 		if lease != nil {
 			lease.Close()

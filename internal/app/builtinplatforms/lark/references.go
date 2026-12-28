@@ -16,7 +16,7 @@ import (
 )
 
 func referenceApplication() *platforms.ReferenceApplication {
-	return &platforms.ReferenceApplication{ProjectTarget: projectActionTarget, ProjectReceipt: projectActionReceipt, DefaultGrants: DefaultActionGrants, GrantPlan: ToolGrantPlan, Inbox: referenceInbox(), EvidenceKind: "self_delivery", EvidenceFailure: func() error {
+	return &platforms.ReferenceApplication{MemberGroupTarget: lark.GroupSendTarget, ProjectTarget: projectActionTarget, ProjectReceipt: projectActionReceipt, DefaultGrants: DefaultActionGrants, GrantPlan: ToolGrantPlan, Inbox: referenceInbox(), EvidenceKind: "self_delivery", EvidenceFailure: func() error {
 		return &platformtools.Diagnostic{Conflict: true, Field: "self_delivery", Message: "本人自聊关系待核验，未启用投递", Hint: "Verify native self membership and target permissions."}
 	}, Evidence: resolveSelfEvidence, Access: referenceAccess, Bind: bindReferenceActions, LocalFollowup: true, Timeout: 180 * time.Second,
 		PrepareInput: func(string, func(json.RawMessage, any) error) (bool, error) { return true, nil }, ValidateLocator: validateLocator,

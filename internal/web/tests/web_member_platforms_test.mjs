@@ -34,11 +34,39 @@ test("remote read access shows the saved account after a conflict and sends the 
    const input=toggle();input.checked=enabled;await input.emit("change");await settle();
    const {body}=calls(api,"/v1/tools/bind").at(-1);
    assert.equal(body.binding.platform_id,"mail");
+   assert.equal(body.binding.action_authorization,undefined);
    assert.equal(body.read_device,enabled?device:undefined);
    assert.equal(body.platform_version,enabled?7:0);
    assert.equal(toggle().checked,saved);
  }
  assert.equal(calls(api,"/v1/tools/bind").length,3);
+});
+
+test("remote group send binds only the selected account and group text grant",async()=>{
+ const api=fixture({empty:true}),room=directRoom(),device="d".repeat(64);
+ room.rooms[0].remote_codex=true;
+ api.members.splice(1);
+ Object.assign(api.members[0],{remote:{name:"测试电脑"},runner:{kind:"codex",device,member_reads:true,member_sends:true}});
+ Object.assign(api.tools.catalog.find(d=>d.provider==="lark"),{member_read:true,member_send:true});
+ api.hook=(path,body)=>{
+   if(path==="/v1/rooms")return room;
+   if(path!=="/v1/tools/bind")return;
+   api.tools.bindings=body.enabled?[body.binding]:[];
+   return structuredClone(api.tools);
+ };
+ const ui=await launch(api);await settle();
+ const accounts=ui.el("agent-read-accounts");
+ assert.equal(accounts.children.length,1);
+ assert.match(accounts.children[0].children[1].textContent,/公司飞书.*逐次确认发送/);
+ for(const enabled of [true,false]){
+   const input=accounts.children[0].children[0];
+   input.checked=enabled;await input.emit("change");await settle();
+   const {body}=calls(api,"/v1/tools/bind").at(-1);
+   assert.equal(body.binding.platform_id,"lark");
+   assert.equal(body.read_device,enabled?device:undefined);
+   assert.deepEqual(body.binding.action_authorization,enabled?{version:1,revision:1,grants:[{operation:"message.send",target_kind:"object",object_type:"chat"}]}:undefined);
+   assert.equal(accounts.children[0].children[0].checked,enabled);
+ }
 });
 
 test("switching member tabs preserves an automatic pending tool read and completes the platform count",async()=>{

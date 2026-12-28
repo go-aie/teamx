@@ -17,6 +17,8 @@ import (
 // ReferenceApplication binds native rules to one admitted account. The host
 // supplies existing owners' operations, never a manager, Store or grant writer.
 type ReferenceApplication struct {
+	// MemberGroupTarget opts an adapter into individually confirmed text sends.
+	MemberGroupTarget func(platform.AccountIdentity, string) (platform.TargetIdentity, error)
 	EvidenceKind      string
 	EvidenceFailure   func() error
 	IndependentOfTool bool

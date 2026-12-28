@@ -58,6 +58,10 @@ func (m Message) valid() bool {
 }
 
 func (c *Client) Messages(ctx context.Context, account platform.AccountIdentity, r MessagesRequest) (MessagePage, error) {
+	return c.messagePage(ctx, account, r, true)
+}
+
+func (c *Client) messagePage(ctx context.Context, account platform.AccountIdentity, r MessagesRequest, names bool) (MessagePage, error) {
 	var page MessagePage
 	if !r.Valid() {
 		return page, failure("invalid_request")
@@ -75,7 +79,9 @@ func (c *Client) Messages(ctx context.Context, account platform.AccountIdentity,
 		if err := validateMessagePage(wire, r); err != nil {
 			return err
 		}
-		c.senderNames(ctx, *wire.Items)
+		if names {
+			c.senderNames(ctx, *wire.Items)
+		}
 		page = MessagePage{Items: *wire.Items, HasMore: *wire.HasMore, PageToken: wire.PageToken}
 		return nil
 	})

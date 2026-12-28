@@ -60,7 +60,7 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 		return false
 	}
 	c := q.MemberInput(r)
-	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
+	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead || j.Tools == MemberSendTools && (!q.MemberSend || r.Agent != "codex") {
 		return false
 	}
 	if j.Work != "" && !c.WorkRecovery {

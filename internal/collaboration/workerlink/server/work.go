@@ -461,7 +461,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 				return
 			}
 			callCtx := op.ctx
-			if e.Kind == "cli" && tools == link.MemberReadTools && membertools.IsRead(e.Args[0]) {
+			if e.Kind == "cli" && (tools == link.MemberReadTools || tools == link.MemberSendTools) && membertools.IsRead(e.Args[0]) {
 				use, cancel := context.WithCancel(op.ctx)
 				defer cancel()
 				stop := context.AfterFunc(r.Context(), cancel)

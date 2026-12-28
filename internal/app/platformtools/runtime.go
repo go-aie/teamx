@@ -5,6 +5,7 @@ package platformtools
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
 )
@@ -96,10 +97,11 @@ type DispatchCheck func(context.Context, platform.TargetActionRequest, string) e
 // ActionSession carries the original action owner's guarded runtime. Framework
 // shutdown cannot stand in for a persisted result or business settlement.
 type ActionSession struct {
-	CapabilityBasis *platform.CapabilityEvidence
-	Access          platform.AccessContext
-	Capabilities    platform.ReferenceCapabilities
-	Check           func(context.Context) error
+	GroupSendMatches func(context.Context, platform.TargetIdentity, string, time.Time) ([]string, error)
+	CapabilityBasis  *platform.CapabilityEvidence
+	Access           platform.AccessContext
+	Capabilities     platform.ReferenceCapabilities
+	Check            func(context.Context) error
 	// CommitCheck runs under the owner admission lock before saving a target.
 	CommitCheck func(context.Context) error
 	Close       func()

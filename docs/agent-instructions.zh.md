@@ -27,7 +27,7 @@ TeamX 将稳定指引组成一份 Session Instructions，由 DSH 写入 Session 
 
 从私信选入普通房间的助理使用[讨论角色](../internal/room/teams.go)，不会带入个人助理指令。Session 身份采用房间内的成员 ID。显示名与 ID 不同时，[本轮上下文](../internal/room/dsh_host.go)提供当前显示名，便于识别消息中的提及。改名不改变授权身份。
 
-远程普通成员的固定指引保留通用的 `send` 发言规则。[本轮发言提示](../internal/room/remote_member.go)按成员的执行方式写出工具名，Codex 使用 `send`，Claude Code 使用 `mcp__teamx__send`。该工具只向当前 TeamX 会话发言。仅通知唤醒时不提示回复，群聊成员可自行决定是否发言。普通输出保持私有。
+远程普通成员的固定指引保留通用的 `send` 发言规则。[本轮发言提示](../internal/room/remote_member.go)按成员的执行方式写出工具名，Codex 使用 `send`，Claude Code 使用 `mcp__teamx__send`。该工具只向当前 TeamX 会话发言。开启[逐次确认发送](lark.zh.md#远程-codex-私信逐次确认群消息)的 Codex 私信也可用 `propose_send` 直接发布待确认草稿，实际发往群里的操作由 `send_approved` 单独办理。仅通知唤醒时不提示回复，群聊成员可自行决定是否发言。普通输出保持私有。
 
 ### 如何选择按需指引
 

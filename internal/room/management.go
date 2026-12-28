@@ -122,6 +122,7 @@ type roomMemberTarget struct {
 type roomSelection struct {
 	MemberChoice  remoteChoice        `json:"member_choice,omitzero"`
 	Group         *roomGroupSelection `json:"group,omitempty"`
+	MemberSends   bool                `json:"member_sends,omitempty"`
 	MemberReads   bool                `json:"member_reads,omitempty"`
 	MemberDevice  string              `json:"member_device,omitempty"`
 	Collaboration bool                `json:"collaboration,omitempty"`

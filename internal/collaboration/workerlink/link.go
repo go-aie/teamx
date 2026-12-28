@@ -135,6 +135,7 @@ const ClaudeRunningInputHeader = "X-TeamX-Claude-Running-Input"
 const ClaudeRunningInput = "claude-room/v1"
 const CodexRunningInput = "codex-room/v1"
 const RoomInbox = "room-inbox/v1"
+const MemberSendHeader = "X-TeamX-Member-Send"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 // MemberOffer contains only connection headers. Never serialize these in
@@ -142,7 +143,8 @@ const MemberReadHeader = "X-TeamX-Member-Read"
 type MemberOffer struct {
 	WorkRecovery, ClaudeRunning                                   bool
 	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
-	CodexRecovery, MemberResume, MemberRecovery, MemberRead       bool
+	CodexRecovery, MemberResume, MemberRecovery                   bool
+	MemberRead, MemberSend                                        bool
 }
 
 type Request struct {
@@ -237,6 +239,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 				if c.RunningInput {
 					req.Header.Set(RunningInputHeader, CodexRunningInput)
 				}
+			}
+			if c.MemberSend {
+				req.Header.Set(MemberSendHeader, MemberSendTools)
 			}
 			if c.MemberRead {
 				req.Header.Set(MemberReadHeader, MemberReadTools)

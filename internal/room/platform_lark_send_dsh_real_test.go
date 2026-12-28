@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,62 +19,6 @@ import (
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
-type larkGroupDSHInput struct {
-	Profile        string `json:"profile"`
-	GroupID        string `json:"group_id"`
-	GroupName      string `json:"group_name"`
-	ExpectedUserID string `json:"expected_user_id"`
-	Body           string `json:"body"`
-	DispatchRecord string `json:"dispatch_record"`
-}
-
-// This transparent executable forwards to the real CLI, with the actual pinned
-// config and keychain. It rejects all writes except one exact authorized POST.
-// The exclusive dispatch file is outside the fresh Room directory, so another
-// test run/session cannot replay a possibly dispatched request.
-const larkGroupRealCLI = `#!/usr/bin/env -S python3 -S
-import json,sys,os,subprocess,datetime
-cfg=json.loads(%s)
-a=sys.argv[1:]
-assert a[:2]==['--profile',cfg['profile']]
-b=a[2:];is_post=False
-if b[:3]==['api','POST','/open-apis/im/v1/messages']:
- assert b[-4:]==['--as','user','--format','json']
- params=json.loads(b[b.index('--params')+1]);payload=json.loads(b[b.index('--data')+1])
- assert params=={'receive_id_type':'chat_id'}
- assert payload=={'receive_id':cfg['group_id'],'msg_type':'text','content':json.dumps({'text':cfg['body']},ensure_ascii=False,separators=(',',':')),'uuid':cfg['key']} or (payload['receive_id']==cfg['group_id'] and payload['msg_type']=='text' and json.loads(payload['content'])=={'text':cfg['body']} and payload['uuid']==cfg['key'] and set(payload)=={'receive_id','msg_type','content','uuid'})
- assert os.environ.get('LARKSUITE_CLI_CONFIG_DIR'), 'fixed account config required'
- fd=os.open(cfg['dispatch_record'],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
- with os.fdopen(fd,'w') as f:
-  json.dump({'status':'unknown','attempts':1,'group_id':cfg['group_id'],'body':cfg['body'],'uuid':cfg['key'],'time':datetime.datetime.now(datetime.timezone.utc).isoformat()},f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
- is_post=True
-elif b[:2]==['api','GET']:
- path=b[2]
- allowed=['/open-apis/authen/v1/user_info','/open-apis/im/v1/chats/'+cfg['group_id'],'/open-apis/im/v1/chats/'+cfg['group_id']+'/members']
- response_path=cfg['dispatch_record']+'.response.json'
- if os.path.exists(response_path):
-  response=json.load(open(response_path));mid=response.get('message_id')
-  if mid:allowed.append('/open-apis/im/v1/messages/'+mid)
- assert path in allowed, 'read outside authorized acceptance target'
- assert b[-4:]==['--as','user','--format','json']
-elif b in [['--version'],['config','show'],['whoami','--as','user'],['auth','scopes','--json'],['auth','status','--json']]:pass
-elif b[:2]==['auth','check']:pass
-else:raise Exception('operation outside bounded acceptance')
-r=subprocess.run(['/opt/homebrew/bin/lark-cli']+a,capture_output=True)
-if is_post:
- summary={'exit_code':r.returncode}
- try:
-  result=json.loads(r.stdout if r.returncode==0 else r.stderr)
-  summary['ok']=result.get('ok');summary['identity']=result.get('identity')
-  summary['message_id']=result.get('data',{}).get('message_id');summary['chat_id']=result.get('data',{}).get('chat_id')
-  summary['error_code']=result.get('error',{}).get('code')
- except Exception:summary['response']='unparseable'
- with open(cfg['dispatch_record']+'.response.json','w') as f:json.dump(summary,f)
- os.chmod(cfg['dispatch_record']+'.response.json',0o600)
-sys.stdout.buffer.write(r.stdout);sys.stderr.buffer.write(r.stderr)
-sys.exit(r.returncode)
-`
-
 // Real Agent -> production managed Lark action path -> actual group POST ->
 // independent read -> service reload -> receipt query and identical-ID recovery.
 // Only readiness is injected on this isolated manager; production stays closed.
@@ -83,14 +26,7 @@ func TestRealLarkGroupDSHSendAndRecovery(t *testing.T) {
 	if os.Getenv("TEAMX_LARK_GROUP_DSH_REAL") != "1" {
 		t.Skip("explicit real send opt-in and exact authorized input required")
 	}
-	var q larkGroupDSHInput
-	b, err := os.ReadFile(os.Getenv("TEAMX_LARK_GROUP_INPUT"))
-	if err != nil || strictToolJSON(b, &q) != nil || q.Profile == "" || !strings.HasPrefix(q.GroupID, "oc_") || !strings.HasPrefix(q.ExpectedUserID, "ou_") || q.GroupName == "" || !handlingText(q.Body) || !filepath.IsAbs(q.DispatchRecord) {
-		t.Fatal("exact bounded real input required")
-	}
-	if _, err = os.Stat(q.DispatchRecord); !os.IsNotExist(err) {
-		t.Fatal("dispatch record exists or cannot be checked; no second send permitted")
-	}
+	q := authorizedGroupInput(t)
 	output := imageRealOutput(t)
 	report := map[string]any{"status": "failed", "scope": "real user identity, one group, no Inbox/unit, real DSH and production managed actions", "recorded_at": time.Now().UTC(), "maximum_native_dispatches": 1}
 	defer imageRealReport(t, output, report)
@@ -147,33 +83,12 @@ func TestRealLarkGroupDSHSendAndRecovery(t *testing.T) {
 	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	const actionID = "l4c-real-group-1"
 	key := referenceDigest("", id, actionID)[:32]
-	wrapperConfig := map[string]string{"profile": q.Profile, "group_id": q.GroupID, "body": q.Body, "key": key, "dispatch_record": q.DispatchRecord}
-	raw, _ := json.Marshal(wrapperConfig)
-	quoted, _ := json.Marshal(string(raw))
-	wrapper := filepath.Join(output, "bounded-lark-cli")
-	if err = os.WriteFile(wrapper, []byte(fmt.Sprintf(larkGroupRealCLI, string(quoted))), 0700); err != nil {
-		t.Fatal(err)
-	}
-	p := platform.CLIProfile{Version: 1, Executable: wrapper, Profile: q.Profile, Brand: "feishu", CLIVersion: lark.CLIVersion}
-	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("e", 32), Name: "L4-C isolated real user send", Provider: "lark", URL: lark.Origin("feishu"), CLIProfile: &p})
-	c, err = m.verifyPlatform(ctx, managedPlatformRequest{ID: c.ID, Version: c.Version})
-	if err != nil || c.Validation.Status != "valid" || c.Validation.Account.ID.Value != q.ExpectedUserID {
-		t.Fatal("expected real account verification failed", err)
-	}
-	account := c.Validation.Account
-	target := platform.TargetIdentity{IdentityScope: account.IdentityScope, Object: platform.NativeIdentity{Type: "chat", ID: platform.ExternalID{Namespace: "lark:chat_id:" + strings.TrimPrefix(account.ID.Namespace, "lark:open_id:"), Value: q.GroupID}}}
-	pin, err := lark.Pin(ctx, p, account)
-	if err != nil {
-		t.Fatal(lark.ErrorCode(err))
-	}
+	c, pin := prepareRealGroupSend(t, ctx, m, output, q, key, false)
 	defer pin.Close()
-	native, err := pin.SendReader().SendGroup(ctx, account, q.GroupID)
-	if err != nil || native.Name != q.GroupName {
-		t.Fatal("exact joined group preflight failed", lark.ErrorCode(err))
-	}
-	permission, err := pin.SendPermission(ctx)
-	if err != nil || permission.UserScopes != "granted" || permission.ApplicationScopes != "granted" {
-		t.Fatal("send scopes missing", lark.ErrorCode(err))
+	account := c.Validation.Account
+	target, err := lark.GroupSendTarget(account, q.GroupID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// Static descriptions and the managed executor are enabled only in this test
 	// manager, then the normal operator-owned per-member grant is saved via HTTP.
@@ -218,22 +133,6 @@ func TestRealLarkGroupDSHSendAndRecovery(t *testing.T) {
 	r := managerHTTP(m, "/v1/tools/bind", toolBindingChange{ExpectedBindingRevision: new(uint64(0)), ServiceEpoch: m.epoch, RoomIdentity: id.RoomIdentity, Caller: humanCaller, Enabled: true, PlatformVersion: c.Version, Binding: tool.Binding{AgentID: id.AgentID, MembershipID: id.MembershipID, Tool: "lark", PlatformID: c.ID, ActionAuthorization: &tool.ActionAuthorization{Version: 1, Revision: 1, Grants: []tool.ActionGrant{{Operation: "message.send", TargetKind: "object", ObjectType: "chat"}}}}})
 	if r.Code != 200 {
 		t.Fatal("explicit member group-send grant failed", r.Code, r.Body.String())
-	}
-	// Dry-run the exact native request before scheduling the real Agent.
-	dry, err := exec.CommandContext(ctx, "/opt/homebrew/bin/lark-cli", "--profile", q.Profile, "im", "+messages-send", "--chat-id", q.GroupID, "--text", q.Body, "--idempotency-key", key, "--as", "user", "--dry-run", "--format", "json").Output()
-	var preview struct {
-		OK       bool   `json:"ok"`
-		Identity string `json:"identity"`
-		Dry      bool   `json:"dry_run"`
-		Data     struct {
-			Context struct {
-				App  string `json:"app_id"`
-				User string `json:"user_open_id"`
-			} `json:"context"`
-		} `json:"data"`
-	}
-	if err != nil || json.Unmarshal(dry, &preview) != nil || !preview.OK || !preview.Dry || preview.Identity != "user" || "lark:open_id:"+preview.Data.Context.App != account.ID.Namespace || preview.Data.Context.User != q.ExpectedUserID {
-		t.Fatal("dry-run identity failed", err)
 	}
 	report["dry_run_verified"] = true
 	report["member"] = id

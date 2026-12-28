@@ -69,6 +69,7 @@ type RoomMessage struct {
 // Device and Host are frozen only for managed remote conversations.
 type RunnerConfig struct {
 	Runtime     string `json:"runtime,omitempty"`
+	MemberSends bool   `json:"member_sends,omitempty"`
 	MemberReads bool   `json:"member_reads,omitempty"`
 	Device      string `json:"device,omitempty"`
 	Host        string `json:"host,omitempty"`
@@ -79,7 +80,7 @@ type RunnerConfig struct {
 // Standalone membership changes cannot introduce a device binding. Remote
 // profiles require the frozen room type and the exact member ID.
 func (r RunnerConfig) valid() bool {
-	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberReads && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberReads && !r.MemberSends && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
 func (r RunnerConfig) usesRoomPage() bool { return r.Kind == "codex" || r.Device != "" }
@@ -94,6 +95,9 @@ func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 			return false
 		}
 		expected.MemberReads = r.MemberReads
+		if r.MemberReads && r.Kind == "codex" {
+			expected.MemberSends = r.MemberSends
+		}
 	} else {
 		if !teamIdentifier(agentID) {
 			return false

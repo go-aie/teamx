@@ -161,7 +161,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     input.disabled=!v?.cli || !v.cliConnected || workspaceUI.workspaceView?.platformsConnected===false || !d || !!workspaceUI.workspaceView?.memberToolBusy || onboardingUI.onboarding.busy || !state.connected || !state.catalogConnected || discussionBusy() || (!b && typeof item!=="string" && item.validation?.status!=="valid");
     if (v?.member.remote) {
       text.textContent = [item.name, item.validation?.username].filter(Boolean).join(" · ");
-      input.setAttribute("aria-label", `允许只读查询 ${text.textContent}`);
+      if (v.member.runner.member_sends && d.member_send && (!b || b.action_authorization)) {
+        text.textContent += " · 查询和逐次确认发送";
+        input.setAttribute("aria-label", text.textContent);
+      } else input.setAttribute("aria-label", `允许只读查询 ${text.textContent}`);
       input.setAttribute("aria-describedby","agent-read-notice");
     } else text.textContent="工具";
     label.append(input,text);
@@ -176,6 +179,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const binding={agent_id:v.member.agent_id,membership_id:v.member.membership_id,tool:d.name,...(typeof item!=="string" ? {platform_id:item.id} : {})};
     const bindingKey=JSON.stringify([binding.agent_id,binding.membership_id,binding.tool,binding.platform_id || ""]).replace(/[<>&\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
     if(enabled && (!profileUI.supports?.(d) || repair) && b?.action_authorization)binding.action_authorization=structuredClone(b.action_authorization);
+    if (enabled && v.member.remote && v.member.runner.member_sends && d.member_send) {
+      binding.action_authorization={version:1,revision:1,grants:[{operation:"message.send",target_kind:"object",object_type:"chat"}]};
+    }
     if(v.cliConflict?.tool===key)v.cliConflict=null;
     ws.memberToolBusy=true;v.cliPending={tool:key,enabled};v.cliResult=null;v.cliRead=(v.cliRead || 0)+1;renderMemberTools(v);
     let message="";
@@ -307,6 +313,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     accounts.replaceChildren();
     if (area.hidden) return;
     const device = member.remote.name || member.runner.host;
+    const title = member.runner.member_sends ? "平台查询与群消息发送" : "平台只读查询";
+    $("agent-platform-title").textContent = title;
+    area.setAttribute("aria-label",title);
     $("agent-read-notice").textContent = `开启后，该账号的查询结果将交给「${device}」上的 ${member.runner.kind === "claude" ? "Claude Code 和 OpenCSG" : "Codex 及其模型服务"}。可随时在此停用，已交付的内容无法收回。`;
     const status = $("agent-read-status");
     if (!v || !toolsCurrent(v) || !v.cli || !ws?.allPlatforms) {
@@ -580,7 +589,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-cancel").disabled=nameSaving;
     $("agent-display-name").disabled=nameSaving;
     const remote = member.remote;
-    notice("agent-remote", remote ? [member.runner.kind === "claude" ? "Claude Code · OpenCSG" : "远程 Codex", remote.name, member.runner.host, remote.model && (member.runner.kind === "claude" ? "会话模型配置 " : "当前会话已核验模型 ") + remote.model, remote.effort && "推理强度配置 " + remote.effort, member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
+    notice("agent-remote", remote ? [member.runner.kind === "claude" ? "Claude Code · OpenCSG" : "远程 Codex", remote.name, member.runner.host, remote.model && (member.runner.kind === "claude" ? "会话模型配置 " : "当前会话已核验模型 ") + remote.model, remote.effort && "推理强度配置 " + remote.effort, member.runner.member_sends ? "文本、查询与逐次确认发送" : member.runner.member_reads ? "文本与只读查询" : "仅文本"].filter(Boolean).join(" · ") : "");
     $("agent-status").textContent = remote?.issue && member.execution?.paused ? "已暂停 · " + remote.issue : remote?.issue || (member.status === "closing" ? "清理中" : member.execution?.active ? "运行中" : isWorkBlocked(member) ? "处理受阻" :
       ["idle", "completed"].includes(member.status) ? member.execution?.paused ? "已暂停" : "空闲" : statusNames[member.status] || member.status);
     $("agent-status").classList.toggle("running", !!member.execution?.active || recovering(member));

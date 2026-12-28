@@ -172,9 +172,15 @@ func (m *roomManager) checkActionLedgerReaderLocked(ctx context.Context, req too
 }
 
 func (m *roomManager) checkToolMemberAdmissionLocked(ctx context.Context, req toolsRequest, access toolMemberAccess) error {
+	if scope, ok := ctx.Value(memberSendKey{}).(*memberSendScope); ok {
+		if scope.member != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) || !m.memberSendsAvailable() {
+			return ErrIdentity
+		}
+		return m.checkMemberAccessLocked(ctx, req, access, func(v MemberState) bool { return v.Runner.MemberSends && v.Runner.Device == scope.device })
+	}
 	if req.memberRead != nil {
 		return m.checkMemberAccessLocked(ctx, req, access, func(v MemberState) bool {
-			return canUseTools(v) || v.Runner.MemberReads && v.Runner.Device != ""
+			return canUseTools(v) || v.Runner.MemberReads && v.Runner.Device != "" && req.memberRead.sends == v.Runner.MemberSends
 		})
 	}
 	return m.checkMemberAccessLocked(ctx, req, access, canUseTools)
@@ -392,10 +398,10 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 			}
 			if !entry.IsDirect || !entry.Selection.MemberReads || entry.Selection.MemberDevice != req.ReadDevice ||
 				!v.Runner.MemberReads || v.Runner.Device != req.ReadDevice || !m.workerOwner(req.Caller.ID) ||
-				b.ActionAuthorization != nil || len(b.CapabilityEvidence) != 0 || req.ExpectedBindingRevision == nil {
+				!validMemberActions(b.ActionAuthorization, v.Runner.MemberSends) || len(b.CapabilityEvidence) != 0 || req.ExpectedBindingRevision == nil {
 				return false
 			}
-			runner, _, e := m.selectMemberDevice(req.ReadDevice, v.Runner.Runtime, true)
+			runner, _, e := m.selectMemberDevice(req.ReadDevice, v.Runner.Runtime, true, entry.Selection.MemberSends)
 			return e == nil && v.Runner == runner
 		}) {
 			return f, nil, ErrIdentity
@@ -404,7 +410,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 		if err != nil {
 			return f, nil, err
 		}
-		if req.ReadDevice != "" && m.platformCatalog.MemberRead(d.Provider) == nil {
+		if req.ReadDevice != "" && (m.platformCatalog.MemberRead(d.Provider) == nil || b.ActionAuthorization != nil && !m.memberSendProvider(d.Provider)) {
 			return f, nil, ErrIdentity
 		}
 		if d.Provider != "" {

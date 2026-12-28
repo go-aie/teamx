@@ -541,7 +541,7 @@
           <button type="button" id="open-source-direct" class="text-button" hidden>打开原私信</button>
           <p id="agent-remote" class="agent-enable-hint quiet" hidden></p>
           <section id="agent-reads" class="agent-enable-hint" aria-label="平台只读查询" hidden>
-            <strong>平台只读查询</strong>
+            <strong id="agent-platform-title">平台只读查询</strong>
             <div id="agent-read-notice" class="quiet"></div>
             <div id="agent-read-accounts"></div>
             <div id="agent-read-status" class="quiet" role="status"></div>
@@ -792,6 +792,7 @@
           <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
           <p id="direct-device-hint" class="quiet" role="status"></p>
           <label id="direct-reads-option" class="workspace-check" hidden><input type="checkbox" id="direct-reads">使用平台只读查询，创建后在助理设置中选择账号</label>
+          <label id="direct-sends-option" class="workspace-check" hidden><input type="checkbox" id="direct-sends">允许向单个群发送文字，每次须在私信中确认账号、群和正文</label>
           <p id="direct-device-notice" class="quiet">创建后，私信正文、可见历史和角色指令将发送至所选设备及其使用的模型服务。设备不可更换。</p>
         </div>
       </div>

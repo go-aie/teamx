@@ -316,3 +316,13 @@ func (c *Client) FindSendTargets(ctx context.Context, a platform.AccountIdentity
 	})
 	return candidates, more, err
 }
+
+// GroupSendTarget constructs a candidate only. ResolveSendTarget verifies
+// current membership, group type, tenant and speaking permission.
+func GroupSendTarget(account platform.AccountIdentity, id string) (platform.TargetIdentity, error) {
+	t := platform.TargetIdentity{IdentityScope: account.IdentityScope, Object: platform.NativeIdentity{Type: "chat", ID: platform.ExternalID{Namespace: nativeNamespace(account, "chat_id"), Value: id}}}
+	if !validSendIdentity(t, account) {
+		return platform.TargetIdentity{}, failure("invalid_group")
+	}
+	return t, nil
+}

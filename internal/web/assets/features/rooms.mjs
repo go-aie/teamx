@@ -295,7 +295,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
             if (d.ReadDM) readDevices.add(key);
             const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
             const hint = [r.Runtime && label + (claude ? " · OpenCSG" : " · OpenAI"), r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
-            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice});
+            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice, sends:d.SendDM && !claude});
           }
         }
       }
@@ -398,6 +398,10 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const canRead = remote && readDevices.has($("direct-device").value) && deviceHints.has($("direct-device").value);
     $("direct-reads-option").hidden = !canRead;
     if (!canRead) $("direct-reads").checked = false;
+    const canSend = canRead && $("direct-reads").checked && deviceHints.get($("direct-device").value).sends;
+    $("direct-sends-option").hidden = !canSend;
+    if (!canSend) $("direct-sends").checked = false;
+    $("direct-sends").disabled = disabled || !!deviceRead;
     $("team").required = template;
     $("create-name-label").textContent = createDirect ? "私信名称" : "房间名称";
     $("new-room-name").placeholder = createDirect ? "个人助理" : pickingAssistants ? "讨论" : "默认使用团队名";
@@ -1093,6 +1097,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       void loadDirectDevices();
     });
     $("direct-refresh").addEventListener("click", loadDirectDevices);
+    $("direct-reads").addEventListener("change", renderCreateSelection);
     $("direct-device").addEventListener("change", () => {
       $("direct-reads").checked = false;
       notice("direct-device-hint", deviceHints.get($("direct-device").value)?.hint || "");
@@ -1135,6 +1140,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           payload.member_device = device;
           if (choice) payload.member_choice = choice;
           if ($("direct-reads").checked && readDevices.has(key)) payload.member_reads = true;
+          if (payload.member_reads && $("direct-sends").checked && deviceHints.get(key)?.sends) payload.member_sends = true;
         }
       } else if (pickingAssistants) {
         payload.assistants = pickedAssistants().map(choice => choice.source);

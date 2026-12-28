@@ -18,6 +18,8 @@ import (
 // Pin the public binding before preparing a runtime. Even a disable/enable
 // cycle on the same account invalidates the result and its continuations.
 type memberReadGrant struct {
+	sends                         bool
+	action                        uint64
 	id, generation, fingerprint   string
 	revision, version, credential uint64
 	account                       platform.AccountIdentity
@@ -26,18 +28,21 @@ type memberReadGrant struct {
 
 func (g *memberReadGrant) check(m *roomManager, f toolBindingsFile, e platforms.ToolEntry, file registry.Snapshot, name string) error {
 	b := e.Binding
-	if m.platformCatalog.MemberRead(e.Definition.Provider) == nil || b.ActionAuthorization != nil || len(b.CapabilityEvidence) != 0 {
+	if m.platformCatalog.MemberRead(e.Definition.Provider) == nil || !validMemberActions(b.ActionAuthorization, g.sends && m.memberSendProvider(e.Definition.Provider)) || len(b.CapabilityEvidence) != 0 {
 		return ErrIdentity
 	}
 	for _, p := range file.Platforms {
 		if e.MatchesConnection(p) && p.ToolEntryID == name {
 			current := memberReadGrant{
-				id: p.ID, generation: p.Generation, revision: f.TargetRevisions[toolBindingKey(b)],
+				sends: g.sends, id: p.ID, generation: p.Generation, revision: f.TargetRevisions[toolBindingKey(b)],
 				version: p.Version, credential: p.CredentialVersion, account: p.Validation.Account,
 				// Admission pins the verified profile or OAuth grant on use.
 				// Help never asks for credentials.
 				fingerprint:   g.fingerprint,
 				authorization: g.authorization,
+			}
+			if b.ActionAuthorization != nil {
+				current.action = b.ActionAuthorization.Revision
 			}
 			if current.revision == 0 || g.revision != 0 && *g != current {
 				return ErrConflict

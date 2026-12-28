@@ -56,7 +56,9 @@ if a[:3]==['api','POST','/open-apis/im/v1/messages']:
   native_content['content_v2']=json.loads(json.dumps(native_content['content']))
  m={'message_id':'om_receipt','chat_id':'oc_chat' if payload['receive_id']=='ou_reader' else 'oc_group','msg_type':payload['msg_type'],'create_time':'100000','body':{'content':json.dumps(native_content)},'sender':{'id':'ou_reader','id_type':'open_id','sender_type':'user','tenant_key':'account_tenant'}}
  if os.path.exists(base+'/bad-read'):m['body']['content']='{}'
+ if os.path.exists(base+'/live-clock'):m['create_time']=str(int(__import__('time').time()*1000))
  json.dump([m],open(base+'/messages.json','w'))
+ if os.path.exists(base+'/lose-response'):sys.exit(1)
  print(json.dumps({'ok':True,'identity':'user','data':{'message_id':'om_receipt'}}));sys.exit()
 `
 
@@ -66,7 +68,7 @@ func imageSendHarness(t *testing.T, inputLog ...bool) (*larkHarness, MemberIdent
 	return configureImageSendHarness(t, h)
 }
 
-func configureImageSendHarness(t *testing.T, h *larkHarness) (*larkHarness, MemberIdentity, *httptest.Server, func([]string, any) error, []lark.ImageRef) {
+func configureGroupSendCLI(t *testing.T, h *larkHarness) {
 	t.Helper()
 	script, err := os.ReadFile(filepath.Join(h.dir, "lark-cli"))
 	if err != nil {
@@ -84,6 +86,11 @@ path=a[2]`, 1)
 	if err := os.WriteFile(filepath.Join(h.dir, "lark-cli"), []byte(text), 0700); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func configureImageSendHarness(t *testing.T, h *larkHarness) (*larkHarness, MemberIdentity, *httptest.Server, func([]string, any) error, []lark.ImageRef) {
+	t.Helper()
+	configureGroupSendCLI(t, h)
 	id, bindings := enableSelfSend(t, h, h.members[0], 0)
 	// Both target grants stay independent; no image operation or new business grant.
 	b := tool.Binding{AgentID: id.AgentID, MembershipID: id.MembershipID, Tool: "lark", PlatformID: h.c.ID, ActionAuthorization: &tool.ActionAuthorization{Version: 1, Revision: 1, Grants: []tool.ActionGrant{{Operation: "message.send_self", TargetKind: "object", ObjectType: "user"}}}}
