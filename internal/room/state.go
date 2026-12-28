@@ -95,7 +95,7 @@ func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 			return false
 		}
 		expected.MemberReads = r.MemberReads
-		if r.MemberReads && r.Kind == "codex" {
+		if r.MemberReads {
 			expected.MemberSends = r.MemberSends
 		}
 	} else {

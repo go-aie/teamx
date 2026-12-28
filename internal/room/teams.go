@@ -434,7 +434,7 @@ func validSelection(s roomSelection) bool {
 		}
 		return true
 	}
-	if s.MemberSends && (!s.MemberReads || s.MemberChoice.Backend != "") || s.MemberReads && s.MemberDevice == "" {
+	if s.MemberSends && !s.MemberReads || s.MemberReads && s.MemberDevice == "" {
 		return false
 	}
 	if s.MemberDevice != "" {

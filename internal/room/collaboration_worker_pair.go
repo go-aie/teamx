@@ -320,7 +320,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		ModelOverride                 bool   `json:",omitempty"`
 		EffortOverride                bool   `json:",omitempty"`
 		Failure                       string `json:",omitempty"`
-		Ready, Checking               bool
+		Ready, Checking, SendDM       bool
 	}
 	describe := func(s server.Status) runtimeView {
 		v := runtimeView{Runtime: s.Runtime, Ready: readyMemberRuntime(s), Checking: s.Online && s.Report == nil}
@@ -335,6 +335,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 				v.Checking = true
 			}
 			if v.Ready {
+				v.SendDM = sends && !s.Paused && s.Hello.ExecutionScope().Members && s.MemberInput().ManualSend
 				v.Choice = reportedChoice(s)
 				v.Model, v.Effort = r.Model, v.Choice.effective().Effort
 				v.ModelFromFile, v.EffortFromFile = r.ModelFromFile, r.EffortFromFile
@@ -350,7 +351,6 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 		Scope                            link.Scope
 		Tasks                            []string
 		Paused, Revoked, TextDM, ReadDM  bool
-		SendDM                           bool
 		Expires, RenewUntil              time.Time
 		Online, Authorized               bool
 		Origin                           string `json:",omitempty"`
@@ -387,7 +387,7 @@ func (m *roomManager) serveWorkers(out http.ResponseWriter, r *http.Request) {
 			reconnect = s.Origin
 		}
 		devices = append(devices, device{runtimeView: v, Runtimes: runtimes, Origin: reconnect, ID: id, Name: s.Name, Host: s.Hello.Host, OS: s.Hello.OS, Arch: s.Hello.Arch,
-			TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, SendDM: sends && s.MemberRead && s.MemberSend, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
+			TextDM: s.Hello.ExecutionScope().Members, ReadDM: reads && s.MemberRead, Scope: s.Scope, Expires: s.Expires, RenewUntil: until, Paused: s.Paused, Revoked: s.Revoked,
 			Tasks: tasks[id], Impact: workerImpact(usage, tasks[id]), Online: s.Online, Authorized: s.Authorized,
 			Used: used, Limit: s.Hello.MaxWorkers, LastSync: s.LastSync})
 	}

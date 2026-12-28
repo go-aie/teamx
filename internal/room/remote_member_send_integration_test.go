@@ -28,11 +28,19 @@ func TestRemoteMemberGroupSend(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("fixed account CLI fixture")
 	}
-	t.Run("lost native response", func(t *testing.T) { runMemberGroupSend(t, true) })
-	t.Run("lost Worker response", func(t *testing.T) { runMemberGroupSend(t, false) })
+	for _, backend := range []string{"codex", link.Claude} {
+		t.Run(backend, func(t *testing.T) {
+			t.Run("lost native response", func(t *testing.T) { runMemberGroupSend(t, backend, true) })
+			t.Run("lost Worker response", func(t *testing.T) { runMemberGroupSend(t, backend, false) })
+		})
+	}
 }
 
-func runMemberGroupSend(t *testing.T, lostNative bool) {
+func runMemberGroupSend(t *testing.T, backend string, lostNative bool) {
+	var instance, wireBackend string
+	if backend == link.Claude {
+		instance, wireBackend = "writer", link.Claude
+	}
 	status, actionID := "succeeded", "group-send-2"
 	var confirmation uint64 = 3
 	if lostNative {
@@ -43,12 +51,17 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 	execute := func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		done := agent.TurnResult{StopReason: "end_turn"}
 		page, e := send(ctx, link.Event{Kind: "page", Call: j.Call})
-		if e != nil || page.Page == nil || j.Tools != link.MemberSendTools {
+		if e != nil || page.Page == nil || j.Tools != link.MemberSendTools || j.Runtime != instance || j.Backend != wireBackend || j.Inbox != nil {
 			return done, ErrIdentity
 		}
 		proof, e := send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: page.Page.Body})
 		if e != nil || proof.Failure != "" {
 			return done, ErrIdentity
+		}
+		if backend == link.Claude {
+			if r, err := send(ctx, link.Event{Kind: "authorize", Call: j.Call}); err != nil || r.Failure != "" {
+				return done, ErrIdentity
+			}
 		}
 		call := func(name, input string) link.Reply {
 			v, e := send(ctx, link.Event{Kind: "cli", Call: rand.Text(), Args: []string{name}, Input: input})
@@ -93,13 +106,21 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 				}
 			}
 		case 7:
-			v := call("check_send", "{}")
+			v := call("check_send", fmt.Sprintf(`{"id":%q}`, actionID))
 			var result struct {
+				ID       string   `json:"id"`
+				Group    string   `json:"chat_id"`
+				Body     string   `json:"body"`
+				Sender   string   `json:"sender_id"`
+				Receipt  string   `json:"receipt_message_id"`
 				Matches  []string `json:"matching_message_ids"`
 				Verified bool     `json:"verified_once"`
 				Status   string   `json:"saved_status"`
 			}
-			if json.Unmarshal([]byte(v.Output), &result) != nil || len(result.Matches) != 1 || result.Matches[0] != "om_receipt" || result.Verified == lostNative || result.Status != status {
+			if json.Unmarshal([]byte(v.Output), &result) != nil ||
+				result.ID != actionID || result.Group != "oc_group" || result.Body != body || result.Sender != "ou_reader" ||
+				len(result.Matches) != 1 || result.Matches[0] != "om_receipt" || result.Verified == lostNative || result.Status != status ||
+				lostNative && result.Receipt != "" || !lostNative && result.Receipt != "om_receipt" {
 				t.Error("restart observation", v)
 			}
 			if v := call("send_approved", "{}"); v.Failure == "" {
@@ -110,7 +131,7 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 		return done, nil
 	}
 	var dropped atomic.Bool
-	d := newRemoteWithTools(t, "lark", "", 0, true, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteWithTools(t, "lark", instance, 0, true, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if lostNative || !strings.HasSuffix(r.URL.Path, "/operation") {
 				p.ServeHTTP(w, r)
@@ -128,7 +149,12 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 			_, _ = w.Write(out.Body.Bytes())
 		}))
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		if backend == link.Claude {
+			report := link.Report{Agent: link.Claude, Version: "2.1.132", Model: "text"}
+			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report, instance))
+		} else {
+			t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		}
 	})
 	setLarkClientsForTest(d.m, lark.NewClientFactory(0, 0, 0))
 	h := configureSelfSendFixture(t, newLarkHarnessForRoom(t, d.m, roomSummary{RoomIdentity: d.id.RoomIdentity, IsDirect: true}, d.svc, nil))
@@ -141,8 +167,8 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 			t.Fatal(err)
 		}
 	}
-	d.platformBinding(t, true, true)
-	post := func(question string) {
+	entry := d.platformBinding(t, true, true)
+	post := func(question string) RoomMessage {
 		t.Helper()
 		q := d.post(t, question)
 		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -154,6 +180,7 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 		if err != nil || status.Paused || room.LatestSeq != q.Seq+1 {
 			t.Fatal("missing reply", err, status.Error, room.LatestSeq, q.Seq)
 		}
+		return room.Messages[len(room.Messages)-1]
 	}
 	if lostNative {
 		post("请发总结")
@@ -166,12 +193,22 @@ func runMemberGroupSend(t *testing.T, lostNative bool) {
 			t.Fatal("dispatched after denial or revocation")
 		}
 	}
-	post("重新核对后发送")
+	draft := post("重新核对后发送")
+	if q, ok := parseGroupDraft(draft.Text); !ok || q != (groupDraft{Entry: entry, ChatID: "oc_group", Body: body}) ||
+		!strings.Contains(draft.Text, "ou_reader") || !strings.Contains(draft.Text, "准确测试群") {
+		t.Fatal("wrong account, group or content", draft.Text)
+	}
+	if !lostNative {
+		d.reopenRecovery(t)
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "posts")); !os.IsNotExist(err) {
+		t.Fatal("dispatched before confirmation")
+	}
 	post("确认发送")
 	d.reopenRecovery(t)
 	post("只核对上次发送")
 	a, err := d.svc.store.queryActions(d.id, "", "", "")
-	if err != nil || len(a) != 1 || a[0].Request.Input.Body != body || a[0].Status != status || dropped.Load() == lostNative || a[0].Attempts != 1 || a[0].Request.Authority.RoomSeq != confirmation {
+	if err != nil || len(a) != 1 || a[0].Request.ID != actionID || a[0].Target.Object.ID.Value != "oc_group" || a[0].Request.Input.Body != body || a[0].Status != status || dropped.Load() == lostNative || a[0].Attempts != 1 || a[0].Request.Authority.RoomSeq != confirmation {
 		t.Fatal("ledger", a, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(h.dir, "posts")); err != nil || string(data) != a[0].IdempotencyKey+"\n" {

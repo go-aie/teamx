@@ -1201,9 +1201,13 @@ func resumeRemoteWork(t *testing.T, d remoteDM, timeout time.Duration) {
 
 func TestRemoteMemberClaudeSelection(t *testing.T) {
 	const runtime = "writer"
-	report := link.Report{Agent: link.Claude, Version: "test", Model: "text"}
+	report := link.Report{Agent: link.Claude, Version: "2.1.132", Model: "text"}
 	d := newRemoteInstance(t, false, runtime, func(p *server.Proxy, key string, scope link.Scope) {
-		ts := httptest.NewTLSServer(p)
+		// A previous Worker can read with Claude but only send with Codex.
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Del(link.ClaudeSendHeader)
+			p.ServeHTTP(w, r)
+		}))
 		t.Cleanup(ts.Close)
 		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, nil, report, runtime))
 	})
@@ -1211,6 +1215,13 @@ func TestRemoteMemberClaudeSelection(t *testing.T) {
 	choice := reportedChoice(s)
 	if choice.Backend != link.Claude || choice.Effort != "" || choice.Runtime != runtime || !choice.memberValid() || choice.valid() || readyRemote(s) || len(d.m.remoteDevices("test", d.m.workers.hosts())) != 0 {
 		t.Fatal("member exposed as a collaboration worker")
+	}
+	d.m.config.environment = []string{"TEAMX_REMOTE_MEMBER_READS=1", "TEAMX_REMOTE_MEMBER_SENDS=1"}
+	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, true, false); err != nil || !d.m.memberSendsAvailable() {
+		t.Fatal("expected an available read instance and send-capable service", err)
+	}
+	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, true, true); err == nil {
+		t.Fatal("old Worker admitted a Claude group send")
 	}
 	d.checkPlatformDenied(t)
 	original := assistantChoices(t, d.m)[0]

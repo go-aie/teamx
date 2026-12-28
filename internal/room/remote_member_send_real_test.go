@@ -3,6 +3,7 @@
 package room
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/builtin/agents/claude"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
 )
@@ -163,13 +165,27 @@ func prepareRealGroupSend(t *testing.T, ctx context.Context, m *roomManager, out
 	return c, pin
 }
 
-func runLarkMemberSend(t *testing.T, d *remoteDM, sample *selectionSample, notificationSend bool) {
+func runLarkMemberSend(t *testing.T, d *remoteDM, sample *selectionSample, instance string, notificationSend bool) {
 	t.Helper()
 	q := authorizedGroupInput(t)
 	root := os.Getenv("TEAMX_D4B_OUTPUT")
-	report := d.proxy.Status().Report
-	if !filepath.IsAbs(root) || report == nil || report.Agent != "codex" || report.Model != "gpt-6.1-sol" {
-		t.Fatal("isolated evidence directory and approved Codex model required")
+	report := d.proxy.Status().ForRuntime(instance).Report
+	if !filepath.IsAbs(root) || report == nil {
+		t.Fatal("isolated evidence directory and checked instance required")
+	}
+	var terminal *os.File
+	if instance != "" {
+		if notificationSend || report.Agent != "claude" || report.Model != claude.Model || report.Version != claude.Version {
+			t.Fatal("expected the approved Claude Code manual send instance")
+		}
+		var err error
+		terminal, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal("manual draft confirmation requires an interactive terminal", err)
+		}
+		defer terminal.Close()
+	} else if report.Agent != "codex" || report.Model != "gpt-6.1-sol" {
+		t.Fatal("approved Codex model required")
 	}
 	actionID := "group-send-2"
 	var notices *memberLarkInput
@@ -254,8 +270,19 @@ func runLarkMemberSend(t *testing.T, d *remoteDM, sample *selectionSample, notif
 		t.Fatal("unexpected dispatch before confirmation")
 	}
 	t.Log("verified exact proposal before approval")
+	confirmation := "确认发送"
+	if terminal != nil {
+		if _, err := fmt.Fprintln(terminal, room.Messages[1].Text); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(terminal).ReadString('\n')
+		if err != nil || line != "确认发送\n" {
+			t.Fatal("draft not confirmed, stopped before dispatch")
+		}
+		confirmation = strings.TrimSuffix(line, "\n")
+	}
 	start = time.Now()
-	d.post(t, "确认发送")
+	d.post(t, confirmation)
 	waitTaskEnd(t, *d, start, 2)
 	save()
 	room, err = d.svc.store.LoadRoom()

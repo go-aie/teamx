@@ -3,16 +3,16 @@ package workerlink
 import "github.com/go-aie/teamx/builtin/agents/codex"
 
 // Pin the verified wire capability independently of future CLI upgrades.
-const claudeRunningVersion = "2.1.132"
+const claudeMemberVersion = "2.1.132"
 
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
-	WorkRecovery                           bool
-	Inbox, Selection, SelectionRecovery    bool
-	Transfer, BoundResume, RunningInput    bool
-	PrivateNotifications, NotificationSend bool
-	selectionTransfer                      bool
+	WorkRecovery                                       bool
+	Inbox, Selection, SelectionRecovery                bool
+	Transfer, BoundResume, RunningInput                bool
+	ManualSend, PrivateNotifications, NotificationSend bool
+	selectionTransfer                                  bool
 }
 
 // MemberInput uses the selected report, never a partially constructed Job.
@@ -27,11 +27,11 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	switch r.Agent {
 	case Claude:
 		c.WorkRecovery = q.WorkRecovery
-		c.RunningInput = c.WorkRecovery && q.MemberInbox && q.ClaudeRunning && r.Version == claudeRunningVersion
+		c.RunningInput = c.WorkRecovery && q.MemberInbox && q.ClaudeRunning && r.Version == claudeMemberVersion
 		c.Transfer = q.MemberRecovery
 		c.BoundResume = c.Transfer && q.MemberResume
 		c.selectionTransfer = c.Transfer
-		c.PrivateNotifications = r.Version == "2.1.132"
+		c.PrivateNotifications = r.Version == claudeMemberVersion
 	case "codex":
 		// One protocol covers both the bound reproof and replacement.
 		// A mixed selection still requires the original Codex thread.
@@ -46,9 +46,11 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	c.Inbox = q.MemberInbox
 	c.Selection = c.Inbox && q.MemberSelection
 	c.SelectionRecovery = c.Selection && q.SelectionRecovery
+	// Older Workers advertised room-send/v1 for Codex alone.
+	c.ManualSend = q.MemberRead && q.MemberSend && (r.Agent == "codex" || q.ClaudeSend && r.Version == claudeMemberVersion)
 	// Notification acceptance is independent of running input and single-page recovery.
 	c.PrivateNotifications = c.PrivateNotifications && c.SelectionRecovery
-	c.NotificationSend = c.PrivateNotifications && r.Agent == "codex" && q.NotificationSend && q.MemberRead && q.MemberSend
+	c.NotificationSend = c.PrivateNotifications && r.Agent == "codex" && q.NotificationSend && c.ManualSend
 	return c
 }
 
@@ -66,10 +68,10 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 		return false
 	}
 	c := q.MemberInput(r)
-	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead || j.Tools == MemberSendTools && (!q.MemberSend || r.Agent != "codex") {
+	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
 		return false
 	}
-	if j.Tools == NotificationSendTools && !c.NotificationSend {
+	if j.Tools == MemberSendTools && !c.ManualSend || j.Tools == NotificationSendTools && !c.NotificationSend {
 		return false
 	}
 	if j.Work != "" && !c.WorkRecovery {

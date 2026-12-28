@@ -925,7 +925,19 @@ TEAMX_REMOTE_MEMBER_REAL=claude-lark-read TEAMX_MEMBER_LARK_READ_INPUT=/absolute
 
 [飞书群消息逐次确认发送](../internal/room/remote_member_send_real_test.go)在 macOS 上先用本地 CLI 夹具运行 `go test -tags=integration ./internal/room -run '^TestRemoteMember(GroupSend|NotificationSend)$' -count=1`，不使用真实账号或模型。
 
-真实验收会付费调用 Codex，并以本人身份向指定群发送一条文字。仅在用户分别授权模型、目标账号、群、正文、一次发送和只读核对后运行。沿用 D4a 的隔离子 shell、D4b 的私有绝对路径 `TEAMX_D4B_OUTPUT` 和本机 `/opt/homebrew/bin/lark-cli`。将 `profile`、`expected_user_id`、`group_id`、`group_name`、`body` 和 `dispatch_record` 写入私有 JSON。最后一项是本次授权独占的、尚不存在的绝对文件路径。两轮之间由用例核对草稿并代入已授权的确认。保留派发文件和独立回执，出现中断时先核对原记录，不换路径重发。
+要单独核对 Claude Code 2.1.132 在原会话恢复后的 MCP 注册、调用 ID 和参数，可运行以下用例。它使用真实 CLI、本地固定响应和模拟工具结果，不需要真实模型或飞书账号。
+
+```sh
+TEAMX_A8A_CLAUDE="$HOME/.local/bin/claude" go test -tags=e2e -count=1 -v ./builtin/agents/claude -run '^TestClaudeManualSendTools$'
+```
+
+真实验收会付费调用所选模型，并以本人身份向指定群发送一条文字。仅在用户分别授权模型、目标账号、群、正文、一次发送和只读核对后运行。沿用 D4a 的隔离子 shell、D4b 的私有绝对路径 `TEAMX_D4B_OUTPUT` 和本机 `/opt/homebrew/bin/lark-cli`。将 `profile`、`expected_user_id`、`group_id`、`group_name`、`body` 和 `dispatch_record` 写入私有 JSON。最后一项是本次授权独占的、尚不存在的绝对文件路径。两轮之间由用例先核对草稿。Codex 用例代入已授权的确认。Claude Code 用例还需在交互终端查看原草稿，人工单独输入 `确认发送`，其他输入均停止。保留派发文件和独立回执，出现中断时先核对原记录，不换路径重发。
+
+只运行获准的一端。Claude Code 需设置 `TEAMX_A8A_CLAUDE` 和 `TEAMX_A8A_CONFIG`，使用 2.1.132 和已授权的 OpenCSG 模型。两端均在重开服务后独立读取原群，核对唯一匹配项与原生回执。
+
+```sh
+TEAMX_REMOTE_MEMBER_REAL=claude-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
+```
 
 ```sh
 TEAMX_REMOTE_MEMBER_REAL=codex-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m

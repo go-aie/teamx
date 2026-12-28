@@ -30,12 +30,13 @@ const remoteMemberGuide = remoteMemberCommon + `No shared files, platform access
 
 // Resolve the native name for this turn without changing the frozen session guide.
 func (r memberRuntimeBinding) roomReplyHint(direct bool) string {
-	send := membertools.Send
+	prefix := ""
 	if r.backend == link.Claude {
-		send = membertools.MCPPrefix + send
+		prefix = membertools.MCPPrefix
 	}
+	send := prefix + membertools.Send
 	if direct && r.tools == toolsRoomSend {
-		return "Use send(text) for your reply or propose_send for a group draft awaiting confirmation. Both reach the human. If asked to stay silent, do not send."
+		return "Use " + send + "(text) for your reply or " + prefix + membertools.ProposeSend + " for a group draft awaiting confirmation. Both reach the human. If asked to stay silent, do not send."
 	}
 	if direct {
 		return "Reply channel for this private conversation: only " + send + "(text) reaches the human. Use it once for your answer, even for a short reply. If asked to stay silent, do not send."
@@ -100,7 +101,7 @@ func (m *roomManager) selectMemberDevice(device, runtime string, reads, sends bo
 		}
 		runner.MemberReads = true
 		if sends {
-			if !s.MemberSend || runner.Kind != "codex" || !m.memberSendsAvailable() {
+			if !s.MemberInput().ManualSend || !m.memberSendsAvailable() {
 				return RunnerConfig{}, remoteChoice{}, invalidField("member_sends", "当前设备或服务不支持逐次确认的群消息发送。")
 			}
 			runner.MemberSends = true
@@ -194,8 +195,8 @@ func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
 	if v.Issue == "" && reportedChoice(s).Backend != f.choice.Backend {
 		v.Issue = "实例后端已变化，请恢复原配置"
 	}
-	if f.memberSends && v.Issue == "" && !s.MemberSend {
-		v.Issue = "请升级原设备的 TeamX Worker 以恢复逐次确认发送"
+	if f.memberSends && v.Issue == "" && !s.MemberInput().ManualSend {
+		v.Issue = "原实例不支持逐次确认发送，请检查 TeamX Worker 和运行时版本"
 	}
 	if f.memberReads && v.Issue == "" && !s.MemberRead {
 		v.Issue = "请升级原设备的 TeamX Worker 以恢复只读会话"

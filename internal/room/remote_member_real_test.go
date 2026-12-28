@@ -153,7 +153,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		return
 	}
 	notificationSend := mode == "codex-lark-notification-send"
-	larkSend := mode == "codex-lark-send" || notificationSend
+	larkSend := mode == "codex-lark-send" || mode == "claude-lark-send" || notificationSend
 	readFixture := mode == "codex-lark-read-fixture" || mode == "claude-lark-read-fixture"
 	if readFixture {
 		mode = strings.TrimSuffix(mode, "-fixture")
@@ -247,7 +247,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	fresh := threshold || fallback || mode == "codex-fresh" || mode == "claude-fresh" || mode == "claude-missing-fresh"
 	recovery := codexDM && mode == "codex-resume" || auto || mode == "claude-resume" || fresh || missing
 	mixedRooms := mode == "claude-group" || mode == "mixed-members"
-	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-lark-read" || mixedRooms)
+	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-lark-read" || mode == "claude-lark-send" || mixedRooms)
 	var runtime string
 	if claude {
 		runtime = "writer"
@@ -647,7 +647,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			t.Log("platform events", counts)
 		}()
 		if larkSend {
-			runLarkMemberSend(t, &d, sample, notificationSend)
+			runLarkMemberSend(t, &d, sample, runtime, notificationSend)
 			mu.Lock()
 			defer mu.Unlock()
 			tools := link.MemberSendTools
@@ -655,6 +655,14 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 				tools = link.NotificationSendTools
 				if counts["proof"] != 3 {
 					t.Fatal("expected only Room instruction, target group and human confirmation")
+				}
+			}
+			if !notificationSend && counts["proof"] != 2 {
+				t.Fatal("expected one request and one confirmation")
+			}
+			for _, j := range jobs {
+				if j.Runtime != runtime || (j.Backend == link.Claude) != claude {
+					t.Fatal("unexpected sending instance")
 				}
 			}
 			if counts["propose_send"] != 1 || counts["send_approved"] != 1 || counts["send"] != 1 || len(jobs) != 2 || jobs[0].Tools != tools || jobs[1].Tools != tools {

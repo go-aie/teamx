@@ -171,9 +171,8 @@ func privateReply(r *http.Request) *http.Response {
 	return out
 }
 
-// The model may ignore a reminder. Once it actually takes a page, losing
-// confirmation must instead leave a durable, post-release interruption.
-func TestClaudeRunningInput(t *testing.T) {
+func localClaudeRuntime(t *testing.T) Runtime {
+	t.Helper()
 	binary := os.Getenv("TEAMX_A8A_CLAUDE")
 	if binary == "" {
 		t.Skip("requires Claude Code " + Version)
@@ -186,6 +185,13 @@ func TestClaudeRunningInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return runtime
+}
+
+// The model may ignore a reminder. Once it actually takes a page, losing
+// confirmation must instead leave a durable, post-release interruption.
+func TestClaudeRunningInput(t *testing.T) {
+	runtime := localClaudeRuntime(t)
 	for _, mode := range []string{"unread", "lost-proof"} {
 		t.Run(mode, func(t *testing.T) {
 			old := http.DefaultTransport
@@ -252,5 +258,69 @@ func TestClaudeRunningInput(t *testing.T) {
 				t.Fatal("accepted as ordinary work")
 			}
 		})
+	}
+}
+
+// Exercise the CLI's actual MCP registration and native tool_use IDs across
+// a resume. The model responses and all business results stay local.
+func TestClaudeManualSendTools(t *testing.T) {
+	runtime := localClaudeRuntime(t)
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	l := agent.Launch{StateDir: filepath.Join(t.TempDir(), "session"), Workspace: t.TempDir(), Instructions: "Use the approved group tools.", TurnTimeout: 30 * time.Second}
+	var previous *agent.ClosedPage
+	type call struct{ name, args string }
+	for _, turn := range []struct {
+		body  string
+		tools []call
+	}{
+		{"请发一条群消息", []call{{"propose_send", `{"body":"正文","chat_id":"oc_group","entry":"account"}`}}},
+		{"确认发送", []call{{"send_approved", "{}"}, {"check_send", "{}"}}},
+	} {
+		var requests, calls atomic.Int32
+		var confirmed atomic.Bool
+		http.DefaultTransport = localGateway(func(r *http.Request) (*http.Response, error) {
+			i := int(requests.Add(1)) - 1
+			if i >= len(turn.tools) {
+				return privateReply(r), nil
+			}
+			v := turn.tools[i]
+			return toolReply("toolu_"+v.name, v.name, v.args), nil
+		})
+		f := Factory{Runtime: runtime, Request: digest(rand.Text()), Tools: membertools.RoomSendV1(),
+			Authorize: func(context.Context) error {
+				if !confirmed.Load() {
+					return errProof
+				}
+				return nil
+			},
+			Call: func(_ context.Context, id, name, args string) (string, error) {
+				i := int(calls.Add(1)) - 1
+				if !confirmed.Load() || i >= len(turn.tools) || id != "toolu_"+name || turn.tools[i] != (call{name, args}) {
+					t.Error("unexpected MCP call", id, name, args)
+					return "", errProof
+				}
+				return "ok", nil
+			}}
+		c, err := f.Open(t.Context(), l, previous != nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callID := rand.Text()
+		p := &agent.RoomPage{Call: callID, Previous: previous, Read: func(context.Context) (agent.PageContent, error) {
+			return agent.PageContent{Body: turn.body}, nil
+		}, Confirm: func(_ context.Context, id, body string) error {
+			if id != callID || body != turn.body {
+				return errProof
+			}
+			confirmed.Store(true)
+			return nil
+		}}
+		_, err = c.(agent.PageComponent).RunPage(t.Context(), nil, p)
+		_, exit := MemberExit(l.StateDir, f.Request)
+		if err != nil || exit != nil || int(calls.Load()) != len(turn.tools) || requests.Load() != calls.Load()+1 {
+			t.Fatal("manual send tools", err, exit, requests.Load(), calls.Load())
+		}
+		previous = &agent.ClosedPage{Call: p.Call, BodySHA256: digest(turn.body)}
 	}
 }

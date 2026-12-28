@@ -295,7 +295,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
             if (d.ReadDM) readDevices.add(key);
             const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
             const hint = [r.Runtime && label + (claude ? " · OpenCSG" : " · OpenAI"), r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
-            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice, sends:d.SendDM && !claude});
+            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice, sends:r.SendDM});
           }
         }
       }

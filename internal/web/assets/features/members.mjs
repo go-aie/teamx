@@ -316,7 +316,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const title = member.runner.member_sends ? "平台查询与群消息发送" : "平台只读查询";
     $("agent-platform-title").textContent = title;
     area.setAttribute("aria-label",title);
-    $("agent-read-notice").textContent = `开启后，该账号的查询结果将交给「${device}」上的 ${member.runner.kind === "claude" ? "Claude Code 和 OpenCSG" : "Codex 及其模型服务"}。可随时在此停用，已交付的内容无法收回。`;
+    const shared = member.runner.member_sends ? "查询结果、草稿和发送回执" : "查询结果";
+    $("agent-read-notice").textContent = `开启后，该账号的${shared}将交给「${device}」上的 ${member.runner.kind === "claude" ? "Claude Code 和 OpenCSG" : "Codex 及其模型服务"}。可随时在此停用，已交付的内容无法收回。`;
     const status = $("agent-read-status");
     if (!v || !toolsCurrent(v) || !v.cli || !ws?.allPlatforms) {
       status.textContent = v?.cliReadState?.error || ws?.platformsConnected === false ? "账号状态不可用，请刷新。" : "正在读取账号…";

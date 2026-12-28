@@ -92,7 +92,7 @@ func (f remoteFactory) accepts(s server.Status) bool {
 		return false
 	}
 	if f.member != (MemberIdentity{}) {
-		return s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead) && (!f.memberSends || s.MemberSend && f.choice.Backend == "")
+		return s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead) && (!f.memberSends || s.MemberInput().ManualSend)
 	}
 	return f.choice.Backend == "" && s.Hello.Scope.AllowsRepository(f.repo)
 }
@@ -159,7 +159,7 @@ func readRemote(dir string) (remoteSession, error) {
 	if v.Member != "" {
 		text := v.Tools == link.MemberTools
 		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" ||
-			!text && v.Tools != link.MemberReadTools && (v.Tools != link.MemberSendTools || v.Choice.Backend != "") {
+			!text && v.Tools != link.MemberReadTools && v.Tools != link.MemberSendTools {
 			return v, ErrIdentity
 		}
 		if p := v.Page; p != nil {

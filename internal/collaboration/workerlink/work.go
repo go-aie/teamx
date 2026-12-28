@@ -118,11 +118,12 @@ func (s Scope) AllowsJob(j Job) bool {
 		}
 	}
 	if j.Tools != "" {
-		send := j.Tools == MemberSendTools || j.Tools == NotificationSendTools
-		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && (!send || j.Backend != "") {
+		manual := j.Tools == MemberSendTools
+		notification := j.Tools == NotificationSendTools && j.Backend == ""
+		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && !manual && !notification {
 			return false
 		}
-		if j.Recovery != nil && !(j.Tools == NotificationSendTools && j.SelectionRecovery() && j.Resume) {
+		if j.Recovery != nil && !(notification && j.SelectionRecovery() && j.Resume) {
 			return false
 		}
 	}

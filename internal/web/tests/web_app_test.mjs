@@ -4413,7 +4413,7 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.match(hint.textContent,/推理强度配置 high/);
   const choice={...device.Choice,runtime:"work"};
   const writer={backend:"claude",runtime:"writer",model:"text",effort:""};
-  device.Runtimes=[{Runtime:"personal",Failure:"login"},{Runtime:"work",Ready:true,Model:device.Model,Effort:"high",Choice:choice},
+  device.Runtimes=[{Runtime:"personal",Failure:"login"},{Runtime:"work",Ready:true,Model:device.Model,Effort:"high",Choice:choice,SendDM:true},
     {Runtime:writer.runtime,Backend:writer.backend,Ready:true,Model:writer.model,Choice:writer}];
   device.Used=1;
   await refresh.emit("click");
@@ -4431,6 +4431,15 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(ui.el("direct-sends").checked,false);
   ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");
   assert.equal(ui.el("direct-sends-option").hidden,true);
+  device.Runtimes[2].SendDM=true;
+  await refresh.emit("click");
+  assert.equal(ui.el("direct-sends-option").hidden,false);
+  assert.equal(ui.el("direct-sends").checked,false);
+  ui.el("direct-sends").checked=true;
+  device.Runtimes[2].SendDM=false;
+  await refresh.emit("click");
+  assert.equal(ui.el("direct-sends-option").hidden,true);
+  assert.equal(ui.el("direct-sends").checked,false);
   select.value=device.ID+"/work";await select.emit("change");
   assert.equal(ui.el("direct-reads").checked,false);
   ui.el("direct-reads").checked=true;await ui.el("direct-reads").emit("change");

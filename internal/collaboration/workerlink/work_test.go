@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(ClaudeRunningInputHeader) != ClaudeRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(NotificationSendHeader) != NotificationSendTools || r.Header.Get(MemberSendHeader) != MemberSendTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(ClaudeRunningInputHeader) != ClaudeRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(NotificationSendHeader) != NotificationSendTools || r.Header.Get(MemberSendHeader) != MemberSendTools || r.Header.Get(ClaudeSendHeader) != MemberSendTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, ClaudeRunning: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberSend: true, NotificationSend: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, ClaudeRunning: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberSend: true, ClaudeSend: true, NotificationSend: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -41,7 +41,7 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 	}
 }
 
-func TestGroupSendRequiresCodexAndBothOffers(t *testing.T) {
+func TestGroupSendRequiresSelectedRuntimeOffers(t *testing.T) {
 	job := Job{Member: "member", Tools: MemberSendTools}
 	report := &Report{Agent: "codex", Version: "0.179.0"}
 	for _, q := range []MemberOffer{{MemberRead: true}, {MemberSend: true}, {MemberRead: true, MemberSend: true}} {
@@ -64,10 +64,25 @@ func TestGroupSendRequiresCodexAndBothOffers(t *testing.T) {
 	if q.AllowsInput(&Report{Agent: "codex", Version: "0.180.0"}, combined) {
 		t.Fatal("unverified runtime")
 	}
-	job.Backend = Claude
-	offer := MemberOffer{MemberRead: true, MemberSend: true}
-	if offer.AllowsInput(&Report{Agent: Claude, Version: claudeRunningVersion}, job) {
-		t.Fatal("send on unsupported backend")
+	job.Backend, job.Runtime = Claude, "writer"
+	claude := &Report{Agent: Claude, Version: "2.1.132"}
+	if q.AllowsInput(claude, job) {
+		t.Fatal("legacy Codex offer enabled Claude sending")
+	}
+	q.ClaudeSend = true
+	if !q.AllowsInput(claude, job) || q.AllowsInput(report, job) || q.AllowsInput(&Report{Agent: Claude, Version: "other"}, job) {
+		t.Fatal("wrong manual send runtime")
+	}
+	for _, flag := range []*bool{&q.MemberRead, &q.MemberSend} {
+		*flag = false
+		if q.AllowsInput(claude, job) {
+			t.Fatal("incomplete manual send offer", q)
+		}
+		*flag = true
+	}
+	combined.Backend, combined.Runtime = Claude, job.Runtime
+	if q.AllowsInput(claude, combined) {
+		t.Fatal("manual send granted notification actions")
 	}
 }
 
