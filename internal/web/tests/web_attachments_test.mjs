@@ -22,6 +22,23 @@ function controller(options = {}) {
   return {draft, model, revoked, requests};
 }
 
+const materialLimits = {...limits, remote_materials:true, max_attachments:1, mime_types:["image/png"], image_bytes:256*1024, file_bytes:8192};
+test("remote material grants allow a single PNG or TXT without file fallback", async () => {
+  const textOnly = {...materialLimits, max_images:0, mime_types:[]};
+  const allowed = materialLimits;
+  const c = controller();
+  assert.equal(c.model.addFiles([file(), file("x.png", 20, "")],textOnly).length,2);
+  assert.equal(c.model.addFiles([file("x.jpg",10,"image/jpeg"),file("bad.pdf",8,"application/pdf"),file("long.txt",8193,"text/plain")],allowed).length,3);
+  assert.equal(c.requests.length,0);
+  assert.equal(c.model.addFiles([file("doc.txt",8192,"text/plain"), file()],textOnly).length,1);
+  await settle();
+  assert.equal(c.requests[0].item.kind,"file");
+  c.model.remove(c.draft.attachments[0].id);
+  assert.deepEqual(c.model.addFiles([file()],allowed),[]);
+  assert.equal(c.requests[1].item.kind,"image");
+  c.model.dispose();
+});
+
 test("upload completion order never changes image order; retries reuse identity and removal releases URLs", async () => {
   const waits = [], calls = [];
   const c = controller({upload:(identity, operator, item, image, signal) => {
@@ -216,7 +233,11 @@ async function imageApp({failUpload=false,failSend=false,saved=new Map(),mode="m
       const catalog = await original(path,body);
       return {...catalog,default_assistant:{...info,status:"ready"},rooms:catalog.rooms.map(room=>({...room,is_direct:true,members:[{id:"a",name:"个人助理"}]}))};
     }
-    if (path.startsWith("/v1/info?")) return {...info,attachments:limits};
+    if (path === "/v1/rooms" && mode === "device-materials") {
+      const catalog = await original(path,body);
+      return {...catalog,rooms:catalog.rooms.map(room=>({...room,is_direct:true,remote_codex:true,member_materials:true}))};
+    }
+    if (path.startsWith("/v1/info?")) return {...info,attachments:mode === "device-materials" ? materialLimits : limits};
     if (path === "/v1/attachments/state") { reads.push(body); return {attachments:body.ids.map(id=>({id,status:"available",attachment:descriptor({id})}))}; }
     if (path === "/v1/send") { api.calls.push({path,body:structuredClone(body)}); if(failSend)throw Error("lost receipt");return {seq:1}; }
     return original(path,body);
@@ -307,8 +328,15 @@ test("OS picker return retains selected files even before foreground network rec
   assert.equal(ui.el("send").disabled,true);
 });
 
-for (const mode of ["single", "default-direct"]) test(`${mode} composer uploads and sends an image through the shared contract`, async () => {
+for (const mode of ["single", "default-direct", "device-materials"]) test(`${mode} composer uploads and sends an image through the shared contract`, async () => {
   const {ui,api,uploads}=await imageApp({mode});
+  if (mode === "device-materials") {
+    assert.equal(ui.el("compose-more").hidden,false);
+    assert.equal(ui.el("attachment-input").accept,"image/png,.txt");
+    assert.match(ui.el("attachment-status").textContent,/所选设备和模型服务/);
+    assert.equal(ui.el("plan-tasks").hidden,true);
+    assert.equal(ui.el("workspace-trigger").hidden,true);
+  }
   assert.equal(ui.el("compose-more").disabled,false);assert.equal(ui.el("send").disabled,false);
   await ui.el("compose").emit("submit");
   const sent=api.calls.find(call=>call.path==="/v1/send").body;

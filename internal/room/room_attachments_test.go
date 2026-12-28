@@ -526,3 +526,32 @@ func TestRoomAttachmentsRetryReplacesInterruptedReceiverWithinQuota(t *testing.T
 		t.Fatal(count, err)
 	}
 }
+
+func TestRemoteMemberMaterialLimits(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	saveTestRoom(t, s)
+	s.attachmentStorage().limits = memberMaterialLimits(imageMaterialConfig{})
+	s.attachmentStorage().acceptsMaterial = func(bool) bool { return true }
+	txt := strings.Repeat("a", memberTextBytes)
+	for i, tc := range []struct{ name, data string }{
+		{"wrong.pdf", "data"}, {"empty.txt", ""}, {"nul.txt", "x\x00"}, {"bad.txt", "\xff"}, {"large.txt", txt + "b"}, {"valid.TXT", txt},
+	} {
+		id := fmt.Sprintf("file_%032x", i+1)
+		_, err := s.uploadAttachment(t.Context(), humanCaller.ID, id, tc.name, strings.NewReader(tc.data))
+		if (err == nil) != (tc.name == "valid.TXT") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if memberTextFile("../outside.txt", "x") || memberTextFile("out\\file.txt", "x") {
+		t.Fatal("accepted output path")
+	}
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range [][]byte{jpg.Bytes(), append(attachmentTestPNG(t, false), make([]byte, memberPNGBytes)...)} {
+		if _, err := s.uploadAttachment(t.Context(), humanCaller.ID, attachmentTestID(i+1), "input.png", bytes.NewReader(b)); err == nil {
+			t.Fatal("accepted unsupported or oversized image", i)
+		}
+	}
+}

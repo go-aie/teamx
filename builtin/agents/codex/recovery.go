@@ -6,9 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 func SupportsPageRecovery(version string) bool { return version == "0.179.0" }
@@ -25,7 +27,8 @@ type PageRecovery struct {
 // RecoverPage checks the settled generation before the device replaces
 // its exit receipt. No app-server is started during this check.
 func (f factory) RecoverPage(p PageRecovery, authorize func(context.Context) error) (agent.Factory, bool, error) {
-	if authorize == nil || !f.inject || !f.reuse || f.tool == nil || f.checkedAccount == "" || !SupportsPageRecovery(f.expected.Version) {
+	materials := SupportsRoomMaterials(f.expected.Version) && slices.Equal(f.tools, membertools.RoomMaterialsV1())
+	if authorize == nil || !f.inject || !f.reuse || f.tool == nil || f.checkedAccount == "" || !SupportsPageRecovery(f.expected.Version) && !materials {
 		return nil, false, errProof
 	}
 	owner, err := lock(p.StateDir)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -146,10 +147,12 @@ func (p Preferences) Check(ctx context.Context, binary, auth string, full bool) 
 	return r, err
 }
 
-func (s Selection) checkAvailable(server *server) error {
+// A missing modality declaration must not imply image support.
+func (s Selection) checkAvailable(server *server) (images bool, err error) {
 	var page struct {
 		Data []struct {
 			Model                     string
+			InputModalities           []string
 			SupportedReasoningEfforts []struct {
 				Effort string `json:"reasoningEffort"`
 			}
@@ -159,7 +162,7 @@ func (s Selection) checkAvailable(server *server) error {
 	params := object{"limit": 100}
 	for {
 		if err := server.call("model/list", params, &page); err != nil {
-			return err
+			return false, err
 		}
 		for _, m := range page.Data {
 			if m.Model != s.Model {
@@ -167,15 +170,16 @@ func (s Selection) checkAvailable(server *server) error {
 			}
 			for _, level := range m.SupportedReasoningEfforts {
 				if level.Effort == s.Effort {
-					return nil
+					return slices.Contains(m.InputModalities, "image"), nil
 				}
 			}
-			return errors.New("Codex 未列出此模型的 model_reasoning_effort，请选择该模型支持的强度")
+			return false, errors.New("Codex 未列出此模型的 model_reasoning_effort，请选择该模型支持的强度")
 		}
 		if page.NextCursor == "" || params["cursor"] == page.NextCursor {
-			return errors.New("Codex 未列出此 model，请选择当前账号可用的模型")
+			return false, errors.New("Codex 未列出此 model，请选择当前账号可用的模型")
 		}
 		params["cursor"] = page.NextCursor
+		page.Data = nil
 		page.NextCursor = ""
 	}
 }

@@ -8,6 +8,7 @@ const claudeMemberVersion = "2.1.132"
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
+	Materials, Images                                  bool
 	WorkRecovery                                       bool
 	Inbox, Selection, SelectionRecovery                bool
 	Transfer, BoundResume, RunningInput                bool
@@ -35,6 +36,8 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	case "codex":
 		// One protocol covers both the bound reproof and replacement.
 		// A mixed selection still requires the original Codex thread.
+		c.Materials = q.Materials && q.WorkRecovery && r.Model != "" && r.Effort != "" && codex.SupportsRoomMaterials(r.Version)
+		c.Images = c.Materials && r.Images
 		c.Transfer = q.MemberInbox && q.CodexRecovery && codex.SupportsPageRecovery(r.Version)
 		c.BoundResume = c.Transfer
 		c.PrivateNotifications = r.Version == "0.179.0"
@@ -68,6 +71,9 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 		return false
 	}
 	c := q.MemberInput(r)
+	if j.Tools == MemberMaterials {
+		return c.Materials && j.Model == r.Model && j.Effort == r.Effort && j.Inbox == nil && !j.RunningInput && j.Selection == "" && (j.Recovery == nil || j.Resume)
+	}
 	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
 		return false
 	}

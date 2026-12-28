@@ -43,10 +43,12 @@ func (v remoteSession) isolatedPage(st server.Status) bool {
 
 func (v remoteSession) matchesInterruptedExit(st server.Status) bool {
 	p := v.Page
-	return p != nil && p.Interrupted != nil && v.Started && v.Tools == link.MemberTools &&
+	caps := st.MemberInput()
+	supported := v.Tools == link.MemberTools && caps.WorkRecovery || v.Tools == link.MemberMaterials && caps.Materials
+	return p != nil && p.Interrupted != nil && v.Started && supported &&
 		(v.Operation == "" || v.Operation == p.Interrupted.Operation && v.Request == p.Interrupted.Request) &&
 		v.matchesMemberDevice(st) &&
-		st.Runtime == v.Choice.Runtime && st.MemberInput().WorkRecovery && st.MemberExitMatches(v.Member, *v.interruptedRecovery())
+		st.Runtime == v.Choice.Runtime && st.MemberExitMatches(v.Member, *v.interruptedRecovery())
 }
 
 // On Server restart the original Worker may still be returning its receipt.
@@ -295,7 +297,11 @@ func (s *service) interruptedRequest(p *memberCheckpoint, w workContinuation) (s
 			continue
 		}
 		if m.AuthorMembershipID == id.MembershipID && m.Author == agentCallerIdentity(id).Author && m.ordinary() {
-			request.Published = append(request.Published, projectRoomMessage(m))
+			msg := projectRoomMessage(m)
+			for i := range msg.Attachments {
+				msg.Attachments[i].Save = ""
+			}
+			request.Published = append(request.Published, msg)
 		} else if m.Seq > p.Through && room.deliverable(m, id) {
 			return "", nil, errors.New("new input requires reconciliation before continuing the saved request")
 		}

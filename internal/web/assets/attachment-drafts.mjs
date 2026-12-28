@@ -111,7 +111,12 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
     const errors = [], max = limits.max_attachments ?? limits.max_images;
     for (const file of files) {
       if (draft.attachments.length >= max) { errors.push(`每条消息最多 ${max} 个附件。`); break; }
-      const image = limits.mime_types.includes(file.type) || (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name));
+      const image = file.type ? limits.mime_types.includes(file.type)
+        : limits.remote_materials ? limits.mime_types.includes("image/png") && /\.png$/i.test(file.name)
+        : /\.(png|jpe?g|webp)$/i.test(file.name);
+      if (limits.remote_materials && !image && !/\.txt$/i.test(file.name)) {
+        errors.push(limits.max_images ? "当前私信仅支持 PNG 图片和 UTF-8 TXT 文件。" : "当前私信仅支持 UTF-8 TXT 文件。"); continue;
+      }
       if (!file.size) { errors.push(`${file.name} 是空文件。`); continue; }
       if (!image) {
         if (!limits.file_bytes) { errors.push("当前会话仅支持 PNG、JPEG 或 WebP 图片。"); continue; }
@@ -126,6 +131,7 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
       else if (images.reduce((sum, item) => sum + item.size, 0) + file.size > limits.total_bytes) {
         error = `图片总大小不能超过 ${formatBytes(limits.total_bytes)}。`;
       }
+      if (error && limits.remote_materials) { errors.push(error); continue; }
       if (error && (!limits.file_bytes || file.size > limits.file_bytes)) {
         const fileLimit = limits.file_bytes ? `作为文件添加也不能超过 ${formatBytes(limits.file_bytes)}。` : "";
         errors.push(`${file.name}：${error}${fileLimit}`); continue;
@@ -136,7 +142,7 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
   }
   function canAddAsFile(id, limits) {
     const data = local.get(id);
-    return !disposed && !draft.pending && data?.file?.size <= limits?.file_bytes &&
+    return !limits?.remote_materials && !disposed && !draft.pending && data?.file?.size <= limits?.file_bytes &&
       (data.status === "confirm-file" || data.imageRejected);
   }
   function asFile(id, limits) {

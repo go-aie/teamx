@@ -163,11 +163,22 @@ func injectedBody(r io.Reader, id, version, call string, audit bool) (string, er
 		if q.ID != call {
 			continue
 		}
-		var content []struct{ Type, Text string }
-		if record.Type != "response_item" || q.Type != "message" || q.Role != "user" || json.Unmarshal(q.Content, &content) != nil || len(content) != 1 || content[0].Type != "input_text" || content[0].Text == "" {
+		var content []struct {
+			Type, Text string
+			Image      string `json:"image_url"`
+		}
+		if record.Type != "response_item" || q.Type != "message" || q.Role != "user" || json.Unmarshal(q.Content, &content) != nil || len(content) < 1 || len(content) > 2 || content[0].Type != "input_text" || content[0].Text == "" || strings.ContainsRune(content[0].Text, 0) || content[0].Image != "" {
 			return "", errProof
 		}
-		body = content[0].Text
+		page := agent.PageContent{Body: content[0].Text}
+		if len(content) == 2 {
+			png, ok := strings.CutPrefix(content[1].Image, pngURL)
+			if content[1].Type != "input_image" || content[1].Text != "" || !ok || png == "" {
+				return "", errProof
+			}
+			page.PNG = png
+		}
+		body = page.ReceiptBody()
 	}
 	if lines.Err() != nil || body == "" {
 		return "", errProof
@@ -176,8 +187,18 @@ func injectedBody(r io.Reader, id, version, call string, audit bool) (string, er
 }
 
 func injectMessage(s *server, id, call, body string) error {
+	return injectContent(s, id, call, agent.PageContent{Body: body})
+}
+
+const pngURL = "data:image/png;base64,"
+
+func injectContent(s *server, id, call string, page agent.PageContent) error {
 	var r object
-	msg := object{"type": "message", "role": "user", "id": call, "content": []object{{"type": "input_text", "text": body}}}
+	content := []object{{"type": "input_text", "text": page.Body}}
+	if page.PNG != "" {
+		content = append(content, object{"type": "input_image", "image_url": pngURL + page.PNG})
+	}
+	msg := object{"type": "message", "role": "user", "id": call, "content": content}
 	return s.call("thread/inject_items", object{"threadId": id, "items": []object{msg}}, &r)
 }
 
@@ -258,7 +279,7 @@ func (w *worker) injectPage(s *server, call string, content agent.PageContent) e
 		return err
 	}
 	start := time.Now()
-	err := injectMessage(s, w.v.Thread, call, content.Body)
+	err := injectContent(s, w.v.Thread, call, content)
 	w.elapsed("inject", start)
 	return err
 }
@@ -268,7 +289,7 @@ func (w *worker) bindPage(call string, content agent.PageContent, read *inboxRec
 	w.v.Inbox = read
 	w.v.PendingWork = false
 	w.v.HistorySHA256 = ""
-	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.Body)
+	w.v.Turn, w.v.Call, w.v.BodySHA256 = "", call, hashText(content.ReceiptBody())
 	w.v.Ready, w.v.AwaitingProof, w.v.More = false, true, content.More
 	return w.save()
 }

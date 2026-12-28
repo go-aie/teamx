@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 func verifyInjected(r io.Reader, id, call, body string, audit bool) error {
@@ -25,6 +27,19 @@ func TestInjectedRecord(t *testing.T) {
 	for _, log := range []string{head + item, head + item + settings} {
 		if err := proof(log); err != nil {
 			t.Fatal(err)
+		}
+	}
+	image := strings.Replace(item, `}]}`, `},{"type":"input_image","image_url":"data:image/png;base64,YWJj"}]}`, 1)
+	page := agent.PageContent{Body: "中文🙂\n", PNG: "YWJj"}
+	fake := strings.Replace(item, `\n"`, `\n\u0000`+strings.Split(page.ReceiptBody(), "\x00")[1]+`"`, 1)
+	for _, log := range []string{image, item, fake,
+		strings.Replace(image, "YWJj", "YWJk", 1),
+		strings.Replace(image, "image/png", "image/jpeg", 1),
+		strings.Replace(image, "input_image", "input_text", 1),
+	} {
+		err := verifyInjected(strings.NewReader(head+log), "thread", "call", page.ReceiptBody(), false)
+		if (err == nil) != (log == image) {
+			t.Errorf("image receipt mismatch %v", err)
 		}
 	}
 	const started = `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n"

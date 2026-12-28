@@ -107,6 +107,7 @@ func (h Hello) ValidLimit() bool {
 }
 
 type Report struct {
+	Images                         bool `json:",omitempty"`
 	ModelOverride                  bool `json:",omitempty"`
 	EffortOverride                 bool `json:",omitempty"`
 	Agent, Version, Model, Failure string
@@ -138,11 +139,14 @@ const RoomInbox = "room-inbox/v1"
 const NotificationSendHeader = "X-TeamX-Notification-Send"
 const ClaudeSendHeader = "X-TeamX-Claude-Send"
 const MemberSendHeader = "X-TeamX-Member-Send"
+const MaterialsHeader = "X-TeamX-Room-Materials"
+const MemberMaterials = "room-materials/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
 // MemberOffer contains only connection headers. Never serialize these in
 // a v1 request, persist them on a device grant, or treat them as authority.
 type MemberOffer struct {
+	Materials                                                     bool
 	WorkRecovery, ClaudeRunning                                   bool
 	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
 	CodexRecovery, MemberResume, MemberRecovery                   bool
@@ -167,6 +171,8 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
+	// Older servers strictly decode Report. Only send image capability when negotiated.
+	Materials        bool   `json:",omitempty"`
 	ClaudeMembers    bool   `json:",omitempty"`
 	RuntimeList      bool   `json:",omitempty"`
 	ModelPreferences bool   `json:",omitempty"`
@@ -221,6 +227,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 	if action == "connect" || action == "sync" {
 		req.Header.Set(RuntimeHeader, RuntimeProtocol)
 		if c.Hello.ExecutionScope().Members {
+			if c.Materials {
+				req.Header.Set(MaterialsHeader, MemberMaterials)
+			}
 			if c.MemberSelection && c.MemberInbox {
 				req.Header.Set(SelectionHeader, PrivateInbox)
 				if c.SelectionRecovery {

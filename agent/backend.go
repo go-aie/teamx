@@ -4,7 +4,9 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-aie/teamx/internal/identity"
@@ -168,6 +170,8 @@ type CheckRoomUpdate func(context.Context) (*RoomUpdate, error)
 // body through Inbox.Call instead. Both require independent native evidence
 // before Confirm. An unconfirmed page never authorizes work.
 type RoomPage struct {
+	// Authorize rechecks a live grant after receipt, immediately before work.
+	Authorize func(context.Context) error
 	// The host can offer another restricted receive after Confirm. More
 	// describes only the current stream and cannot end selection.
 	Next     *RoomPage
@@ -192,6 +196,17 @@ type RoomInbox struct {
 type PageContent struct {
 	Body string
 	More bool
+	// PNG is the base64 content of the single image on an authorized Room page.
+	PNG string `json:",omitempty"`
+}
+
+// ReceiptBody binds the native text and image without returning image bytes
+// over the proof channel. A JSON page cannot contain a literal NUL.
+func (p PageContent) ReceiptBody() string {
+	if p.PNG == "" {
+		return p.Body
+	}
+	return fmt.Sprintf("%s\x00png:%x", p.Body, sha256.Sum256([]byte(p.PNG)))
 }
 
 type PageComponent interface {

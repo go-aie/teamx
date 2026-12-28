@@ -264,7 +264,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		readProvider = "gmail"
 	}
 	group := mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
-	if !comparison && !claude && mode != "1" && !instances && !interrupt && !reads && !group {
+	if !comparison && !claude && mode != "materials" && mode != "1" && !instances && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
 	root := t.TempDir()
@@ -639,6 +639,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
+	if mode == "materials" {
+		testMemberMaterialsReal(t, d)
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("events", counts)
+		if counts["proof"] != 3 || counts["send"] != 3 || counts["finish"] != 3 || counts["command"] != 0 {
+			t.Error("unexpected material workflow", counts)
+		}
+		return
+	}
 	if larkRead || larkSend {
 		defer func() {
 			mu.Lock()
@@ -2150,4 +2160,21 @@ func checkRunningRestart(t *testing.T, d remoteDM, restart func(), missing, extr
 	}
 	t.Logf("restart to closure=%s", time.Since(start))
 	return original, turns
+}
+
+// Supply the same synthetic PNG and independent answer used in the native
+// comparison. Only the bytes and the question enter the Room.
+func testMemberMaterialsReal(t *testing.T, d remoteDM) {
+	png, err := os.ReadFile(os.Getenv("TEAMX_MEMBER_PNG"))
+	want := os.Getenv("TEAMX_MEMBER_PNG_ANSWER")
+	if err != nil || len(want) != 6 {
+		t.Fatal("provide TEAMX_MEMBER_PNG and its six-digit TEAMX_MEMBER_PNG_ANSWER")
+	}
+	const timeout = 4 * time.Minute
+	d.check(t, time.Now(), d.postMaterial(t, "input.png", png, "请只回复图片中的六位数字。"), want, timeout)
+	code := rand.Text()[:7]
+	doc := "项目编号 " + code + "\n" + strings.Repeat("记录已核对。\n", 320) + "结论 已完成"
+	d.check(t, time.Now(), d.postMaterial(t, "input.txt", []byte(doc), "请按 文件名 项目编号 结论 的顺序，只回复这三个字段的值，用空格分隔。"), "input.txt "+code+" 已完成", timeout)
+	d.check(t, time.Now(), d.post(t, "请交付一个 result.txt 文件，内容只有刚才文档中的项目编号，不加换行。消息正文只写 已交付。"), "已交付", timeout)
+	d.checkDownload(t, "result.txt", code)
 }

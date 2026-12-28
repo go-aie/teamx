@@ -785,7 +785,7 @@
         <label for="direct-backend">执行方式</label>
         <select id="direct-backend" class="field-control"><option value="dsh">DSH</option><option value="codex">私有设备 · 试用</option></select>
         <div id="direct-remote" hidden>
-          <p class="quiet">仅支持文本对话和本私信历史，不同步文件，不使用平台工具。</p>
+          <p class="quiet">附件支持取决于所选设备和模型。启用平台查询后不支持附件。</p>
           <div class="direct-device-heading"><label for="direct-device">设备</label>
             <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" title="刷新设备列表" data-refresh-icon></button>
             <button id="direct-manage" class="text-button" type="button">管理设备</button>
@@ -794,7 +794,7 @@
           <p id="direct-device-hint" class="quiet" role="status"></p>
           <label id="direct-reads-option" class="workspace-check" hidden><input type="checkbox" id="direct-reads">使用平台只读查询，创建后在助理设置中选择账号</label>
           <label id="direct-sends-option" class="workspace-check" hidden><input type="checkbox" id="direct-sends">允许向单个群发送文字，每次须在私信中确认账号、群和正文</label>
-          <p id="direct-device-notice" class="quiet">创建后，私信正文、可见历史和角色指令将发送至所选设备及其使用的模型服务。设备不可更换。</p>
+          <p id="direct-device-notice" class="quiet">私信正文、你发送的附件、可见历史和角色指令将提供给所选设备及其模型服务。不同步设备目录。设备不可更换。</p>
         </div>
       </div>
       <label for="new-room-name"><span id="create-name-label">房间名称</span> <span class="quiet">可选</span></label><input id="new-room-name" maxlength="256" placeholder="默认使用团队名" autocomplete="off" class="field-control">

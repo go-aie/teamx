@@ -669,6 +669,18 @@ go test -race -tags=integration -count=1 ./internal/room -run '^Test(RemoteMembe
 go test -race -tags=integration -count=1 ./internal/agent/dsh ./builtin/agents/dsh -run '^Test(InputBridge|RunningInput|BootSettlement|CloseExitDeterminesResumeEligibility|FailedSession|ProviderFailureAllows|Resume|NormalResume|Factory)'
 ```
 
+[设备私信附件](conversations.zh.md)的受控用例不调用厂商模型，覆盖文件限制、原生证明缺项、撤权、原件变化、原会话续办、发布去重和按消息下载。
+
+```sh
+go test -race -tags=integration -count=1 ./internal/room -run '^TestRemoteMemberMaterial'
+```
+
+真实验收会消耗模型额度。仅在获准后使用同机 Worker 和 Codex 0.180.0，选择预检明确支持图片输入的模型。首轮实测使用 macOS arm64 和 `gpt-6.3-astra / high`。先用原生 Codex 读取一张六位随机数字只出现在像素中的合成 PNG，问题为“请只回复图片中的六位数字。”。用同一张图设置 `TEAMX_MEMBER_PNG`（绝对路径）和 `TEAMX_MEMBER_PNG_ANSWER`（独立记录的六位数字）。下列命令在一条新私信中依次验证图片、自动生成的 TXT 首尾和文件名、交付 TXT 与逐字节下载。测试夹具沿用正常建会时的能力协商，无需更改日常服务。
+
+```sh
+TEAMX_REMOTE_MEMBER_REAL=materials go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=15m
+```
+
 Claude Code 私信用上文[外部成员](#外部成员)的 CLI 和模型配置。以下命令会调用真实模型。`claude-auto-pairs` 交替三组比较原生、正常 Worker、指定复用、手动轮换、自动复用及复用失败后自动换代。自动路径保留实际退避，耗时包含首次等待 15 秒及复用失败后的 1 分钟。`claude-auto-threshold` 单独验证轮数到限。`claude-recovery-faults` 核对旧协议下的原生记录缺失、已发布后中断、发布回包丢失和退出回执未确认。只复验原有四组对照可使用 `claude-recovery-pairs`。可将 `TEAMX_D3A_OUTPUT` 指向私有目录，保留首次中断时的原生会话和检查点，其中包含测试消息。
 
 ```sh

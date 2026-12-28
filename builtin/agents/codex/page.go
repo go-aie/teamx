@@ -39,6 +39,11 @@ func (w *worker) RunPage(ctx context.Context, p []agent.ContentBlock, page *agen
 		return r, errProof
 	}
 	if w.inject {
+		if page.Authorize != nil {
+			previous := w.authorize
+			defer func() { w.authorize = previous }()
+			w.authorize = page.Authorize
+		}
 		w.inbox = page.Inbox != nil
 		// Only a new Call may use a different delivery path. admitInjection
 		// below requires settlement or the original closed-page receipt.
@@ -261,7 +266,7 @@ func (w *worker) receivePage(ctx context.Context, s *server, page *agent.RoomPag
 	if err != nil {
 		return err
 	}
-	if input.Body == "" {
+	if input.Body == "" || input.PNG != "" && !w.SupportsImages() {
 		return errProof
 	}
 	if w.inject {
@@ -281,7 +286,7 @@ func (w *worker) confirmDelivery(ctx context.Context, page *agent.RoomPage, inpu
 	if w.inject {
 		start := time.Now()
 		body, err := w.rolloutBody(page.Call, false)
-		if err != nil || w.v.Call != page.Call || hashText(body) != w.v.BodySHA256 || input.Body != "" && body != input.Body {
+		if err != nil || w.v.Call != page.Call || hashText(body) != w.v.BodySHA256 || input.Body != "" && body != input.ReceiptBody() {
 			return errProof
 		}
 		input.PageContent = agent.PageContent{Body: body, More: w.v.More}

@@ -808,7 +808,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   function showDraft() {
     mentionPicker.close();
-    attachmentsUI.activate(roomsUI.remoteConversation?.());
+    attachmentsUI.activate(roomsUI.remoteConversation?.() && !roomsUI.selectedEntry()?.member_materials);
     $("message-input").value = state.draft.text || "";
     mentionPicker.renderText();
     renderReply();
@@ -918,7 +918,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("restart-discussion").textContent = state.draft.restartStarting || state.restart?.status === "running" ? "重新开始中…" : state.draft.restartRequest ? "核对并重试" : "重新开始";
     $("toggle-add").disabled = !state.connected || discussionBusy();
     $("add-member").disabled = !state.connected || !state.profiles.length || discussionBusy();
-    $("compose-more").hidden = !!roomsUI.remoteConversation?.();
+    $("compose-more").hidden = !!roomsUI.remoteConversation?.() && !roomsUI.selectedEntry()?.member_materials;
     renderRestart(); workspaceUI.renderWorkspace(); attachmentsUI.render(); composerActions.render(); syncComposerLayout();
   }
 

@@ -68,6 +68,7 @@ func probeTimeout(method string) error {
 
 // CheckedRuntime keeps dispatch on the exact installation that passed preflight.
 type CheckedRuntime struct {
+	images                bool
 	choice                Selection
 	required              Selection
 	binary, auth, account string
@@ -76,6 +77,7 @@ type CheckedRuntime struct {
 
 // AccountFingerprint is local to the device. It must not enter a report.
 func (r CheckedRuntime) AccountFingerprint() string { return r.account }
+func (r CheckedRuntime) SupportsImages() bool       { return r.images && SupportsRoomMaterials(r.Version()) }
 func (r CheckedRuntime) Version() string            { return r.id.Version }
 func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
 	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, bind: bind}
@@ -85,7 +87,7 @@ func (r CheckedRuntime) Factory(bind func(agent.Launch) CLI) agent.Factory {
 // per page. The host must bind send to the authorized member operation.
 // Assignment workers always use Factory and the separate receive turn.
 func (r CheckedRuntime) MemberFactory(send func(context.Context, string, string) (string, error)) agent.Factory {
-	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, send: send, inject: true, reuse: true}
+	return factory{choice: r.choice, required: r.required, binary: r.binary, auth: r.auth, expected: r.id, checkedAccount: r.account, send: send, inject: true, reuse: true, images: r.SupportsImages()}
 }
 
 func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool) (err error) {
@@ -137,10 +139,14 @@ func (r *CheckedRuntime) run(ctx context.Context, binary, auth string, full bool
 		if e != nil {
 			return e
 		}
-		if r.choice != DefaultSelection() {
-			if err := r.choice.checkAvailable(s); err != nil {
+		if r.choice != DefaultSelection() || SupportsRoomMaterials(r.Version()) {
+			// The built-in default already passed thread/start. An unavailable
+			// catalog only disables image input for that selection.
+			images, err := r.choice.checkAvailable(s)
+			if err != nil && r.choice != DefaultSelection() {
 				return err
 			}
+			r.images = images
 		}
 		if !full {
 			// Use a separate empty thread. Resuming requires a real turn.

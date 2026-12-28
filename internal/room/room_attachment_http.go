@@ -128,7 +128,7 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		limits := attachmentLimits(s.imageMaterials)
+		limits := s.store.attachmentStorage().limits
 		s.store.mu.Lock()
 		old, lookupErr := s.store.attachmentMeta(id)
 		if lookupErr == nil && old.Operator == caller.ID {

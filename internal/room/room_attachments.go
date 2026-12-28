@@ -44,6 +44,7 @@ type roomAttachmentMeta struct {
 	Attachment RoomAttachment `json:"attachment"`
 }
 type roomAttachmentLimits struct {
+	Materials       bool     `json:"remote_materials,omitempty"`
 	MaxAttachments  int      `json:"max_attachments"`
 	FileBytes       int64    `json:"file_bytes"`
 	MaxImages       int      `json:"max_images"`
@@ -119,7 +120,7 @@ func validRoomAttachments(m RoomMessage) bool {
 	if len(m.Attachments) == 0 {
 		return true
 	}
-	if m.Author.Kind != "human" || m.Source != nil || !m.ordinary() || len(m.Attachments) > roomAttachmentCount {
+	if m.Author.Kind != "human" && (m.Author.Kind != "agent" || m.AuthorMembershipID == "") || m.Source != nil || !m.ordinary() || len(m.Attachments) > roomAttachmentCount {
 		return false
 	}
 	var total int64

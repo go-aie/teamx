@@ -439,7 +439,7 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	case "authorize", "inbox_authorize":
 		// op.authorize ran under the operation lock. This check has no
 		// side effects and must never reuse a previous authorization.
-		if op.job.Backend != link.Claude && !(op.job.CodexPageRecovery() && e.Kind == "authorize") || op.authorize == nil || op.job.Call != e.Call {
+		if op.job.Backend != link.Claude && !((op.job.CodexPageRecovery() || op.job.Tools == link.MemberMaterials) && e.Kind == "authorize") || op.authorize == nil || op.job.Call != e.Call {
 			w.WriteHeader(409)
 			return
 		}

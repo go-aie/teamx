@@ -201,6 +201,7 @@ func configureInstances(c *link.Connector, instances []instance, root string, di
 			if err == nil {
 				checked.Store(&runtime)
 				report.Version = runtime.Version()
+				report.Images = state.Materials && runtime.SupportsImages()
 				if !quiet {
 					fmt.Println(instancePrefix(a.ID) + preferenceSummary(prefs))
 				}

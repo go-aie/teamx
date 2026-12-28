@@ -76,6 +76,15 @@ var roomTextV1 = []Definition{
 // RoomTextV1 returns a private copy in native registration order.
 func RoomTextV1() []Definition { return slices.Clone(roomTextV1) }
 
+// File contents are supplied explicitly. The member cannot name a path
+// on the Worker or Server or redirect delivery to another conversation.
+func RoomMaterialsV1() []Definition {
+	d := RoomTextV1()
+	d[0].Description = "Publish one reply in this private conversation. To deliver a UTF-8 .txt file, include file with name and complete content (up to 8192 bytes). No paths."
+	d[0].Schema = `{"additionalProperties":false,"properties":{"file":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string"},"content":{"type":"string"}},"required":["name","content"]},"reply_to":{"minimum":1,"type":"integer"},"text":{"type":"string"}},"required":["text"],"type":"object"}`
+	return d
+}
+
 func AllowsRoomTextV1(name string) bool {
 	return slices.ContainsFunc(roomTextV1, func(d Definition) bool { return d.Name == name })
 }

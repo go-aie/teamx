@@ -68,10 +68,11 @@ type collaborationSummary struct {
 	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
-	selection     roomSelection
-	RemoteCodex   bool                       `json:"remote_codex,omitempty"`
-	Deletion      *collaborationDeletionView `json:"deletion,omitempty"`
-	Collaboration *collaborationSummary      `json:"collaboration,omitempty"`
+	selection       roomSelection
+	MemberMaterials bool                       `json:"member_materials,omitempty"`
+	RemoteCodex     bool                       `json:"remote_codex,omitempty"`
+	Deletion        *collaborationDeletionView `json:"deletion,omitempty"`
+	Collaboration   *collaborationSummary      `json:"collaboration,omitempty"`
 	roomSummary
 	LastMessagePreview *roomMessagePreview `json:"last_message_preview,omitempty"`
 	Busy               bool                `json:"busy"`
@@ -127,17 +128,19 @@ type roomMemberTarget struct {
 }
 
 type roomSelection struct {
-	MemberChoice  remoteChoice        `json:"member_choice,omitzero"`
-	Group         *roomGroupSelection `json:"group,omitempty"`
-	MemberSends   bool                `json:"member_sends,omitempty"`
-	MemberReads   bool                `json:"member_reads,omitempty"`
-	MemberDevice  string              `json:"member_device,omitempty"`
-	Collaboration bool                `json:"collaboration,omitempty"`
-	IsDirect      bool                `json:"is_direct"`
-	AgentRoleID   string              `json:"agent_role_id,omitempty"`
-	TeamID        string              `json:"team_id,omitempty"`
-	CreateID      string              `json:"create_id"`
-	Name          string              `json:"name,omitempty"`
+	MemberChoice remoteChoice        `json:"member_choice,omitzero"`
+	Group        *roomGroupSelection `json:"group,omitempty"`
+	// Frozen by the server at initial creation, never selected by the client.
+	MemberMaterials bool   `json:"member_materials,omitempty"`
+	MemberSends     bool   `json:"member_sends,omitempty"`
+	MemberReads     bool   `json:"member_reads,omitempty"`
+	MemberDevice    string `json:"member_device,omitempty"`
+	Collaboration   bool   `json:"collaboration,omitempty"`
+	IsDirect        bool   `json:"is_direct"`
+	AgentRoleID     string `json:"agent_role_id,omitempty"`
+	TeamID          string `json:"team_id,omitempty"`
+	CreateID        string `json:"create_id"`
+	Name            string `json:"name,omitempty"`
 }
 
 func (s roomSelection) deviceChoice(i int) remoteChoice {
@@ -674,6 +677,8 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		if e.CreateID != selection.CreateID {
 			continue
 		}
+		// Keep the original tool set on a repeated create, even after a Worker upgrade.
+		selection.MemberMaterials = e.Selection.MemberMaterials
 		if !e.Selection.equal(selection) {
 			return roomSummary{}, ErrConflict
 		}
@@ -1089,7 +1094,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	if req.RoomIdentity != (RoomIdentity{}) || req.Group != nil {
+	if req.RoomIdentity != (RoomIdentity{}) || req.Group != nil || req.MemberMaterials {
 		writeAPIError(w, ErrRequest)
 		return
 	}

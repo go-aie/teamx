@@ -495,6 +495,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 	q.WorkRecovery = r.Header.Get(workerlink.WorkRecoveryHeader) == workerlink.RoomWorkRecovery
 	q.ClaudeRunning = r.Header.Get(workerlink.ClaudeRunningInputHeader) == workerlink.ClaudeRunningInput
 	q.RunningInput = r.Header.Get(workerlink.RunningInputHeader) == workerlink.CodexRunningInput
+	q.Materials = r.Header.Get(workerlink.MaterialsHeader) == workerlink.MemberMaterials
 	q.MemberInbox = r.Header.Get(workerlink.MemberInboxHeader) == workerlink.RoomInbox
 	q.NotificationSend = r.Header.Get(workerlink.NotificationSendHeader) == workerlink.NotificationSendTools
 	q.ClaudeSend = r.Header.Get(workerlink.ClaudeSendHeader) == workerlink.MemberSendTools
@@ -645,7 +646,7 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		default:
 			return result, 404
 		}
-		result = workerlink.State{ClaudeMembers: p.runtimeList && s.Hello.ExecutionScope().Members, RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
+		result = workerlink.State{Materials: p.offer.Materials, ClaudeMembers: p.runtimeList && s.Hello.ExecutionScope().Members, RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

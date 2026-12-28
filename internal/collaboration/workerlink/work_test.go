@@ -221,6 +221,32 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 	if TurnFailure(x) != WorkInterrupted || TurnFailure(errors.New(x.Error())) == WorkInterrupted || TurnFailure(errors.Join(x, ErrAuthorization)) == WorkInterrupted {
 		t.Fatal("unverified failure identified as work exit")
 	}
+	t.Run("material delivery", func(t *testing.T) {
+		job := j
+		job.Recovery = nil
+		job.Tools, job.Model, job.Effort = MemberMaterials, "gpt-6.3-astra", "high"
+		r := Report{Agent: "codex", Version: "0.180.0", Model: job.Model, Effort: job.Effort}
+		offer := MemberOffer{WorkRecovery: true, Materials: true}
+		if !c.Hello.ExecutionScope().AllowsJob(job) || !offer.AllowsInput(&r, job) || c.AllowsInput(&r, job) || offer.AllowsInput(checked, job) {
+			t.Fatal("materials require explicit support from the selected runtime and connection")
+		}
+		other := Report{Agent: "codex", Version: r.Version, Model: "another-model", Effort: "low"}
+		if caps := offer.MemberInput(&other); !caps.Materials || caps.Images {
+			t.Fatal("text files must not require vision", caps)
+		}
+		other.Images = true
+		if !offer.MemberInput(&other).Images {
+			t.Fatal("lost checked image support")
+		}
+		other.Version = "0.179.0"
+		if caps := offer.MemberInput(&other); caps.Materials || caps.Images {
+			t.Fatal("unverified protocol accepted", caps)
+		}
+		job.Model = "gpt-6.1-sol"
+		if offer.AllowsInput(&r, job) {
+			t.Fatal("changed model accepted")
+		}
+	})
 	t.Run("Claude running input", func(t *testing.T) {
 		job := j
 		job.Backend, job.Model = Claude, "model"

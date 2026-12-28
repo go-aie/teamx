@@ -370,9 +370,9 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 		configured := &init.Config.Members[i]
 		if device := configured.Runner.Device; device != "" {
 			if member.ModelSelection != nil || len(member.ToolEnv) != 0 || len(resources) != 0 || !equalWorkspace(w, workspaceConfig{Root: "workspaces"}) {
-				return e, invalidField("members", fmt.Sprintf("成员 %s 仅支持纯文本，不能指定内置模型、工具环境或共享资源。", member.ID))
+				return e, invalidField("members", fmt.Sprintf("设备成员 %s 不能指定内置模型、工具环境或共享资源。", member.ID))
 			}
-			runner, choice, err := m.selectMemberDevice(device, configured.Runner.Runtime, selection.MemberReads, selection.MemberSends)
+			runner, choice, err := m.selectMemberDevice(device, configured.Runner.Runtime, selection)
 			if err == nil && choice != selection.deviceChoice(i) {
 				return e, conflictReason("member_device", "设备模型或推理强度已变化，未创建会话。", "请刷新后重新确认。")
 			}
@@ -384,6 +384,8 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			}
 			configured.Runner.Host = runner.Host
 			if selection.IsDirect {
+				e.Selection.MemberMaterials = runner.MemberMaterials
+				configured.Runner = runner
 				configured.Instructions = remoteAssistantRole
 			}
 		} else if member.ModelSelection != nil || runtime.ManagedModels {
@@ -412,6 +414,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if s.MemberMaterials && (s.MemberDevice == "" || s.MemberReads || s.MemberChoice.Backend != "") {
+		return false
+	}
 	if !s.MemberChoice.memberValid() || s.MemberDevice == "" && s.MemberChoice != (remoteChoice{}) {
 		return false
 	}
@@ -466,6 +471,7 @@ func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) 
 	}
 	if s.MemberDevice != "" {
 		r := memberRunner(s.MemberDevice, host).withChoice(s.MemberChoice)
+		r.MemberMaterials = s.MemberMaterials
 		r.MemberReads = s.MemberReads
 		r.MemberSends = s.MemberSends
 		return r

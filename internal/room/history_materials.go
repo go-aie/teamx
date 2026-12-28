@@ -140,7 +140,7 @@ func (s *inputSession) historyReadMaterials(ctx context.Context, h *historyQueri
 	limits.images = max(0, min(historyTurnImages, limits.images)-h.images)
 	limits.totalBytes = max(int64(0), min(historyTurnImageBytes, limits.totalBytes)-h.imageBytes)
 	budget := newNotificationImageBudget(limits)
-	materials, accesses := budget.prepare(ctx, s.service.materialAttachments, attachmentReader{s.storage.id, s.execution.Turn}, p.notices, s.images)
+	materials, accesses := budget.prepare(ctx, s.service.materialAttachments, attachmentReader{s.storage.id, s.execution.Turn}, p.notices, s.images && !s.roomHistoryOnly)
 	p.accesses = accesses
 	// Attempts and actual raw bytes share one execution allowance across queries,
 	// cursors and transports. Replays use the immutable cached result.

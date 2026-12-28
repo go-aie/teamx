@@ -116,6 +116,7 @@ func newRemoteWithTools(t *testing.T, provider, runtime string, limit uint64, se
 	}
 	expected.MemberReads = reads
 	expected.MemberSends = sends
+	expected.MemberMaterials = !reads && p.Status().ForRuntime(runtime).MemberInput().Materials
 	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
 	}
@@ -1217,10 +1218,10 @@ func TestRemoteMemberClaudeSelection(t *testing.T) {
 		t.Fatal("member exposed as a collaboration worker")
 	}
 	d.m.config.environment = []string{"TEAMX_REMOTE_MEMBER_READS=1", "TEAMX_REMOTE_MEMBER_SENDS=1"}
-	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, true, false); err != nil || !d.m.memberSendsAvailable() {
+	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, roomSelection{MemberReads: true}); err != nil || !d.m.memberSendsAvailable() {
 		t.Fatal("expected an available read instance and send-capable service", err)
 	}
-	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, true, true); err == nil {
+	if _, _, err := d.m.selectMemberDevice(s.Device, runtime, roomSelection{MemberReads: true, MemberSends: true}); err == nil {
 		t.Fatal("old Worker admitted a Claude group send")
 	}
 	d.checkPlatformDenied(t)

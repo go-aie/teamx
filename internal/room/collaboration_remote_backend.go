@@ -31,6 +31,7 @@ var (
 type remoteFactory struct {
 	preferAdvance      func(inputstream.Directory) bool
 	choice             remoteChoice
+	materials          bool
 	memberReads        bool
 	memberSends        bool
 	member             MemberIdentity
@@ -69,6 +70,9 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	return &remoteFactory{choice: x.DeviceChoices[id], access: m.config.access, proxy: m.workers.get(device), device: device, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
 func (f remoteFactory) memberToolSet() string {
+	if f.materials {
+		return link.MemberMaterials
+	}
 	if f.memberSends {
 		return link.MemberSendTools
 	}
@@ -92,7 +96,7 @@ func (f remoteFactory) accepts(s server.Status) bool {
 		return false
 	}
 	if f.member != (MemberIdentity{}) {
-		return s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead) && (!f.memberSends || s.MemberInput().ManualSend)
+		return (!f.materials || f.materialsReady(s)) && s.Hello.ExecutionScope().Members && (!f.memberReads || s.MemberRead) && (!f.memberSends || s.MemberInput().ManualSend)
 	}
 	return f.choice.Backend == "" && s.Hello.Scope.AllowsRepository(f.repo)
 }
@@ -159,7 +163,7 @@ func readRemote(dir string) (remoteSession, error) {
 	if v.Member != "" {
 		text := v.Tools == link.MemberTools
 		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" ||
-			!text && v.Tools != link.MemberReadTools && v.Tools != link.MemberSendTools {
+			!text && v.Tools != link.MemberMaterials && v.Tools != link.MemberReadTools && v.Tools != link.MemberSendTools {
 			return v, ErrIdentity
 		}
 		if p := v.Page; p != nil {
@@ -169,7 +173,7 @@ func readRemote(dir string) (remoteSession, error) {
 			}
 			if p.PendingOperation != "" {
 				// A sending thread may only resume the original Inbox selection.
-				resumable := text && (!v.legacyCodexThread() || p.Selecting) || notices && p.Selecting && p.Inbox
+				resumable := v.Tools == link.MemberMaterials && !p.Selecting || text && (!v.legacyCodexThread() || p.Selecting) || notices && p.Selecting && p.Inbox
 				if !resumable || v.Operation != "" || !v.Started || v.Publication != nil {
 					return v, ErrIdentity
 				}
@@ -205,7 +209,7 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if (v.Member != "") != (runner.Device != "") {
 		return ErrIdentity
 	}
-	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools != link.MemberTools) || runner.MemberSends != (v.Tools == link.MemberSendTools)) {
+	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberMaterials != (v.Tools == link.MemberMaterials) || runner.MemberReads != (v.Tools != link.MemberTools && v.Tools != link.MemberMaterials) || runner.MemberSends != (v.Tools == link.MemberSendTools)) {
 		return ErrIdentity
 	}
 	if v.Member == "" && v.Operation != "" {
@@ -387,7 +391,7 @@ func (f remoteFactory) Open(ctx context.Context, l agent.Launch, resume bool) (a
 	c := &remoteComponent{remoteFactory: f, l: l, run: run, state: state, writer: persistence.NewWriter(persistence.DefaultOperations())}
 	return c, c.save()
 }
-func (*remoteComponent) SupportsImages() bool { return false }
+func (c *remoteComponent) SupportsImages() bool { return c.acceptsMaterial(true) }
 func (c *remoteComponent) Close(ctx context.Context) error {
 	if c.state.Operation != "" {
 		use, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -640,7 +644,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 		}
 		if t.selection == "" && !t.releasedRecovery && err == link.ErrMemberWorkPending && completed && t.confirmed && !t.more && !t.usedTool && ctx.Err() == nil && c.state.Page != nil && !c.state.Page.AfterWork && c.state.Page.Confirmed && c.state.Page.Work != "" {
 			c.state.Page.Interrupted = nil
-			if before.Transfer && after.Transfer && exitMatches(err) && job.Tools == "" && job.Recovery == nil && !job.Resume && t.input().service.isDirect {
+			if (before.Transfer && after.Transfer && job.Tools == "" && !job.Resume || t.materials && before.Materials && after.Materials) && exitMatches(err) && job.Recovery == nil && t.input().service.isDirect {
 				t.rememberUnreleasedPage(ctx)
 			}
 			err = &memberWorkPending{err}
@@ -825,11 +829,19 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		t.requested = true
 		content, err := t.page.Read(ctx)
 		if err != nil {
+			var unavailable *inputSourceUnavailable
+			if t.materials && errors.As(err, &unavailable) {
+				t.firstDenial = unavailable.Reason
+			}
 			t.page = nil // A rejected read cannot accept a later proof.
 			return v, err
 		}
 		if t.state.Member != "" {
-			t.state.Page = &memberCheckpoint{AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.Body), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			if content.PNG != "" && !t.acceptsMaterial(true) {
+				t.page = nil
+				return v, link.ErrAuthorization
+			}
+			t.state.Page = &memberCheckpoint{AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.ReceiptBody()), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
 			if t.trackWork && !content.More {
 				t.state.Page.Interrupted = &memberInterruption{Operation: t.state.Operation, Request: t.state.Request, Turn: t.input().execution.Turn}
 			}

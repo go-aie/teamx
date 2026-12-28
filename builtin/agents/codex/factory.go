@@ -49,21 +49,21 @@ var legacyRuntime = map[string]runtimeID{
 }[runtime.GOOS+"/"+runtime.GOARCH]
 
 type factory struct {
-	choice, required Selection
-	tools            []membertools.Definition
-	tool             MemberTool
-	updates          agent.CheckRoomUpdate
-	authorize        func(context.Context) error
-	inject, reuse    bool
-	request          string // Optional digest for a minimal member exit receipt.
-	send             func(context.Context, string, string) (string, error)
-	measure          func(string, time.Duration)
-	measureScan      func() func(int64)
-	observeTurn      func(packet, string, string)
-	binary, auth     string
-	expected         runtimeID
-	checkedAccount   string
-	bind             func(agent.Launch) CLI
+	choice, required      Selection
+	tools                 []membertools.Definition
+	tool                  MemberTool
+	updates               agent.CheckRoomUpdate
+	authorize             func(context.Context) error
+	inject, reuse, images bool
+	request               string // Optional digest for a minimal member exit receipt.
+	send                  func(context.Context, string, string) (string, error)
+	measure               func(string, time.Duration)
+	measureScan           func() func(int64)
+	observeTurn           func(packet, string, string)
+	binary, auth          string
+	expected              runtimeID
+	checkedAccount        string
+	bind                  func(agent.Launch) CLI
 }
 
 func NewFactory(binary, auth string, bind func(agent.Launch) CLI) agent.Factory {
@@ -683,7 +683,13 @@ func (w *worker) attachTools(s *server, profile string, tools []object) (thread,
 	}
 	return r.Thread, nil
 }
-func (*worker) SupportsImages() bool { return false }
+func (w *worker) SupportsImages() bool {
+	return w.inject && w.tool != nil && w.images && w.v.Model == w.choice.Model && slices.Equal(w.tools, membertools.RoomMaterialsV1())
+}
+
+func SupportsRoomMaterials(version string) bool {
+	return version == "0.180.0"
+}
 func (w *worker) Close(ctx context.Context) error {
 	if w.owner == nil {
 		return nil

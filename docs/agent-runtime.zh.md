@@ -74,13 +74,15 @@ DSH、Codex 和 Claude Code 采用相同的验收原则，保留各自已有能�
 
 [运行中更新](../internal/room/remote_member_inbox.go)只在原范围全部确认、工作已经开始后提供。检查时若已有多条新消息，全部留给下一回合按序读取。若已提示一条，之后的消息不会扩入这次读取。提醒后没有取页，消息仍未读。已取页但未确认，须沿原 Call 核对。每次新发布前，[Room](../internal/room/room.go)都会检查待处理输入，拒绝过期回复。已提交的发布仍按原回执核对。
 
-[工作放行后中断](../internal/room/remote_member_work.go)由 `WorkRecovery` 单独协商。仅限普通文本私信的一页完整请求，以及 Codex 或 Claude Code 已记录的一条运行中更正或撤回。设备须证明原执行已退出，并区分原工作已放行与前一步已结束、追加页已记录且下一步尚未放行。待确认的追加页沿原 Call 补确认。工作已开始的事实始终保留。
+[工作放行后中断](../internal/room/remote_member_work.go)由 `WorkRecovery` 单独协商。支持普通文本私信的一页完整请求，以及 Codex 或 Claude Code 已记录的一条运行中更正或撤回。Codex 附件私信的单页请求另按下述原线程条件续办。设备须证明原执行已退出，并区分原工作已放行与前一步已结束、追加页已记录且下一步尚未放行。待确认的追加页沿原 Call 补确认。工作已开始的事实始终保留。
 
 Room 重查当前授权和原业务结果，按顺序提供已确认请求及本次已发布的回复。复用原线程或在确认原历史缺失后换代时，均用独立调用交付续办材料，沿原 Work 只完成剩余步骤。材料上限 128 KiB。若原操作未结清、证据不符、发布结果未知，或授权和输入已经变化，停止按旧材料放行。缺少协商的旧操作保留原恢复规则。验证范围见[测试指南](testing.zh.md#agent-输入工作续办)。
 
 ### Codex 成员与协作 Worker
 
 [正式适配器](../builtin/agents/codex/preflight.go)的 `CheckedRuntime.Factory` 继续绑定 Assignment 和协作 CLI。文本私信通过 `CheckedRuntime.RoomMemberFactory` 注册 `send`、`history_list`、`history_read`，与 Worker 共用 [RunPage](../builtin/agents/codex/page.go)。设备须有明确的成员用途授权和 `room-text/v1` 能力。成员按轮预留与协作共用的名额，发布和历史授权仍由 Room 核验。
+
+个人部署中新建的普通 Codex 私信自动协商 [`room-materials/v1`](../internal/collaboration/workerlink/member_input.go)。当前支持 Codex 0.180.0，要求 Worker 同时支持工作恢复。TXT 随消息正文交付，`send` 可附一个 TXT。只有预检时所选模型明确声明图片输入才开放 PNG，接收证明同时核对原生正文和图片摘要。已确认的附件工作限原线程续办。新工具集在创建时冻结，重连和重试创建均不会升级旧私信。格式、大小和数据去向见[会话指南](conversations.zh.md)。
 
 Server 为主动选择只读查询的新私信协商 `room-read/v1`，在文本工具上增加 `tools_list`、`tools_skill`、`tools_run`。工具集随会话冻结，账号授权由 Server 在查询、交付和重放时核验。停用账号后，原生线程仍可见通用工具名。旧文本私信不升级，正式输入和历史范围保持不变。
 

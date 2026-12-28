@@ -64,11 +64,16 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
   function render() {
     const cap = capability();
     $("add-files").disabled = !editable() || !!cap?.loading;
-    $("attachment-hint").textContent = cap?.error || "";
-    $("attachment-hint").hidden = !cap?.error;
+    const remote = cap?.limits?.remote_materials;
+    const formats = cap?.limits?.max_images ? "PNG 或 UTF-8 TXT" : "UTF-8 TXT";
+    $("attachment-hint").textContent = cap?.error || (remote ? `每条可发一个 ${formats} 文件` : "");
+    $("attachment-hint").hidden = !$("attachment-hint").textContent;
     const list = active?.model.items() || [];
     $("attachment-status").textContent = state.draft.pending && blockReason()
       ? "该次发送的附件不可修改。请先核对历史，使用原请求重试或放弃重试。" : blockReason();
+    if (remote && list.length && !$("attachment-status").textContent && !state.draft.pending) {
+      $("attachment-status").textContent = "发送后，附件内容将提供给所选设备和模型服务。";
+    }
     $("attachment-status").hidden = !$("attachment-status").textContent;
     $("attachment-drafts").hidden = !list.length;
     $("attachment-strip").hidden = !list.length;
@@ -127,7 +132,8 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
     if (!editable()) return;
     if (!capability()?.limits) { void loadCapabilities(active, true); return; }
     pickerOwner = {context:active, replaceID};
-    $("attachment-input").accept = capability().limits.file_bytes ? "" : capability().limits.mime_types.join(",");
+    const limits = capability().limits;
+    $("attachment-input").accept = limits.remote_materials ? [...limits.mime_types, ".txt"].join(",") : limits.file_bytes ? "" : limits.mime_types.join(",");
     $("attachment-input").value = "";
     closeMenu();
     // Keep this click synchronous with the user's gesture, including mobile Safari.

@@ -401,7 +401,7 @@ func (m *roomManager) changeToolBindingLocked(ctx context.Context, req toolBindi
 				!validMemberActions(b.ActionAuthorization, v.Runner.MemberSends) || len(b.CapabilityEvidence) != 0 || req.ExpectedBindingRevision == nil {
 				return false
 			}
-			runner, _, e := m.selectMemberDevice(req.ReadDevice, v.Runner.Runtime, true, entry.Selection.MemberSends)
+			runner, _, e := m.selectMemberDevice(req.ReadDevice, v.Runner.Runtime, entry.Selection)
 			return e == nil && v.Runner == runner
 		}) {
 			return f, nil, ErrIdentity

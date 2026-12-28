@@ -229,7 +229,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 		r.state.Version == collaborationRoomVersion || r.state.hasRemoteMember()) {
 		return invalidField("plan_tasks", "未发送。请在支持任务草稿的普通会话中填写规划要求。")
 	}
-	if len(msg.Attachments) > 0 && r.state.hasRemoteMember() {
+	if len(msg.Attachments) > 0 && r.state.hasRemoteMember() && (!r.state.materialDM() || len(msg.Attachments) != 1) {
 		return ErrRequest
 	}
 	remote := author >= 0 && r.state.Members[author].Runner.Device != ""
@@ -256,7 +256,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	if !validText(msg.ClientMessageID) || !validRoomMessageText(msg.Text, len(msg.Attachments)) || !validAttachmentInputs(msg.Attachments) || msg.ReplyTo > r.state.LatestSeq {
 		return ErrRequest
 	}
-	if len(msg.Attachments) > 0 && (msg.Caller.Kind != "human" || msg.FollowupNotice || msg.DurablePublication) {
+	if len(msg.Attachments) > 0 && (msg.Caller.Kind != "human" && !(remote && r.state.materialDM()) || msg.FollowupNotice || msg.DurablePublication) {
 		return ErrIdentity
 	}
 	if receipt, ok := r.state.FollowupNoticeReceipts[msg.ClientMessageID]; ok {
@@ -391,7 +391,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 		if r.resolveAttachments == nil {
 			return nil, ErrRequest
 		}
-		attachments, release, err := r.resolveAttachments(msg.Caller.ID, inputs)
+		attachments, release, err := r.resolveAttachments(attachmentOwner(msg.Caller.Author, msg.Caller.MembershipID), inputs)
 		if err != nil {
 			return nil, err
 		}

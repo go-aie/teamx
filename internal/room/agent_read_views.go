@@ -377,6 +377,7 @@ func projectFollowupPage(p followupPage) agentFollowupPage {
 }
 
 type agentRoomAttachment struct {
+	Content  string `json:"content,omitempty"`
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`

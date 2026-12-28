@@ -326,6 +326,13 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 	if err != nil {
 		return nil, err
 	}
+	if state.materialDM() {
+		store.attachmentStorage().limits = memberMaterialLimits(config.imageMaterials)
+		f := config.dshProfiles[state.Members[0].Runner.Profile].remote
+		if f != nil && f.materials {
+			store.attachmentStorage().acceptsMaterial = f.acceptsMaterial
+		}
+	}
 	room.bindTaskPlan = config.bindTaskPlan
 	updates := config.updates
 	if updates == nil {
@@ -367,7 +374,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		platformGuidance:     config.platformGuidance,
 		isTaskRepository:     config.isTaskRepository,
 		workspaceOperationID: config.workspaceOperationID,
-		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, textOnly: state.hasRemoteMember(), store: store,
+		info:                 ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}, isDirect: state.IsDirect, textOnly: state.hasRemoteMember() && !state.materialDM(), store: store,
 		rt: rt, room: addr, scheduler: scheduler, ctx: ctx, cancel: cancel,
 		inboxes: make(map[string]actorx.Addr), targets: make(map[string]actorx.Addr), requests: make(chan struct{}, 32),
 		endpoint: config.endpoint, cliPath: config.cliPath, mergeWindow: config.mergeWindow,
@@ -1009,7 +1016,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settingsView
 			IsDirect    bool                 `json:"is_direct"`
 			Attachments roomAttachmentLimits `json:"attachments"`
-		}{s.info, s.settings.snapshot().settingsView, s.isDirect, attachmentLimits(s.imageMaterials)})
+		}{s.info, s.settings.snapshot().settingsView, s.isDirect, s.store.attachmentStorage().currentLimits()})
 		return
 	}
 	if r.URL.Path == "/v1/settings" || r.URL.Path == "/v1/settings/save" {

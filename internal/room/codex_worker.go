@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -78,7 +79,11 @@ func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) 
 // Preparing the workspace or starting the backend may fail. Until Read
 // there is no input attempt to settle and the original message stays unread.
 func (s *inputSession) workerPage() *agent.RoomPage {
-	return s.workerStreamPage(rand.Text(), inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}, 0)
+	q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}
+	if s.roomHistoryOnly && s.service.store.attachmentStorage().limits.Materials {
+		q.Limit = 1
+	}
+	return s.workerStreamPage(rand.Text(), q, 0)
 }
 func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadRequest, roomBytes int) *agent.RoomPage {
 	var sent string
@@ -95,7 +100,7 @@ func (s *inputSession) workerStreamPage(call string, q inputstream.StreamReadReq
 		if err != nil {
 			return agent.PageContent{}, err
 		}
-		sent = content.Body
+		sent = content.ReceiptBody()
 		return content, nil
 	}, Confirm: func(ctx context.Context, id, body string) error {
 		if err := ctx.Err(); err != nil {
@@ -132,9 +137,20 @@ func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inpu
 		if !page.room || len(page.roomEntries) == 0 {
 			return nil, &inputSourceUnavailable{Reason: "incomplete formal Room page"}
 		}
-		for _, entry := range page.roomEntries {
-			if len(entry.Attachments) > 0 {
+		for i := range page.roomEntries {
+			entry := &page.roomEntries[i]
+			if len(entry.Attachments) == 0 {
+				continue
+			}
+			if !s.roomHistoryOnly || !s.service.store.attachmentStorage().limits.Materials || len(entry.Attachments) != 1 || len(page.roomEntries) != 1 || entry.Author.Kind != "human" {
 				return nil, &inputSourceUnavailable{Reason: "This member requires text-only Room input"}
+			}
+			if entry.Attachments[0].Kind == "file" {
+				if err := s.service.memberDocument(s.storage.id, entry); err != nil {
+					return nil, err
+				}
+			} else if len(page.images) != 1 || page.images[0].Status != "supplied" || page.images[0].SharedSource != "" {
+				return nil, &inputSourceUnavailable{Reason: fmt.Sprintf("Room #%d 的 PNG 图片未完整提供，未确认接收。请核对原图、权限和大小限制。", entry.Seq)}
 			}
 		}
 		return s.renderInputPage(a, page)
@@ -147,7 +163,7 @@ func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inpu
 	if err != nil {
 		return agent.PageContent{}, err
 	}
-	if result == nil || result.IsError || len(result.Content) != 1 {
+	if result == nil || result.IsError || len(result.Content) != 1 && len(result.Content) != 3 {
 		return agent.PageContent{}, errors.New("formal Room page unavailable or over budget")
 	}
 	text, ok := result.Content[0].(mcp.TextContent)
@@ -157,7 +173,15 @@ func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inpu
 	if !ok || json.Unmarshal([]byte(text.Text), &page) != nil {
 		return agent.PageContent{}, ErrInvalid
 	}
-	return agent.PageContent{Body: text.Text, More: page.Remaining > 0}, nil
+	out := agent.PageContent{Body: text.Text, More: page.Remaining > 0}
+	if len(result.Content) == 3 {
+		img, ok := result.Content[2].(mcp.ImageContent)
+		if !ok || !s.roomHistoryOnly || !s.service.store.attachmentStorage().limits.Materials || img.MIMEType != "image/png" || img.Data == "" {
+			return agent.PageContent{}, ErrInvalid
+		}
+		out.PNG = img.Data
+	}
+	return out, nil
 }
 
 func (m *roomManager) offersCodex() bool {

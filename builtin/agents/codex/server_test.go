@@ -68,15 +68,25 @@ func TestAttachAccountRead(t *testing.T) {
 
 func TestAvailableModelAndEffort(t *testing.T) {
 	const pages = `{"id":1,"result":{"data":[],"nextCursor":"more"}}
-{"id":2,"result":{"data":[{"model":"gpt-6.1-terra","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}],"nextCursor":null}}`
+{"id":2,"result":{"data":[{"model":"gpt-6.1-terra","inputModalities":["text","image"],"supportedReasoningEfforts":[{"reasoningEffort":"high"}]}],"nextCursor":null}}`
 	for _, choice := range []Selection{{"gpt-6.1-terra", "high"}, {"gpt-6.1-terra", "low"}, {"gpt-6.1-other", "high"}} {
 		var out strings.Builder
 		s := server{in: &out, lines: bufio.NewScanner(strings.NewReader(pages))}
-		err := choice.checkAvailable(&s)
+		images, err := choice.checkAvailable(&s)
 		want := choice == (Selection{"gpt-6.1-terra", "high"})
-		if (err == nil) != want || !strings.Contains(out.String(), `"cursor":"more"`) || strings.Contains(out.String(), "turn/start") {
+		if (err == nil) != want || images != want || !strings.Contains(out.String(), `"cursor":"more"`) || strings.Contains(out.String(), "turn/start") {
 			t.Fatal(choice, err, out.String())
 		}
+	}
+}
+
+func TestModelWithoutDeclaredImageInput(t *testing.T) {
+	const data = `{"id":1,"result":{"data":[{"model":"other","inputModalities":["image"]}],"nextCursor":"more"}}
+{"id":2,"result":{"data":[{"model":"selected","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}]}}`
+	s := server{in: new(strings.Builder), lines: bufio.NewScanner(strings.NewReader(data))}
+	images, err := (Selection{"selected", "low"}).checkAvailable(&s)
+	if err != nil || images {
+		t.Fatal("image support leaked from another model", err)
 	}
 }
 

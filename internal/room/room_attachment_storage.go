@@ -29,21 +29,35 @@ type roomAttachmentStorage struct {
 	confirmed         map[string]bool
 	// Rebuildable index of the last validated native root, never a publication
 	// authority. In particular it includes materialized InputLog messages.
-	latest         uint64
-	committed      map[uint64][]RoomAttachment
-	references     map[string]bool
-	clearedThrough uint64
-	reserved       map[string]int64
-	active         map[string]bool
-	pins           map[string]int
-	unconfirmed    map[string]bool
-	limits         roomAttachmentLimits
-	now            func() time.Time
-	quotaBytes     int64
-	quotaObjects   int
+	latest          uint64
+	committed       map[uint64][]RoomAttachment
+	references      map[string]bool
+	clearedThrough  uint64
+	reserved        map[string]int64
+	active          map[string]bool
+	pins            map[string]int
+	unconfirmed     map[string]bool
+	limits          roomAttachmentLimits
+	acceptsMaterial func(image bool) bool
+	now             func() time.Time
+	quotaBytes      int64
+	quotaObjects    int
 }
 
 var roomAttachmentDecoders = make(chan struct{}, 2)
+
+func (a *roomAttachmentStorage) currentLimits() roomAttachmentLimits {
+	l := a.limits
+	if l.Materials && !a.accepts(true) {
+		l.MIMETypes = []string{}
+		l.MaxImages, l.ImageBytes, l.TotalBytes = 0, 0, 0
+	}
+	return l
+}
+
+func (a *roomAttachmentStorage) accepts(image bool) bool {
+	return !a.limits.Materials || a.acceptsMaterial != nil && a.acceptsMaterial(image)
+}
 
 func (s *Store) attachmentStorage() *roomAttachmentStorage {
 	if s.attachments == nil {
@@ -279,6 +293,14 @@ func writeAttachmentFile(path string, b []byte) error {
 	closeErr := f.Close()
 	return errors.Join(writeErr, syncErr, closeErr)
 }
+
+func attachmentOwner(author Author, membership string) string {
+	if author.Kind == "agent" {
+		return "member:" + membership
+	}
+	return author.ID
+}
+
 func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string, reader io.Reader) (roomAttachmentMeta, error) {
 	s.attachmentLife.RLock()
 	defer s.attachmentLife.RUnlock()
@@ -341,6 +363,9 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 		return roomAttachmentMeta{}, err
 	}
 	defer func() { s.mu.Lock(); delete(a.active, id); delete(a.reserved, id); s.mu.Unlock() }()
+	if !existing && !a.accepts(strings.HasPrefix(id, "img_")) {
+		return roomAttachmentMeta{}, attachmentError("附件未上传，请核对原设备和模型支持的文件类型")
+	}
 	name = cleanAttachmentName(name)
 	// Receive into a private temporary object. Same-ID retries are serialized.
 	tmp := filepath.Join(s.attachmentDir(), "tmp", id)
@@ -396,6 +421,9 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 		if err != nil {
 			return roomAttachmentMeta{}, err
 		}
+	}
+	if limits.Materials && desc.Kind == "file" && !memberTextFile(name, string(data)) {
+		return roomAttachmentMeta{}, attachmentError("仅支持非空 UTF-8 TXT，最大 8 KiB")
 	}
 	digest := sha256.Sum256(data)
 	m := roomAttachmentMeta{RoomIdentity: v.RoomIdentity, Operator: operator, CreatedAt: a.now().UTC(), SHA256: hex.EncodeToString(digest[:]), Attachment: desc}
@@ -468,6 +496,9 @@ func decodeRoomImage(ctx context.Context, desc RoomAttachment, data []byte, limi
 		return RoomAttachment{}, attachmentError("image exceeds limits or has invalid format")
 	}
 	if !slices.Contains(limits.MIMETypes, mime) {
+		if limits.Materials {
+			return RoomAttachment{}, attachmentError("本私信仅支持 PNG 图片")
+		}
 		return RoomAttachment{}, attachmentError("choose a PNG, JPEG or WebP image")
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -513,11 +544,14 @@ func (s *Store) pinAttachment(caller Caller, id string, seq uint64) (roomAttachm
 		message := v.Messages[seq-v.ClearedThrough-1]
 		if caller.Kind == "agent" {
 			member := MemberIdentity{RoomIdentity: v.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
-			if m.Attachment.Kind != "file" || !v.deliverable(message, member) {
+			if v.materialDM() && (v.Members[0].AgentID != caller.ID || v.Members[0].MembershipID != caller.MembershipID) {
+				return m, nil, ErrIdentity
+			}
+			if m.Attachment.Kind != "file" && !v.materialDM() || message.Author.Kind != "human" || !v.deliverable(message, member) {
 				return m, nil, ErrIdentity
 			}
 		}
-		if message.Author.ID != m.Operator || !roomVisible(message, caller, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
+		if attachmentOwner(message.Author, message.AuthorMembershipID) != m.Operator || !roomVisible(message, caller, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
 			return m, nil, ErrIdentity
 		}
 	}
@@ -566,8 +600,12 @@ func (s *Store) prepareRoomAttachments(operator string, inputs []RoomAttachmentI
 		}
 	}
 	s.mu.Lock()
-	limits := s.attachmentStorage().limits
+	storage := s.attachmentStorage()
+	limits := storage.limits
 	s.mu.Unlock()
+	if !storage.accepts(images > 0) {
+		return nil, release, attachmentError("附件未发送，请核对原设备和模型支持的文件类型")
+	}
 	if images > limits.MaxImages || total > limits.TotalBytes {
 		return nil, release, attachmentError("message images exceed limits")
 	}
@@ -610,7 +648,7 @@ func (s *Store) verifyNewAttachmentsLocked(v RoomSnapshot) error {
 			if err != nil {
 				return err
 			}
-			if a.active[desc.ID] || m.RoomIdentity != v.RoomIdentity || m.Operator != message.Author.ID || m.Attachment != desc || (!s.attachmentAvailable(m, refs) && a.pins[desc.ID] == 0) {
+			if a.active[desc.ID] || m.RoomIdentity != v.RoomIdentity || m.Operator != attachmentOwner(message.Author, message.AuthorMembershipID) || m.Attachment != desc || (!s.attachmentAvailable(m, refs) && a.pins[desc.ID] == 0) {
 				return attachmentError("attachment identity, descriptor or availability mismatch")
 			}
 			a.pins[desc.ID]++

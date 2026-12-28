@@ -662,7 +662,13 @@ func (s *inputSession) historyEntry(v historyStream, l inputstream.Location, roo
 			return nil, errHistoryAccess
 		}
 		labeled := s.service.labelMessage(ReadPage{Messages: []RoomMessage{m}})
-		return projectInputBody(inputPageContent{room: true, roomEntries: []agentRoomMessage{projectRoomMessage(labeled.Messages[0])}}).Entries[0], nil
+		message := projectRoomMessage(labeled.Messages[0])
+		if s.roomHistoryOnly {
+			for i := range message.Attachments {
+				message.Attachments[i].Save = ""
+			}
+		}
+		return projectInputBody(inputPageContent{room: true, roomEntries: []agentRoomMessage{message}}).Entries[0], nil
 	}
 	e, err := s.historyNotification(v, l)
 	if err != nil {

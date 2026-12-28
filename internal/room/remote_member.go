@@ -18,6 +18,7 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
+const toolsRoomMaterials = link.MemberMaterials
 const toolsRoomSend = link.MemberSendTools
 const toolsRoomRead = link.MemberReadTools
 const toolsRoomText = link.MemberTools
@@ -35,6 +36,9 @@ func (r memberRuntimeBinding) roomReplyHint(direct bool) string {
 		prefix = membertools.MCPPrefix
 	}
 	send := prefix + membertools.Send
+	if direct && r.tools == toolsRoomMaterials {
+		return "Use send once for a public reply in this private conversation. Include file only when requested. Stay silent when requested."
+	}
 	if direct && r.tools == toolsRoomSend {
 		return "Use " + send + "(text) for your reply or " + prefix + membertools.ProposeSend + " for a group draft awaiting confirmation. Both reach the human. If asked to stay silent, do not send."
 	}
@@ -85,7 +89,7 @@ func (m *roomManager) memberDeviceStatus(device string) (server.Status, error) {
 	return s, nil
 }
 
-func (m *roomManager) selectMemberDevice(device, runtime string, reads, sends bool) (RunnerConfig, remoteChoice, error) {
+func (m *roomManager) selectMemberDevice(device, runtime string, selection roomSelection) (RunnerConfig, remoteChoice, error) {
 	s, err := m.memberDeviceStatus(device)
 	if err != nil {
 		return RunnerConfig{}, remoteChoice{}, err
@@ -95,12 +99,13 @@ func (m *roomManager) selectMemberDevice(device, runtime string, reads, sends bo
 		return RunnerConfig{}, remoteChoice{}, invalidField("member_device", reason+"，请刷新设备列表后重新选择。")
 	}
 	runner := memberRunner(device, s.Hello.Host).withChoice(reportedChoice(s))
-	if reads {
+	runner.MemberMaterials = selection.IsDirect && !selection.MemberReads && m.memberMaterialsAvailable() && s.MemberInput().Materials
+	if selection.MemberReads {
 		if !s.MemberRead || !m.memberReadsAvailable() {
 			return RunnerConfig{}, remoteChoice{}, invalidField("member_reads", "只读查询不可用，请检查设备版本和已选平台。")
 		}
 		runner.MemberReads = true
-		if sends {
+		if selection.MemberSends {
 			if !s.MemberInput().ManualSend || !m.memberSendsAvailable() {
 				return RunnerConfig{}, remoteChoice{}, invalidField("member_sends", "当前设备或服务不支持逐次确认的群消息发送。")
 			}
@@ -165,7 +170,7 @@ func runtimeIssue(s server.Status) string {
 	return "设备预检未通过"
 }
 func (m *roomManager) remoteMemberFactory(r RunnerConfig, id MemberIdentity, choice remoteChoice) *remoteFactory {
-	return &remoteFactory{choice: choice, preferAdvance: onlyRoomPending, memberReads: r.MemberReads, memberSends: r.MemberSends, access: m.config.access, proxy: m.workers.get(r.Device), device: r.Device, host: r.Host, member: id, manager: m}
+	return &remoteFactory{choice: choice, preferAdvance: onlyRoomPending, materials: r.MemberMaterials, memberReads: r.MemberReads, memberSends: r.MemberSends, access: m.config.access, proxy: m.workers.get(r.Device), device: r.Device, host: r.Host, member: id, manager: m}
 }
 
 // Read the same grant and pending turn as admission. An active, connected
@@ -194,6 +199,9 @@ func (f *remoteFactory) memberView(status *MemberStatus) *remoteMemberView {
 	}
 	if v.Issue == "" && reportedChoice(s).Backend != f.choice.Backend {
 		v.Issue = "实例后端已变化，请恢复原配置"
+	}
+	if f.materials && v.Issue == "" && !f.materialsReady(s) {
+		v.Issue = "请恢复附件授权及原 Codex 版本和模型"
 	}
 	if f.memberSends && v.Issue == "" && !s.MemberInput().ManualSend {
 		v.Issue = "原实例不支持逐次确认发送，请检查 TeamX Worker 和运行时版本"
@@ -235,7 +243,7 @@ func (b dshBackend) memberRemote() bool {
 func (b dshBackend) matchesRemoteMember(id MemberIdentity) bool {
 	r := b.runtimeBinding()
 	return b.memberRemote() && b.profile.remote.member == id && b.runner.validRemoteMember(b.isDirect, id.AgentID) &&
-		b.runner.MemberSends == b.profile.remote.memberSends && b.runner.MemberReads == b.profile.remote.memberReads && b.runner.Kind == b.profile.remote.choice.runnerKind() && r.runtime == b.runner.Runtime && r.device == b.runner.Device && r.host == b.runner.Host
+		b.runner.MemberMaterials == b.profile.remote.materials && b.runner.MemberSends == b.profile.remote.memberSends && b.runner.MemberReads == b.profile.remote.memberReads && b.runner.Kind == b.profile.remote.choice.runnerKind() && r.runtime == b.runner.Runtime && r.device == b.runner.Device && r.host == b.runner.Host
 }
 
 func (b dshBackend) reserveTurn(id MemberIdentity) (func(), error) {
@@ -366,22 +374,30 @@ func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, 
 			if err != nil {
 				return reply, err
 			}
-		} else if inputstream.ValidateRequest(args) != nil || inputstream.StrictDecode(args, &q) != nil || !validText(q.Text) || len(q.Text) > 16<<10 {
+		} else if inputstream.ValidateRequest(args) != nil || inputstream.StrictDecode(args, &q) != nil || !validText(q.Text) || len(q.Text) > 16<<10 || q.File != nil && !t.materials {
 			return reply, errors.New("Message not sent. Supply text up to 16 KiB and an optional reply_to sequence.")
 		}
 		if seq := s.privateReplyTo; seq != 0 && q.ReplyTo != seq {
 			return reply, fmt.Errorf("Message not sent. Recheck the latest human input at seq %d before replying. Only a reply to that message is allowed.", seq)
 		}
 		for _, published := range t.previousReplies {
-			if published.Text == q.Text && published.ReplyTo == q.ReplyTo {
+			if published.Text == q.Text && published.ReplyTo == q.ReplyTo && t.samePublishedFile(published, q.File) {
 				reply.Output = fmt.Sprintf("Already published at seq %d.", published.Seq)
 				return reply, nil
 			}
 		}
 		msg := PostMessage{RoomIdentity: t.member.RoomIdentity, Caller: agentCallerIdentity(t.member), ClientMessageID: call, Text: q.Text, ReplyTo: q.ReplyTo, inferMentions: true, memberInput: s}
+		if q.File != nil {
+			file, err := t.uploadMemberFile(ctx, call, *q.File)
+			if err != nil {
+				return reply, err
+			}
+			msg.Attachments = []RoomAttachmentInput{file}
+			q.File = nil // The immutable uploaded object owns the content.
+		}
 		// Keep the original intent through a lost actor reply or server crash.
 		// Room is the sole authority for whether it was actually published.
-		t.state.Publication = &memberPublication{ID: call, Operation: t.state.Operation, Message: q}
+		t.state.Publication = &memberPublication{ID: call, Operation: t.state.Operation, Message: q, Attachments: msg.Attachments}
 		if err := t.save(); err != nil {
 			return reply, err
 		}
@@ -401,10 +417,12 @@ func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, 
 }
 
 type memberMessage struct {
-	Text    string `json:"text"`
-	ReplyTo uint64 `json:"reply_to,omitempty"`
+	File    *memberFile `json:"file,omitempty"`
+	Text    string      `json:"text"`
+	ReplyTo uint64      `json:"reply_to,omitempty"`
 }
 type memberPublication struct {
+	Attachments   []RoomAttachmentInput `json:",omitempty"`
 	ID, Operation string
 	Message       memberMessage
 }
@@ -415,7 +433,7 @@ func (p memberPublication) committed(room RoomSnapshot, id MemberIdentity) bool 
 	}
 	for _, m := range room.Messages {
 		if m.ClientMessageID == p.ID && m.Author == agentCallerIdentity(id).Author && m.AuthorMembershipID == id.MembershipID {
-			return m.ordinary() && m.Text == p.Message.Text && m.ReplyTo == p.Message.ReplyTo
+			return m.ordinary() && attachmentIDsEqual(m.Attachments, p.Attachments) && m.Text == p.Message.Text && m.ReplyTo == p.Message.ReplyTo
 		}
 	}
 	return false
@@ -496,6 +514,9 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 	if t.page != nil && (saved == nil || saved.More || saved.Work != t.input().inputWorkID()) {
 		s := t.input()
 		s.roomThrough = s.startSeq
+		if t.materials && saved == nil {
+			job.Work = s.inputWorkID()
+		}
 		if err := t.prepareMemberInput(ctx, job, saved, caps); err != nil {
 			return err
 		}
@@ -539,7 +560,7 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 			!saved.matchesWork(w, job.Binding.Generation, false, s.execution.Turn-1) {
 			return link.ErrAuthorization
 		}
-		if caps.BoundResume {
+		if caps.BoundResume || t.materials {
 			job.Recovery = original
 		}
 	}
@@ -603,7 +624,7 @@ func (t *remoteTurn) authorizeMemberRecovery(ctx context.Context) error {
 
 func (v remoteSession) pageRecovery(failure, digest string) *link.MemberRecovery {
 	r := v.Page.recovery(v.Binding.Generation, failure, digest)
-	if v.CodexInbox && !v.Page.Selecting {
+	if (v.CodexInbox || v.Tools == link.MemberMaterials) && !v.Page.Selecting {
 		r.OriginalBody, r.OriginalRole = v.Page.Body, v.Instructions
 	}
 	return r
@@ -635,6 +656,9 @@ func (s *service) checkMemberWork(ctx context.Context, id MemberIdentity, runner
 		return ErrIdentity
 	}
 	transfer := from != ""
+	if transfer && runner.MemberMaterials {
+		return errors.New("附件工作只能在原设备的原会话续办，请保留原会话和附件。")
+	}
 	if !transfer {
 		if turn.EndKind != memberWorkInterrupted && turn.EndKind != "service_interrupted" {
 			return nil
@@ -914,12 +938,15 @@ func (s *service) confirmedRoomMessages(room RoomSnapshot, id MemberIdentity, pa
 			return nil, ErrIdentity
 		}
 		m := room.Messages[l.Seq-room.ClearedThrough-1]
-		if m.Seq != l.Seq || !room.deliverable(m, id) || !plainHumanText(m) {
+		if m.Seq != l.Seq || !room.deliverable(m, id) || !plainHumanText(m) && !(m.ordinary() && m.Author.Kind == "human" && room.validMemberAttachments(m)) {
 			return nil, errHistoryAccess
 		}
 		messages = append(messages, m)
 	}
 	content := s.roomInputContent(room, id, messages, 0)
+	if room.materialDM() && len(messages) == 1 && len(messages[0].Attachments) > 0 {
+		return s.confirmedMaterial(id, content, page.Evidence.ResultDigest, digest)
+	}
 	body, err := marshalInputBody(projectInputBody(content))
 	if err != nil {
 		return nil, err

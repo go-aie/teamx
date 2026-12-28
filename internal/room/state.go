@@ -68,19 +68,20 @@ type RoomMessage struct {
 
 // Device and Host are frozen only for managed remote conversations.
 type RunnerConfig struct {
-	Runtime     string `json:"runtime,omitempty"`
-	MemberSends bool   `json:"member_sends,omitempty"`
-	MemberReads bool   `json:"member_reads,omitempty"`
-	Device      string `json:"device,omitempty"`
-	Host        string `json:"host,omitempty"`
-	Kind        string `json:"kind"`
-	Profile     string `json:"profile"`
+	Runtime         string `json:"runtime,omitempty"`
+	MemberMaterials bool   `json:"member_materials,omitempty"`
+	MemberSends     bool   `json:"member_sends,omitempty"`
+	MemberReads     bool   `json:"member_reads,omitempty"`
+	Device          string `json:"device,omitempty"`
+	Host            string `json:"host,omitempty"`
+	Kind            string `json:"kind"`
+	Profile         string `json:"profile"`
 }
 
 // Standalone membership changes cannot introduce a device binding. Remote
 // profiles require the frozen room type and the exact member ID.
 func (r RunnerConfig) valid() bool {
-	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberReads && !r.MemberSends && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberMaterials && !r.MemberReads && !r.MemberSends && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
 func (r RunnerConfig) usesRoomPage() bool { return r.Kind == "codex" || r.Device != "" }
@@ -93,6 +94,9 @@ func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 	if direct {
 		if agentID != assistantRoleID {
 			return false
+		}
+		if r.Kind == "codex" && !r.MemberReads {
+			expected.MemberMaterials = r.MemberMaterials
 		}
 		expected.MemberReads = r.MemberReads
 		if r.MemberReads {
@@ -108,6 +112,10 @@ func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 		expected.Kind = r.Kind
 	}
 	return r == expected.withRuntime(r.Runtime)
+}
+
+func (s RoomSnapshot) materialDM() bool {
+	return s.IsDirect && len(s.Members) == 1 && s.Members[0].Runner.MemberMaterials
 }
 
 func (s RoomSnapshot) hasRemoteMember() bool {
@@ -182,13 +190,13 @@ func (s RoomSnapshot) validate() error {
 	}
 	keys := make(map[messageKey]bool, len(s.Messages))
 	bytes := 0
-	textOnly := s.hasRemoteMember()
+	remote := s.hasRemoteMember()
 	for i, m := range s.Messages {
-		if m.PlanTasks && (textOnly || s.Version == collaborationRoomVersion || !validHumanEvidence(m)) {
+		if m.PlanTasks && (remote || s.Version == collaborationRoomVersion || !validHumanEvidence(m)) {
 			return fmt.Errorf("message %d: invalid draft request", i+1)
 		}
-		if textOnly && len(m.Attachments) != 0 {
-			return fmt.Errorf("message %d: remote members require text-only input", i+1)
+		if len(m.Attachments) != 0 && (remote || m.Author.Kind == "agent") && !s.validMemberAttachments(m) {
+			return fmt.Errorf("message %d: attachments unavailable for this membership", i+1)
 		}
 		if m.Seq != s.ClearedThrough+uint64(i+1) || m.ReplyTo >= m.Seq || m.CreatedAt.IsZero() {
 			return fmt.Errorf("message %d: invalid sequence, reference or timestamp", i+1)

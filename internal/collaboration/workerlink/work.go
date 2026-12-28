@@ -89,7 +89,8 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
-	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
+	materials := j.Tools == MemberMaterials && j.Backend == "" && j.Inbox == nil && j.Selection == "" && !j.RunningInput
+	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" && !materials || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
 		return false
 	}
 	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend == Claude && j.Work == "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
@@ -120,10 +121,10 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Tools != "" {
 		manual := j.Tools == MemberSendTools
 		notification := j.Tools == NotificationSendTools && j.Backend == ""
-		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && !manual && !notification {
+		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && !manual && !notification && !materials {
 			return false
 		}
-		if j.Recovery != nil && !(notification && j.SelectionRecovery() && j.Resume) {
+		if j.Recovery != nil && !(materials && j.Resume) && !(notification && j.SelectionRecovery() && j.Resume) {
 			return false
 		}
 	}

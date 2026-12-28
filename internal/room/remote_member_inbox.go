@@ -29,7 +29,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 		if canReceiveNotifications(v) {
 			return true
 		}
-		if !m.supportsRemoteText(id, source, platformID) ||
+		if v.Runner.MemberMaterials || !m.supportsRemoteText(id, source, platformID) ||
 			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads && !v.Runner.MemberSends {
 			return false
 		}

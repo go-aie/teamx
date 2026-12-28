@@ -274,7 +274,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		supplied = policy
 	}
 	runtime := s.backend.runtimeBinding()
-	roomText := runtime.tools == toolsRoomText || runtime.tools == toolsRoomRead || runtime.tools == toolsRoomSend
+	roomText := runtime.tools == toolsRoomMaterials || runtime.tools == toolsRoomText || runtime.tools == toolsRoomRead || runtime.tools == toolsRoomSend
 	if roomText {
 		supplied = policy.Effective
 	}
