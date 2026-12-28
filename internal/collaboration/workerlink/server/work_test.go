@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ import (
 	link "github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
-func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Connector) {
+func executionPair(t *testing.T, limit int, exec link.Executor) (*Proxy, link.Connector) {
 	t.Helper()
 	p, c := paired(t)
 	c.Hello.Scope.Execution = true
@@ -32,6 +33,12 @@ func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Conne
 	c.Hello.Host = "owner@mac"
 	c.Probe = func(context.Context, link.State) link.Report { return link.Report{Agent: "codex", Version: "0.178.0"} }
 	c.Execute = exec
+	return p, c
+}
+
+func executing(t *testing.T, limit int, exec link.Executor) (*Proxy, *link.Connector) {
+	t.Helper()
+	p, c := executionPair(t, limit, exec)
 	origin := httptest.NewTLSServer(p)
 	t.Cleanup(origin.Close)
 	u, _ := url.Parse(origin.URL)
@@ -397,6 +404,98 @@ func TestParallelCancellationAndRecovery(t *testing.T) {
 	}
 	if again.Status().Completed(a.ID, a.Assignment) || !again.Status().Completed(b.ID, b.Assignment) {
 		t.Fatal("peer receipt lost")
+	}
+}
+
+// A device may still owe a receipt for an instance it no longer offers.
+// Keep that assignment reserved without blocking unrelated work.
+func TestReconciliationCapacity(t *testing.T) {
+	peer := link.Job{ID: rand.Text(), Assignment: "peer"}
+	started, finishPeer := make(chan struct{}), make(chan struct{})
+	p, c := executionPair(t, 2, func(ctx context.Context, j link.Job, _ link.Send) (agent.TurnResult, error) {
+		if j.ID == peer.ID {
+			close(started)
+			select {
+			case <-finishPeer:
+			case <-ctx.Done():
+				return agent.TurnResult{}, ctx.Err()
+			}
+		}
+		return agent.TurnResult{Text: j.ID}, nil
+	})
+	// The next sync may race with the receipt goroutine finishing.
+	p.wait = 10 * time.Millisecond
+	old := link.Job{ID: rand.Text(), Runtime: "previous", Assignment: "author"}
+	p.current.setTurn(old.ID, turn{Claimed: true, Assignment: old.Assignment, Runtime: old.Runtime, Request: link.Digest(old)})
+
+	ts := httptest.NewTLSServer(p)
+	defer ts.Close()
+	c.Client, c.Origin = ts.Client(), ts.URL
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	recovering, release := make(chan struct{}), make(chan struct{})
+	// A repeated sync may ask for the same receipt again.
+	notifyRecovery := sync.OnceFunc(func() { close(recovering) })
+	c.Recover = func(got link.Turn) (agent.TurnResult, error) {
+		want := link.Turn{ID: old.ID, Runtime: old.Runtime, Assignment: old.Assignment, Request: link.Digest(old), Reconcile: true}
+		if got != want {
+			t.Errorf("wrong reconciliation: %+v", got)
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+		notifyRecovery()
+		select {
+		case <-release:
+			return agent.TurnResult{}, errors.New("worker_turn_failed")
+		case <-ctx.Done():
+			return agent.TurnResult{}, link.ErrUnsettled
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case err := <-done:
+		t.Fatal("worker exited", err)
+	case <-recovering:
+	case <-ctx.Done():
+		t.Fatal("missing reconciliation")
+	}
+	device := p.Status().Device
+	if _, err := p.Run(ctx, device, link.Job{ID: rand.Text(), Assignment: old.Assignment}, nil); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("pending assignment admitted on another instance", err)
+	}
+	run := func(j link.Job) error {
+		result, err := p.Run(ctx, device, j, nil)
+		if err == nil && (result.Text != j.ID || !p.Status().Completed(j.ID, j.Assignment)) {
+			return link.ErrProtocol
+		}
+		return err
+	}
+	peerDone := make(chan error, 1)
+	go func() { peerDone <- run(peer) }()
+	select {
+	case <-started:
+	case err := <-peerDone:
+		t.Fatal("independent work did not start", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if s := p.Status(); !s.Pending(old.ID) || s.Capacity != 0 {
+		t.Fatal("independent work displaced the original reservation")
+	}
+	close(release)
+	if err := p.WaitSettled(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := p.Status(); !s.Completed(old.ID, old.Assignment) || !s.Pending(peer.ID) || s.Capacity != 1 {
+		t.Fatal("wrong settlement")
+	}
+	// With the peer still running, only the returned slot can take this job.
+	if err := run(link.Job{ID: rand.Text(), Assignment: "next"}); err != nil {
+		t.Fatal("restored slot unusable", err)
+	}
+	close(finishPeer)
+	if err := <-peerDone; err != nil || p.Status().Capacity != 2 {
+		t.Fatal("peer completion", err)
 	}
 }
 

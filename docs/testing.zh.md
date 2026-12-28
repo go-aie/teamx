@@ -131,6 +131,10 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 **Codex 协作 Worker 取消**　运行 `go test -race -tags=integration ./builtin/agents/codex ./internal/collaboration/workerlink/server -run '^Test(AssignmentCancellationClosesServerInput|ParallelCancellationAndRecovery)$' -count=1`。用受控进程核对标准输入关闭及超时清理，用两个并行 Assignment 核对取消后的旧上传被拒、另一任务仍可交付。无需模型或账号。真实 CLI 另验命令开始事件前后取消与强杀，分别记录写入者存活、同任务下一轮读到的内容和对独立目录的实际试写。
 
+**Codex 断流与设备容量**　运行 `go test -race ./cmd/teamx-worker ./internal/collaboration/workerlink/... -run '^Test(RecoverOnlyJoinedTurn|ReconcileLostReceipt|RuntimeReconciliation|ReconciliationCapacity)$' -count=1`。核对原请求与退出回执，拒绝错配和重复派发。[双名额用例](../internal/collaboration/workerlink/server/work_test.go)在对账期间启动独立任务，让它保持运行，等原回执入账后再派一项，验证归还的名额可用。
+
+真实进程复验保持设备授权和原目录不变。协作 Worker 分别在无命令和命令已登记且完成首写时中断。对照完整回执落盘前停止 Worker、已有失败回执但首次 `finish` 未入账两种情况。重连后核对原实例、操作、请求摘要、认领和证明次数。单名额验证未结时拒派、已结后实际接单，双名额另验独立任务。普通成员用私信核对原消息和下一次正式回复。分别记录可用名额、成员状态和旧进程收到信号后的文件结果。
+
 **macOS 串行 Room 共用目录交接**　[专项用例](../internal/room/workspace_handoff_real_test.go)使用已安装的 DSH、Python 3 和本地固定模型上游。按上面的夹具说明配置 `TEAMX_DSH_BINARY_PATH` 和可选的 `TEAMX_DSH_BINARY_ARGS`，或使用 PATH 中的 dsh。在临时工作区运行，无需真实模型凭据。
 
 ```sh
