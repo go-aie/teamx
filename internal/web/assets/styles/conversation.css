@@ -894,7 +894,7 @@ a.attachment-file:hover { border-color:var(--accent); background:var(--surface-h
 .attachment-draft img { display:block; width:100%; height:100%; object-fit:contain; border-radius:8px; }
 .attachment-draft-fallback { padding:8px; color:var(--muted); font-size:12px; }
 .attachment-draft-status { display:block; margin-top:4px; color:var(--muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
-.attachment-draft[data-status="failed"] .attachment-draft-status,.attachment-draft[data-status="reselect"] .attachment-draft-status { color:var(--danger); }
+.attachment-draft:is([data-status="failed"],[data-status="reselect"],[data-status="confirm-file"]) .attachment-draft-status { color:var(--danger); }
 .attachment-draft .attachment-retry { min-height:32px; padding:4px 8px; color:var(--accent); background:var(--surface); border-radius:4px; font-size:12px; }
 .attachment-draft .attachment-remove { position:absolute; top:0; right:0; display:flex; align-items:center; justify-content:center; width:32px; min-height:32px; height:32px; padding:4px; border:0; border-radius:50%; background:#1f2329bf; background-clip:content-box; color:#fff; transition:opacity .15s; }
 .attachment-remove .navigation-icon { width:20px; height:20px; stroke-width:2; }
@@ -911,18 +911,20 @@ a.attachment-file:hover { border-color:var(--accent); background:var(--surface-h
 /* Mobile actions take layout space below the input; desktop uses viewport anchors. */
 .compose-menu {
   position:fixed; inset:auto; top:var(--compose-menu-top,0px); left:var(--compose-menu-left,0px);
-  z-index:21; margin:0; width:300px; max-width:calc(100vw - 16px);
+  z-index:21; margin:0; width:224px; max-width:calc(100vw - 16px);
   max-height:var(--compose-menu-height,calc(100dvh - 16px)); overflow:auto;
   color:var(--text);
 }
 .compose-menu:not([open]) { display:none; }
 .compose-menu-item {
-  display:flex; align-items:center; gap:12px; width:100%; min-height:52px; padding:10px 12px;
+  display:flex; align-items:center; gap:10px; width:100%; min-height:40px; padding:8px 12px;
   text-align:left; border-radius:var(--radius-control); color:var(--text); background:transparent;
   font-size:var(--font-body); line-height:1.5;
 }
+.compose-menu-divider { height:1px; margin:4px 8px; background:var(--line); }
+.compose-menu-divider:not(:has(~ button:not([hidden]))) { display:none; }
 .compose-menu-item:hover:not(:disabled) { background:var(--surface-hover); }
-.compose-menu-item > svg { width:21px; height:21px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); }
+.compose-menu-item > svg { width:18px; height:18px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); }
 .compose-menu-item > span { min-width:0; }
 .compose-menu-item small { display:block; margin-top:3px; color:var(--muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 #workspace-menu-label { flex:1; color:var(--muted); text-align:right; font-size:var(--font-small); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -937,7 +939,7 @@ a.attachment-file:hover { border-color:var(--accent); background:var(--surface-h
 }
 .compose-sheet .compose-menu-grip { display:flex; justify-content:center; padding:10px 0; touch-action:none; cursor:grab; }
 .compose-menu-grip span { width:32px; height:4px; border-radius:2px; background:var(--line-strong); }
-.compose-sheet .compose-menu-item { min-height:60px; padding:12px; }
+.compose-sheet .compose-menu-item { min-height:48px; padding:10px 12px; }
 @keyframes compose-sheet-appear { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
 @media(prefers-reduced-motion:reduce) { .compose-menu.compose-sheet { animation:none; } }
 .room-message-attachments { display:flex; flex-wrap:wrap; gap:8px; }

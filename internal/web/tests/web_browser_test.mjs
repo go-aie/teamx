@@ -198,12 +198,12 @@ test("desktop composer menu flips at the viewport edge and navigates available a
   await menu.emit("keydown", {key:"End"});
   assert.equal(ui.document.activeElement, ui.el("workspace-trigger"));
   await menu.emit("keydown", {key:"Home"});
-  assert.equal(ui.document.activeElement, ui.el("add-images"));
-  ui.el("add-images").disabled = true;
+  assert.equal(ui.document.activeElement, ui.el("add-files"));
+  ui.el("add-files").disabled = true;
   trigger.focus();
   await menu.emit("keydown", {key:"ArrowDown"});
   assert.equal(ui.document.activeElement, ui.el("plan-tasks"));
-  ui.el("add-images").disabled = false;
+  ui.el("add-files").disabled = false;
   await ui.document.emit("click", {target:ui.el("timeline")});
   assert.equal(menu.open, false);
   trigger.rect = {...trigger.rect,top:80,bottom:124,left:30,right:74};

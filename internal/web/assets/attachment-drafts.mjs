@@ -14,8 +14,8 @@ export function attachmentURL(info, operator, id, seq) {
   if (seq) query.set("seq", seq);
   return spaceURL(`/v1/attachments/content?${query}`);
 }
-export function clipboardImages(data) {
-  const items = Array.from(data?.items || []).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(file => file?.type.startsWith("image/"));
+export function clipboardFiles(data) {
+  const items = Array.from(data?.items || []).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
   // Chromium may create separate File wrappers with different lastModified
   // values for the same clipboard entry. Match mirrored representations by
   // stable metadata and count, preserving distinct entries within either list.
@@ -23,7 +23,6 @@ export function clipboardImages(data) {
   const key = file => JSON.stringify([file.name, file.size, file.type]);
   for (const file of items) mirrored.set(key(file), (mirrored.get(key(file)) || 0) + 1);
   const extra = Array.from(data?.files || []).filter(file => {
-    if (!file.type.startsWith("image/")) return false;
     const count = mirrored.get(key(file)) || 0;
     if (!count) return true;
     mirrored.set(key(file), count - 1);
@@ -43,7 +42,9 @@ export async function uploadAttachment(fetcher, info, operator, item, file, sign
   const form = new FormData(); form.append("file", file, file.name);
   const response = await fetcher(`/v1/attachments/upload?${query}`, {method:"POST", body:form, signal, cache:"no-store"});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.message || result.error || `附件上传失败 (${response.status})`);
+  if (!response.ok) {
+    throw Object.assign(new Error(result.message || result.error || `附件上传失败 (${response.status})`), {code:result.code});
+  }
   return result;
 }
 
@@ -76,10 +77,10 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
   async function retry(id) {
     if (disposed || draft.pending) return;
     const item = draft.attachments.find(item => item.id === id), data = local.get(id);
-    if (!item || !data || data.status === "uploading") return;
+    if (!item || !data || data.status === "uploading" || data.status === "confirm-file") return;
     if (!data.file) return restore(true);
     const controller = data.controller = new AbortController();
-    data.status = "uploading"; data.error = ""; notify();
+    data.status = "uploading"; data.error = ""; data.imageRejected = false; notify();
     const timeout = timer(() => controller.abort(), 60000);
     try {
       const result = await upload({...identity}, operator, item, data.file, controller.signal);
@@ -90,43 +91,64 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
     } catch (error) {
       if (disposed || local.get(id) !== data) return;
       data.status = "failed";
+      // Pixel and format checks run on the server. Never reinterpret a lost receipt.
+      data.imageRejected = !isFile(item) && error.code === "request";
       data.error = error.name === "AbortError" ? "上传中断，请重试" : `上传失败：${error.message}`;
     } finally {
       clearTimer(timeout);
       if (local.get(id) === data) { data.controller = null; notify(); }
     }
   }
-  function addFiles(files, limits, mode = "image") {
+  function queue(file, kind, error = "", index = draft.attachments.length) {
+    const id = (kind === "file" ? "file_" : "img_") + randomUUID().replaceAll("-", "");
+    draft.attachments[index] = {id, kind, name:file.name, size:file.size, mime_type:file.type, uploaded:false};
+    const url = kind === "image" && !error ? urls.createObjectURL(file) : null;
+    local.set(id, {file, url, error, status:error ? "confirm-file" : "new"});
+    if (!error) void retry(id);
+  }
+  function addFiles(files, limits) {
     if (disposed || draft.pending) return [];
     const errors = [], max = limits.max_attachments ?? limits.max_images;
     for (const file of files) {
       if (draft.attachments.length >= max) { errors.push(`每条消息最多 ${max} 个附件。`); break; }
       const image = limits.mime_types.includes(file.type) || (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name));
-      const generic = mode === "file" || (mode === "drop" && !image);
-      if (generic) {
-        if (!limits.file_bytes || !file.size || file.size > limits.file_bytes) {
-          errors.push(`单个文件须大于 0 且不超过 ${formatBytes(limits.file_bytes)}。`); continue;
-        }
-      } else {
-        if (!image) { errors.push("请选择 PNG、JPEG 或 WebP 图片；HEIC／HEIF 等格式请先另存为支持的格式。"); continue; }
-        const images = draft.attachments.filter(item => !isFile(item));
-        if (images.length >= limits.max_images) { errors.push(`每条消息最多 ${limits.max_images} 张图片。`); continue; }
-        if (!file.size || file.size > limits.image_bytes) { errors.push(`单张图片须大于 0 且不超过 ${formatBytes(limits.image_bytes)}。`); continue; }
-        if (images.reduce((sum, item) => sum + item.size, 0) + file.size > limits.total_bytes) {
-          errors.push(`每条消息的图片总大小不能超过 ${formatBytes(limits.total_bytes)}。`); continue;
-        }
+      if (!file.size) { errors.push(`${file.name} 是空文件。`); continue; }
+      if (!image) {
+        if (!limits.file_bytes) { errors.push("当前会话仅支持 PNG、JPEG 或 WebP 图片。"); continue; }
+        if (file.size > limits.file_bytes) { errors.push(`${file.name} 超过单个文件上限 ${formatBytes(limits.file_bytes)}。`); continue; }
+        queue(file, "file");
+        continue;
       }
-      const id = (generic ? "file_" : "img_") + randomUUID().replaceAll("-", "");
-      const item = {id, kind:generic ? "file" : "image", name:file.name, size:file.size, mime_type:file.type, uploaded:false};
-      draft.attachments.push(item);
-      local.set(id, {file, url:generic ? null : urls.createObjectURL(file), status:"new"});
-      void retry(item.id);
+      const images = draft.attachments.filter(item => !isFile(item) && local.get(item.id)?.status !== "confirm-file");
+      let error = "";
+      if (file.size > limits.image_bytes) error = `单张图片不能超过 ${formatBytes(limits.image_bytes)}。`;
+      else if (images.length >= limits.max_images) error = `每条消息最多 ${limits.max_images} 张图片。`;
+      else if (images.reduce((sum, item) => sum + item.size, 0) + file.size > limits.total_bytes) {
+        error = `图片总大小不能超过 ${formatBytes(limits.total_bytes)}。`;
+      }
+      if (error && (!limits.file_bytes || file.size > limits.file_bytes)) {
+        const fileLimit = limits.file_bytes ? `作为文件添加也不能超过 ${formatBytes(limits.file_bytes)}。` : "";
+        errors.push(`${file.name}：${error}${fileLimit}`); continue;
+      }
+      queue(file, "image", error);
     }
     notify(); return errors;
   }
+  function canAddAsFile(id, limits) {
+    const data = local.get(id);
+    return !disposed && !draft.pending && data?.file?.size <= limits?.file_bytes &&
+      (data.status === "confirm-file" || data.imageRejected);
+  }
+  function asFile(id, limits) {
+    if (!canAddAsFile(id, limits)) return;
+    // Changing kind needs a new upload ID, but must keep the user's selection order.
+    const file = local.get(id).file, index = draft.attachments.findIndex(item => item.id === id);
+    release(id);
+    queue(file, "file", "", index);
+  }
   async function restore(force = false) {
     if (disposed || checking) return checking;
-    const pending = draft.attachments.filter(item => force || local.get(item.id)?.status === "checking" ||
+    const pending = draft.attachments.filter(item => (force && item.uploaded) || local.get(item.id)?.status === "checking" ||
       local.get(item.id)?.status === "ready" && item.expires_at && Date.parse(item.expires_at) <= now());
     if (!pending.length) return;
     const currentIdentity = identity;
@@ -173,6 +195,7 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
     const list = items();
     if (list.some(item => item.status === "uploading")) return "附件正在上传，完成后可发送。";
     if (list.some(item => item.status === "checking")) return "正在确认附件状态，请稍候。";
+    if (list.some(item => item.status === "confirm-file")) return "请将超限图片作为文件添加，或移除后再发送。";
     if (list.some(item => item.status !== "ready")) return "请重试、移除失败附件，或重新选择附件后再发送。";
     if (limits && (list.length > limits.max_attachments || list.some(item => isFile(item) && (!limits.file_bytes || item.size > limits.file_bytes)))) return "草稿附件超过当前限制，请移除部分附件。";
     const images = list.filter(item => !isFile(item));
@@ -180,7 +203,7 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
       images.reduce((sum, item) => sum + item.size, 0) > limits.total_bytes)) return "草稿图片超过当前限制，请移除部分图片。";
     return "";
   }
-  return {items, addFiles, remove, retry, restore, activate, clear, blockReason,
+  return {items, addFiles, canAddAsFile, asFile, remove, retry, restore, activate, clear, blockReason,
     dispose() { disposed = true; clearTimer(expiryTimer); for (const id of local.keys()) release(id); }};
 }
 export const formatBytes = value => value < 1024 ? `${value} B` : value < 1048576 ? `${Number((value/1024).toFixed(1))} KiB` : `${Number((value / 1048576).toFixed(2))} MiB`;

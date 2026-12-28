@@ -204,10 +204,10 @@ try {
     await page.locator("#workspace-select-apply").click();await page.locator("#workspace-selector").waitFor({state:"hidden"});
     check(`${width}: default directory also requires explicit apply`,directoryApplies.length===2&&await page.locator("#workspace-menu-label").textContent()==="各自默认");
     directorySelection=undefined;
-    await page.locator("#compose-more").click(); await page.locator("#add-images:enabled").waitFor();
+    await page.locator("#compose-more").click(); await page.locator("#add-files:enabled").waitFor();
     const surface=page.locator("#compose-menu");
     await surface.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
-    check(`${width}: plus menu offers images, planning and directories`,await surface.locator("button:visible").evaluateAll(items=>items.map(b=>b.id).join(",")==="add-images,plan-tasks,workspace-trigger"));
+    check(`${width}: plus menu offers files, planning and directories`,await surface.locator("button:visible").evaluateAll(items=>items.map(b=>b.id).join(",")==="add-files,plan-tasks,workspace-trigger"));
     check(`${width}: expanded action surface stays inside viewport`,await surface.evaluate(el=>{
       const r=el.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
     }));
@@ -249,8 +249,8 @@ try {
     }
     await page.locator("#message-input").fill("");
     const add=async(names)=>{
-      await page.locator("#compose-more").click();await page.locator("#add-images:enabled").waitFor();
-      const chooser=page.waitForEvent("filechooser");await page.locator("#add-images").click();
+      await page.locator("#compose-more").click();await page.locator("#add-files:enabled").waitFor();
+      const chooser=page.waitForEvent("filechooser");await page.locator("#add-files").click();
       await (await chooser).setFiles(names.map(name=>({name,mimeType:"image/png",buffer:png})));
     };
     await add(["first.png"]);await page.locator('.attachment-draft[data-status="ready"]').waitFor();
@@ -391,9 +391,9 @@ try {
     await page.waitForFunction(()=>document.querySelectorAll('.attachment-draft[data-status="ready"]').length===2);
     assert.deepEqual(await page.locator(".attachment-draft-preview").evaluateAll(items=>items.map(el=>el.title)),["slow-first.png","fast-second.png"]);
     check(`${width}: returning retains upload selection order`,true);
-    await page.waitForFunction(()=>!document.querySelector("#add-images").disabled);
+    await page.waitForFunction(()=>!document.querySelector("#add-files").disabled);
     await page.locator("#compose-more").focus();await page.keyboard.press("ArrowDown");
-    assert.equal(await page.locator("#add-images").evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator("#add-files").evaluate(el=>el===document.activeElement),true);
     await page.keyboard.press("Escape");await page.waitForFunction(()=>document.querySelector("#compose-more")===document.activeElement);assert.equal(await page.locator("#compose-more").evaluate(el=>el===document.activeElement),true);
     check(`${width}: menu keyboard navigation and Escape return focus`,true);
     await openDirectory();await page.locator("#workspace-select-settings").click();await page.locator("#close-workspace").click();

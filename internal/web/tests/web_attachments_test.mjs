@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {createAttachmentDraft, clipboardImages, attachmentURL} from "../assets/attachment-drafts.mjs";
+import {createAttachmentDraft, clipboardFiles, attachmentURL} from "../assets/attachment-drafts.mjs";
 import {createRoomDrafts} from "../assets/client.mjs";
 import {messageDisplayText} from "../assets/agent-names.mjs";
 import {launch, settle} from "./web_app_harness.mjs";
@@ -9,7 +9,9 @@ import {fixture} from "./web_member_platform_fixture.mjs";
 const info = {room_id:"R", room_instance:"instance-R", service_epoch:"runtime"};
 const limits = {max_attachments:4, file_bytes:16*1048576, max_images:4, image_bytes:2*1048576, total_bytes:4*1048576, mime_types:["image/png","image/jpeg","image/webp"]};
 const file = (name = "screen.png", size = 20, type = "image/png") => new File([new Uint8Array(size)], name, {type});
-const descriptor = (item, image = file()) => ({id:item.id, kind:"image", name:image.name, size:image.size, mime_type:image.type, width:20, height:10});
+const descriptor = (item, image = file()) => item.id.startsWith("file_")
+  ? {id:item.id,kind:"file",name:image.name,size:image.size,mime_type:"application/octet-stream"}
+  : {id:item.id, kind:"image", name:image.name, size:image.size, mime_type:image.type, width:20, height:10};
 function controller(options = {}) {
   const draft = options.draft || {attachments:[]}, revoked = [], requests = [];
   const upload = async (identity, operator, item, image, signal) => {
@@ -83,31 +85,57 @@ test("reload distinguishes unavailable and memory-only images, retries state, an
   c.model.remove(ids[0]); c.model.remove(ids[1]); assert.equal(c.model.blockReason(),""); c.model.dispose();
 });
 
-test("client limits reject unsupported, excessive and oversized selections without silently sending them", async () => {
-  const c = controller();
-  assert.match(c.model.addFiles([file("photo.heic",10,"image/heic")],limits)[0],/HEIC/);
-  assert.match(c.model.addFiles([file("large.png",21)],{...limits,image_bytes:20})[0],/单张/);
-  assert.match(c.model.addFiles([file(),file()],{...limits,total_bytes:30})[0],/总大小/);
+test("image-only capabilities still restrict formats and sizes without offering file upload", async () => {
+  const c = controller(), cap = {...limits, file_bytes:0, image_bytes:20, total_bytes:30};
+  assert.match(c.model.addFiles([file("photo.heic",10,"image/heic")],cap)[0],/仅支持/);
+  assert.match(c.model.addFiles([file("large.png",21)],cap)[0],/单张/);
+  assert.match(c.model.addFiles([file(),file()],cap)[0],/总大小/);
   await settle(); assert.equal(c.draft.attachments.length,1);
-  c.model.addFiles([file(),file(),file(),file()],limits); await settle();
-  assert.equal(c.draft.attachments.length,4); assert.match(c.model.blockReason({...limits,max_images:2}),/当前限制/);
+  c.model.addFiles([file()],limits); await settle();
+  assert.match(c.model.blockReason({...limits,max_images:1}),/当前限制/);
+  c.model.dispose();
+});
+
+test("over-limit images require an explicit file upload in place and never consume another image's budget", async () => {
+  const cap = {...limits, image_bytes:20, total_bytes:30, max_images:2, file_bytes:64};
+  const c = controller({states:async (_,__,ids) => ({attachments:ids.map(id => ({
+    id, status:"available", attachment:c.draft.attachments.find(item=>item.id===id)
+  }))})});
+  assert.match(c.model.addFiles([file("too-big.png",65)],cap)[0],/64 B/);
+  const big = file("large.png",21);
+  assert.deepEqual(c.model.addFiles([big,file(),file("extra.png"),file("small.JPG",10,"")],cap),[]);
+  await settle();
+  const [large, first, extra, last] = c.model.items();
+  assert.match(large.error,/单张/); assert.match(extra.error,/总大小/);
+  assert.deepEqual(c.requests.map(r=>r.item.id),[first.id,last.id]);
+  assert.match(c.model.blockReason(cap),/作为文件/);
+  await c.model.restore(true);
+  assert.match(c.model.blockReason(cap),/作为文件/);
+  c.model.asFile(large.id,cap); await settle();
+  assert.equal(c.requests[2].image,big);
+  assert.match(c.model.items()[0].id,/^file_/);
+  assert.equal(c.model.items()[0].url,null);
+  c.model.remove(extra.id);
+  assert.equal(c.model.blockReason(cap),"");
+  c.model.addFiles([file("another.png")],cap);
+  assert.match(c.model.items().at(-1).error,/最多 2 张/);
   c.model.dispose();
 });
 
 test("file drafts preserve order and count with images without consuming their byte budget or creating preview URLs", async () => {
-  const c = controller({upload:async (_,__,item) => ({attachment:{...item}})});
+  const c = controller();
   const cap = {...limits, max_images:1, max_attachments:2, total_bytes:20, file_bytes:64};
   const zip = file("资料.zip",64,"application/zip");
-  assert.match(c.model.addFiles([file("empty",0,""),file("large",65,"")],cap,"file").join(" "), /单个文件/);
+  assert.match(c.model.addFiles([file("empty",0,""),file("large",65,"")],cap).join(" "), /单个文件/);
   assert.equal(c.draft.attachments.length,0);
-  assert.deepEqual(c.model.addFiles([zip,file()],cap,"drop"),[]);
+  assert.deepEqual(c.model.addFiles([zip,file()],cap),[]);
   await settle();
   const [attachment, image] = c.model.items();
   assert.match(attachment.id,/^file_[a-f0-9]{32}$/);
   assert.equal(attachment.url,null);
   assert.equal(image.kind,"image");
   assert.equal(c.model.blockReason(cap),"");
-  assert.match(c.model.addFiles([zip],cap,"file")[0], /最多 2 个附件/);
+  assert.match(c.model.addFiles([zip],cap)[0], /最多 2 个附件/);
   assert.match(c.model.blockReason({...cap,file_bytes:63}), /限制/);
   assert.equal(messageDisplayText({text:"",attachments:[attachment,image]},()=>""),"[附件 ×2]");
   c.model.dispose();
@@ -116,9 +144,11 @@ test("file drafts preserve order and count with images without consuming their b
 
 test("clipboard supports items and files without consuming text-only or remote HTML images", () => {
   const image = file(), item = {kind:"file",getAsFile:()=>image};
-  assert.deepEqual(clipboardImages({items:[item],files:[image]}),[image]);
-  assert.deepEqual(clipboardImages({files:[image]}),[image]);
-  assert.deepEqual(clipboardImages({items:[{kind:"string"}],files:[]}),[]);
+  const doc = file("notes.txt",12,"text/plain");
+  assert.deepEqual(clipboardFiles({items:[item,{kind:"file",getAsFile:()=>doc}],files:[image,doc]}),[image,doc]);
+  assert.deepEqual(clipboardFiles({items:[item],files:[image]}),[image]);
+  assert.deepEqual(clipboardFiles({files:[image]}),[image]);
+  assert.deepEqual(clipboardFiles({items:[{kind:"string"}],files:[]}),[]);
   assert.equal(messageDisplayText({text:"",attachments:[{},{}]},()=>""),"[图片 ×2]");
   const url = new URL(attachmentURL(info,"a+b", "img_"+"a".repeat(32),4),"http://test");
   assert.equal(url.searchParams.get("caller_id"),"a+b"); assert.equal(url.searchParams.get("seq"),"4");
@@ -128,9 +158,9 @@ test("clipboard deduplicates mirrored Files with different timestamps while reta
   const one = {name:"image.png",size:120,type:"image/png",lastModified:1};
   const mirrored = {...one,lastModified:2};
   const item = {kind:"file",getAsFile:()=>one};
-  assert.deepEqual(clipboardImages({items:[item],files:[mirrored]}),[one]);
-  assert.deepEqual(clipboardImages({items:[item,item],files:[mirrored,{...mirrored,lastModified:3}]}),[one,one]);
-  assert.deepEqual(clipboardImages({files:[one,mirrored]}),[one,mirrored]);
+  assert.deepEqual(clipboardFiles({items:[item],files:[mirrored]}),[one]);
+  assert.deepEqual(clipboardFiles({items:[item,item],files:[mirrored,{...mirrored,lastModified:3}]}),[one,one]);
+  assert.deepEqual(clipboardFiles({files:[one,mirrored]}),[one,mirrored]);
 });
 
 test("message images survive member and display updates without reloading or duplicating attachments", async () => {
@@ -199,7 +229,7 @@ async function imageApp({failUpload=false,failSend=false,saved=new Map(),mode="m
   // The content-only harness has no native chooser. Browser tests exercise that gesture separately.
   ui.el("attachment-input").click=()=>{};
   ui.el("attachment-input").files=[file()];
-  await ui.el("add-images").emit("click"); await ui.el("attachment-input").emit("change"); await settle();
+  await ui.el("add-files").emit("click"); await ui.el("attachment-input").emit("change"); await settle();
   return {api,ui,uploads,reads};
 }
 
@@ -239,8 +269,9 @@ test("app paste inserts accompanying text at cursor and leaves ordinary text to 
   let prevented = false;
   await input.emit("paste",{preventDefault:()=>prevented=true,clipboardData:{files:[],getData:()=>"plain"}});
   assert.equal(prevented,false); assert.equal(input.value,"before-after");
-  await input.emit("paste",{preventDefault:()=>prevented=true,clipboardData:{files:[file("pasted.png")],getData:()=>"pasted"}});
-  await settle();assert.equal(prevented,true);assert.equal(input.value,"before-pastedafter"); assert.equal(uploads.length,2);
+  await input.emit("paste",{preventDefault:()=>prevented=true,clipboardData:{files:[file("pasted.png"),file("archive.zip",12,"application/zip")],getData:()=>"pasted"}});
+  await settle();assert.equal(prevented,true);assert.equal(input.value,"before-pastedafter");
+  assert.deepEqual(uploads.map(({path})=>new URL(path,"http://test").searchParams.get("attachment_id").split("_")[0]),["img","img","file"]);
 });
 
 test("epoch changes recheck ordinary drafts and discard a late state result from the previous service", async () => {
@@ -269,7 +300,7 @@ test("expiry refresh runs once even when a published reference retains an old up
 
 test("OS picker return retains selected files even before foreground network reconciliation", async () => {
   const {ui,uploads}=await imageApp();
-  await ui.el("add-images").emit("click");
+  await ui.el("add-files").emit("click");
   ui.window.navigator={onLine:false};await ui.window.emit("offline");
   ui.el("attachment-input").files=[file("returned.png")];await ui.el("attachment-input").emit("change");await settle();
   assert.equal(ui.el("attachment-drafts").children.length,2);assert.equal(uploads.length,2);

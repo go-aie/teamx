@@ -1,4 +1,4 @@
-import { createAttachmentDraft, attachmentURL, clipboardImages, uploadAttachment, formatBytes, attachmentSummary, isFile } from "../attachment-drafts.mjs";
+import { createAttachmentDraft, attachmentURL, clipboardFiles, uploadAttachment, formatBytes, attachmentSummary, isFile } from "../attachment-drafts.mjs";
 import { openImagePreview } from "../markdown.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 
@@ -25,7 +25,7 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
       const result = await env.request(`/v1/info?${query}`);
       if (result.room_instance !== context.info.room_instance || result.service_epoch !== context.info.service_epoch || !result.attachments) throw new Error("附件功能不可用");
       entry.limits = result.attachments;
-    } catch { entry.error = "附件功能暂不可用，点击添加图片重试。"; }
+    } catch { entry.error = "附件暂不可用，点击重试。"; }
     finally { entry.loading = false; if (active === context) { render(); changed(); } }
   }
   function activate(textOnly = false) {
@@ -63,27 +63,23 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
   }
   function render() {
     const cap = capability();
-    $("add-images").disabled = !editable() || !!cap?.loading;
-    $("add-files").hidden = !cap?.limits?.file_bytes;
     $("add-files").disabled = !editable() || !!cap?.loading;
-    $("file-hint").textContent = cap?.limits?.file_bytes
-      ? `每个文件 ≤ ${formatBytes(cap.limits.file_bytes)} · 最多 ${cap.limits.max_attachments} 个附件` : "";
-    $("attachment-hint").textContent = cap?.limits
-      ? `PNG、JPEG、WebP · 最多 ${cap.limits.max_images} 张 · 单张 ${formatBytes(cap.limits.image_bytes)} · 合计 ${formatBytes(cap.limits.total_bytes)}`
-      : cap?.error || "正在加载图片限制…";
+    $("attachment-hint").textContent = cap?.error || "";
+    $("attachment-hint").hidden = !cap?.error;
     const list = active?.model.items() || [];
     $("attachment-status").textContent = state.draft.pending && blockReason()
       ? "该次发送的附件不可修改。请先核对历史，使用原请求重试或放弃重试。" : blockReason();
     $("attachment-status").hidden = !$("attachment-status").textContent;
     $("attachment-drafts").hidden = !list.length;
     $("attachment-strip").hidden = !list.length;
-    const key = JSON.stringify([active?.key, !!state.draft.pending, list.map(item => [item.id,item.status,item.url,item.error,item.name])]);
+    const key = JSON.stringify([active?.key, cap?.limits?.file_bytes, !!state.draft.pending, list.map(item => [item.id,item.status,item.url,item.error,item.name])]);
     if (key === rendered) return;
     rendered = key;
     const owner = active;
     $("attachment-drafts").replaceChildren(...list.map(item => {
       const node = document.createElement("div"); node.className = "attachment-draft"; node.dataset.status = item.status;
-      if (isFile(item)) {
+      const offerFile = owner.model.canAddAsFile(item.id, cap?.limits);
+      if (isFile(item) || offerFile) {
         node.classList.add("attachment-draft-file");
         node.append(fileLabel(item));
       } else {
@@ -104,12 +100,20 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
       status.textContent = item.status === "ready" ? "" : item.error || ({uploading:"上传中…", checking:"正在确认…", reselect:"请重新选择附件"}[item.status] || "等待上传");
       status.hidden = !status.textContent;
       node.append(status);
+      if (offerFile) {
+        const button = document.createElement("button"); button.type = "button"; button.className = "attachment-retry";
+        button.textContent = "作为文件添加";
+        button.addEventListener("click", () => {
+          if (active === owner && editable()) owner.model.asFile(item.id, capability()?.limits);
+        });
+        node.append(button);
+      }
       if (["failed", "reselect"].includes(item.status) && !state.draft.pending) {
         const retry = document.createElement("button"); retry.type = "button"; retry.className = "attachment-retry"; retry.textContent = item.file || item.uploaded ? "重试" : "重新选择";
         retry.addEventListener("click", () => {
           if (active !== owner || !editable()) return;
           if (item.file || item.uploaded) void owner.model.retry(item.id);
-          else choose(isFile(item) ? "file" : "image", item.id);
+          else choose(item.id);
         }); node.append(retry);
       }
       const remove = document.createElement("button"); remove.type = "button"; remove.className = "attachment-remove";
@@ -119,21 +123,21 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
     }));
     updateScrollControls();
   }
-  function choose(mode, replaceID = null) {
+  function choose(replaceID = null) {
     if (!editable()) return;
     if (!capability()?.limits) { void loadCapabilities(active, true); return; }
-    pickerOwner = {context:active, replaceID, mode};
-    $("attachment-input").accept = mode === "file" ? "" : capability().limits.mime_types.join(",");
+    pickerOwner = {context:active, replaceID};
+    $("attachment-input").accept = capability().limits.file_bytes ? "" : capability().limits.mime_types.join(",");
     $("attachment-input").value = "";
     closeMenu();
     // Keep this click synchronous with the user's gesture, including mobile Safari.
     $("attachment-input").click();
   }
-  function addFiles(files, context = active, mode = "image") {
+  function addFiles(files, context = active) {
     const limits = context && capabilities.get(context.key)?.limits;
     if (!files.length || !context || context.draft.pending || !limits) return;
     const before = context.model.items().length;
-    const errors = context.model.addFiles(files, limits, mode);
+    const errors = context.model.addFiles(files, limits);
     if (state.draft === context.draft) {
       runtime.notice("attachment-error", errors.join(" ")); render(); changed();
       if (context.model.items().length > before) {
@@ -151,13 +155,12 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
       $(id).addEventListener("click", () => list.scrollBy({left:direction * Math.max(106, list.clientWidth * .8),
         behavior:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}));
     }
-    $("add-images").addEventListener("click", () => choose("image"));
-    $("add-files").addEventListener("click", () => choose("file"));
+    $("add-files").addEventListener("click", () => choose());
     const compose = $("compose");
     compose.addEventListener("dragover", event => {
       if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
       event.preventDefault();
-      const enabled = editable() && !!capability()?.limits?.file_bytes;
+      const enabled = editable() && !!capability()?.limits;
       event.dataTransfer.dropEffect = enabled ? "copy" : "none";
       compose.classList.toggle("drop-ready", enabled);
     });
@@ -168,7 +171,7 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
       compose.classList.remove("drop-ready");
       if (!event.dataTransfer?.files?.length) return;
       event.preventDefault();
-      if (editable() && capability()?.limits?.file_bytes) addFiles(Array.from(event.dataTransfer.files), active, "drop");
+      if (editable()) addFiles(Array.from(event.dataTransfer.files));
     });
     $("attachment-input").addEventListener("change", () => {
       const picked = pickerOwner; pickerOwner = null;
@@ -177,13 +180,13 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
       if (picked.replaceID) picked.context.model.remove(picked.replaceID);
       // The OS selector may hide the page; its change event can precede network
       // reconciliation on return. Retain the File in its original draft anyway.
-      addFiles(files, picked.context, picked.mode);
+      addFiles(files, picked.context);
       if (state.draft === picked.context.draft) $("compose-more").focus();
     });
     $("attachment-input").addEventListener("cancel", () => { pickerOwner = null; $("compose-more").focus(); });
     $("message-input").addEventListener("paste", event => {
       if (!editable() || !capability()?.limits) return;
-      const files = clipboardImages(event.clipboardData);
+      const files = clipboardFiles(event.clipboardData);
       if (!files.length) return;
       event.preventDefault();
       const text = event.clipboardData.getData("text/plain");

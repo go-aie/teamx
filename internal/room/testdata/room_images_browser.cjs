@@ -38,10 +38,10 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
       if(await page.locator('#activity-dialog').evaluate(el=>el.open))await page.locator('#close-activity').click();
     }
     const ready = n => page.waitForFunction(n=>document.querySelectorAll('.attachment-draft[data-status="ready"]').length===n,n);
-    async function add() {
+    async function add(files = cfg.picture) {
       await page.locator('#compose-more').click();
-      const chooser=page.waitForEvent('filechooser');await page.locator('#add-images').click();
-      await (await chooser).setFiles(cfg.picture);
+      const chooser=page.waitForEvent('filechooser');await page.locator('#add-files').click();
+      await (await chooser).setFiles(files);
     }
     async function preview(seq,n) {
       await page.locator(`#message-${seq} .room-message-attachments img`).first().waitFor();
@@ -50,24 +50,21 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
     const file = {name:'行业调研资料与本月项目进展清单.md',mimeType:'text/markdown',buffer:Buffer.from('# 行业简报')};
     await enter();
     if(cfg.phase==='send') {
-      await add();await ready(1);
+      const direct = cfg.mode === 'direct';
+      const picture = {name:'picture.png',mimeType:'image/png',buffer:await fs.readFile(cfg.picture)};
+      await add(direct ? [picture,file] : picture);await ready(direct ? 2 : 1);
       assert(await page.locator('.attachment-draft img').evaluate(i=>i.complete&&i.naturalWidth===960&&i.src.startsWith('blob:')));
       await page.locator('#message-input').fill('browser image acceptance');
       // Actual browser clipboard API, followed by an actual keyboard paste.
-      const png=(await fs.readFile(cfg.picture)).toString('base64');
+      const png=picture.buffer.toString('base64');
       await page.evaluate(async base64=>{
         const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
         await navigator.clipboard.write([new ClipboardItem({'image/png':new Blob([bytes],{type:'image/png'})})]);
       },png);
       await page.locator('#message-input').focus();
       await page.keyboard.press(process.platform==='darwin'?'Meta+V':'Control+V');
-      await ready(2);
-      if (cfg.mode === 'direct') {
-        const chooser = page.waitForEvent('filechooser');
-        await page.locator('#compose-more').click();
-        await page.locator('#add-files').click();
-        await (await chooser).setFiles(file);
-        await ready(3);
+      await ready(direct ? 3 : 2);
+      if (direct) {
         const transfer = await page.evaluateHandle(() => {
           const dt = new DataTransfer();
           dt.items.add(new File(['drop'], '拖拽.txt', {type:'text/plain'}));
@@ -77,8 +74,33 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
         await ready(4);
         await page.getByRole('button',{name:'移除文件 拖拽.txt'}).click();
         await ready(3);
+        await page.locator('#message-input').evaluate(input => {
+          const data = new DataTransfer();
+          data.items.add(new File(['notes'], '笔记.txt', {type:'text/plain'}));
+          input.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true,cancelable:true}));
+        });
+        await ready(4);
+        await page.getByRole('button',{name:'移除文件 笔记.txt'}).click();
+        await ready(3);
+        await add({...picture,buffer:Buffer.alloc(2*1024*1024+1)});
+        const asFile = page.getByRole('button',{name:'作为文件添加'});
+        await asFile.waitFor();
+        assert(await page.locator('#send').isDisabled());
+        assert.equal(uploads.length,5);
+        await asFile.click();await ready(4);
+        await page.getByRole('button',{name:'移除文件 picture.png'}).click();
+        await ready(3);
+        // An image rejected by the decoder can still be attached as opaque bytes.
+        await add({...picture,buffer:Buffer.from('invalid image')});
+        await asFile.waitFor();
+        assert.match(uploads.at(-1),/attachment_id=img_/);
+        await asFile.click();await ready(4);
+        assert.match(uploads.at(-1),/attachment_id=file_/);
+        await page.getByRole('button',{name:'移除文件 picture.png'}).click();
+        await ready(3);
         await page.reload(); await ready(3);
-        assert.equal(uploads.length,4);
+        assert.equal(uploads.length,8);
+        evidence.checks.push('mixed chooser, file drop, simulated file paste and explicit file fallback for oversized and rejected images');
         assert.equal(await page.locator('.attachment-draft-file .attachment-file span').textContent(),file.name);
       }
       assert(await page.locator('#compose-more').isEnabled());
