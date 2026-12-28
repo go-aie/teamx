@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/go-aie/teamx/internal/inputstream"
@@ -25,6 +26,9 @@ type workContext struct {
 	Inbox           string                 `json:"human_input_entry,omitempty"`
 	Preview         []agentRoomMessage     `json:"saved_request_preview,omitempty"`
 	PreviewOmitted  int                    `json:"request_messages_not_supplied"`
+	Published       []agentRoomMessage     `json:"published_replies,omitempty"`
+	RepliesOmitted  int                    `json:"published_replies_not_supplied,omitempty"`
+	RoomStream      string                 `json:"room_stream_ref,omitempty"`
 	Facts           []workProgress         `json:"related_saved_progress,omitempty"`
 	FactsOmitted    int                    `json:"progress_not_supplied"`
 	Calendar        []workCalendarRun      `json:"related_calendar_runs,omitempty"`
@@ -79,7 +83,7 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*wo
 		return nil, err
 	}
 	w := &workContext{Directory: cursor, Streams: []historyStreamSummary{}, StreamCount: len(r.streams),
-		Coverage: "Exact verified delivered input only, fixed for this execution. Candidate/undelivered pages are excluded and use normal Inbox. Preview and progress may be omitted; original bodies remain available through the cursors. Saved facts do not restore private thoughts, prove remote freshness, or schedule unrelated matters. Zero saved unknown actions would not exclude unrecorded effects."}
+		Coverage: "Work cursors cover only verified delivered input, fixed for this execution. Candidate/undelivered pages are excluded and use normal Inbox. Preview and progress may be omitted; original bodies remain available through the cursors. Saved facts do not restore private thoughts, prove remote freshness, or schedule unrelated matters. Zero saved unknown actions would not exclude unrecorded effects."}
 	streams, err := s.refreshRecoveryStreams(ctx, r.streams)
 	if err != nil {
 		return nil, err
@@ -155,6 +159,10 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*wo
 	// A Room-only role has neither platform nor Calendar authority. It
 	// still uses the same pinned request cursor and current input checks.
 	if !s.roomHistoryOnly {
+		w.Published, w.RepliesOmitted = s.publishedReplies(room, v.Origin.Room.Through)
+		if len(w.Published) > 0 || w.RepliesOmitted > 0 {
+			w.RoomStream = roomStreamRef(p.id)
+		}
 		w.Facts, w.FactsOmitted, err = p.store.continuationBusinessFacts(p.id, streams)
 		if err != nil {
 			return nil, err
@@ -187,6 +195,35 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*wo
 		return nil, err
 	}
 	return w, nil
+}
+
+// A member has one open Work. Recover its retained sends from before this
+// attempt, including messages whose acknowledgements never reached the sender.
+func (s *inputSession) publishedReplies(room RoomSnapshot, after uint64) ([]agentRoomMessage, int) {
+	self := agentCallerIdentity(s.storage.id)
+	var replies []agentRoomMessage
+	omitted := 0
+	for _, m := range slices.Backward(room.Messages) {
+		if m.Seq <= after {
+			break
+		}
+		if m.Seq > s.startSeq || !m.ordinary() || m.Author != self.Author || m.AuthorMembershipID != self.MembershipID {
+			continue
+		}
+		// Scheduled reports and followup notices have separate owners.
+		if receipt, ok := room.FollowupNoticeReceipts[m.ClientMessageID]; ok && receipt.Seq == m.Seq {
+			continue
+		}
+		if len(replies) < 4 {
+			if view, fits := s.service.workRequestPreview(m); fits {
+				replies = append(replies, view)
+				continue
+			}
+		}
+		omitted++
+	}
+	slices.Reverse(replies)
+	return replies, omitted
 }
 
 func (s *Store) continuationBusinessFacts(id MemberIdentity, streams []historyStream) ([]workProgress, int, error) {

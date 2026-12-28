@@ -19,7 +19,15 @@ Related Calendar runs retain their original results and owner. Query the supplie
 func (w *workContext) appendTo(prompt []dsh.ContentBlock) ([]dsh.ContentBlock, error) {
 	copy := *w
 	copy.Streams, copy.Preview, copy.Facts = slices.Clone(w.Streams), slices.Clone(w.Preview), slices.Clone(w.Facts)
+	if w.RoomStream != "" {
+		copy.Coverage += " published_replies are your confirmed Room messages during this work. Do not resend them."
+		copy.RoomStream = ""
+	}
 	for {
+		if copy.RepliesOmitted > 0 && copy.RoomStream == "" {
+			copy.RoomStream = w.RoomStream
+			copy.Coverage += " For omitted replies use history_read with stream_ref set to room_stream_ref. The request cursor covers delivered input only."
+		}
 		b, err := json.Marshal(copy)
 		if err != nil {
 			return nil, err
@@ -30,6 +38,9 @@ func (w *workContext) appendTo(prompt []dsh.ContentBlock) ([]dsh.ContentBlock, e
 			return out, nil
 		}
 		switch {
+		case len(copy.Published) > 0:
+			copy.Published = copy.Published[1:]
+			copy.RepliesOmitted++
 		case len(copy.Preview) > 0:
 			copy.Preview = copy.Preview[:len(copy.Preview)-1]
 			copy.PreviewOmitted++

@@ -307,15 +307,75 @@ func TestHistoryRecoveryStopAndDescriptorBounds(t *testing.T) {
 
 func TestHistoryRecoveryContextKeepsMandatoryEntries(t *testing.T) {
 	w := &workContext{Directory: "directory", Request: "request", NewHuman: true, Inbox: "inbox_read supplied", Streams: []historyStreamSummary{{ReadCursor: "body", Label: strings.Repeat("x", 100<<10)}}, Preview: []agentRoomMessage{{Text: strings.Repeat("x", 100<<10)}}, Facts: []workProgress{{agentFollowupSummary: agentFollowupSummary{Summary: strings.Repeat("x", 100<<10)}}}}
+	w.Published = []agentRoomMessage{{Seq: 2, Text: "published"}}
+	w.RoomStream = "room-history"
 	blocks, err := w.appendTo([]dsh.ContentBlock{{Type: "text", Text: "policy"}})
 	if err != nil || len(blocks) != 2 {
 		t.Fatal(err)
 	}
 	body := blocks[1].Text
-	for _, required := range []string{`"directory_cursor":"directory"`, `"request_read_cursor":"request"`, `"new_human_input":true`, `"request_messages_not_supplied":1`, `"progress_not_supplied":1`, `"streams_not_supplied":1`} {
+	for _, required := range []string{`"directory_cursor":"directory"`, `"request_read_cursor":"request"`, `"new_human_input":true`, `"request_messages_not_supplied":1`, `"progress_not_supplied":1`, `"streams_not_supplied":1`, `"published_replies_not_supplied":1`, `"room_stream_ref":"room-history"`} {
 		if !strings.Contains(body, required) {
 			t.Fatal("lost mandatory information", required)
 		}
+	}
+}
+
+func TestHistoryRecoveryOwnPublicationsDuringWork(t *testing.T) {
+	h, s := unifiedReaderFixture(t, 1)
+	self := agentCallerIdentity(s.storage.id)
+	roomCall[PostReceipt](t, h, h.post(self, "prior", "earlier work"))
+	s = admitContinuationTest(t, h, s, false)
+	ref := roomStreamRef(s.storage.id)
+	readInputStream(t, s, "original", ref, 20, true)
+	reply := h.post(self, "first", "FIRST")
+	reply.ReplyTo = 1
+	sent := roomCall[PostReceipt](t, h, reply)
+	roomCall[PostReceipt](t, h, h.post(agentCaller("B", "generation-B"), "other", "FIRST"))
+	notice := h.post(self, followupNoticeID(s.storage.id, "notice"), "followup notice")
+	notice.FollowupNotice = true
+	roomCall[PostReceipt](t, h, notice)
+	if err := finishContinuationTest(h, s, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	s = admitContinuationTest(t, h, s, true)
+	for _, fresh := range []bool{true, false} {
+		w, err := s.continuationContext(h.ctx, fresh)
+		if err != nil || len(w.Published) != 1 || w.RepliesOmitted != 0 || w.MaterialCount != 1 {
+			t.Fatal("unexpected publication or input count", w, err)
+		}
+		m := w.Published[0]
+		if m.Seq != sent.Seq || m.ClientMessageID != sent.ClientMessageID || m.ReplyTo != 1 || m.Text != "FIRST" || m.Author != self.Author {
+			t.Fatal("lost original publication", m)
+		}
+	}
+	// Further attempts retain earlier replies. Oversize and older messages
+	// remain available in Room history, never via the delivered-input cursor.
+	for i := range 4 {
+		roomCall[PostReceipt](t, h, h.post(self, fmt.Sprint(i), "same text"))
+	}
+	roomCall[PostReceipt](t, h, h.post(self, "long", strings.Repeat("x", 4096)))
+	if err := finishContinuationTest(h, s, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	s = admitContinuationTest(t, h, s, true)
+	w, err := s.continuationContext(h.ctx, true)
+	if err != nil || len(w.Published) != 4 || w.RepliesOmitted != 2 || w.RoomStream != ref {
+		t.Fatal("publication budget", w, err)
+	}
+	for i, m := range w.Published {
+		if m.ClientMessageID != fmt.Sprint(i) {
+			t.Fatal("wrong publication order", m)
+		}
+	}
+	blocks, err := w.appendTo(nil)
+	if err != nil || !strings.Contains(blocks[0].Text, `"room_stream_ref":"`+ref+`"`) || !strings.Contains(blocks[0].Text, `"published_replies_not_supplied":2`) {
+		t.Fatal("missing Room history fallback", err)
+	}
+	_, history := historyRead(t, s, "room-history", w.RoomStream, 20)
+	_, input := historyNext(t, s, "request", w.Request)
+	if !bytes.Contains(history, []byte("FIRST")) || bytes.Contains(input, []byte("FIRST")) {
+		t.Fatal("publication and input evidence mixed")
 	}
 }
 

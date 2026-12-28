@@ -59,7 +59,7 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 	var intent *memberPublication
 	if scenario == "published" || scenario == "partial-published" {
 		intent = &memberPublication{ID: referenceDigest("", rand.Text()), Operation: rand.Text(), Message: memberMessage{Text: code, ReplyTo: 1}}
-		// Discard the response. Only the original intent survives in the driver.
+		// Discard the response. Compare the recovery prompt with the original intent.
 		if err := postContinuationReply(first.input, intent.ID, intent.Message.Text); err != nil {
 			t.Fatal(err)
 		}
@@ -142,6 +142,10 @@ func runContinuationPath(t *testing.T, scenario, code string, fresh bool) {
 		t.Fatal("wrong recovery context", work)
 	}
 	t.Logf("generation=%s opens=%d block_bytes=%d admission=%s", w.CurrentExecution.Generation, f.opens.Load(), len(block), admission)
+	if intent != nil && (len(work.Published) != 1 || work.Published[0].ClientMessageID != intent.ID ||
+		work.Published[0].Seq != 2 || work.Published[0].ReplyTo != intent.Message.ReplyTo || work.Published[0].Text != code) {
+		t.Fatal("missing publication after lost response", work.Published)
+	}
 	if receipt.ID != "" {
 		if len(work.Facts) != 1 || len(work.Facts[0].Actions) != 1 || work.Facts[0].Actions[0] != (referenceActionSummary{ID: receipt.ID, Status: "succeeded", Attempts: 1}) {
 			t.Fatal("missing committed progress", work.Facts)
@@ -219,8 +223,7 @@ func newContinuationTask(t *testing.T, scenario, code string, rotateAtLimit bool
 	return f, request, action
 }
 
-// The controlled reader gets no previous answer or conversation. Only the
-// driver retains a publication intent to reconcile a lost Room response.
+// Independently reconcile the original intent against the Room record.
 func (f *continuationSchedulerFixture) completeRoomRequest(t *testing.T, next continuationAttempt, intent *memberPublication) {
 	t.Helper()
 	var reconciled bool

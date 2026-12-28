@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -78,7 +79,8 @@ func TestMemberTasksDSH(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	model := taskModel(t, out, mode, roomStreamRef(id))
+	trace := &taskTraffic{ready: make(chan bool, 1), release: make(chan struct{})}
+	model := trace.taskModel(t, out, mode, roomStreamRef(id))
 	t.Log("DSH", installation.Version, model.ModelID, model.ReasoningEffort, "budget", roomTextPageBytes)
 	profile := dshProfile{
 		BinaryPath: installation.BinaryPath, BinaryArgs: installation.BinaryArgs,
@@ -96,7 +98,6 @@ func TestMemberTasksDSH(t *testing.T) {
 		}
 		http.Error(w, "starting", http.StatusServiceUnavailable)
 	}))
-	trace := &taskTraffic{ready: make(chan bool, 1), release: make(chan struct{})}
 	server := httptest.NewUnstartedServer(trace.observe(t, handler, id, mode))
 	endpoint := "http://" + server.Listener.Addr().String()
 	access.internal, access.public, access.activeListen = endpoint, endpoint, server.Listener.Addr().String()
@@ -237,8 +238,9 @@ func TestMemberTasksDSH(t *testing.T) {
 			read.check(t, trace.bodies[i], uint64(i+1), []string{text})
 		}
 	} else {
-		t.Log("FIRST confirmed by history before NEW", trace.verified.Load())
-		if !trace.verified.Load() {
+		supplied := receipt != "" && trace.publishedID == receipt
+		t.Log("FIRST before NEW: continuation", supplied, "history", trace.verified.Load())
+		if !supplied && !trace.verified.Load() {
 			t.Error("missing evidence of FIRST before sending NEW")
 		}
 		var read roomSampleDelivery
@@ -253,7 +255,7 @@ func TestMemberTasksDSH(t *testing.T) {
 	}
 }
 
-func taskModel(t *testing.T, out, mode, stream string) dsh.ModelConfig {
+func (tr *taskTraffic) taskModel(t *testing.T, out, mode, stream string) dsh.ModelConfig {
 	t.Helper()
 	model := dsh.ModelConfig{Protocol: "openai-completions", ModelID: "fixture", Compat: dsh.ModelCompat{SupportsDeveloperRole: new(false)}}
 	var credential *dsh.Credential
@@ -275,6 +277,9 @@ func taskModel(t *testing.T, out, mode, stream string) dsh.ModelConfig {
 			return
 		}
 		t.Logf("%s request=%d bytes=%d", time.Now().UTC().Format(time.RFC3339Nano), n, len(data))
+		if mode == "publish-restart" && tr.sends.Load() == 1 {
+			tr.observePublication(data)
+		}
 		if credential != nil {
 			forwardRunningModel(t, r.Context(), w, base, credential, data, filepath.Join(out, fmt.Sprintf("response-%02d.txt", n)))
 			return
@@ -285,7 +290,7 @@ func taskModel(t *testing.T, out, mode, stream string) dsh.ModelConfig {
 		case "correction":
 			steps = append(steps, "history_list", "inbox_read", "NEW")
 		case "publish-restart":
-			steps = append(steps, "FIRST", "history_read", "NEW")
+			steps = append(steps, "FIRST", "NEW")
 		default:
 			if roomTextPageBytes == discussionSplitBytes {
 				steps = append(steps, "inbox_read")
@@ -298,7 +303,7 @@ func taskModel(t *testing.T, out, mode, stream string) dsh.ModelConfig {
 		var args map[string]string
 		if int(n) <= len(steps) {
 			action := steps[n-1]
-			if action == "inbox_read" || action == "history_list" || action == "history_read" {
+			if action == "inbox_read" || action == "history_list" {
 				tool = "mcp__teamx__" + action
 				args = map[string]string{}
 				if action != "history_list" {
@@ -325,8 +330,38 @@ type taskTraffic struct {
 	verified       atomic.Bool
 	mu             sync.Mutex
 	bodies         []string
+	publishedID    string
 	ready          chan bool
 	release        chan struct{}
+}
+
+// Only the work context supplied to the model counts, not the original
+// question or a private tool call that may have lost its response.
+func (tr *taskTraffic) observePublication(data []byte) {
+	var req struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+	}
+	if json.Unmarshal(data, &req) != nil {
+		return
+	}
+	for _, m := range req.Messages {
+		var parts []struct{ Text string }
+		if m.Role != "user" || json.Unmarshal(m.Content, &parts) != nil {
+			continue
+		}
+		for _, part := range parts {
+			_, body, ok := strings.Cut(part.Text, workRecoveryGuide())
+			var w workContext
+			if ok && json.Unmarshal([]byte(body), &w) == nil && len(w.Published) == 1 && w.Published[0].Seq == 2 && w.Published[0].Text == "FIRST" {
+				tr.mu.Lock()
+				tr.publishedID = w.Published[0].ClientMessageID
+				tr.mu.Unlock()
+			}
+		}
+	}
 }
 
 func (tr *taskTraffic) observe(t *testing.T, handler http.Handler, id MemberIdentity, mode string) http.Handler {
