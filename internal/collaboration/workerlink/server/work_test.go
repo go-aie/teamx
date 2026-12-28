@@ -1180,3 +1180,59 @@ func TestManagedMemberRevocation(t *testing.T) {
 		}
 	}
 }
+
+func TestIsolationReceipt(t *testing.T) {
+	p, c := executionPair(t, 1, nil)
+	id := link.Fingerprint(c.Key)
+	claim := turn{Assignment: "author", Claimed: true, ClaimRequest: link.Fingerprint("original"), ClaimGeneration: "previous"}
+	op := rand.Text()
+	p.current.setTurn(op, claim)
+	connect := func() {
+		state, code := p.handle(t.Context(), id, "connect", link.Request{Session: c.Session, Hello: &c.Hello})
+		if code != 200 {
+			t.Fatal(code)
+		}
+		if _, code = p.handle(t.Context(), id, "report", link.Request{Session: c.Session, Revision: state.Revision, Report: &link.Report{Agent: "codex", Version: "0.178.0"}}); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	connect()
+	call := func(e link.Event, session string) int {
+		b, _ := json.Marshal(e)
+		req := httptest.NewRequest("POST", "https://worker"+link.Prefix+"operation", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+		req.Header.Set("X-Worker-Session", session)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w.Code
+	}
+	e := link.Event{ID: rand.Text(), Kind: "finish", Operation: op, Failure: "worker_turn_failed", IsolationRequest: link.Fingerprint("changed")}
+	if call(e, c.Session) != 409 {
+		t.Fatal("changed request")
+	}
+	e.IsolationRequest = claim.ClaimRequest
+	if call(e, rand.Text()) != 401 || p.Status().Capacity != 0 {
+		t.Fatal("wrong connection")
+	}
+	if call(e, c.Session) != 200 || call(e, c.Session) != 200 {
+		t.Fatal("isolation was not idempotent")
+	}
+	var err error
+	p, err = Open(p.path, c.Hello.Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect()
+	st := p.Status()
+	if !st.Isolated(op, claim.Assignment, claim.ClaimGeneration) || st.Completed(op, claim.Assignment) || st.Pending(op) || st.Capacity != 1 {
+		t.Fatal("lost quarantine or fabricated exit")
+	}
+	e.IsolationRequest = ""
+	if call(e, c.Session) != 409 {
+		t.Fatal("late finish changed isolation")
+	}
+	j := link.Job{ID: rand.Text(), Assignment: claim.Assignment, Binding: agent.ExecutionBinding{Generation: claim.ClaimGeneration}}
+	if _, err = p.Run(t.Context(), id, j, nil); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("old generation readmitted", err)
+	}
+}

@@ -116,6 +116,10 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 		return zero, link.ErrProtocol
 	}
 	for _, t := range s.Turns {
+		if t.Isolated && t.wire("").Owner() == owner && (job.Resume || job.Recovery != nil || job.Binding.Generation == "" || job.Binding.Generation == t.ClaimGeneration || job.Runtime != t.Runtime || job.Backend != "") {
+			p.mu.Unlock()
+			return zero, link.ErrUnsettled
+		}
 		if !t.Done && (t.wire("").Owner() == owner || t.wire("").Owner() == "") {
 			p.mu.Unlock()
 			return zero, link.ErrUnsettled
@@ -127,7 +131,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 	s.setTurn(job.ID, pending)
 	// Keep the last durable receipt per assignment until its next turn.
 	for id, t := range s.Turns {
-		if t.Done && t.wire(id).Owner() == owner {
+		if t.Done && !t.Isolated && t.wire(id).Owner() == owner {
 			delete(s.Turns, id)
 		}
 	}
@@ -211,6 +215,10 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 func (s *snapshot) complete(e link.Event) {
 	t := s.Turns[e.Operation]
 	t.ManagedCodex = false
+	t.Isolated = e.IsolationRequest != ""
+	if !t.Isolated {
+		t.ClaimRequest, t.ClaimGeneration = "", ""
+	}
 	t.Claimed, t.Done, t.Digest = false, true, t.finishDigest(e)
 	s.setTurn(e.Operation, t)
 }
@@ -222,7 +230,7 @@ func (t turn) matchesExit(member, runtime string, r link.MemberRecovery) bool {
 	if r.ExitFailure() == link.WorkInterrupted {
 		proof = r.WorkExit()
 	}
-	return t.Done && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
+	return t.Done && !t.Isolated && t.Member == member && member != "" && t.Runtime == runtime && t.Generation == r.Generation && t.Request == r.Request &&
 		t.Digest == t.finishDigest(link.Event{Operation: r.Operation, Request: r.Request, Failure: r.ExitFailure(), Interrupted: proof})
 }
 
@@ -231,6 +239,9 @@ func (s Status) MemberExitMatches(member string, r link.MemberRecovery) bool {
 }
 
 func (t turn) finishDigest(e link.Event) string {
+	if e.IsolationRequest != "" {
+		return link.Digest([]any{e.Operation, e.Request, e.Failure, e.IsolationRequest})
+	}
 	if e.Interrupted != nil {
 		return link.Digest([]any{e.Operation, e.Request, e.Result, e.Failure, e.Interrupted})
 	}
@@ -289,7 +300,12 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	if op != nil {
 		tools = op.job.Tools
 	}
-	if s.Turns[e.Operation].Member != "" && !e.ValidForJob(tools, op != nil && op.job.Inbox != nil, op != nil && op.job.Selection != "", op != nil && op.job.RunningInput) {
+	if e.IsolationRequest != "" && e.IsolationRequest != s.Turns[e.Operation].ClaimRequest {
+		p.mu.Unlock()
+		w.WriteHeader(409)
+		return
+	}
+	if (s.Turns[e.Operation].Member != "" || e.IsolationRequest != "") && !e.ValidForJob(tools, op != nil && op.job.Inbox != nil, op != nil && op.job.Selection != "", op != nil && op.job.RunningInput) {
 		p.mu.Unlock()
 		w.WriteHeader(400)
 		return
@@ -359,18 +375,34 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(409)
 		return
 	}
+	var reply link.Reply
 	if e.Kind == "claim" {
 		next := p.current
 		t := next.Turns[e.Operation]
 		managed := t.Member != "" && op.job.Backend == "" && r.Header.Get(link.ManagedCodexHeader) == link.ManagedCodexMode
-		if t.Claimed && t.ManagedCodex != managed {
+		reply.Isolation = r.Header.Get(link.IsolationHeader) == "1" && op.job.Backend == "" && (managed || t.Assignment != "") && op.job.Binding.Generation != ""
+		if t.Claimed && (t.ManagedCodex != managed || (t.ClaimRequest != "") != reply.Isolation) {
 			p.mu.Unlock()
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
 		if !t.Claimed {
 			t.Claimed, t.ManagedCodex = true, managed
+			if reply.Isolation {
+				t.ClaimRequest, t.ClaimGeneration = link.Digest(op.job), op.job.Binding.Generation
+			}
 			next.setTurn(e.Operation, t)
+			// An unclaimed reservation must not erase the quarantine.
+			for id, old := range next.Turns {
+				if old.Isolated && old.wire(id).Owner() == t.wire(e.Operation).Owner() {
+					if !reply.Isolation {
+						p.mu.Unlock()
+						w.WriteHeader(409)
+						return
+					}
+					delete(next.Turns, id)
+				}
+			}
 			if err := p.save(next); err != nil {
 				p.mu.Unlock()
 				w.WriteHeader(503)
@@ -379,7 +411,6 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	p.mu.Unlock()
-	var reply link.Reply
 	switch e.Kind {
 	case "claim":
 		reply.Job = &op.job

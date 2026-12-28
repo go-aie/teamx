@@ -623,6 +623,20 @@ func (s *service) checkMemberWork(ctx context.Context, id MemberIdentity, runner
 		p == nil || p.Work != v.WorkID {
 		return errors.New("original device, configuration or request does not match confirmed Room work")
 	}
+	if old.isolated(status) {
+		if !transfer || automatic || missing || turn.Status != "interrupted" || !old.isolatedPage(status) {
+			return link.ErrAuthorization
+		}
+		// A Server crash can predate the device receipt. Preserve the
+		// matching quarantine before a new claim replaces it at the proxy.
+		if !old.Isolated {
+			old.Isolated = true
+			if err := s.store.save(filepath.Join(dir, "remote.json"), old, 128<<10); err != nil {
+				return err
+			}
+		}
+		return s.checkInterruptedWork(ctx, dir, old, v)
+	}
 	if p.Interrupted != nil {
 		if !old.matchesInterruptedExit(status) || p.Interrupted.Missing != missing || (!missing && turn.EndKind != memberWorkInterrupted && turn.EndKind != "service_interrupted") {
 			return link.ErrAuthorization
@@ -734,6 +748,12 @@ func (t *remoteTurn) prepareMemberRecovery(ctx context.Context, job *link.Job, c
 		return err
 	}
 	if old.Page != nil && old.Page.Interrupted != nil {
+		if old.isolated(t.status()) {
+			if rotation.Automatic || rotation.Recovery {
+				return link.ErrAuthorization
+			}
+			t.isolatedRecovery = true
+		}
 		return t.prepareInterruptedWork(ctx, job, old)
 	}
 	expected := job.Binding
@@ -822,6 +842,11 @@ func (t *remoteTurn) recoveryPage(id, body string) *agent.RoomPage {
 	}, Confirm: func(ctx context.Context, call, received string) error {
 		if call != id || received != body {
 			return ErrIdentity
+		}
+		if t.isolatedRecovery {
+			if err := t.input().service.checkSessionBusiness(t.member); err != nil {
+				return err
+			}
 		}
 		return t.memberAuthorized(ctx)
 	}}

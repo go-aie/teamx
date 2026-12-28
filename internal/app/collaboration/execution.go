@@ -189,6 +189,7 @@ type ExecutionHost struct {
 	Save                    func(Execution) error
 	Handoff                 func(context.Context, Execution) (uint64, error)
 	Start                   func(context.Context) error
+	Continue                func(context.Context) error // explicit code continuation after reconciliation
 	Pause                   func(context.Context) error
 	Resume                  func(context.Context) error // only the host-owned, physically settled system pause
 	CheckRecovery           func(context.Context) error
@@ -867,6 +868,27 @@ func (r *Runner) RefreshObservation(ctx context.Context, o taskapi.Observation, 
 			r.record.Error = "task_facts_require_reconciliation"
 			_ = r.save()
 		}
+	}
+}
+
+// TurnIsolated runs only after the original callbacks have joined and the
+// device has quarantined its workspace. Keep all business receipts pending.
+func (r *Runner) TurnIsolated(turn uint64, workID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if turn < r.record.Turn || r.record.CodingEnded() {
+		return
+	}
+	r.record.Turn, r.record.WorkID = turn, workID
+	if !r.record.Paused {
+		r.record.ControlRevision++
+	}
+	r.record.Paused, r.record.LocalSettled = true, true
+	if r.record.Phase == "running" && !r.record.submissionOwnsCoding() {
+		r.record.Phase = "needs_attention"
+	}
+	if r.save() == nil && r.record.Phase == "needs_attention" && r.host.Attention != nil {
+		_ = r.host.Attention(r.ctx, r.record)
 	}
 }
 

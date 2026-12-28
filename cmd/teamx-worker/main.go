@@ -204,6 +204,7 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		defer slot.Close()
+		c.Isolation = true
 		c.Hello.Host = account.Username + "@" + host
 		c.Hello.Capability = workerlink.Execute
 	}
@@ -229,10 +230,7 @@ func run(ctx context.Context, args []string) error {
 		c.OnReceipt = display.receipt
 		c.Recover = func(turn workerlink.Turn) (agent.TurnResult, error) {
 			dir := runtimeRoot(root, turn.Runtime)
-			if turn.Member != "" {
-				return recoverMember(dir, turn.Member, turn, "")
-			}
-			r, err := recoverAssignment(dir, turn)
+			r, err := reconcileExecution(dir, turn, c.Session)
 			if errors.Is(err, workerlink.ErrUnsettled) {
 				display.print(turn.ID, "未找到可补传的完整回执，本轮结果待核对", true)
 			}

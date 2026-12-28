@@ -25,7 +25,7 @@ type MemberAgent struct {
 	CapabilityReady     func() bool
 	AdditionalWorkReady func() bool
 	ExecutionBinding    func(uint64) (turnExecution, error)
-	ObserveTurnFinished func(MemberIdentity, turnExecution, TurnRecord, bool)
+	ObserveTurnFinished func(MemberIdentity, turnExecution, TurnRecord, error)
 
 	Inputs             func(context.Context) (unifiedInputStatus, error)
 	ClaimInputRecovery func(context.Context) error
@@ -1147,7 +1147,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			work.state.Turn.Status = "completed"
 			if runErr != nil {
 				work.state.Turn.Status = "failed"
-				if errors.Is(runErr, errMemberDeviceRevoked) {
+				if errors.Is(runErr, errMemberDeviceRevoked) || errors.Is(runErr, errRemoteIsolated) {
 					work.state.Turn.Status = "interrupted"
 				}
 				work.state.Turn.Error = runErr.Error()
@@ -1173,7 +1173,7 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			work.ended = err == nil
 			runErr = errors.Join(runErr, err)
 			if err == nil && m.ObserveTurnFinished != nil {
-				m.ObserveTurnFinished(opts.MemberIdentity, binding, *work.state.Turn, !errors.Is(runErr, errBackendDisabled))
+				m.ObserveTurnFinished(opts.MemberIdentity, binding, *work.state.Turn, runErr)
 			}
 		}()
 		if work.session == nil {

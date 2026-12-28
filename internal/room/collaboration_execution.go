@@ -951,6 +951,17 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 	}
 	if e == nil {
 		pauseOwner := &collaborationWorkerPause{service: func() *service { return svc }, id: selected.Worker}
+		start := func(ctx context.Context, action string) error {
+			// A code continuation may have already consumed its assignment
+			// message. Resume the retained WorkID rather than waiting for new
+			// unread input; initial handoff has no prior work to retry.
+			retry := d.CodePolicy != nil && runner.Snapshot().WorkID != ""
+			_, e := svc.control(ctx, apiRequest{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Retry: retry}, action)
+			if errors.Is(e, ErrBusy) && runner.Snapshot().TechnicalPending != "" {
+				return fmt.Errorf("start worker: %w", errors.Join(e, collaboration.ErrTechnicalBusy))
+			}
+			return e
+		}
 		runner, e = collaboration.NewRunner(d, record, binding, claims, deliveries, collaboration.ExecutionHost{
 			Code:        code,
 			SharedFacts: true,
@@ -999,20 +1010,18 @@ func (m *roomManager) assembleCollaborationExecution(req collaborationExecutionR
 			Handoff: func(ctx context.Context, v collaboration.Execution) (uint64, error) {
 				return svc.collaborationAssignmentReady(ctx, v)
 			},
+			Continue: func(ctx context.Context) error {
+				if selected.Device == "" {
+					return start(ctx, "run")
+				}
+				return start(ctx, "enable")
+			},
 			Start: func(ctx context.Context) error {
 				action := "run"
 				if runner.Snapshot().Paused == false && runner.Snapshot().ControlPending != "" {
 					action = "enable"
 				}
-				// A code continuation may have already consumed its assignment
-				// message. Resume the retained WorkID rather than waiting for new
-				// unread input; initial handoff has no prior work to retry.
-				retry := d.CodePolicy != nil && runner.Snapshot().WorkID != ""
-				_, e := svc.control(ctx, apiRequest{AgentID: selected.Worker.AgentID, MembershipID: selected.Worker.MembershipID, Retry: retry}, action)
-				if errors.Is(e, ErrBusy) && runner.Snapshot().TechnicalPending != "" {
-					return fmt.Errorf("start worker: %w", errors.Join(e, collaboration.ErrTechnicalBusy))
-				}
-				return e
+				return start(ctx, action)
 			},
 			Pause: func(ctx context.Context) error {
 				if svc == nil {

@@ -502,7 +502,11 @@ func (r *Runner) handoffCode(ctx context.Context, scope taskapi.Observation, tas
 	if r.Snapshot().submissionOwnsCoding() {
 		return nil
 	}
-	if err = r.host.Start(ctx); err != nil {
+	start := r.host.Start
+	if continueID != "" && r.host.Continue != nil {
+		start = r.host.Continue
+	}
+	if err = start(ctx); err != nil {
 		r.blockCode("code_start_failed")
 	}
 	return err

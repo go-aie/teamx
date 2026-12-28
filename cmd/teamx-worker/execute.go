@@ -122,6 +122,9 @@ func (t deviceTurn) cli(ctx context.Context, args []string, input string, check 
 }
 
 type receipt struct {
+	ClaimSession       string         `json:",omitempty"`
+	Isolated           bool           `json:",omitempty"`
+	WorkspaceID        string         `json:",omitempty"`
 	Interrupted        *link.WorkExit `json:",omitempty"`
 	Backend            string         `json:",omitempty"`
 	Runtime            string         `json:",omitempty"`
@@ -150,6 +153,40 @@ func (r receipt) outcome() (agent.TurnResult, error) {
 		return r.Result, errors.New(code)
 	}
 	return r.Result, errors.New("worker_turn_failed")
+}
+
+// Prefer a joined receipt, including native member evidence. Only another
+// holder of the same device lock may isolate an unfinished claim. A network
+// reconnect within the original Worker process is not a takeover.
+func reconcileExecution(root string, t link.Turn, session string) (agent.TurnResult, error) {
+	var result agent.TurnResult
+	var err error
+	if t.Member != "" {
+		result, err = recoverMember(root, t.Member, t, "")
+	} else {
+		result, err = recoverAssignment(root, t)
+	}
+	if !errors.Is(err, link.ErrUnsettled) || !t.Reconcile || t.Owner() == "" || len(session) != 26 {
+		return result, err
+	}
+	path := filepath.Join(root, link.Fingerprint(t.Owner()), "receipt.json")
+	var r receipt
+	if persistence.ReadJSON(path, &r, 4<<20) != nil || r.Done || r.Backend != "" || len(r.ClaimSession) != 26 ||
+		r.Operation != t.ID || r.Runtime != t.Runtime || r.Member != t.Member || r.Generation == "" || len(r.Request) != 64 ||
+		(t.Member != "" || t.Runtime != "") && r.Request != t.Request || t.Member != "" && r.Generation != t.Generation ||
+		r.Failed || r.Failure != "" || r.Interrupted != nil || link.Digest(r.Result) != link.Digest(agent.TurnResult{}) {
+		return result, err
+	}
+	if !r.Isolated {
+		if session == r.ClaimSession {
+			return result, err
+		}
+		r.Isolated = true
+		if persistence.NewWriter(persistence.DefaultOperations()).Save(path, r, 4<<20) != nil {
+			return result, err
+		}
+	}
+	return result, &link.Isolation{Request: r.Request}
 }
 
 // A server restart can discard the live callback, never the responsibility.
@@ -239,6 +276,9 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			return result, e
 		}
 		current := receipt{Backend: j.Backend, Runtime: j.Runtime, Operation: j.ID, Request: link.Digest(j)}
+		if j.ClaimSession != "" && j.Backend == "" {
+			current.Generation, current.ClaimSession = gen, j.ClaimSession
+		}
 		if scope.Members && j.Member != "" {
 			current.Member = j.Member
 		}
@@ -259,10 +299,31 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 			progress.line("复用已保存的本轮回执", false)
 			return old.outcome()
 		}
+		current.WorkspaceID = old.WorkspaceID
 		if old.Operation != "" && !old.Done {
-			return result, link.ErrUnsettled
+			if !old.Isolated || current.ClaimSession == "" || gen == old.Generation || j.Resume || j.Recovery != nil {
+				return result, link.ErrUnsettled
+			}
+			if _, e := os.Lstat(filepath.Join(state, gen)); !errors.Is(e, os.ErrNotExist) {
+				return result, link.ErrUnsettled
+			}
+			if err = writer.Save(filepath.Join(dir, "isolated-"+link.Fingerprint(old.Operation)+".json"), old, 4<<20); err != nil {
+				return result, link.ErrUnsettled
+			}
+			if !member {
+				current.WorkspaceID = j.ID
+			}
 		}
-		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(dir, "workspace"), send: send}
+		// Keep the baseline and backup with the new workspace. Never rename
+		// or clean a directory that a detached command might still use.
+		baseDir := dir
+		if current.WorkspaceID != "" {
+			baseDir = filepath.Join(dir, "run-"+link.Fingerprint(current.WorkspaceID))
+			if err = link.PrivateDirectory(baseDir); err != nil {
+				return result, err
+			}
+		}
+		t := deviceTurn{tools: j.Tools, progress: progress, dir: filepath.Join(baseDir, "workspace"), send: send}
 		if j.RunningInput {
 			t.updates = t.roomUpdates(j)
 		}
@@ -315,6 +376,12 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 		defer func() {
 			if errors.Is(err, agent.ErrExitPending) {
 				err = errors.Join(err, link.ErrUnsettled)
+			} else if current.ClaimSession != "" && errors.Is(err, codex.ErrServerLost) && ctx.Err() == nil {
+				current.Isolated = true
+				result, err = agent.TurnResult{}, &link.Isolation{Request: current.Request}
+				if writer.Save(log, current, 4<<20) != nil {
+					err = link.ErrUnsettled
+				}
 			} else {
 				current.Done = true
 				current.Boot = nil

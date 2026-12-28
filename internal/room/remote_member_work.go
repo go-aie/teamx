@@ -33,6 +33,14 @@ func (v remoteSession) interruptedRecovery() *link.MemberRecovery {
 		Work: p.Work, Call: p.Call, OriginalBody: p.Body, OriginalRole: v.Instructions, PreviousFailure: failure, Released: true, Supplemental: p.AfterWork}
 }
 
+// The operation recorded before work release binds the saved input. It
+// does not prove exit. Only a manual transfer may use an isolated page.
+func (v remoteSession) isolatedPage(st server.Status) bool {
+	p := v.Page
+	return v.isolated(st) && v.Started && v.Tools == link.MemberTools && p != nil && p.Confirmed &&
+		p.Interrupted != nil && !p.Interrupted.Missing && p.Interrupted.Operation == v.Operation && p.Interrupted.Request == v.Request
+}
+
 func (v remoteSession) matchesInterruptedExit(st server.Status) bool {
 	p := v.Page
 	return p != nil && p.Interrupted != nil && v.Started && v.Tools == link.MemberTools &&
@@ -149,7 +157,7 @@ func (s *service) checkInterruptedWork(ctx context.Context, dir string, v remote
 	if err := s.checkWorkControl(id, view.WorkID, view.Execution.Turn); err != nil {
 		return err
 	}
-	if !v.Page.Confirmed || v.Operation != "" {
+	if !v.Page.Confirmed || v.Operation != "" && !v.Isolated {
 		if err := s.settleSupplement(ctx, v); err != nil {
 			return err
 		}
@@ -200,8 +208,16 @@ func (t *remoteTurn) prepareInterruptedWork(ctx context.Context, job *link.Job, 
 	if !job.Resume && b.Generation == dshStateDir("session.json") {
 		role = strings.TrimSuffix(role, rotatedSessionNotice)
 	}
-	if !s.service.isDirect || s.private != nil || t.page != nil || old.Operation != "" || !p.Confirmed || old.Binding != b || old.Member != job.Member ||
-		old.Choice != t.state.Choice || old.Instructions != link.Fingerprint(role) || !old.matchesInterruptedExit(t.status()) {
+	st := t.status()
+	if t.isolatedRecovery {
+		if job.Resume || !old.isolatedPage(st) || old.Device != t.device || old.Host != t.host {
+			return link.ErrAuthorization
+		}
+	} else if old.Operation != "" || !old.matchesInterruptedExit(st) {
+		return link.ErrAuthorization
+	}
+	if !s.service.isDirect || s.private != nil || t.page != nil || !p.Confirmed || old.Binding != b || old.Member != job.Member ||
+		old.Choice != t.state.Choice || old.Instructions != link.Fingerprint(role) {
 		return link.ErrAuthorization
 	}
 	store := s.storage.store
@@ -232,8 +248,10 @@ func (t *remoteTurn) prepareInterruptedWork(ctx context.Context, job *link.Job, 
 	}
 	t.previousReplies = request.Published
 	job.Call = rand.Text()
-	job.Recovery = old.interruptedRecovery()
-	job.Recovery.ContextDigest = link.Fingerprint(body)
+	if !t.isolatedRecovery {
+		job.Recovery = old.interruptedRecovery()
+		job.Recovery.ContextDigest = link.Fingerprint(body)
+	}
 	job.Prompt = append(job.Prompt, agent.ContentBlock{Type: "text", Text: "Continue only unfinished steps under current authorization. Respect later corrections and withdrawals. Skip successful effects. For unrecorded writes, verify the original target first and stop if uncertain. Do not repeat a published reply."})
 	t.page = t.recoveryPage(job.Call, body)
 	s.roomThrough = s.startSeq

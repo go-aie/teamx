@@ -211,7 +211,13 @@ func (j Job) CodexPageRecovery() bool {
 
 func (j Job) SelectionRecovery() bool { return j.Selection != "" && j.Recovery != nil }
 
+// Isolation records loss of the native execution. It never certifies exit.
+type Isolation struct{ Request string }
+
+func (*Isolation) Error() string { return "worker_turn_failed" }
+
 type Job struct {
+	ClaimSession string `json:"-"`          // local to the locked Worker, outside the request digest
 	Work         string `json:",omitempty"` // negotiated original operation only
 	RunningInput bool   `json:",omitempty"`
 	Selection    string `json:",omitempty"`
@@ -238,9 +244,10 @@ type Job struct {
 	Resume                                                   bool
 }
 type Event struct {
-	Interrupted *WorkExit `json:",omitempty"`
-	Runtime     string    `json:",omitempty"`
-	Request     string    `json:",omitempty"`
+	IsolationRequest string    `json:",omitempty"`
+	Interrupted      *WorkExit `json:",omitempty"`
+	Runtime          string    `json:",omitempty"`
+	Request          string    `json:",omitempty"`
 	// Receive may be called again for a fresh response after a transport error.
 	Receive             func(io.Reader) error `json:"-"`
 	Revision            uint64
@@ -268,6 +275,7 @@ type RoomUpdate struct {
 	Through      uint64
 }
 type Reply struct {
+	Isolation       bool               `json:",omitempty"`
 	Update          *RoomUpdate        `json:",omitempty"`
 	Next            *InboxStep         `json:",omitempty"`
 	Delivery        *Delivery          `json:"-"`
@@ -297,6 +305,7 @@ func (b *sourceBody) Read(p []byte) (int, error) {
 
 // Older Workers used the same Room tools alongside a writable native
 // environment. Only the claiming Worker knows which execution mode it uses.
+const IsolationHeader = "X-TeamX-Codex-Isolation"
 const ManagedCodexHeader = "X-TeamX-Managed-Codex"
 const ManagedCodexMode = "tools-only/v1"
 
@@ -312,6 +321,9 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("X-Worker-Session", c.Session)
+	if e.Kind == "claim" && c.Isolation {
+		req.Header.Set(IsolationHeader, "1")
+	}
 	if e.Kind == "claim" && c.ManagedCodex {
 		req.Header.Set(ManagedCodexHeader, ManagedCodexMode)
 	}
@@ -395,6 +407,9 @@ func (c *Connector) runJob(ctx context.Context, t Turn, report Report) {
 		if (c.Runtimes[t.Runtime].Backend == Claude) != (v.Job.Backend == Claude) || !c.AllowsInput(&report, *v.Job) {
 			err = ErrProtocol
 		} else {
+			if v.Isolation && c.Isolation {
+				v.Job.ClaimSession = c.Session
+			}
 			result, err = c.executor(t.Runtime)(ctx, *v.Job, send)
 		}
 	}
@@ -404,6 +419,9 @@ func (c *Connector) runJob(ctx context.Context, t Turn, report Report) {
 	e := Event{Kind: "finish", Request: t.Request, Result: result}
 	if err != nil {
 		e.Failure = TurnFailure(err)
+		if isolated, ok := err.(*Isolation); ok {
+			e.IsolationRequest = isolated.Request
+		}
 		if e.Failure == WorkInterrupted {
 			e.Interrupted = err.(*WorkExit)
 		}
@@ -499,6 +517,9 @@ func (e Event) ValidForTools(tools string) bool {
 	return e.ValidForJob(tools, false, false, false)
 }
 func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
+	if e.IsolationRequest != "" && (e.Kind != "finish" || !validDigest(e.IsolationRequest) || e.Failure != "worker_turn_failed" || Digest(e.Result) != Digest(agent.TurnResult{})) {
+		return false
+	}
 	if e.Interrupted != nil || e.Failure == WorkInterrupted {
 		if e.Kind != "finish" || e.Interrupted == nil || !e.Interrupted.valid() || e.Failure != WorkInterrupted || Digest(e.Result) != Digest(agent.TurnResult{}) {
 			return false

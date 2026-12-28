@@ -814,8 +814,12 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 						return s.target(member.MembershipID).Call[MemberStatus](ctx, ControlMember{MemberIdentity: id, Action: "rotate", OperationID: req.OperationID, FromGeneration: req.FromGeneration, Reason: req.RotationReason, Cancel: req.Cancel, Resume: req.Resume, Replenish: r.Replenish})
 					}
 				}
-				if req.automatic && action == "rotate" && s.unifiedInputs && member.Runner.Device != "" {
-					if err := s.checkMemberTransfer(id, member.Runner, req.FromGeneration, req.automatic, req.recovering); err != nil {
+				if s.unifiedInputs && member.Runner.Device != "" && (req.automatic && action == "rotate" || execution.SessionResetRequired && !req.automatic) {
+					from := req.FromGeneration
+					if !req.automatic {
+						from = execution.SessionGeneration
+					}
+					if err := s.checkMemberTransfer(id, member.Runner, from, req.automatic, req.recovering); err != nil {
 						return execution, err
 					}
 				}

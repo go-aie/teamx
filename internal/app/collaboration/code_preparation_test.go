@@ -285,6 +285,32 @@ func TestCodePreparationAccurateGitAndBaseline(t *testing.T) {
 		t.Fatal("resume rewrote baseline or repeated a write")
 	}
 }
+func TestCodeIsolatedTurnRequiresContinuation(t *testing.T) {
+	h := preparationFixture(t)
+	ctx := t.Context()
+	continued := 0
+	h.r.host.Continue = func(context.Context) error {
+		continued++
+		if !h.r.Admitted() {
+			t.Error("manual continuation before admission")
+		}
+		return nil
+	}
+	if err := h.r.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.r.TurnIsolated(1, "original-work")
+	if v := h.r.Snapshot(); !v.SettledPause() || v.CanArchive() || v.WorkID != "original-work" || h.r.Admitted() || continued != 0 {
+		t.Fatal(v.View())
+	}
+	if err := h.r.Control(ctx, "manual", "continue", 0); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.r.Snapshot(); v.Paused || v.LocalSettled || v.WorkID != "original-work" || continued != 1 || h.started.Load() != 1 || h.g.writes.Load() != 1 || h.a.acquired.Load() != 1 {
+		t.Fatal(v.View())
+	}
+}
+
 func TestCodePreparationMaintainsAuthorityWithoutHoldingLocks(t *testing.T) {
 	h := preparationFixture(t)
 	h.g.entered = make(chan struct{})

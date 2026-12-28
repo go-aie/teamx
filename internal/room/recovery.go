@@ -167,10 +167,14 @@ func (s *service) newMember(id MemberIdentity, runner RunnerConfig, restored *Ag
 	if s.models != nil {
 		gate = s.models.gate(id)
 	}
-	member := &MemberAgent{CapabilityReady: func() bool { return s.computerReady(id) && s.collaborationAdmitted(id) }, AdditionalWorkReady: func() bool { return s.additionalWorkReady(id) }, ObserveTurnFinished: func(id MemberIdentity, b turnExecution, t TurnRecord, ok bool) {
-		s.calendarTurnFinished(id, b, t, ok)
+	member := &MemberAgent{CapabilityReady: func() bool { return s.computerReady(id) && s.collaborationAdmitted(id) }, AdditionalWorkReady: func() bool { return s.additionalWorkReady(id) }, ObserveTurnFinished: func(id MemberIdentity, b turnExecution, t TurnRecord, outcome error) {
+		s.calendarTurnFinished(id, b, t, !errors.Is(outcome, errBackendDisabled))
 		if run := s.collaborationWorker(id); run != nil {
-			run.TurnFinished(t.Number, t.WorkID, t.inputRetryPending(s.store.continuationStatus(id)))
+			if errors.Is(outcome, errRemoteIsolated) {
+				run.TurnIsolated(t.Number, t.WorkID)
+			} else {
+				run.TurnFinished(t.Number, t.WorkID, t.inputRetryPending(s.store.continuationStatus(id)))
+			}
 		}
 	}, ExecutionBinding: func(turn uint64) (turnExecution, error) { return s.executionBindingForTurn(id, turn) }, ObserveEnabled: func() bool { return s.updates.observesRoom(s.info) }, Observe: func() { s.invalidate("members", id); s.invalidate("activity", id) }, ModelGate: gate, Options: opts, Store: s.store, Room: s.room, Restored: restored,
 		Inbox:   func(ctx context.Context) (InboxStatus, error) { return s.memberInboxStatus(ctx, id) },

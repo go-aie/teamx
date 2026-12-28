@@ -36,11 +36,20 @@ type packet struct {
 	Params, Result, Error json.RawMessage
 }
 
-func (s *server) send(msg object) error { return json.NewEncoder(s.in).Encode(msg) }
+// ErrServerLost means the control stream broke before a terminal response.
+// The app server's children may still have access to the old workspace.
+var ErrServerLost = errors.New("Codex app server connection lost")
+
+func (s *server) send(msg object) error {
+	if err := json.NewEncoder(s.in).Encode(msg); err != nil {
+		return errors.Join(ErrServerLost, err)
+	}
+	return nil
+}
 func (s *server) next() (packet, error) {
 	var m packet
 	if !s.lines.Scan() {
-		return m, errors.Join(io.ErrUnexpectedEOF, s.lines.Err())
+		return m, errors.Join(ErrServerLost, io.ErrUnexpectedEOF, s.lines.Err())
 	}
 	return m, json.Unmarshal(s.lines.Bytes(), &m)
 }

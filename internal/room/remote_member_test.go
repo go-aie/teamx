@@ -1701,7 +1701,7 @@ func runRemoteMemberRunningInput(t *testing.T, scenario string, serve func(http.
 // The executor is a controlled WorkerLink peer. Keep the real scheduler,
 // operation journal, owner, publication target and restart checkpoints.
 func TestRemoteMemberWorkContinuation(t *testing.T) {
-	for _, mode := range []string{"before", "after", "restart-before", "restart-after", "missing", "after-missing", "published", "published-missing", "withdraw", "wrong-call", "wrong-body", "unknown", "update-before-grant", "pause", "stop", "revoke"} {
+	for _, mode := range []string{"before", "after", "restart-before", "restart-after", "missing", "after-missing", "published", "published-missing", "published-isolated", "restart-isolated", "withdraw", "wrong-call", "wrong-body", "unknown", "update-before-grant", "pause", "stop", "revoke"} {
 		t.Run(mode, func(t *testing.T) { testRemoteMemberWork(t, mode) })
 	}
 }
@@ -1712,9 +1712,10 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 	published, missing := strings.HasPrefix(mode, "published"), strings.HasSuffix(mode, "missing")
 	firstCall := rand.Text()
 	restart := strings.HasPrefix(mode, "restart-")
-	extra := restart || mode == "before" || strings.HasPrefix(mode, "after") || mode == "withdraw" || mode == "wrong-call" || mode == "wrong-body"
+	isolated := strings.HasSuffix(mode, "-isolated")
+	extra := restart && !isolated || mode == "before" || strings.HasPrefix(mode, "after") || mode == "withdraw" || mode == "wrong-call" || mode == "wrong-body"
 	runtime := "current"
-	if !extra {
+	if !extra && !isolated {
 		runtime = "writer"
 	}
 	question, correction := "Check history once, then reply OLD.", "Correction: reply NEW."
@@ -1741,8 +1742,8 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		publish := func(text string) {
 			event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: fmt.Sprintf(`{"text":%q}`, text)})
 		}
-		if j.Recovery == nil {
-			if j.Work == "" || j.Resume || j.Runtime != runtime || j.RunningInput != extra {
+		if j.Recovery == nil && (!isolated || first.ID == "") {
+			if j.Work == "" || j.Resume || j.Runtime != runtime || j.RunningInput != (extra || isolated) {
 				t.Error("unexpected original job")
 				return zero, ErrIdentity
 			}
@@ -1794,6 +1795,12 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 			case <-use.Done():
 				return zero, use.Err()
 			}
+			if isolated {
+				if j.ClaimSession == "" {
+					t.Error("missing isolation handshake")
+				}
+				return zero, &link.Isolation{Request: link.Digest(j)}
+			}
 			if mode == "unknown" {
 				return zero, ErrRequest
 			}
@@ -1801,7 +1808,7 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		}
 		calls <- j
 		r := j.Recovery
-		if j.ID == first.ID || j.Call == proof.Call || j.Runtime != first.Runtime || !r.Released || *r.WorkExit() != proof ||
+		if j.ID == first.ID || j.Call == proof.Call || j.Runtime != first.Runtime || isolated && (r != nil || j.Resume) || !isolated && (r == nil || !r.Released || *r.WorkExit() != proof) ||
 			j.Binding.MemberIdentity != first.Binding.MemberIdentity || j.Member != first.Member || j.RunningInput || j.Inbox != nil ||
 			(j.Resume && (r.Operation != first.ID || r.Request != link.Digest(first))) {
 			t.Error("unbound recovery")
@@ -1810,12 +1817,12 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		if missing && j.Resume {
 			return zero, link.ErrMemberHistoryMissing
 		}
-		if missing == j.Resume || (j.Binding.Generation == first.Binding.Generation) != j.Resume {
+		if (missing || isolated) == j.Resume || (j.Binding.Generation == first.Binding.Generation) != j.Resume {
 			t.Error("wrong generation")
 			return zero, ErrIdentity
 		}
 		page := event(link.Event{Kind: "page", Call: j.Call}).Page
-		if page == nil || page.More || link.Fingerprint(page.Body) != r.ContextDigest {
+		if page == nil || page.More || !isolated && link.Fingerprint(page.Body) != r.ContextDigest {
 			return zero, ErrIdentity
 		}
 		var body struct {
@@ -1843,13 +1850,17 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 			}
 			return zero, link.ErrAuthorization
 		}
-		event(link.Event{Kind: "authorize", Call: j.Call})
+		// A new Codex thread has no old native history to authorize.
+		// Its proof response is the final gate before work.
+		if !isolated {
+			event(link.Event{Kind: "authorize", Call: j.Call})
+		}
 		switch {
 		case len(body.Published) > 0:
 			if len(body.Published) != 1 || body.Published[0].Text != "FIRST" || body.Published[0].ClientMessageID != link.Digest([]string{first.ID, firstCall}) {
 				t.Error("wrong published step")
 			}
-			if missing {
+			if missing || isolated {
 				// A new operation ID alone must not repeat the original effect.
 				reply := event(link.Event{Kind: "cli", Call: rand.Text(), Args: []string{"send"}, Input: `{"text":"FIRST"}`})
 				if reply.Output != "Already published at seq 2." {
@@ -1908,7 +1919,11 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		}
 		return
 	}
-	if pending.Agent.Turn.EndKind != memberWorkInterrupted {
+	if isolated {
+		if !pending.SessionResetRequired || pending.Agent.Turn.Status != "interrupted" || pending.WorkContinuation.State != "blocked" || !d.proxy.Status().Isolated(first.ID, first.Member, first.Binding.Generation) || len(calls) != 0 {
+			t.Fatal("isolated operation was not paused", pending, pending.Agent.Turn)
+		}
+	} else if pending.Agent.Turn.EndKind != memberWorkInterrupted {
 		t.Fatal("missing interruption", pending.Error, pending.Agent.Turn)
 	}
 	if restart {
@@ -1922,7 +1937,15 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 	} else if published || mode == "after" {
 		d.reopenRecovery(t)
 	}
-	if mode == "pause" || mode == "stop" || mode == "revoke" {
+	if isolated {
+		state := settled(1)
+		if !state.SessionResetRequired || state.Agent.TurnNumber != 1 || len(calls) != 0 {
+			t.Fatal("unexpected automatic recovery", state)
+		}
+		if _, err := d.svc.control(ctx, apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}, "enable"); err != nil {
+			t.Fatal(err)
+		}
+	} else if mode == "pause" || mode == "stop" || mode == "revoke" {
 		req := apiRequest{Caller: humanCaller, AgentID: d.id.AgentID, MembershipID: d.id.MembershipID}
 		var err error
 		switch mode {
@@ -1981,11 +2004,18 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		turns++
 	}
 	var grants uint64
-	if mode == "pause" {
+	if mode == "pause" || isolated {
 		grants = 1
 	} // Explicit enable grants exactly one retry.
 	done := settled(turns)
 	work := recoveryWork(t, d)
+	if isolated {
+		dir := filepath.Join(d.svc.store.dir, "agents", d.id.MembershipID, first.Binding.Generation)
+		old, err := readRemote(dir)
+		if err != nil || !old.Isolated || old.Operation != first.ID || old.Request != link.Digest(first) || (remoteFactory{}).CheckResume(dir) != errRemoteIsolated {
+			t.Fatal("lost original isolation after manual recovery", err, old)
+		}
+	}
 	if done.WorkContinuation != nil || done.Agent.TurnNumber != turns || work.WorkID != first.Work || work.Closure == nil ||
 		work.Closure.Execution != work.CurrentExecution || work.Closure.EndKind != "end_turn" || work.AutoResumeAttempts != int(turns-1) || work.RetryGrants != grants ||
 		len(calls) != int(turns-1) || d.proxy.Status().Capacity != 1 {

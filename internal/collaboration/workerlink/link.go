@@ -175,6 +175,7 @@ type State struct {
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 
 type Connector struct {
+	Isolation bool // Only set while holding the exclusive device directory lock.
 	MemberOffer
 	ManagedCodex         bool // Codex Room members have no local execution environment.
 	Runtimes             map[string]Runtime

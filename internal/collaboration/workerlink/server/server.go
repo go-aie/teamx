@@ -29,14 +29,18 @@ func (t turn) wire(id string) workerlink.Turn {
 }
 
 type turn struct {
-	ManagedCodex  bool   `json:",omitempty"`
-	Runtime       string `json:",omitempty"`
-	Member        string `json:",omitempty"`
-	Generation    string `json:",omitempty"`
-	Request       string `json:",omitempty"`
-	Assignment    string
-	Claimed, Done bool
-	Digest        string
+	// Done ends scheduling responsibility. An isolated turn has no exit proof.
+	Isolated        bool   `json:",omitempty"`
+	ClaimRequest    string `json:",omitempty"`
+	ClaimGeneration string `json:",omitempty"`
+	ManagedCodex    bool   `json:",omitempty"`
+	Runtime         string `json:",omitempty"`
+	Member          string `json:",omitempty"`
+	Generation      string `json:",omitempty"`
+	Request         string `json:",omitempty"`
+	Assignment      string
+	Claimed, Done   bool
+	Digest          string
 }
 
 type snapshot struct {
@@ -114,12 +118,29 @@ func Open(path string, scope workerlink.Scope) (*Proxy, error) {
 		return nil, workerlink.ErrProtocol
 	}
 	owners := map[string]bool{}
+	isolated := map[string]bool{}
 	// A claim is persisted before any job body leaves the server.
 	for id, t := range s.Turns {
+		if t.Isolated || t.ClaimRequest != "" || t.ClaimGeneration != "" {
+			owner := t.wire(id).Owner()
+			if len(id) != 26 || owner == "" || len(t.ClaimRequest) != 64 || t.ClaimGeneration == "" ||
+				t.Request != "" && t.Request != t.ClaimRequest || t.Member != "" && t.Generation != t.ClaimGeneration ||
+				t.Isolated != t.Done || t.Claimed == t.Done {
+				return nil, workerlink.ErrProtocol
+			}
+			// A replacement reservation may coexist with the old quarantine
+			// only until its claim is committed.
+			if t.Isolated {
+				if isolated[owner] || t.Digest != t.finishDigest(workerlink.Event{Operation: id, Request: t.Request, Failure: "worker_turn_failed", IsolationRequest: t.ClaimRequest}) {
+					return nil, workerlink.ErrProtocol
+				}
+				isolated[owner] = true
+			}
+		}
 		if t.ManagedCodex && (t.Member == "" || !t.Claimed || t.Done) {
 			return nil, workerlink.ErrProtocol
 		}
-		if t.Member != "" {
+		if t.Member != "" && !t.Isolated {
 			if len(id) != 26 || owners[t.Member] || t.Claimed && t.Done {
 				return nil, workerlink.ErrProtocol
 			}
@@ -187,7 +208,7 @@ func (p *Proxy) save(next snapshot) error {
 			op.cancel(nil)
 		} else if next.Session != op.session {
 			t := next.Turns[id]
-			if t.Claimed && t.Member != "" {
+			if t.Claimed && (t.Member != "" || t.ClaimRequest != "") {
 				op.cancel(errMemberReconnect)
 			} else {
 				op.cancel(nil)
@@ -337,9 +358,18 @@ type Status struct {
 	Report             *workerlink.Report
 }
 
+func (v Status) IsolationPending(id string) bool {
+	return v.Pending(id) && v.turns[id].ClaimRequest != ""
+}
+
+func (v Status) Isolated(id, owner, generation string) bool {
+	t := v.turns[id]
+	return t.Isolated && t.wire(id).Owner() == owner && owner != "" && t.ClaimGeneration == generation
+}
+
 func (v Status) CompletedMember(id, member, generation, request string) bool {
 	t := v.turns[id]
-	return t.Done && member != "" && t.Member == member && t.Generation == generation && t.Request == request
+	return t.Done && !t.Isolated && member != "" && t.Member == member && t.Generation == generation && t.Request == request
 }
 func (v Status) InterruptedMember(id, member, generation, request string) bool {
 	t := v.turns[id]
@@ -361,7 +391,7 @@ func (v Status) Pending(id string) bool {
 func (v Status) Completed(id, assignment string) bool {
 	t := v.turns[id]
 	// Legacy single-turn grants did not record the assignment.
-	return t.Done && t.Member == "" && !strings.HasPrefix(assignment, "member:") && (t.Assignment == assignment || t.Assignment == "")
+	return t.Done && !t.Isolated && t.Member == "" && !strings.HasPrefix(assignment, "member:") && (t.Assignment == assignment || t.Assignment == "")
 }
 
 // Retire removes the transport receipt only after the Room has joined
@@ -373,6 +403,8 @@ func (p *Proxy) Retire(device, assignment string) error {
 	if s.Device != device || assignment == "" {
 		return workerlink.ErrAuthorization
 	}
+	// A failed, unclaimed replacement can leave both records present.
+	turns := maps.Clone(s.Turns)
 	for id, t := range s.Turns {
 		if t.Assignment != assignment {
 			continue
@@ -380,11 +412,13 @@ func (p *Proxy) Retire(device, assignment string) error {
 		if !t.Done {
 			return workerlink.ErrUnsettled
 		}
-		s.Turns = maps.Clone(s.Turns)
-		delete(s.Turns, id)
-		return p.save(s)
+		delete(turns, id)
 	}
-	return nil
+	if len(turns) == len(s.Turns) {
+		return nil
+	}
+	s.Turns = turns
+	return p.save(s)
 }
 
 func (p *Proxy) Status() Status {

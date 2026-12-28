@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	errRemoteIsolated           = errors.New("远端执行中断，旧工作区已隔离。请核对已完成的操作后手动继续")
 	errMemberDeviceRevoked      = errors.New("设备已解除绑定，本次执行已中断，工作进度已保留")
 	errRemotePublicationUnknown = errors.New(link.PublicationUnknown)
 	errRemotePageUnconfirmed    = errors.New("original Room page awaits proof; restore the original session")
@@ -40,6 +41,7 @@ type remoteFactory struct {
 	worker             func(MemberIdentity) *collaboration.Runner
 }
 type remoteSession struct {
+	Isolated bool `json:",omitempty"`
 	// Codex registers dynamic tools at thread creation only. Upgrading a
 	// device does not add Inbox callbacks to an existing page-only thread.
 	CodexInbox                                  bool               `json:",omitempty"`
@@ -125,6 +127,9 @@ func readRemote(dir string) (remoteSession, error) {
 	if v.CodexInbox && (v.Choice.Backend != "" || v.Member == "" || v.Tools != link.MemberTools) {
 		return v, ErrIdentity
 	}
+	if v.Isolated && (len(v.Operation) != 26 || v.Choice.Backend != "") {
+		return v, ErrIdentity
+	}
 	if !v.Choice.memberValid() || v.Member == "" && !v.Choice.valid() || v.Binding.Generation != filepath.Base(dir) || v.Device == "" {
 		return v, ErrIdentity
 	}
@@ -175,7 +180,18 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberReads != (v.Tools == link.MemberReadTools)) {
 		return ErrIdentity
 	}
-	if v.Operation == "" {
+	if v.Member == "" && v.Operation != "" {
+		j, err := m.loadCollaborationJournal(opts.RoomIdentity)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(j.Assignments, func(a collaborationMemberRecord) bool {
+			return a.Worker == opts.MemberIdentity && a.ID == v.Assignment && a.Device == v.Device && a.Runtime == v.Choice.Runtime
+		}) {
+			return ErrIdentity
+		}
+	}
+	if v.Operation == "" || v.Isolated {
 		return nil
 	}
 	p := m.workers.get(v.Device)
@@ -186,24 +202,27 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Binding.UserID != status.Scope.Account || v.Binding.SpaceID != status.Scope.Space {
 		return ErrIdentity
 	}
+	if v.isolated(status) {
+		v.Isolated = true
+		return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
+	}
 	if status.Device != v.Device || !v.completed(status) && !v.interrupted(status) {
 		return agent.ErrExitPending
 	}
+	v.Operation, v.Request = "", ""
+	return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
+}
+
+func (v remoteSession) isolated(s server.Status) bool {
+	owner := v.Assignment
 	if v.Member != "" {
-		v.Operation, v.Request = "", ""
-		return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
-	}
-	j, err := m.loadCollaborationJournal(opts.RoomIdentity)
-	if err != nil {
-		return err
-	}
-	for _, a := range j.Assignments {
-		if a.Worker == opts.MemberIdentity && a.ID == v.Assignment && a.Device == v.Device && a.Runtime == v.Choice.Runtime {
-			v.Operation, v.Request = "", ""
-			return m.store.save(filepath.Join(dir, "remote.json"), v, 128<<10)
+		if !v.matchesMemberDevice(s) {
+			return false
 		}
+		owner = v.Member
 	}
-	return ErrIdentity
+	return v.Choice.Backend == "" && v.Device == s.Device && v.Binding.UserID == s.Scope.Account && v.Binding.SpaceID == s.Scope.Space &&
+		s.MatchesRequest(v.Operation, v.Choice.Runtime, v.Request) && s.Isolated(v.Operation, owner, v.Binding.Generation)
 }
 
 func (f remoteFactory) CheckResume(dir string) error {
@@ -218,6 +237,12 @@ func (f remoteFactory) checkSettled(v remoteSession, resume bool) error {
 		return ErrIdentity
 	}
 	if v.Operation == "" {
+		return nil
+	}
+	if v.Isolated || f.proxy != nil && v.isolated(f.proxy.Status()) {
+		if resume {
+			return errRemoteIsolated
+		}
 		return nil
 	}
 	if f.proxy == nil || f.device != v.Device {
@@ -343,6 +368,17 @@ func (c *remoteComponent) Close(ctx context.Context) error {
 			return agent.ErrExitPending
 		}
 		status := c.proxy.Status()
+		if c.state.isolated(status) {
+			// A takeover may arrive after Run has lost its waiter.
+			if !c.state.Isolated {
+				c.state.Isolated = true
+				if err := c.save(); err != nil {
+					return errors.Join(errRemoteIsolated, err)
+				}
+				return &settledBackendClose{errors.Join(errBackendDisabled, errRemoteIsolated)}
+			}
+			return nil
+		}
 		if c.state.interrupted(status) {
 			// Keep the original request and any unresolved publication intact.
 			return nil
@@ -444,6 +480,27 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	if changes.Digest != before.Digest || changes.Parent != before.Parent || changes.Excluded != 0 {
 		return zero, link.ErrSource
 	}
+	if !job.Resume && page == nil {
+		// A fresh Codex thread requires a proven page. Reuse the saved
+		// assignment and checkpoint without consuming the Room input twice.
+		v := c.run.Snapshot()
+		if v.WorkID == "" || v.HandoffSeq == 0 || v.HandoffText == "" || v.Assignment.ID != job.Assignment {
+			return zero, ErrIdentity
+		}
+		body, e := json.Marshal(map[string]any{"assignment": v.HandoffText, "checkpoint": v.Checkpoint, "constraints": v.Constraints})
+		if e != nil {
+			return zero, e
+		}
+		job.Call = rand.Text()
+		page = &agent.RoomPage{Call: job.Call, Read: func(ctx context.Context) (agent.PageContent, error) {
+			return agent.PageContent{Body: string(body)}, ctx.Err()
+		}, Confirm: func(ctx context.Context, call, received string) error {
+			if call != job.Call || received != string(body) {
+				return ErrIdentity
+			}
+			return ctx.Err()
+		}}
+	}
 	t := remoteTurn{remoteComponent: c, base: base, applied: applied, parent: changes.Parent, manifest: link.Digest([]string{job.Parent, job.Binding.Generation}), page: page, confirmed: page == nil}
 	return t.dispatch(ctx, job)
 }
@@ -498,7 +555,7 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	var result agent.TurnResult
 	if job.Member != "" {
 		authorize := t.memberAuthorized
-		if job.Recovery != nil {
+		if job.Recovery != nil || t.isolatedRecovery {
 			authorize = t.authorizeMemberRecovery
 		}
 		result, err = c.proxy.RunMember(ctx, c.device, job, t.handle, authorize)
@@ -524,7 +581,10 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if t.confirmed && page != nil {
 		c.state.Started = true
 	}
-	if settled := c.status(); c.state.interrupted(settled) {
+	if settled := c.status(); c.state.isolated(settled) {
+		c.state.Isolated = true
+		return result, errors.Join(errBackendDisabled, errRemoteIsolated, err, c.save())
+	} else if c.state.interrupted(settled) {
 		// All callbacks have joined. Close the disabled Session now, without
 		// turning revocation into a receipt that could authorize recovery.
 		return result, errors.Join(errBackendDisabled, errMemberDeviceRevoked, err, c.save())
@@ -578,6 +638,9 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 			err = &inputNotSent{err}
 		}
 		err = errors.Join(err, c.save())
+	} else if settled.IsolationPending(job.ID) && ctx.Err() == nil {
+		// Reconciliation still owns the slot. Join a late receipt in Close.
+		err = errors.Join(errBackendDisabled, err)
 	} else if job.Member != "" && errors.Is(err, context.Canceled) {
 		// A local cancellation does not prove that the device has stopped.
 		err = errors.Join(err, c.Close(context.WithoutCancel(ctx)))
@@ -609,7 +672,7 @@ type remoteTurn struct {
 	base                                 link.Snapshot
 	parent, manifest                     string
 	page                                 *agent.RoomPage
-	releasedRecovery                     bool
+	releasedRecovery, isolatedRecovery   bool
 	inbox, runningInput, trackWork       bool
 	update                               *link.RoomUpdate
 	selection, rootCall, remainingStream string

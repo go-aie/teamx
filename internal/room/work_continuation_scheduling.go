@@ -105,6 +105,11 @@ func (m *MemberAgent) continuationRotated(v *workContinuationView) bool {
 // commits it, even if the original Session is still resumable.
 func (m *MemberAgent) remoteReleaseUnknown(v *workContinuationView) bool {
 	t := m.state.Turn
+	// A manual replacement must still pass checkMemberWork against the
+	// original isolated page before admission. It cannot resume the old thread.
+	if v.confirmedRoomEnd && m.continuationRotated(v) && !m.rotationRecord.Automatic {
+		return false
+	}
 	return (v.confirmedRoomEnd || m.remoteExitReady != nil) && t != nil && t.EndKind == "service_interrupted" &&
 		t.WorkID == v.WorkID && workExecution(t) == v.Execution && m.remoteMember() &&
 		(m.remoteExitReady == nil || !m.remoteExitReady())

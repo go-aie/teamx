@@ -113,7 +113,9 @@ func (t *turnProgress) remind(ctx context.Context) {
 
 func (t *turnProgress) end(err error) {
 	message := "本轮执行结束"
-	if errors.Is(err, link.ErrUnsettled) {
+	if _, isolated := err.(*link.Isolation); isolated {
+		message = "执行中断，旧工作区已隔离"
+	} else if errors.Is(err, link.ErrUnsettled) {
 		message = "本轮结果待核对"
 	} else if errors.Is(err, context.Canceled) {
 		message = "本轮已取消"

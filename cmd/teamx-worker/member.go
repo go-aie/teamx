@@ -84,7 +84,7 @@ func recoverMember(root, member string, turn link.Turn, reaped string) (agent.Tu
 	if rec.Done {
 		return rec.outcome()
 	}
-	if !turn.Reconcile || rec.Failed || rec.Failure != "" || link.Digest(rec.Result) != link.Digest(agent.TurnResult{}) {
+	if !turn.Reconcile || rec.Isolated || rec.Failed || rec.Failure != "" || link.Digest(rec.Result) != link.Digest(agent.TurnResult{}) {
 		return agent.TurnResult{}, link.ErrUnsettled
 	}
 	if !filepath.IsLocal(rec.Generation) || rec.Generation == "." || filepath.Base(rec.Generation) != rec.Generation {

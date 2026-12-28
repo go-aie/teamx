@@ -551,3 +551,78 @@ func TestMemberRecoveryRequiresOriginalExit(t *testing.T) {
 		t.Fatal("accepted changed context", err)
 	}
 }
+
+func TestAssignmentTakeover(t *testing.T) {
+	root := t.TempDir()
+	turn := link.Turn{ID: rand.Text(), Assignment: "author", Runtime: "current", Reconcile: true, Request: link.Fingerprint("original")}
+	dir := filepath.Join(root, link.Fingerprint(turn.Assignment))
+	workspace := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := filepath.Join(dir, "receipt.json")
+	r := receipt{ClaimSession: rand.Text(), Operation: turn.ID, Runtime: turn.Runtime, Request: turn.Request, Generation: "original"}
+	if err := persistence.NewWriter(persistence.DefaultOperations()).Save(receiptPath, r, 4<<20); err != nil {
+		t.Fatal(err)
+	}
+	session := rand.Text()
+	if _, err := reconcileExecution(root, turn, r.ClaimSession); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("same Worker", err)
+	}
+	wrong := turn
+	wrong.Request = link.Fingerprint("changed")
+	if _, err := reconcileExecution(root, wrong, session); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("changed request", err)
+	}
+	for range 2 {
+		_, err := reconcileExecution(root, turn, session)
+		var isolated *link.Isolation
+		if !errors.As(err, &isolated) || isolated.Request != r.Request {
+			t.Fatal("missing durable isolation", err)
+		}
+	}
+	if _, err := recoverAssignment(root, turn); !errors.Is(err, link.ErrUnsettled) {
+		t.Fatal("reported exit", err)
+	}
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "file"), []byte("clean"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := link.Scan(source, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened string
+	exec := deviceExecutor(root, progress{quiet: true, emit: func(string) {}}, link.Scope{Execution: true, Repository: "repo", Space: "space", Account: "owner"}, func(link.Job) (turnFactory, error) {
+		return func(d deviceTurn, _ string) opener { opened = d.dir; return &interruptedPageDevice{} }, nil
+	})
+	send := func(ctx context.Context, e link.Event) (link.Reply, error) {
+		switch e.Kind {
+		case "source":
+			var b bytes.Buffer
+			if err := snap.WriteArchive(ctx, &b); err != nil {
+				return link.Reply{}, err
+			}
+			return link.Reply{}, e.Receive(&b)
+		case "page":
+			return link.Reply{Page: &agent.PageContent{Body: "body"}}, nil
+		case "proof":
+			return link.Reply{}, io.ErrUnexpectedEOF
+		}
+		return link.Reply{}, link.ErrProtocol
+	}
+	j := link.Job{ID: rand.Text(), Assignment: turn.Assignment, Runtime: turn.Runtime, ClaimSession: session, Parent: link.Fingerprint("base"), Call: rand.Text(), SourceDigest: link.Digest(snap.Files), Binding: agent.ExecutionBinding{Generation: r.Generation}}
+	if _, err = exec(t.Context(), j, send); !errors.Is(err, link.ErrUnsettled) || opened != "" {
+		t.Fatal("old generation reopened", err)
+	}
+	j.Binding.Generation = "replacement"
+	if _, err = exec(t.Context(), j, send); !errors.Is(err, codex.ErrMemberWorkPending) || opened == "" || opened == workspace {
+		t.Fatal("replacement", opened, err)
+	}
+	if err = os.WriteFile(filepath.Join(workspace, "file"), []byte("late"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(opened, "file")); err != nil || string(data) != "clean" {
+		t.Fatal("old writer affected replacement", string(data), err)
+	}
+}

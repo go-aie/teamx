@@ -55,7 +55,11 @@ func (b dshBackend) checkRotationClosed(opts SessionOptions, from string, ownedS
 	}
 	if exists && (!ownedSettled || b.memberRemote()) {
 		dir := filepath.Join(filepath.Dir(opts.StatePath), from)
-		if err := savedFactory(dir).CheckReset(dir); err != nil {
+		factory := savedFactory(dir)
+		if b.profile.remote != nil {
+			factory = b.selectedFactory()
+		}
+		if err := factory.CheckReset(dir); err != nil {
 			return fmt.Errorf("old execution has no verified settlement: %w", err)
 		}
 	}
@@ -214,7 +218,7 @@ func (b dshBackend) failureFacts(err error) agent.FailureFacts {
 
 // A candidate still needs settlement, current authorization and business
 // receipts. The adapter cannot override host identity or persistence errors.
-var recoveryBarriers = []error{ErrInvalid, ErrIdentity, ErrVersion, ErrRequest, ErrCommitUnknown, ErrStoreClosed, inputstream.ErrCommitUnknown, errRuntimeInspectionFailed}
+var recoveryBarriers = []error{errRemoteIsolated, ErrInvalid, ErrIdentity, ErrVersion, ErrRequest, ErrCommitUnknown, ErrStoreClosed, inputstream.ErrCommitUnknown, errRuntimeInspectionFailed}
 
 func (b dshBackend) recoverableFailure(err error) bool {
 	if errors.Is(err, errMemberHistoryMissing) {
