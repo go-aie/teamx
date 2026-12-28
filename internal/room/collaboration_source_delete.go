@@ -331,7 +331,7 @@ func (m *roomManager) authorizeSavedCollaborationDeleteLocked(ctx context.Contex
 	}
 	start, startErr := roomHumanMessage(snapshot, d.StartSeq)
 	command, commandErr := roomHumanMessage(snapshot, req.SourceSeq)
-	if startErr != nil || commandErr != nil || req.SourceSeq <= d.StartSeq || start.Author.ID != d.StartHumanID || command.Author != start.Author || !roomVisible(start, req.Caller, true) || !roomVisible(command, req.Caller, true) {
+	if startErr != nil || commandErr != nil || req.SourceSeq <= d.StartSeq || start.Author.ID != d.StartHumanID || command.Author != start.Author || !snapshot.visibleTo(start, req.Caller, true) || !snapshot.visibleTo(command, req.Caller, true) {
 		return ErrIdentity
 	}
 	if d.EndOperationID == collaborationDerivedID("source-end", req.OperationID, req.RoomInstance) {

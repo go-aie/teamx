@@ -118,7 +118,7 @@ func (s *service) startDiscussionRestart(req apiRequest) (*discussionRestart, er
 		return nil, fmt.Errorf("room requires recovery before restarting discussion: %s", list.WriteError)
 	}
 	for _, member := range list.Members {
-		if _, ok := s.dshProfiles[member.Runner.Profile]; !ok || s.target(member.MembershipID).IsZero() {
+		if !s.hasProfile(member.Runner.Profile) || s.target(member.MembershipID).IsZero() {
 			return nil, fmt.Errorf("%w: member %s is unavailable for session rotation", ErrRequest, member.AgentID)
 		}
 	}

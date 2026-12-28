@@ -5551,3 +5551,44 @@ test("browser retry reconciles lost receipts and stays in its original conversat
   assert.equal(retry(),undefined);
   assert.deepEqual(api.calls.filter(c=>c.path==="/v1/send").map(c=>c.data.room_id),["A"]);
 });
+
+test("assistant rooms confirm destination, bind removal to the live member and discard stale invitations", async () => {
+  const group = {...makeRoom("Room"),team_id:"",roster_version:1}, other = makeRoom("Team");
+  const api = server([group,other]);
+  const source = {room_id:"dm",room_instance:"source",agent_id:"assistant",membership_id:"private",revision:"saved"};
+  const members = [{agent_id:"first",membership_id:"original",runner:{profile:"runtime"},status:"idle"}];
+  api.hook = (path,data) => {
+    if (path === "/v1/member/list") return {members:structuredClone(members)};
+    if (path === "/v1/rooms/assistants") return [{name:"Bob",destination:"Mac · Codex · OpenAI",source,remote:true}];
+    if (path === "/v1/rooms/members") {
+      assert.equal(data.service_epoch,group.service.service_epoch);
+      assert.equal(data.roster_version,group.roster_version++);
+      if (data.invite) {
+        assert.deepEqual(data.invite,source);
+        members.push({agent_id:"bob",membership_id:"fresh",runner:{profile:"runtime"},status:"idle"});
+      } else {
+        assert.deepEqual(data.remove,{agent_id:"bob",membership_id:"fresh"});
+        members.pop();
+      }
+      return {};
+    }
+  };
+  const ui = await launch(api);
+  assert.equal(ui.el("toggle-add").hidden,false);
+  await ui.el("toggle-add").emit("click");
+  assert.ok(ui.el("invite-submit").disabled);
+  ui.el("invite-assistant").value = "0";await ui.el("invite-assistant").emit("change");
+  assert.match(ui.el("invite-destination").textContent,/加入后.*Mac.*OpenAI.*文本/);
+  await ui.el("invite-form").emit("submit");await settle();
+  assert.equal(members.length,2);
+  await ui.el("members").children[1].querySelector(".member-summary").emit("click");
+  assert.equal(ui.el("remove-assistant").hidden,false);
+  api.confirm = () => false;await ui.el("remove-assistant").emit("click");
+  assert.equal(members.length,2);
+  api.confirm = () => true;await ui.el("remove-assistant").emit("click");await settle();
+  assert.equal(members.length,1);
+  await ui.el("toggle-add").emit("click");
+  await ui.select("Team");
+  assert.ok(ui.el("toggle-add").hidden && ui.el("invite-form").hidden);
+  assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/members").length,2);
+});

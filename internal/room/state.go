@@ -136,6 +136,8 @@ func (r *RunnerConfig) UnmarshalJSON(data []byte) error {
 }
 
 type MemberState struct {
+	// JoinedAfter is the immutable history boundary, independent of read receipts.
+	JoinedAfter   uint64        `json:"joined_after,omitempty"`
 	Participation Participation `json:"participation,omitempty"`
 	AgentID       string        `json:"agent_id"`
 	MembershipID  string        `json:"membership_id"`
@@ -190,8 +192,15 @@ func (s RoomSnapshot) validate() error {
 	}
 	keys := make(map[messageKey]bool, len(s.Messages))
 	bytes := 0
-	remote := s.hasRemoteMember()
+	// An invited text-only member cannot see earlier attachments or plans.
+	remoteAfter := s.LatestSeq
+	for _, member := range s.Members {
+		if member.Runner.Device != "" {
+			remoteAfter = min(remoteAfter, member.JoinedAfter)
+		}
+	}
 	for i, m := range s.Messages {
+		remote := m.Seq > remoteAfter
 		if m.PlanTasks && (remote || s.Version == collaborationRoomVersion || !validHumanEvidence(m)) {
 			return fmt.Errorf("message %d: invalid draft request", i+1)
 		}
@@ -286,7 +295,7 @@ func (s RoomSnapshot) validate() error {
 	}
 	agents, memberships := map[string]bool{}, map[string]bool{}
 	for _, m := range s.Members {
-		if !validText(m.AgentID) || !safeMembershipID(m.MembershipID) || m.ReadThrough < s.ClearedThrough || m.ReadThrough > s.LatestSeq {
+		if !validText(m.AgentID) || !safeMembershipID(m.MembershipID) || m.JoinedAfter > m.ReadThrough || m.ReadThrough < s.ClearedThrough || m.ReadThrough > s.LatestSeq {
 			return fmt.Errorf("invalid member identity or read cursor")
 		}
 		if agents[m.AgentID] || memberships[m.MembershipID] {

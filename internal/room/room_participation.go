@@ -77,7 +77,12 @@ func (s RoomSnapshot) participation(id MemberIdentity) Participation {
 }
 
 func (s RoomSnapshot) deliverable(m RoomMessage, id MemberIdentity) bool {
-	return roomDeliverable(m, id, s.participation(id))
+	for _, member := range s.Members {
+		if member.AgentID == id.AgentID && member.MembershipID == id.MembershipID {
+			return m.Seq > member.JoinedAfter && roomDeliverable(m, id, member.Participation)
+		}
+	}
+	return false
 }
 
 // A single explicit classification is shared by delivery, hints, materials and
@@ -101,15 +106,12 @@ func (s *Store) checkParticipationCommit(next RoomSnapshot) error {
 }
 
 func checkRoomParticipationCommit(old, next RoomSnapshot) error {
-	if old.Version != collaborationRoomVersion && next.Version != collaborationRoomVersion {
-		return nil
-	}
-	if old.Version != next.Version {
+	if old.Version != next.Version && (old.Version == collaborationRoomVersion || next.Version == collaborationRoomVersion) {
 		return ErrVersion
 	}
 	for _, before := range old.Members {
 		for _, after := range next.Members {
-			if before.MembershipID == after.MembershipID && (before.AgentID != after.AgentID || before.Participation != after.Participation) {
+			if before.MembershipID == after.MembershipID && (before.JoinedAfter != after.JoinedAfter || old.Version == collaborationRoomVersion && (before.AgentID != after.AgentID || before.Participation != after.Participation)) {
 				return ErrConflict
 			}
 		}

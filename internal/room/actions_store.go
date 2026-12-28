@@ -275,7 +275,7 @@ func (s *Store) actionAuthorityLocked(id MemberIdentity, u followupUnit, q refer
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	human, err := roomHumanMessage(room, q.Authority.RoomSeq)
+	human, err := room.humanMessageFor(agentCallerIdentity(id), q.Authority.RoomSeq)
 	if err != nil {
 		return nil, nil, nil, err
 	}

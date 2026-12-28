@@ -142,7 +142,7 @@ type service struct {
 	collaborationRun         *collaboration.Runner
 	collaborationMu          sync.RWMutex
 	collaborationRuns        map[string]*collaboration.Runner
-	collaborationConfigs     map[string]serviceConfig
+	memberConfigs            map[string]serviceConfig
 	hostTools                hostToolPolicy
 	execution                agent.ExecutionFactory
 	executionResources       *executionResources
@@ -188,7 +188,7 @@ type service struct {
 	beginPlatformMemberChange func(context.Context, MemberIdentity) (func(), error)
 	workspaceOperationID      string
 	info                      ServiceInfo
-	textOnly                  bool // The frozen roster includes a text-only remote member.
+	textOnly                  bool // Protected by changes. Restricts new uploads, not historical downloads.
 	isDirect                  bool // Immutable Room property; excluded from caller identity.
 	store                     *Store
 	humanRead                 *humanReadStore
@@ -677,7 +677,8 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 			}
 		}
 		if m.Runner.Device != "" {
-			item.Remote = s.dshProfiles[m.Runner.Profile].remote.memberDetails(s.store.dir, item.Execution)
+			profile, _ := s.memberProfile(m.Runner.Profile)
+			item.Remote = profile.remote.memberDetails(s.store.dir, item.Execution)
 		}
 		result.Members = append(result.Members, item)
 	}

@@ -447,7 +447,7 @@ func (s *inputSession) captureHistory(ctx context.Context, ref string) ([]histor
 		defer release()
 		v := historyStream{summary: historyStreamSummary{Ref: roomStreamRef(s.storage.id), Kind: "room", Label: "当前 Room"}, provider: "room", bound: inputstream.Snapshot{Partition: roomPartitionRef(room.RoomIdentity), Revision: room.Revision, Through: room.LatestSeq, Reclaimed: room.ClearedThrough}}
 		for _, m := range room.Messages {
-			if roomVisible(m, agentCallerIdentity(s.storage.id), true) {
+			if room.visibleTo(m, agentCallerIdentity(s.storage.id), true) {
 				v.locations = append(v.locations, inputstream.Location{Partition: v.bound.Partition, Seq: m.Seq})
 				if m.CreatedAt.After(v.latest) {
 					v.latest = m.CreatedAt
@@ -658,10 +658,10 @@ func (s *inputSession) historyEntry(v historyStream, l inputstream.Location, roo
 			return nil, errHistorySnapshot
 		}
 		m := room.Messages[l.Seq-room.ClearedThrough-1]
-		if !roomVisible(m, agentCallerIdentity(s.storage.id), true) {
+		if !room.visibleTo(m, agentCallerIdentity(s.storage.id), true) {
 			return nil, errHistoryAccess
 		}
-		labeled := s.service.labelMessage(ReadPage{Messages: []RoomMessage{m}})
+		labeled := s.service.labelMessage(ReadPage{Messages: []RoomMessage{room.memberMessage(m, s.storage.id)}})
 		message := projectRoomMessage(labeled.Messages[0])
 		if s.roomHistoryOnly {
 			for i := range message.Attachments {

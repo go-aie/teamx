@@ -146,7 +146,7 @@ func (s *Store) instructionBasisLocked(id MemberIdentity, u followupUnit, c foll
 	if err != nil {
 		return followupReplyBasis{}, err
 	}
-	m, err := roomHumanMessage(room, c.SourceSeq)
+	m, err := room.humanMessageFor(agentCallerIdentity(id), c.SourceSeq)
 	if err != nil {
 		return followupReplyBasis{}, err
 	}
@@ -228,7 +228,7 @@ func (s *Store) finishFollowupInstruction(id MemberIdentity, c followupCommand, 
 			if err != nil {
 				return u, err
 			}
-			m, err := roomHumanMessage(room, sourceSeq)
+			m, err := room.humanMessageFor(agentCallerIdentity(id), sourceSeq)
 			if err != nil {
 				return u, err
 			}

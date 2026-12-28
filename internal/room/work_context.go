@@ -147,7 +147,7 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*wo
 		}
 		for _, m := range room.Messages {
 			if delivered[m.Seq] && workHumanRequest(m) {
-				view, fits := s.service.workRequestPreview(m)
+				view, fits := s.service.workRequestPreview(room.memberMessage(m, p.id))
 				if len(w.Preview) < 4 && fits {
 					w.Preview = append(w.Preview, view)
 				} else {

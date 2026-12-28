@@ -37,7 +37,7 @@ func (s *Store) actionAccountOwner(id MemberIdentity, a platform.AccessContext, 
 		if err != nil {
 			return false, err
 		}
-		source, err := roomHumanMessage(room, seq)
+		source, err := room.humanMessageFor(agentCallerIdentity(id), seq)
 		if err != nil {
 			return false, err
 		}

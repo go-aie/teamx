@@ -283,7 +283,7 @@ func (m *roomManager) startPlatformSelectionLocked(ctx context.Context, req plat
 	if err != nil {
 		return s, err
 	}
-	source, err := roomHumanMessage(snapshot, req.SourceSeq)
+	source, err := snapshot.humanMessageFor(req.Caller, req.SourceSeq)
 	if err != nil {
 		return s, ErrIdentity
 	}

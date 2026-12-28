@@ -883,7 +883,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("room-details").hidden = direct;
     $("room-members-heading").hidden = direct;
     $("restart-discussion").title = direct ? "重新开始私信，清空消息并重置助理会话" : "重新开始房间讨论";
-    $("toggle-add").hidden = state.managed || direct;
+    membersUI.renderRosterControls();
     if (direct) $("add-form").hidden = true;
   }
 
@@ -916,7 +916,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("discard-send").hidden = !state.draft.pending || state.draft.sending;
     $("restart-discussion").disabled = !!state.authenticationUnavailable || !state.connected || workspaceUI.workspaceBusy() || roomsUI.managementBusy() || state.draft.restartStarting || state.restart?.status === "running" || !!state.draft.pending || state.draft.sending;
     $("restart-discussion").textContent = state.draft.restartStarting || state.restart?.status === "running" ? "重新开始中…" : state.draft.restartRequest ? "核对并重试" : "重新开始";
-    $("toggle-add").disabled = !state.connected || discussionBusy();
+    if (!state.managed) $("toggle-add").disabled = !state.connected || discussionBusy();
     $("add-member").disabled = !state.connected || !state.profiles.length || discussionBusy();
     $("compose-more").hidden = !!roomsUI.remoteConversation?.() && !roomsUI.selectedEntry()?.member_materials;
     renderRestart(); workspaceUI.renderWorkspace(); attachmentsUI.render(); composerActions.render(); syncComposerLayout();

@@ -225,6 +225,22 @@ TEAMX_R0C4_MODE=combined python3 scripts/remote-codex-member.py --suite paired -
 
 单独选择 `crash-before-receipt`、`crash` 或 `boundary` 核对工作放行前后、设备退出与分页边界。确认消费、正式发布和退出回执分开记录。Claude Code 原生对照使用 `TEAMX_A8A_CLAUDE` 指向安装入口，`TEAMX_A8A_CONFIG` 和 `TEAMX_INPUT_COMPARISON_CONFIG` 指向授权的隔离模型配置，运行 `TEAMX_REMOTE_MEMBER_REAL=claude-pairs go test -tags=e2e ./internal/room -run '^TestRemoteMemberManagedReal$' -count=1 -timeout=10m`。混合房间另需可用的 Codex 登录和 DSH。
 
+#### 已有助理房间的动态成员
+
+[邀请、移除和重加](../internal/room/remote_member_real_test.go)使用本机独立 Worker 和临时房间，以下两条命令分别消耗真实模型额度。请单独选择已获授权的一条。两者都需要用 `TEAMX_INPUT_COMPARISON_CONFIG` 指定可用的内置助理配置。
+
+```sh
+# DSH 和 Codex，还需本机 Codex 登录
+TEAMX_REMOTE_MEMBER_REAL=group-rejoin go test -tags=e2e ./internal/room \
+  -run '^TestRemoteMemberManagedReal$' -count=1 -timeout=10m -v
+
+# Claude Code，需按上文指定 TEAMX_A8A_CLAUDE 和 TEAMX_A8A_CONFIG
+TEAMX_REMOTE_MEMBER_REAL=claude-group-rejoin go test -tags=e2e ./internal/room \
+  -run '^TestRemoteMemberManagedReal$' -count=1 -timeout=10m -v
+```
+
+两条路径都会在加入前放入带附件的消息，加入后回复该消息，移除后再发一条消息，然后重邀。核对新旧身份、工作目录、实际发言、原生会话中的代号与退出回执。Codex 路径另验内置助理发言和移除后的来源私信。两条路径都在回合完成后移除，执行中撤销和断线恢复需另验。
+
 ### 阅读与会话
 
 会话共享阅读的核心检查覆盖普通打开位置与逐条提及的独立合并、计数去重、v1 有限转换、存储故障、提及匹配和只读目录统计；integration 覆盖固定进入快照后新到消息、独立 HTTP 客户端、重启、生命周期及实时阅读锁隔离。前端 DOM 用例检查回看集合、固定分隔线、详情／后台暂停与移动列表退出、键盘裁剪、目录角标、旧响应丢弃和失败重试，不能代替视觉检查：

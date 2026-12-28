@@ -82,7 +82,7 @@ func (m *roomManager) authorizeCollaborationSourceOperationLocked(ctx context.Co
 	d := c.Collaboration.Definition
 	start, startErr := roomHumanMessage(snapshot, d.SourceSeq)
 	command, commandErr := roomHumanMessage(snapshot, req.SourceSeq)
-	if d.Source != req.RoomIdentity || startErr != nil || commandErr != nil || req.SourceSeq <= d.SourceSeq || start.Author.Kind != command.Author.Kind || start.Author.ID != command.Author.ID || !roomVisible(start, req.Caller, true) || !roomVisible(command, req.Caller, true) {
+	if d.Source != req.RoomIdentity || startErr != nil || commandErr != nil || req.SourceSeq <= d.SourceSeq || start.Author.Kind != command.Author.Kind || start.Author.ID != command.Author.ID || !snapshot.visibleTo(start, req.Caller, true) || !snapshot.visibleTo(command, req.Caller, true) {
 		return collaborationExecutionRequest{}, nil, ErrIdentity
 	}
 	control, err := m.loadCollaborationControl(req.Target)

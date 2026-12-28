@@ -265,7 +265,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, err
 	}
-	source, err := roomHumanMessage(snapshot, req.SourceSeq)
+	source, err := snapshot.humanMessageFor(req.Caller, req.SourceSeq)
 	if err != nil {
 		m.mu.Unlock()
 		return op, ErrIdentity

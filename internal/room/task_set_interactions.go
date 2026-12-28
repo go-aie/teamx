@@ -92,7 +92,7 @@ func (s taskDraftSnapshot) feedback(room RoomSnapshot) map[string][]taskPlanFeed
 			continue
 		}
 		msg := room.Messages[seq-room.ClearedThrough-1]
-		if msg.Seq != seq || !validHumanEvidence(msg) || msg.Author.ID != s.owner.Human || !roomVisible(msg, caller, true) {
+		if msg.Seq != seq || !validHumanEvidence(msg) || msg.Author.ID != s.owner.Human || !room.visibleTo(msg, caller, true) {
 			continue
 		}
 		v := d.EditVersion(seq, ref.Version, ref.Revision)
@@ -142,7 +142,7 @@ func (m *roomManager) taskSetInteractionsLocked(room RoomSnapshot, human string,
 		}
 		msg := room.Messages[d.SourceSeq-room.ClearedThrough-1]
 		member := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: d.AgentID, MembershipID: d.MembershipID}
-		if msg.Seq != d.SourceSeq || !validHumanEvidence(msg) || msg.Author.ID != human || !roomVisible(msg, agentCallerIdentity(member), true) {
+		if msg.Seq != d.SourceSeq || !validHumanEvidence(msg) || msg.Author.ID != human || !room.visibleTo(msg, agentCallerIdentity(member), true) {
 			continue
 		}
 		card := taskSetInteraction{

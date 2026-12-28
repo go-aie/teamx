@@ -46,6 +46,9 @@ func (m *roomManager) startDeletionWithRecord(target RoomIdentity, record *colla
 		return roomSummary{}, ErrIdentity
 	}
 	e := &next.Rooms[at]
+	if e.GroupChange != nil || e.Retiring != nil {
+		return roomSummary{}, ErrBusy
+	}
 	if record != nil {
 		if record.Target != target || validateCollaborationDeletion(*record) != nil {
 			return roomSummary{}, ErrIdentity

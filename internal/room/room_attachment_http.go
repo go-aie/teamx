@@ -51,7 +51,7 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrClosing)
 		return
 	}
-	if s.textOnly {
+	if s.textOnly && (s.isDirect || r.URL.Path == "/v1/attachments/upload") {
 		writeAPIError(w, ErrRequest)
 		return
 	}

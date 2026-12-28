@@ -188,6 +188,34 @@ func (p *platformInputStorage) sharedPending() (int, error) {
 	return count, nil
 }
 
+// Once the Room no longer contains this identity, recovery cannot create
+// a member reader. Close only its own grants and retain protected pages
+// until their original owner has accounted for them.
+func (s *service) closeRetiredSharedMember(ctx context.Context, id MemberIdentity) error {
+	p, err := s.store.sharedInputs(false)
+	if err != nil || p == nil {
+		return err
+	}
+	if v, ok := s.store.inputHandles.Load(id.MembershipID); ok && !v.(*platformInputStorage).retired.Load() {
+		return s.closeSharedMember(ctx, id)
+	}
+	for _, g := range p.view.Load().root.Grants {
+		if g.Member != inputMember(id) || g.Status == "closed" {
+			continue
+		}
+		if g.Status != "closing" {
+			if _, err := sharedOwnerValue(ctx, p, func() (struct{}, error) { return struct{}{}, p.repository.CloseSharedGrant(g.ID) }); err != nil {
+				return err
+			}
+			s.sharedInputsChanged(p)
+		}
+		if p.view.Load().root.Grants[g.ID].Status != "closed" {
+			return ErrBusy
+		}
+	}
+	return nil
+}
+
 func (s *service) closeSharedMember(ctx context.Context, id MemberIdentity) error {
 	p := s.store.sharedHandle.Load()
 	if p == nil {

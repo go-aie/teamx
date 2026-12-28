@@ -165,14 +165,18 @@ func (r *Room) Remove(ctx actorx.Context, msg RemoveMember, reply actorx.Reply[M
 	next.Members = slices.Delete(next.Members, i, i+1)
 	delete(next.ReadProofs, m.MembershipID)
 	return commitRoom(r, ctx, next, reply, result, func() {
-		delete(r.targets, m.MembershipID)
-		delete(r.pending, m.MembershipID)
-		delete(r.pages, m.MembershipID)
-		delete(r.confirmed, m.MembershipID)
+		r.detach(m.MembershipID)
 		if r.observeCatalog != nil {
 			r.observeCatalog()
 		}
 	})
+}
+
+func (r *Room) detach(membership string) {
+	delete(r.targets, membership)
+	delete(r.pending, membership)
+	delete(r.pages, membership)
+	delete(r.confirmed, membership)
 }
 
 func (r *Room) Attach(_ actorx.Context, msg AttachMember) (MemberInfo, error) {
@@ -342,7 +346,7 @@ func (r *Room) Post(ctx actorx.Context, msg PostMessage, reply actorx.Reply[Post
 	}
 	if msg.ReplyTo > r.state.ClearedThrough {
 		target := r.state.Messages[msg.ReplyTo-r.state.ClearedThrough-1]
-		if !roomVisible(target, msg.Caller, true) {
+		if !r.state.visibleTo(target, msg.Caller, true) {
 			return ErrIdentity
 		}
 		// Technical work can precede the human notice. Check the reply target
@@ -563,6 +567,12 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 		return ReadPage{}, ErrRequest
 	}
 	from = max(from, r.state.ClearedThrough)
+	if i >= 0 {
+		from = max(from, r.state.Members[i].JoinedAfter)
+		if from > snapshot {
+			return ReadPage{}, ErrReadExpired
+		}
+	}
 	page := ReadPage{
 		RoomIdentity: r.state.RoomIdentity, MembershipID: msg.Caller.MembershipID,
 		Revision: r.state.Revision, SnapshotSeq: snapshot, FromExclusive: from,
@@ -592,6 +602,9 @@ func (r *Room) Read(_ actorx.Context, msg ReadMessages) (ReadPage, error) {
 			// to public messages outside this page and to cleared history.
 			if public && m.ReplyTo > r.state.ClearedThrough && !r.state.publicMessage(r.state.Messages[m.ReplyTo-r.state.ClearedThrough-1]) {
 				m.ReplyTo = 0
+			}
+			if i >= 0 {
+				m = r.state.memberMessage(m, reader)
 			}
 			m.Attachments = slices.Clone(m.Attachments)
 			page.Messages = append(page.Messages, m)

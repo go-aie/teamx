@@ -216,7 +216,7 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 	if err != nil {
 		return op, err
 	}
-	source, err := roomHumanMessage(snapshot, req.SourceSeq)
+	source, err := snapshot.humanMessageFor(req.Caller, req.SourceSeq)
 	if err != nil {
 		return op, ErrIdentity
 	}

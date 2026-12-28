@@ -71,10 +71,7 @@ func (r *Room) ApplyCollaborationRoster(ctx actorx.Context, msg applyCollaborati
 				found = found || m.MembershipID == membership
 			}
 			if !found {
-				delete(r.targets, membership)
-				delete(r.pending, membership)
-				delete(r.pages, membership)
-				delete(r.confirmed, membership)
+				r.detach(membership)
 			}
 		}
 		if r.observeCatalog != nil {

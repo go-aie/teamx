@@ -456,6 +456,15 @@
             </form>
           </section>
           <div id="room-members-heading" class="sources-heading room-members-heading"><h2><button id="toggle-member-list" class="member-list-toggle" type="button" aria-label="展开成员列表" aria-expanded="false" aria-controls="members"><span>成员 <span id="member-count">0</span></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2><button id="toggle-add" class="add-button" type="button" aria-label="添加成员" title="添加成员" aria-expanded="false" aria-controls="add-form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <form id="invite-form" class="add-form" hidden>
+            <label for="invite-assistant">邀请已有助理</label>
+            <select id="invite-assistant" class="field-control" required></select>
+            <p id="invite-destination" class="quiet" aria-live="polite"></p>
+            <button type="submit" id="invite-submit" class="primary" disabled>确认邀请</button>
+            <button type="button" id="invite-refresh" class="text-button">刷新助理列表</button>
+          </form>
+          <button type="button" id="removal-reconcile" class="text-button" hidden>成员已移除，核对执行是否结束</button>
+          <p id="roster-feedback" class="quiet" role="status" hidden></p>
           <form id="add-form" class="add-form" hidden>
             <label for="agent-name">成员名称</label><input id="agent-name" placeholder="例如 reviewer" required maxlength="128" autocomplete="off" class="field-control">
             <label for="profile">角色配置</label><select id="profile" required class="field-control"></select>
@@ -540,6 +549,7 @@
             <div class="agent-state-row"><div class="agent-profile-status"><span id="agent-status" class="member-status" role="status"></span><span id="agent-model-alert" role="status" aria-live="polite" hidden></span></div><div id="agent-actions" class="member-actions" hidden></div></div>
           </div>
           <button type="button" id="open-source-direct" class="text-button" hidden>打开原私信</button>
+          <button type="button" id="remove-assistant" class="text-button" hidden>移出房间</button>
           <p id="agent-remote" class="agent-enable-hint quiet" hidden></p>
           <section id="agent-reads" class="agent-enable-hint" aria-label="平台只读查询" hidden>
             <strong id="agent-platform-title">平台只读查询</strong>

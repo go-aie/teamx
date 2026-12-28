@@ -271,8 +271,9 @@ func TestRemoteGroupConversation(t *testing.T) {
 	sel.MemberChoice = reportedChoice(d.proxy.Status().ForRuntime("writer"))
 	createDirectConversation(t, m, sel)
 	choices := assistantChoices(t, m)
-	room := chooseAssistants(t, m, "group", 200, *choices[1].Source, *choices[0].Source, *choices[2].Source)
+	room := chooseAssistants(t, m, "group", 200, *choices[1].Source, *choices[0].Source)
 	svc := openRoomOK(t, m, room, "open-group")
+	changeGroupForTest(t, m, groupChangeRequest{ServiceInfo: svc.info, Caller: humanCaller, RosterVersion: 1, Invite: choices[2].Source}, 200)
 	c, _ := readManagedRoom(t, m, room)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -395,5 +396,9 @@ func TestRemoteGroupConversation(t *testing.T) {
 		if peer.Runner != c.Members[i+1].Runner || peer.Remote == nil || peer.Remote.Issue == "" || peer.UnreadCount != 0 {
 			t.Fatal("lost offline binding or cursor", peer)
 		}
+	}
+	changeGroupForTest(t, restored, groupChangeRequest{ServiceInfo: reopened.info, Caller: humanCaller, RosterVersion: 2, Remove: &deletionMember{id(2).AgentID, id(2).MembershipID}}, 200)
+	if _, err := reopened.store.LoadAgent(id(2)); !errors.Is(err, ErrIdentity) {
+		t.Fatal("removed offline member still has access", err)
 	}
 }

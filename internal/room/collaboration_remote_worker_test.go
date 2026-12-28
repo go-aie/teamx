@@ -1025,28 +1025,40 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				t.Fatal("open", err)
 			}
 			reader = component.(agent.ActivityReader)
+			// Both fresh input and the next unread message require a proven Room page.
+			backend := component.(agent.PageComponent)
+			page := &agent.RoomPage{
+				Call: rand.Text(),
+				Read: func(context.Context) (agent.PageContent, error) {
+					return agent.PageContent{Body: "task"}, nil
+				},
+			}
+			page.Confirm = func(ctx context.Context, call, body string) error {
+				if call != page.Call || body != "task" || call == "no-proof" {
+					t.Error("unexpected input proof")
+					return ErrIdentity
+				}
+				deadline, ok := ctx.Deadline()
+				if left := time.Until(deadline); !ok || left < time.Hour || left > time.Hour+time.Minute {
+					t.Errorf("remote deadline must cover one hour plus settlement, got %v", left)
+				}
+				return nil
+			}
 			if resume {
 				failed := &agent.RoomPage{Call: "before-input", Read: func(context.Context) (agent.PageContent, error) {
 					t.Error("snapshot failure read the Room page")
 					return agent.PageContent{}, ErrIdentity
 				}}
-				_, err = component.(agent.PageComponent).RunPage(t.Context(), nil, failed)
+				_, err = backend.RunPage(t.Context(), nil, failed)
 				previous := <-u.jobs
 				if (dshBackend{}).workEndKind(dshFailure(err)) != "input_not_sent" || !f.proxy.Status().Completed(previous.ID, a.ID) {
 					t.Fatal("unsettled or unsafe retry", err)
 				}
-				page := &agent.RoomPage{Call: "read", Read: func(context.Context) (agent.PageContent, error) { return agent.PageContent{Body: "task"}, nil }, Confirm: func(ctx context.Context, _, _ string) error {
-					deadline, ok := ctx.Deadline()
-					if left := time.Until(deadline); !ok || left < time.Hour || left > time.Hour+time.Minute {
-						t.Errorf("remote deadline must cover one hour plus settlement, got %v", left)
-					}
-					return nil
-				}}
 				if i == 0 {
 					// Identical device diagnostics cannot turn a missing proof into non-delivery.
 					page.Call = "no-proof"
 				}
-				_, err = component.(agent.PageComponent).RunPage(t.Context(), nil, page)
+				_, err = backend.RunPage(t.Context(), nil, page)
 				if i == 0 {
 					if err == nil || (dshBackend{}).workEndKind(dshFailure(err)) != "" {
 						t.Fatal("missing proof admitted continuation", err)
@@ -1055,7 +1067,7 @@ func TestPrivateRemoteCollaboration(t *testing.T) {
 				}
 			} else {
 				var result agent.TurnResult
-				result, err = component.RunPrompt(t.Context(), nil)
+				result, err = backend.RunPage(t.Context(), nil, page)
 				if _, live := reader.Activity(); err != nil || live || !observed.Load() || !result.ActivitySummary || result.Text != "finished" || len(result.Events) != 1 || result.Events[0].Tool.Status != "completed" {
 					t.Fatal("remote activity", err, result)
 				}

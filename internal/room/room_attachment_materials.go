@@ -144,7 +144,7 @@ func (s *service) roomAttachmentMessageLocked(ctx context.Context, req attachmen
 		return RoomMessage{}, ErrReadExpired
 	}
 	message := room.Messages[req.Seq-room.ClearedThrough-1]
-	if message.Author.Kind != "human" || !message.ordinary() || !roomVisible(message, agentCallerIdentity(reader.MemberIdentity), req.Range != nil) || req.Range == nil && !room.deliverable(message, reader.MemberIdentity) {
+	if message.Author.Kind != "human" || !message.ordinary() || !room.visibleTo(message, agentCallerIdentity(reader.MemberIdentity), req.Range != nil) || req.Range == nil && !room.deliverable(message, reader.MemberIdentity) {
 		return RoomMessage{}, ErrIdentity
 	}
 	if req.Range != nil {

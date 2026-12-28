@@ -7,6 +7,20 @@ import (
 
 // Frozen creation sources must agree even after their templates disappear.
 func validRoomSource(e roomIndexEntry) bool {
+	if (e.RosterRevision == 0) != (e.OriginalGroup == nil) {
+		return false
+	}
+	if e.OriginalGroup != nil && (!e.assistantGroup() || len(e.OriginalGroup.Sources) == 0 ||
+		e.OriginalGroup.Scheduling != e.Selection.Group.Scheduling || !validSelection(e.creationSelection())) {
+		return false
+	}
+	if old := e.Retiring; old != nil {
+		if e.OriginalGroup == nil || e.Status != "ready" || e.GroupChange != nil ||
+			!safeMembershipID(old.MembershipID) || !teamIdentifier(old.AgentID) || e.AgentNames[old.MembershipID].AgentID != old.AgentID ||
+			old.Runner != groupRunner(old.AgentID, "", "") && !old.Runner.validRemoteMember(false, old.AgentID) {
+			return false
+		}
+	}
 	return validSelection(e.Selection) && e.Selection.TeamID == e.TeamID &&
 		e.Selection.AgentRoleID == e.AgentRoleID && e.Selection.IsDirect == e.IsDirect
 }
@@ -49,7 +63,7 @@ func checkManagedSnapshotIdentity(c managedRoomConfig, snapshot RoomSnapshot) er
 		}
 		for i, configured := range c.Members {
 			matches := func(saved MemberState) bool {
-				return configured.AgentID == saved.AgentID && configured.MembershipID == saved.MembershipID && configured.Participation == saved.Participation && configured.Runner == saved.Runner
+				return configured.AgentID == saved.AgentID && configured.MembershipID == saved.MembershipID && configured.JoinedAfter == saved.JoinedAfter && configured.Participation == saved.Participation && configured.Runner == saved.Runner
 			}
 			if group && !matches(snapshot.Members[i]) || !group && !slices.ContainsFunc(snapshot.Members, matches) {
 				return ErrIdentity

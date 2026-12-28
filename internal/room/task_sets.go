@@ -122,7 +122,7 @@ func (m *roomManager) taskSourceLocked(ctx context.Context, svc *service, q task
 		return RoomSnapshot{}, RoomMessage{}, invalidField("source_seq", "无法确定唯一请求。请用 --source-seq 指定本次用户消息，核对旧操作时用原消息序号。")
 	}
 	msg, err := roomHumanMessage(snapshot, q.SourceSeq)
-	if err != nil || !roomVisible(msg, q.Caller, true) {
+	if err != nil || !snapshot.visibleTo(msg, q.Caller, true) {
 		if q.Action == "save" {
 			// Keep missing and inaccessible messages indistinguishable. A
 			// rejected lookup says nothing about an earlier save.

@@ -358,7 +358,7 @@ func (s *service) roomInputContent(room RoomSnapshot, id MemberIdentity, entries
 	page := inputPageContent{room: true, roomEntries: []agentRoomMessage{}, remaining: remaining}
 	entries = s.labelMessage(ReadPage{Messages: entries}).Messages
 	for _, m := range entries {
-		page.roomEntries = append(page.roomEntries, projectRoomMessage(m))
+		page.roomEntries = append(page.roomEntries, projectRoomMessage(room.memberMessage(m, id)))
 		if hint := room.planInputHint(m, id, !s.hostTools.restricted); hint != "" {
 			if page.planHints == nil {
 				page.planHints = make(map[uint64]string)

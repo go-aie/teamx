@@ -256,6 +256,14 @@ func agentCallerIdentity(id MemberIdentity) Caller {
 	return Caller{Author: Author{Kind: "agent", ID: id.AgentID}, MembershipID: id.MembershipID}
 }
 
+func (room RoomSnapshot) humanMessageFor(caller Caller, seq uint64) (RoomMessage, error) {
+	m, err := roomHumanMessage(room, seq)
+	if err != nil || !room.visibleTo(m, caller, true) {
+		return RoomMessage{}, ErrIdentity
+	}
+	return m, nil
+}
+
 func roomHumanMessage(room RoomSnapshot, seq uint64) (RoomMessage, error) {
 	for _, m := range room.Messages {
 		if m.Seq == seq && validHumanEvidence(m) {
@@ -311,7 +319,7 @@ func (s *Store) linkFollowupReply(id MemberIdentity, c followupReplyChange) (fol
 	if err != nil {
 		return u, err
 	}
-	m, err := roomHumanMessage(room, c.SourceSeq)
+	m, err := room.humanMessageFor(agentCallerIdentity(id), c.SourceSeq)
 	if err != nil {
 		return u, err
 	}

@@ -280,7 +280,7 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 	if s.humanRead != nil {
 		backend.ownerUserID = s.humanRead.operator
 	}
-	config, extra := s.collaborationProfile(runner.Profile)
+	config, extra := s.memberConfig(runner.Profile)
 	backend.checkWorkspace = func() error {
 		if s.collaborationRun != nil {
 			state, err := s.store.LoadRoom()

@@ -133,8 +133,14 @@ func TestServiceExecutionRejectsUnsafeDescriptorDirectory(t *testing.T) {
 			if err := os.Symlink(external, dir); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := os.Mkdir(dir, 0755); err != nil {
-			t.Fatal(err)
+		} else {
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			// A restrictive umask would otherwise make this fixture private.
+			if err := os.Chmod(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
 		}
 		r := serviceRegistration{Home: home, UID: os.Getuid(), GID: os.Getgid()}
 		if err := writeServiceExecutionConfig(r, "/opt/teamx/releases/example", srt.Config{}); err == nil {

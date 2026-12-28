@@ -211,7 +211,7 @@ func (s *Store) changeConversationPolicyLocked(id MemberIdentity, caller Caller,
 	if err != nil {
 		return conversationPolicyResult{}, err
 	}
-	message, err := roomHumanMessage(room, c.SourceSeq)
+	message, err := room.humanMessageFor(agentCallerIdentity(id), c.SourceSeq)
 	if err != nil {
 		return conversationPolicyResult{}, &requestDiagnostic{cause: err, Field: "change.source_seq", Message: "does not reference a saved valid human Room message", Hint: "Use the actual saved human Room message sequence; never guess a sequence number."}
 	}

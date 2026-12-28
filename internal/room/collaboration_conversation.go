@@ -93,7 +93,7 @@ func (m *roomManager) collaborationConversation(ctx context.Context, req collabo
 			return nil, ErrIdentity
 		}
 		message, readErr = roomHumanMessage(snapshot, req.Input.SourceSeq)
-		if readErr != nil || !roomVisible(message, req.Caller, true) {
+		if readErr != nil || !snapshot.visibleTo(message, req.Caller, true) {
 			m.mu.Unlock()
 			if builtinLaunch {
 				// Never rebind an explicit source or reveal whether it exists.

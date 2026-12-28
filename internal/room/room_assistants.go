@@ -175,10 +175,11 @@ func (m *roomManager) createAssistantRoom(r *http.Request, caller Caller, select
 	// the ordered request again in createPreparedRoom, including the name.
 	for _, entry := range m.index.Rooms {
 		if entry.CreateID == selection.CreateID {
-			if entry.Selection.Group == nil || !slices.Equal(entry.Selection.Group.Sources, sources) {
+			original := entry.creationSelection().Group
+			if original == nil || !slices.Equal(original.Sources, sources) {
 				return roomSummary{}, ErrConflict
 			}
-			selection.Group = entry.Selection.Group
+			selection.Group = original
 			return m.createForOperator(r, caller, selection)
 		}
 	}

@@ -237,7 +237,7 @@ func (s *Store) policyRevisionLocked(id MemberIdentity, caller Caller, c PolicyC
 			return r, err
 		}
 		for _, m := range room.Messages {
-			if m.Seq == c.SourceSeq && m.Author.Kind == "human" {
+			if m.Seq == c.SourceSeq && m.Author.Kind == "human" && room.visibleTo(m, agentCallerIdentity(id), true) {
 				r.Source = PolicySource{User: m.Author.ID, Seq: m.Seq, Text: m.Text}
 				break
 			}

@@ -536,7 +536,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("open-general-settings").hidden = state.managed;
     $("open-general-settings").disabled = !state.connected;
     $("open-settings").disabled = state.managed ? !state.catalogConnected : !state.connected;
-    $("toggle-add").hidden = state.managed || isDirect();
+    membersUI.renderRosterControls();
     if (state.managed) $("add-form").hidden = true;
     if (!state.managed || !state.catalog) return;
     const catalog = state.catalog;

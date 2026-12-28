@@ -68,6 +68,8 @@ type collaborationSummary struct {
 	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
+	RosterVersion   uint64 `json:"roster_version,omitempty"`
+	RemovalPending  bool   `json:"removal_pending,omitempty"`
 	selection       roomSelection
 	MemberMaterials bool                       `json:"member_materials,omitempty"`
 	RemoteCodex     bool                       `json:"remote_codex,omitempty"`
@@ -220,7 +222,11 @@ type roomInitialization struct {
 }
 
 type roomIndexEntry struct {
-	AgentNames map[string]agentDisplayName `json:"agent_names,omitempty"`
+	OriginalGroup  *roomGroupSelection         `json:"original_group,omitempty"`
+	RosterRevision uint64                      `json:"roster_revision,omitempty"`
+	GroupChange    *groupChange                `json:"group_change,omitempty"`
+	Retiring       *MemberState                `json:"retiring,omitempty"`
+	AgentNames     map[string]agentDisplayName `json:"agent_names,omitempty"`
 	roomSummary
 	Selection      roomSelection       `json:"selection"`
 	Initialization *roomInitialization `json:"initialization,omitempty"`
@@ -373,6 +379,9 @@ func openRoomManagerWithCatalog(dir string, maxTurns uint64, upgrade *inputUpgra
 			return nil, ErrVersion
 		}
 		m.index.Version = roomsIndexVersion
+	}
+	if err := m.recoverGroupChanges(); err != nil {
+		return nil, err
 	}
 	if err := m.checkSavedPlatformCapabilities(upgrade != nil); err != nil {
 		return nil, err
@@ -588,6 +597,9 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 		}
 	}
 	for i, member := range c.Members {
+		if old := e.Retiring; old != nil && (member.AgentID == old.AgentID || member.MembershipID == old.MembershipID) {
+			return ErrIdentity
+		}
 		if _, err := memberComputerTarget(member.ComputerTarget, member.ComputerDeviceID, member.ComputerEnabled); err != nil || !validComputerAccess(member.ComputerTarget, member.ComputerAccess) || member.ComputerTarget == "local" && !c.IsDirect {
 			return ErrInvalid
 		}
@@ -615,7 +627,13 @@ func validateInitialization(e roomIndexEntry, init roomInitialization, catalogs 
 			member.Runner != runner || c.IsDirect && member.AgentID != c.AgentRoleID {
 			return ErrInvalid
 		}
-		snapshot.Members = append(snapshot.Members, member.MemberState)
+		initial := member.MemberState
+		if initial.JoinedAfter != 0 && (group == nil || e.Status == "creating") {
+			return ErrIdentity
+		}
+		// This synthetic snapshot validates runner shape without loading history.
+		initial.JoinedAfter = 0
+		snapshot.Members = append(snapshot.Members, initial)
 		if runner.Device != "" {
 			continue
 		}
@@ -679,7 +697,7 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		}
 		// Keep the original tool set on a repeated create, even after a Worker upgrade.
 		selection.MemberMaterials = e.Selection.MemberMaterials
-		if !e.Selection.equal(selection) {
+		if !e.creationSelection().equal(selection) {
 			return roomSummary{}, ErrConflict
 		}
 		if e.Status == "deleting" {
@@ -1018,6 +1036,10 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if web.Serve(w, r) {
+		return
+	}
+	if r.URL.Path == "/v1/rooms/members" {
+		m.serveGroupChange(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/rooms/assistants" {

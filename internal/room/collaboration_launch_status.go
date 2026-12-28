@@ -282,7 +282,7 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 	}
 	visibleSource := func(seq uint64) bool {
 		message, err := roomHumanMessage(snapshot, seq)
-		return err == nil && roomVisible(message, req.Caller, true)
+		return err == nil && snapshot.visibleTo(message, req.Caller, true)
 	}
 	if req.SourceSeq != 0 && !visibleSource(req.SourceSeq) {
 		return nil, ErrIdentity
@@ -297,7 +297,7 @@ func (m *roomManager) collaborationLaunchStatus(ctx context.Context, req collabo
 			continue
 		}
 		message, messageErr := roomHumanMessage(snapshot, d.StartSeq)
-		if d.Source != req.RoomIdentity || req.SourceSeq != 0 && d.StartSeq != req.SourceSeq || d.StartHumanID == "" || messageErr != nil || message.Author.ID != d.StartHumanID || !roomVisible(message, req.Caller, true) {
+		if d.Source != req.RoomIdentity || req.SourceSeq != 0 && d.StartSeq != req.SourceSeq || d.StartHumanID == "" || messageErr != nil || message.Author.ID != d.StartHumanID || !snapshot.visibleTo(message, req.Caller, true) {
 			if req.OperationID != "" {
 				return nil, ErrIdentity
 			}

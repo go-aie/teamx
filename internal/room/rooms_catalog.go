@@ -29,6 +29,10 @@ func (m *roomManager) publishRoomsCatalogLocked() {
 	}
 	for _, entry := range m.index.Rooms {
 		summary := roomRuntimeSummary{selection: entry.Selection, roomSummary: entry.roomSummary, MemberMaterials: entry.Selection.MemberMaterials && m.memberMaterialsAvailable(), RemoteCodex: entry.Selection.hasRemoteMember(), RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
+		if entry.Status == "ready" && entry.GroupChange == nil && entry.assistantGroup() {
+			summary.RosterVersion = entry.RosterRevision + 1
+			summary.RemovalPending = entry.Retiring != nil
+		}
 		if entry.LastMessageAt != nil {
 			stamp := *entry.LastMessageAt
 			summary.LastMessageAt = &stamp
@@ -99,8 +103,12 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 			err = ErrIdentity
 		}
 		if err != nil {
+			summary.RosterVersion = 0
 			summary.SummaryStatus, summary.SummaryError = "unavailable", err.Error()
 		} else {
+			if summary.RosterVersion != 0 && (snapshotErr != nil || checkManagedSnapshotIdentity(saved, snapshot) != nil) {
+				summary.RosterVersion = 0
+			}
 			if saved.Collaboration != nil {
 				summary.Collaboration = &collaborationSummary{Source: saved.Collaboration.Definition.Source, Root: saved.Collaboration.Definition.Root}
 			}

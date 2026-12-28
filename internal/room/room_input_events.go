@@ -91,6 +91,21 @@ func roomDeliverable(m RoomMessage, id MemberIdentity, participation Participati
 	}
 	return !(m.Author.Kind == "agent" && m.Author.ID == id.AgentID && (m.AuthorMembershipID == "" || m.AuthorMembershipID == id.MembershipID))
 }
+func (s RoomSnapshot) visibleTo(m RoomMessage, caller Caller, history bool) bool {
+	if caller.Kind == "agent" && !memberEligible(s.Members, caller.ID, caller.MembershipID, func(v MemberState) bool { return m.Seq > v.JoinedAfter }) {
+		return false
+	}
+	return roomVisible(m, caller, history)
+}
+
+// Project a copy. Other members retain the original reply and its evidence.
+func (s RoomSnapshot) memberMessage(m RoomMessage, id MemberIdentity) RoomMessage {
+	if m.ReplyTo != 0 && !memberEligible(s.Members, id.AgentID, id.MembershipID, func(v MemberState) bool { return m.ReplyTo > v.JoinedAfter }) {
+		m.ReplyTo = 0
+	}
+	return m
+}
+
 func roomVisible(m RoomMessage, caller Caller, history bool) bool {
 	if m.Directed != nil {
 		return caller.Kind == "human" || caller.Kind == "agent" && (m.Author == caller.Author && m.AuthorMembershipID == caller.MembershipID || slices.Contains(m.Directed.Targets, caller.MembershipID))

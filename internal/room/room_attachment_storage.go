@@ -551,7 +551,7 @@ func (s *Store) pinAttachment(caller Caller, id string, seq uint64) (roomAttachm
 				return m, nil, ErrIdentity
 			}
 		}
-		if attachmentOwner(message.Author, message.AuthorMembershipID) != m.Operator || !roomVisible(message, caller, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
+		if attachmentOwner(message.Author, message.AuthorMembershipID) != m.Operator || !v.visibleTo(message, caller, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
 			return m, nil, ErrIdentity
 		}
 	}

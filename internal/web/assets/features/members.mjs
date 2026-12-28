@@ -566,6 +566,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const selected=selectedAgent();
     $("activity-title").textContent = !roomsUI.isDirect() && selected ? `${compactAgentName(selected, state.members)} · 设置` : "设置";
     $("open-source-direct").hidden = !selected || !memberRole(selected)?.source;
+    const room = assistantRoom();
+    $("remove-assistant").hidden = !room || !!room.removal_pending || !selected || state.members.length < 2;
+    $("remove-assistant").disabled = !rosterReady(room);
     $("agent-profile-name").textContent = selected ? agentName(selected) : "";
     if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
     $("agent-tabs").hidden = false;
@@ -1027,6 +1030,88 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     renderActivityNavigation();
   }
 
+  let invitation = null, rosterSaving = false;
+
+  function assistantRoom() {
+    const room = roomsUI.selectedEntry();
+    return state.managed && room?.roster_version && !room.is_direct && sameService(room.service, state.info) ? room : null;
+  }
+
+  function rosterReady(room) {
+    return room && !rosterSaving && !room.busy && state.connected && state.catalogConnected && !state.catalog.write_error && !discussionBusy();
+  }
+
+  function renderRosterControls() {
+    const room = assistantRoom(), toggle = $("toggle-add");
+    toggle.hidden = roomsUI.isDirect() || state.managed && (!room || !!room.removal_pending);
+    toggle.setAttribute("aria-controls", state.managed ? "invite-form" : "add-form");
+    if (invitation && (!currentView(invitation.view) || invitation.version !== room?.roster_version || room.removal_pending)) {
+      invitation = null;
+      $("invite-form").hidden = true;
+      toggle.setAttribute("aria-expanded","false");
+    }
+    $("removal-reconcile").hidden = !room?.removal_pending;
+    $("removal-reconcile").disabled = !rosterReady(room);
+    if (state.managed) {
+      toggle.disabled = !rosterReady(room);
+      $("invite-submit").disabled = !rosterReady(room) || !invitation?.selected;
+      $("invite-refresh").disabled = rosterSaving;
+    }
+  }
+
+  async function loadInvitation() {
+    const room = assistantRoom();
+    if (!rosterReady(room)) return;
+    const read = invitation = { view:runtime.viewVersion, version:room.roster_version, choices:[] };
+    $("invite-form").hidden = false;
+    $("toggle-add").setAttribute("aria-expanded","true");
+    notice("roster-feedback","");
+    runtime.setSelectOptions("invite-assistant",[new Option("正在读取助理…","")],"");
+    $("invite-destination").textContent = "";
+    renderRosterControls();
+    try {
+      const choices = await request("/v1/rooms/assistants");
+      if (invitation !== read || !currentView(read.view)) return;
+      read.choices = choices.filter(c => !c.source || !room.members?.some(m => m.source?.room_instance === c.source.room_instance && m.source?.room_id === c.source.room_id));
+      const options = read.choices.map((c,i) => {
+        const duplicate = read.choices.some(other => other !== c && other.name === c.name);
+        const label = duplicate && c.source ? c.name + " · " + c.source.room_id.slice(0,8) : c.name;
+        const option = new Option(c.issue ? label + " · " + c.issue : label,String(i));
+        option.disabled = !c.source;
+        return option;
+      });
+      runtime.setSelectOptions("invite-assistant",[new Option(options.length ? "选择助理" : "暂无可邀请的助理",""),...options],"");
+      $("invite-assistant").focus();
+    } catch (error) {
+      if (invitation === read) notice("roster-feedback","未能读取助理，请刷新列表。"+error.message);
+    }
+  }
+
+  async function changeRoster(change) {
+    const room = assistantRoom(), view = runtime.viewVersion;
+    if (!rosterReady(room)) return;
+    rosterSaving = true;
+    renderRosterControls();
+    notice("roster-feedback","正在更新成员…");
+    let message = "";
+    try {
+      await rpc("/v1/rooms/members",{roster_version:room.roster_version,...change});
+      message = change.invite ? "助理已加入。" : change.remove ? "已移出房间。" : "原执行已结束。";
+    } catch (error) {
+      message = "请先核对成员列表。"+error.message;
+    } finally {
+      rosterSaving = false;
+      if (currentView(view)) {
+        invitation = null;
+        $("invite-form").hidden = true;
+        $("toggle-add").setAttribute("aria-expanded","false");
+        notice("roster-feedback",message);
+        await refresh();
+        renderRosterControls();
+      }
+    }
+  }
+
   async function controlMember(member, action) {
     const info = state.info, version = runtime.viewVersion;
     memberBusy.add(member.membership_id); renderMembers();
@@ -1063,6 +1148,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   function resetTools() { memberToolsView = null; }
 
   function resetActivity() {
+    invitation = null;
+    $("invite-form").hidden = true;
+    $("toggle-add").setAttribute("aria-expanded","false");
+    notice("roster-feedback","");
     stopRequests.clear();
     executionHint.reset();
     $("browser-confirmation").hidden = true;
@@ -1194,7 +1283,35 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if (event.key === "Escape") { event.preventDefault(); closeAgentDetail(); }
     });
 
+    $("invite-refresh").addEventListener("click",loadInvitation);
+    $("invite-assistant").addEventListener("change", () => {
+      if (!invitation) return;
+      const choice = invitation.choices[$("invite-assistant").value];
+      invitation.selected = choice?.source;
+      $("invite-destination").textContent = choice?.source
+        ? `助理只能查看加入后的新消息。消息将发往 ${choice.destination}。${choice.remote ? "房间将仅支持文本。" : ""}` : "";
+      renderRosterControls();
+    });
+    $("invite-form").addEventListener("submit", event => {
+      event.preventDefault();
+      if (invitation?.selected && !$("invite-submit").disabled) return changeRoster({invite:invitation.selected});
+    });
+    $("removal-reconcile").addEventListener("click",()=>changeRoster({reconcile:true}));
+    $("remove-assistant").addEventListener("click", () => {
+      const member = selectedAgent();
+      if (!member || $("remove-assistant").disabled || $("remove-assistant").hidden) return;
+      if (!window.confirm(`将「${agentName(member)}」移出房间？这会停止其当前工作并撤销房间访问。已有消息和原私信会保留。`)) return;
+      closeAgentDetail();
+      return changeRoster({remove:{agent_id:member.agent_id,membership_id:member.membership_id}});
+    });
     $("toggle-add").addEventListener("click", () => {
+      if (state.managed) {
+        if (!invitation) return loadInvitation();
+        invitation = null;
+        $("invite-form").hidden = true;
+        $("toggle-add").setAttribute("aria-expanded","false");
+        return;
+      }
       $("add-form").hidden = !$("add-form").hidden;
       $("toggle-add").setAttribute("aria-expanded", String(!$("add-form").hidden));
       if (!$("add-form").hidden) $("agent-name").focus();
@@ -1219,6 +1336,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
 
   return {
     mount,
+    renderRosterControls,
     resetTools,
     resetActivity,
     get memberToolsView() { return memberToolsView; },

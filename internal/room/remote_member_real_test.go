@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -246,8 +247,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	missing := codexDM && mode == "codex-missing-resume" || fallback || mode == "claude-missing-resume" || mode == "claude-missing-fresh"
 	fresh := threshold || fallback || mode == "codex-fresh" || mode == "claude-fresh" || mode == "claude-missing-fresh"
 	recovery := codexDM && mode == "codex-resume" || auto || mode == "claude-resume" || fresh || missing
+	membership := mode == "group-rejoin" || mode == "claude-group-rejoin"
 	mixedRooms := mode == "claude-group" || mode == "mixed-members"
-	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-lark-read" || mode == "claude-lark-send" || mixedRooms)
+	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-group-rejoin" || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-lark-read" || mode == "claude-lark-send" || mixedRooms)
 	var runtime string
 	if claude {
 		runtime = "writer"
@@ -263,7 +265,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	} else if reads {
 		readProvider = "gmail"
 	}
-	group := mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
+	group := membership || mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
 	if !comparison && !claude && mode != "materials" && mode != "1" && !instances && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
 	}
@@ -1157,6 +1159,21 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	if membership {
+		runGroupMembership(t, d, dir, claude)
+		status := d.proxy.Status()
+		mu.Lock()
+		defer mu.Unlock()
+		t.Log("membership events", counts)
+		want := 3
+		if claude {
+			want = 2
+		}
+		if status.Capacity != 1 || len(status.PendingMembers()) != 0 || counts["claim"] != want || counts["proof"] != want || counts["send"] != want || counts["finish"] != want {
+			t.Fatal("unsettled membership changes")
+		}
+		return
+	}
 	if group {
 		runRealGroup(t, d, mode == "group-parallel" || mode == "claude-parallel" || instances, mode == "group-sources", runtime)
 		mu.Lock()
@@ -1570,6 +1587,100 @@ func prepareRealGroup(t *testing.T, m *roomManager) {
 	m.mu.Unlock()
 	server.Start()
 	t.Cleanup(server.Close)
+}
+
+// Use distinct markers in each membership and in the source DM. A correct
+// answer alone cannot establish which messages reached the native session.
+func runGroupMembership(t *testing.T, d remoteDM, dir string, claude bool) {
+	t.Helper()
+	m := d.m
+	ensureAssistant(t, m)
+	for id, name := range map[RoomIdentity]string{assistantSummary(t, m).RoomIdentity: "Alice", d.id.RoomIdentity: "Bob"} {
+		if w := managerHTTP(m, "/v1/rooms/rename", roomRenameRequest{m.epoch, humanCaller, id, name, "个人助理"}); w.Code != http.StatusOK {
+			t.Fatal(w.Body.String())
+		}
+	}
+	sources := map[string]*assistantSource{}
+	for _, choice := range assistantChoices(t, m) {
+		if choice.Source == nil {
+			t.Fatal(choice.Issue)
+		}
+		sources[choice.Name] = choice.Source
+	}
+	room := chooseAssistants(t, m, "discussion", 200, *sources["Alice"])
+	s := openRoomOK(t, m, room, "open-discussion")
+	_, state := readManagedRoom(t, m, room)
+	alice := state.Members[0]
+	before, gap, private := rand.Text()[:8], rand.Text()[:8], rand.Text()[:8]
+	if !claude {
+		local := remoteDM{m, s, d.proxy, groupMemberID(room.RoomIdentity, alice)}
+		local.check(t, time.Now(), local.post(t, "请只回复 "+before+"，不加其他文字。"), before, 2*time.Minute)
+	}
+	pauseGroupMember(t, s, alice)
+	fileID := "file_" + strings.Repeat("b", 32)
+	if _, err := s.store.uploadAttachment(t.Context(), humanCaller.ID, fileID, "prior.txt", strings.NewReader(before)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.postMessage(t.Context(), PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: rand.Text(), Text: before, Attachments: []RoomAttachmentInput{{ID: fileID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := []string{rand.Text()[:8], rand.Text()[:8]}
+	var previous managedMember
+	for i, code := range codes {
+		changeGroupForTest(t, m, groupChangeRequest{ServiceInfo: s.info, Caller: humanCaller, RosterVersion: uint64(1 + 2*i), Invite: sources["Bob"]}, 200)
+		cfg, state := readManagedRoom(t, m, room)
+		bob := cfg.Members[1]
+		id := groupMemberID(room.RoomIdentity, bob.MemberState)
+		if bob.JoinedAfter != state.LatestSeq || i > 0 && (bob.MembershipID == previous.MembershipID || bob.Workspace == previous.Workspace) {
+			t.Fatal("wrong membership boundary or workspace")
+		}
+		msg, err := s.postMessage(t.Context(), PostMessage{RoomIdentity: room.RoomIdentity, Caller: humanCaller, ClientMessageID: rand.Text(), Text: "@Bob 请只回复 " + code + "，不加其他文字。", inferMentions: true, ReplyTo: old.Seq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		st := waitMember(t, ctx, s.target(id.MembershipID), id, func(v MemberStatus) bool { return !v.Active && (v.Paused || v.Agent != nil && v.Agent.TurnNumber > 0) })
+		cancel()
+		result, err := s.store.LoadRoom()
+		if err != nil || st.Error != "" || st.Paused || result.LatestSeq != msg.Seq+1 || result.Messages[msg.Seq].Text != code || result.Messages[msg.Seq].AuthorMembershipID != id.MembershipID || result.Members[1].ReadThrough < msg.Seq {
+			t.Fatal("group reply", i, st.Error, err, result.LatestSeq)
+		}
+		t.Logf("membership %d received and published at #%d", i+1, result.LatestSeq)
+		changeGroupForTest(t, m, groupChangeRequest{ServiceInfo: s.info, Caller: humanCaller, RosterVersion: uint64(2 + 2*i), Remove: &deletionMember{bob.AgentID, bob.MembershipID}}, 200)
+		if _, err := s.store.LoadAgent(id); !errors.Is(err, ErrIdentity) {
+			t.Fatal("removed identity still accepted", err)
+		}
+		if i == 0 {
+			previous = bob
+			if !claude {
+				d.check(t, time.Now(), d.post(t, "请只回复 "+private+"，不加其他文字。"), private, 2*time.Minute)
+			}
+			managedPost(t, m, s, gap)
+		}
+	}
+	seen := map[string]bool{}
+	for _, file := range selectionFiles(dir, claude) {
+		raw, err := os.ReadFile(file)
+		if err != nil || bytes.Contains(raw, []byte(before)) || bytes.Contains(raw, []byte(fileID)) || bytes.Contains(raw, []byte(gap)) {
+			t.Fatal("invalid history or pre-join material in native session", err)
+		}
+		var match string
+		for _, code := range []string{codes[0], codes[1], private} {
+			if bytes.Contains(raw, []byte(code)) {
+				if match != "" || seen[code] {
+					t.Fatal("native sessions shared or repeated input")
+				}
+				match = code
+			}
+		}
+		if match != "" {
+			seen[match] = true
+		}
+	}
+	if !seen[codes[0]] || !seen[codes[1]] || !claude && !seen[private] {
+		t.Fatal("missing native session evidence")
+	}
 }
 
 func runRealGroup(t *testing.T, d remoteDM, parallel, reuse bool, runtime string) {

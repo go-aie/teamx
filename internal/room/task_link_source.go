@@ -27,7 +27,7 @@ func (m *roomManager) sourceTaskLink(r *http.Request, req sourceTaskLinkRequest)
 		return nil, err
 	}
 	msg, err := roomHumanMessage(snapshot, req.SourceSeq)
-	if err != nil || !roomVisible(msg, req.Caller, true) || msg.Author.ID != requestOperator(r) {
+	if err != nil || !snapshot.visibleTo(msg, req.Caller, true) || msg.Author.ID != requestOperator(r) {
 		return nil, ErrIdentity
 	}
 	urls := sourceTaskURL.FindAllString(msg.Text, 2)

@@ -79,17 +79,23 @@ func (s *service) addCollaborationExecution(r *collaboration.Runner) {
 	}
 	s.collaborationRuns[r.Worker().MembershipID] = r
 }
-func (s *service) collaborationProfile(profile string) (serviceConfig, bool) {
+func (s *service) memberConfig(profile string) (serviceConfig, bool) {
 	s.collaborationMu.RLock()
 	defer s.collaborationMu.RUnlock()
-	c, ok := s.collaborationConfigs[profile]
+	c, ok := s.memberConfigs[profile]
 	return c, ok
 }
-func (s *service) hasProfile(profile string) bool {
-	if _, ok := s.collaborationProfile(profile); ok {
-		return true
+func (s *service) memberProfile(profile string) (dshProfile, bool) {
+	if config, ok := s.memberConfig(profile); ok {
+		p, ok := config.dshProfiles[profile]
+		return p, ok
 	}
-	_, ok := s.dshProfiles[profile]
+	p, ok := s.dshProfiles[profile]
+	return p, ok
+}
+
+func (s *service) hasProfile(profile string) bool {
+	_, ok := s.memberProfile(profile)
 	return ok
 }
 
@@ -124,13 +130,24 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 		if err != nil {
 			return err
 		}
-		s.collaborationMu.Lock()
-		if s.collaborationConfigs == nil {
-			s.collaborationConfigs = map[string]serviceConfig{}
-		}
-		s.collaborationConfigs[member.Runner.Profile] = c
-		s.collaborationMu.Unlock()
+		s.installMemberConfig(member.Runner.Profile, c)
 	}
+	return s.attachManagedMember(member, previous)
+}
+
+func (s *service) installMemberConfig(profile string, c serviceConfig) {
+	s.collaborationMu.Lock()
+	defer s.collaborationMu.Unlock()
+	if s.memberConfigs == nil {
+		s.memberConfigs = map[string]serviceConfig{}
+	}
+	s.memberConfigs[profile] = c
+}
+
+func (s *service) attachManagedMember(member managedMember, previous actorx.Addr) error {
+	id := s.info.RoomIdentity
+	old := s.target(member.MembershipID)
+	var err error
 	worker := MemberIdentity{RoomIdentity: id, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	var target actorx.Addr
 	if previous.IsZero() {
@@ -144,8 +161,8 @@ func (m *roomManager) attachCollaborationMember(id RoomIdentity, assignment stri
 		if loadErr != nil {
 			return loadErr
 		}
-		// Collaboration has already committed this member identity. Prepare
-		// its input owner before a directed handoff can schedule the actor;
+		// The Room has already committed this member identity. Prepare
+		// its input owner before the first message can schedule the actor;
 		// its first asynchronous input inspection may not have run yet.
 		if s.unifiedInputs {
 			if _, err := s.inputStorage(worker); err != nil {
