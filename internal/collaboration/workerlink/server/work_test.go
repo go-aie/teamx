@@ -307,6 +307,11 @@ func TestParallelCancellationAndRecovery(t *testing.T) {
 		ready <- j.Assignment
 		select {
 		case <-use.Done():
+			// A surviving local writer has no right to upload on the
+			// canceled operation, even while its exit is still pending.
+			if _, err := send(ctx, link.Event{Kind: "upload", Input: j.Assignment}); !errors.Is(err, link.ErrAuthorization) {
+				t.Errorf("late upload after cancellation: %v", err)
+			}
 			return agent.TurnResult{}, use.Err()
 		case <-resume:
 		}

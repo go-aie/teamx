@@ -129,6 +129,8 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 设置 `TEAMX_EXECUTION_RUNTIME_ROOT` 指向隔离运行时，`TEAMX_EXECUTION_REPORT` 指向新的私有报告，再运行 `go test -tags=e2e ./internal/agent/srt -run '^TestLinuxExecutionBoundaries$' -count=1 -timeout=10m`。核对工具进程、内部任务、最终退出和恢复资格。异常退出后资源已收回，仍可能需要换代。扫描开销另用 `go test ./internal/agent/dsh -run '^$' -bench '^BenchmarkProcessSnapshot$' -benchmem -count=3` 测量。
 
+**Codex 协作 Worker 取消**　运行 `go test -race -tags=integration ./builtin/agents/codex ./internal/collaboration/workerlink/server -run '^Test(AssignmentCancellationClosesServerInput|ParallelCancellationAndRecovery)$' -count=1`。用受控进程核对标准输入关闭及超时清理，用两个并行 Assignment 核对取消后的旧上传被拒、另一任务仍可交付。无需模型或账号。真实 CLI 另验命令开始事件前后取消与强杀，分别记录写入者存活、同任务下一轮读到的内容和对独立目录的实际试写。
+
 **macOS 串行 Room 共用目录交接**　[专项用例](../internal/room/workspace_handoff_real_test.go)使用已安装的 DSH、Python 3 和本地固定模型上游。按上面的夹具说明配置 `TEAMX_DSH_BINARY_PATH` 和可选的 `TEAMX_DSH_BINARY_ARGS`，或使用 PATH 中的 dsh。在临时工作区运行，无需真实模型凭据。
 
 ```sh

@@ -499,12 +499,32 @@ func (w *worker) serve(ctx context.Context, env []string, fn func(*server, int) 
 		return e
 	}
 	defer out.Close()
+	killGroup := cmd.Cancel
+	var finished chan struct{}
+	if w.v.Assignment != "" && (w.v.PendingWork || w.v.Ready) {
+		// Native terminals can be in other process groups. On cancellation
+		// give the writable app-server a chance to close them on stdin EOF.
+		// A stuck server (or inherited stdout) must not block the reader.
+		finished = make(chan struct{})
+		cmd.Cancel = func() error {
+			_ = in.Close()
+			select {
+			case <-finished:
+				return nil
+			case <-time.After(time.Second):
+				return killGroup()
+			}
+		}
+	}
 	if e = cmd.Start(); e != nil {
 		return e
 	}
 	s := &server{in: in, lines: bufio.NewScanner(out), observeTurn: w.observeTurn}
 	defer func() {
-		_ = cmd.Cancel()
+		if finished != nil {
+			close(finished)
+		}
+		_ = killGroup()
 		_ = cmd.Wait()
 		if w.v.Binding.Probe && ctx.Err() == context.DeadlineExceeded {
 			err = probeTimeout(s.lastMethod)
