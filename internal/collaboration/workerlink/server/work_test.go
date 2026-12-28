@@ -672,6 +672,13 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 	if event(exit) == 200 || p.Revoke() != nil || p.ImportMemberExit(device, j.Member, exit) == nil {
 		t.Fatal("wrong request")
 	}
+	// Revocation disables dispatch both before and after a local receipt.
+	// Only the original turn's settlement can unblock the Room.
+	wait, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := p.WaitSettled(wait, j.ID); !errors.Is(err, link.ErrUnsettled) || !p.Status().PendingMembers()[j.Member] {
+		t.Fatal("revocation lost the claimed member operation", err)
+	}
 	exit.Request = turn.Request
 	// The device persists the same bounded tool summary it sends on finish.
 	exit.Result = link.FinishActivity(agent.TurnResult{
@@ -694,6 +701,9 @@ func TestRemoteMemberUpgradeAndRecovery(t *testing.T) {
 		t.Fatal("changed exit receipt accepted")
 	}
 	status := p.Status()
+	if err := p.WaitSettled(wait, j.ID); err != nil || !status.Revoked || status.Authorized || status.Capacity != 0 {
+		t.Fatal("local settlement must leave the device revoked", err)
+	}
 	if !status.CompletedMember(j.ID, j.Member, b.Generation, turn.Request) || status.Completed(j.ID, "") || status.CompletedMember(j.ID, j.Member, "other", turn.Request) || status.Pending(j.ID) {
 		t.Fatal("cross-purpose receipt")
 	}

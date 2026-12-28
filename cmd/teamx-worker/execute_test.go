@@ -131,7 +131,20 @@ func TestRecoverOnlyJoinedTurn(t *testing.T) {
 	if _, err := recoverMember(root, "author", turn, ""); err != nil {
 		t.Fatal(err)
 	}
+	// A lost finish after work started must retain the exact page proof.
+	// A generic turn failure cannot identify the interrupted work.
+	proof := link.WorkExit{Work: rand.Text(), Call: rand.Text(), Body: link.Fingerprint("original page")}
+	saved.Failed, saved.Failure, saved.Interrupted = true, link.WorkInterrupted, &proof
+	if err := writer.Save(filepath.Join(dir, "receipt.json"), saved, 4096); err != nil {
+		t.Fatal(err)
+	}
+	result, err := recoverMember(root, turn.Member, turn, "")
+	exit, ok := err.(*link.WorkExit)
+	if !ok || *exit != proof || link.Digest(result) != link.Digest(agent.TurnResult{}) {
+		t.Fatal("lost interrupted member receipt", err)
+	}
 	for _, change := range []func(*link.Turn){
+		func(v *link.Turn) { v.ID = "different" },
 		func(v *link.Turn) { v.Generation = "second" },
 		func(v *link.Turn) { v.Request = "changed" },
 		func(v *link.Turn) { v.Member = "another" },
