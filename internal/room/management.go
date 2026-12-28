@@ -93,10 +93,17 @@ type roomMessagePreview struct {
 func summarizeRoomMessage(message RoomMessage) *roomMessagePreview {
 	text := []rune(strings.Join(strings.Fields(message.Text), " "))
 	if len(text) == 0 && len(message.Attachments) > 0 {
+		label := "图片"
+		for _, a := range message.Attachments {
+			if a.Kind == "file" {
+				label = "附件"
+				break
+			}
+		}
 		if len(message.Attachments) == 1 {
-			text = []rune("[图片]")
+			text = []rune("[" + label + "]")
 		} else {
-			text = []rune(fmt.Sprintf("[图片 ×%d]", len(message.Attachments)))
+			text = []rune(fmt.Sprintf("[%s ×%d]", label, len(message.Attachments)))
 		}
 	}
 	if len(text) > 160 {

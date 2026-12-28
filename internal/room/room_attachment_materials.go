@@ -185,6 +185,9 @@ func (s *service) downloadRoomAttachment(ctx context.Context, req attachmentRequ
 	s.store.attachmentStorage().pins[req.Path]++
 	s.store.mu.Unlock()
 	defer func() { s.store.mu.Lock(); s.store.attachmentStorage().pins[req.Path]--; s.store.mu.Unlock() }()
+	if meta.Attachment.Kind != "image" {
+		return nil, "", nil, ErrRequest
+	}
 	if meta.Attachment.Size > limits.MaxBytes || int64(meta.Attachment.Width) > limits.MaxPixels/int64(meta.Attachment.Height) {
 		return nil, "", nil, attachment.ErrLimit
 	}

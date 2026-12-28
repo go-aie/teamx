@@ -39,22 +39,26 @@ func isRoomToolEnv(entry string) bool {
 	}
 }
 
-func (c cliClient) request(ctx context.Context, path string, req any, out any) error {
+func (c cliClient) openRequest(ctx context.Context, path string, req any) (*http.Response, error) {
 	var body io.Reader
 	method := http.MethodGet
 	if req != nil {
 		data, err := json.Marshal(req)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body, method = bytes.NewReader(data), http.MethodPost
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := c.do(request)
+	return c.do(request)
+}
+
+func (c cliClient) request(ctx context.Context, path string, req any, out any) error {
+	response, err := c.openRequest(ctx, path, req)
 	if err != nil {
 		return err
 	}
@@ -163,6 +167,9 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	command, args := args[0], args[1:]
 	if command == "collaboration" {
 		return runCollaborationCLI(ctx, args, stdin, stdout, stderr, env)
+	}
+	if command == "attachment" {
+		return runAttachmentCLI(ctx, args, stdout, env)
 	}
 	if command == "calendar" {
 		return runCalendarCLI(ctx, args, stdin, stdout, stderr, env)

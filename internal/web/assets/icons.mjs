@@ -33,9 +33,11 @@ export function createAssistantIcon(document) {
   return svg;
 }
 
-// Shared geometry for directional navigation and closing a surface.
+const downloadPath = "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4";
+
+// Shared geometry for navigation and file downloads.
 export function createNavigationIcon(document, direction = "right") {
-  const paths = {left:"m16 4-8 8 8 8", right:"m9 6 6 6-6 6", down:"m6 9 6 6 6-6", close:"m6 6 12 12M6 18 18 6"};
+  const paths = {download:downloadPath, left:"m16 4-8 8 8 8", right:"m9 6 6 6-6 6", down:"m6 9 6 6 6-6", close:"m6 6 12 12M6 18 18 6"};
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({viewBox:"0 0 24 24", class:"navigation-icon", "aria-hidden":"true", focusable:"false"})) svg.setAttribute(key, value);
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -49,7 +51,7 @@ export function createImageToolIcon(document, action) {
     zoomIn:"M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 6 6M7 10h6m-3-3v6",
     fit:"M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 8h8v8H8Z",
     rotate:"M5 8a8 8 0 1 1-1 8M5 3v5h5",
-    download:"M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
+    download:downloadPath,
   };
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({viewBox:"0 0 24 24", "aria-hidden":"true", focusable:"false"})) svg.setAttribute(key, value);

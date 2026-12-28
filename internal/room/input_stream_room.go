@@ -440,11 +440,17 @@ func roomInputNotices(catalog *platforms.Catalog, info ServiceInfo, entries []Ro
 	out := []materialNotice{}
 	for _, m := range entries {
 		if len(m.Attachments) > 0 {
-			found := notificationImageReferences{References: len(m.Attachments)}
+			var found notificationImageReferences
 			for i, a := range m.Attachments {
+				if a.Kind != "image" {
+					continue
+				}
+				found.References++
 				found.Images = append(found.Images, notificationImage{Path: a.ID, Identity: a.ID, Supported: true, Positions: []int{i + 1}})
 			}
-			out = append(out, materialNotice{request: attachmentRequest{ServiceInfo: info, Seq: m.Seq, Local: true}, author: m.Author.ID, created: m.CreatedAt, text: m.Text, images: found, attachments: slices.Clone(m.Attachments)})
+			if found.References > 0 {
+				out = append(out, materialNotice{request: attachmentRequest{ServiceInfo: info, Seq: m.Seq, Local: true}, author: m.Author.ID, created: m.CreatedAt, text: m.Text, images: found, attachments: slices.Clone(m.Attachments)})
+			}
 		}
 		if m.Source == nil {
 			continue

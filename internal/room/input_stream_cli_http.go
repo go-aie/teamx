@@ -65,15 +65,28 @@ func (s *service) serveInputCLI(w http.ResponseWriter, r *http.Request) {
 	if !decodeToolRequest(w, r, &req) {
 		return
 	}
-	if !s.unifiedInputs || s.inboxMode != "cli" || s.access == nil || req.ServiceInfo != s.info || req.Caller.Kind != "agent" {
+	if !s.unifiedInputs || (s.inboxMode != "cli" && req.Tool != "file") || s.access == nil || req.ServiceInfo != s.info || req.Caller.Kind != "agent" {
 		writeAPIError(w, ErrIdentity)
 		return
 	}
 	s.access.mu.Lock()
 	input := s.access.inputBindings[sha256.Sum256([]byte(req.Execution))]
+	if input != nil && req.Tool == "file" {
+		input.active.Add(1)
+		defer input.active.Done()
+	}
 	s.access.mu.Unlock()
 	if input == nil || input.service != s || agentCallerIdentity(input.storage.id) != req.Caller || input.check(r.Context()) != nil {
 		writeAPIError(w, ErrIdentity)
+		return
+	}
+	if req.Tool == "file" {
+		var file roomFileRequest
+		if !input.unified || input.ctx.Err() != nil || decodeRequestJSON(string(req.Arguments), &file) != nil || !file.valid() {
+			writeAPIError(w, ErrRequest)
+			return
+		}
+		s.serveAttachmentContent(w, r, req.Caller, file.ID, file.Seq, input)
 		return
 	}
 	if req.Tool == "list" {

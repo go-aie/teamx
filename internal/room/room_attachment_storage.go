@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,11 +112,13 @@ func readAttachmentFile(dir, name string, limit int64) ([]byte, os.FileInfo, err
 	if err != nil || !os.SameFile(info, opened) {
 		return nil, nil, attachmentError("attachment changed")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(b)) != info.Size() {
+	// Read one extra byte to detect growth without repeatedly reallocating large files.
+	b := make([]byte, info.Size()+1)
+	n, err := io.ReadFull(f, b)
+	if int64(n) != info.Size() || (err != io.ErrUnexpectedEOF && err != io.EOF) {
 		return nil, nil, attachmentError("attachment size mismatch")
 	}
-	return b, info, nil
+	return b[:n], info, nil
 }
 func (s *Store) attachmentMeta(id string) (roomAttachmentMeta, error) {
 	var m roomAttachmentMeta
@@ -143,7 +146,7 @@ func (s *Store) attachmentMeta(id string) (roomAttachmentMeta, error) {
 	return m, nil
 }
 func (s *Store) readAttachment(m roomAttachmentMeta) ([]byte, os.FileInfo, error) {
-	b, info, err := readAttachmentFile(s.attachmentPath(m.Attachment.ID), "data", roomAttachmentBytes)
+	b, info, err := readAttachmentFile(s.attachmentPath(m.Attachment.ID), "data", m.Attachment.Size)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -310,6 +313,7 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 		limits.ImageBytes = roomAttachmentBytes
 		limits.MaxPixels = roomAttachmentPixels
 	}
+	maxBytes := limits.uploadBytes(id)
 	if err == nil && !existing {
 		err = s.collectAttachments()
 		if err == nil {
@@ -321,7 +325,7 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 				count++
 			}
 
-			if err == nil && (count >= a.quotaObjects || size+limits.ImageBytes+4096 > a.quotaBytes) {
+			if err == nil && (count >= a.quotaObjects || size+maxBytes+4096 > a.quotaBytes) {
 				err = fmt.Errorf("%w: Room attachment storage is full", ErrCapacity)
 			}
 		}
@@ -329,7 +333,7 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 	if err == nil {
 		a.active[id] = true
 		if !existing {
-			a.reserved[id] = limits.ImageBytes + 4096
+			a.reserved[id] = maxBytes + 4096
 		}
 	}
 	s.mu.Unlock()
@@ -358,15 +362,15 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 	}
 	var data []byte
 	if existing {
-		data, err = io.ReadAll(io.LimitReader(reader, limits.ImageBytes+1))
+		data, err = io.ReadAll(io.LimitReader(reader, maxBytes+1))
 	} else {
 		var file *os.File
 		file, err = os.OpenFile(filepath.Join(tmp, "data"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
 			var received int64
-			received, err = io.Copy(file, io.LimitReader(reader, limits.ImageBytes+1))
-			if err == nil && received > limits.ImageBytes {
-				err = attachmentError("image exceeds upload byte limit")
+			received, err = io.Copy(file, io.LimitReader(reader, maxBytes+1))
+			if err == nil && received > maxBytes {
+				err = attachmentError("attachment exceeds upload byte limit")
 			}
 			if err == nil {
 				err = file.Sync()
@@ -374,7 +378,7 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 			err = errors.Join(err, file.Close())
 		}
 		if err == nil {
-			data, _, err = readAttachmentFile(tmp, "data", limits.ImageBytes)
+			data, _, err = readAttachmentFile(tmp, "data", maxBytes)
 		}
 	}
 	if err != nil {
@@ -383,29 +387,18 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 	if ctx.Err() != nil {
 		return roomAttachmentMeta{}, ctx.Err()
 	}
-	select {
-	case roomAttachmentDecoders <- struct{}{}:
-		defer func() { <-roomAttachmentDecoders }()
-	case <-ctx.Done():
-		return roomAttachmentMeta{}, ctx.Err()
+	if len(data) == 0 || int64(len(data)) > maxBytes {
+		return roomAttachmentMeta{}, attachmentError("empty or oversized attachment")
 	}
-	mime, err := attachment.ValidateImage(data, attachment.ImageLimits{MaxBytes: limits.ImageBytes, MaxPixels: limits.MaxPixels})
-	if err != nil {
-		return roomAttachmentMeta{}, attachmentError("image exceeds limits or has invalid format")
-	}
-	if !slices.Contains(limits.MIMETypes, mime) {
-		return roomAttachmentMeta{}, attachmentError("choose a PNG, JPEG or WebP image")
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return roomAttachmentMeta{}, ErrRequest
-	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil || decoded.Bounds().Dx() != config.Width || decoded.Bounds().Dy() != config.Height {
-		return roomAttachmentMeta{}, attachmentError("image is truncated or cannot be decoded")
+	desc := RoomAttachment{ID: id, Kind: "file", Name: name, MIMEType: "application/octet-stream", Size: int64(len(data))}
+	if strings.HasPrefix(id, "img_") {
+		desc, err = decodeRoomImage(ctx, desc, data, limits)
+		if err != nil {
+			return roomAttachmentMeta{}, err
+		}
 	}
 	digest := sha256.Sum256(data)
-	m := roomAttachmentMeta{RoomIdentity: v.RoomIdentity, Operator: operator, CreatedAt: a.now().UTC(), SHA256: hex.EncodeToString(digest[:]), Attachment: RoomAttachment{id, "image", name, mime, int64(len(data)), config.Width, config.Height}}
+	m := roomAttachmentMeta{RoomIdentity: v.RoomIdentity, Operator: operator, CreatedAt: a.now().UTC(), SHA256: hex.EncodeToString(digest[:]), Attachment: desc}
 	if existing {
 		old, err := s.attachmentMeta(id)
 		if err != nil {
@@ -463,9 +456,35 @@ func (s *Store) uploadAttachment(ctx context.Context, operator, id, name string,
 	return m, nil
 }
 
+func decodeRoomImage(ctx context.Context, desc RoomAttachment, data []byte, limits roomAttachmentLimits) (RoomAttachment, error) {
+	select {
+	case roomAttachmentDecoders <- struct{}{}:
+		defer func() { <-roomAttachmentDecoders }()
+	case <-ctx.Done():
+		return RoomAttachment{}, ctx.Err()
+	}
+	mime, err := attachment.ValidateImage(data, attachment.ImageLimits{MaxBytes: limits.ImageBytes, MaxPixels: limits.MaxPixels})
+	if err != nil {
+		return RoomAttachment{}, attachmentError("image exceeds limits or has invalid format")
+	}
+	if !slices.Contains(limits.MIMETypes, mime) {
+		return RoomAttachment{}, attachmentError("choose a PNG, JPEG or WebP image")
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return RoomAttachment{}, ErrRequest
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil || decoded.Bounds().Dx() != config.Width || decoded.Bounds().Dy() != config.Height {
+		return RoomAttachment{}, attachmentError("image is truncated or cannot be decoded")
+	}
+	desc.Kind, desc.MIMEType, desc.Width, desc.Height = "image", mime, config.Width, config.Height
+	return desc, nil
+}
+
 // pinAttachment fixes the native association before reading outside Store.mu.
 // The release function belongs to the operation, not its request context.
-func (s *Store) pinAttachment(operator, id string, seq uint64) (roomAttachmentMeta, func(), error) {
+func (s *Store) pinAttachment(caller Caller, id string, seq uint64) (roomAttachmentMeta, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(false); err != nil {
@@ -477,14 +496,14 @@ func (s *Store) pinAttachment(operator, id string, seq uint64) (roomAttachmentMe
 	}
 	m, err := s.attachmentMeta(id)
 	if err != nil {
-		return m, nil, attachmentError("image is missing or unavailable")
+		return m, nil, attachmentError("attachment is missing or unavailable")
 	}
 	a := s.attachmentStorage()
 	if a.active[id] || !s.attachmentAvailable(m, attachmentReferences(v)) {
 		return m, nil, attachmentError("attachment expired or unavailable")
 	}
 	if seq == 0 {
-		if operator != m.Operator {
+		if caller.Kind != "human" || caller.ID != m.Operator {
 			return m, nil, ErrIdentity
 		}
 	} else {
@@ -492,7 +511,13 @@ func (s *Store) pinAttachment(operator, id string, seq uint64) (roomAttachmentMe
 			return m, nil, ErrIdentity
 		}
 		message := v.Messages[seq-v.ClearedThrough-1]
-		if !roomVisible(message, Caller{Author: Author{Kind: "human", ID: operator}}, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
+		if caller.Kind == "agent" {
+			member := MemberIdentity{RoomIdentity: v.RoomIdentity, AgentID: caller.ID, MembershipID: caller.MembershipID}
+			if m.Attachment.Kind != "file" || !v.deliverable(message, member) {
+				return m, nil, ErrIdentity
+			}
+		}
+		if message.Author.ID != m.Operator || !roomVisible(message, caller, true) || !slices.ContainsFunc(message.Attachments, func(a RoomAttachment) bool { return a == m.Attachment }) {
 			return m, nil, ErrIdentity
 		}
 	}
@@ -522,10 +547,11 @@ func (s *Store) prepareRoomAttachments(operator string, inputs []RoomAttachmentI
 		}
 	}()
 	var total int64
+	images := 0
 	for _, in := range inputs {
 		var m roomAttachmentMeta
 		var done func()
-		m, done, err = s.pinAttachment(operator, in.ID, 0)
+		m, done, err = s.pinAttachment(Caller{Author: Author{Kind: "human", ID: operator}}, in.ID, 0)
 		if err != nil {
 			return nil, release, err
 		}
@@ -534,15 +560,21 @@ func (s *Store) prepareRoomAttachments(operator string, inputs []RoomAttachmentI
 			return nil, release, err
 		}
 		out = append(out, m.Attachment)
-		total += m.Attachment.Size
+		if m.Attachment.Kind == "image" {
+			total += m.Attachment.Size
+			images++
+		}
 	}
 	s.mu.Lock()
 	limits := s.attachmentStorage().limits
 	s.mu.Unlock()
-	if len(out) > limits.MaxImages || total > limits.TotalBytes {
+	if images > limits.MaxImages || total > limits.TotalBytes {
 		return nil, release, attachmentError("message images exceed limits")
 	}
 	for _, a := range out {
+		if a.Kind != "image" {
+			continue
+		}
 		if a.Size > limits.ImageBytes || int64(a.Width) > limits.MaxPixels/int64(a.Height) {
 			return nil, release, attachmentError("image exceeds current limits")
 		}

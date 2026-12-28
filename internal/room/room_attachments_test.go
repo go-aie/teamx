@@ -93,6 +93,44 @@ func TestRoomAttachmentsUploadValidationAndIdentity(t *testing.T) {
 		t.Fatal("pixel limit ignored")
 	}
 }
+func TestRoomFileLimitsAndDownloadOnlyContent(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	saveTestRoom(t, s)
+	limits := &s.attachmentStorage().limits
+	limits.FileBytes = 32
+	limits.TotalBytes = 1
+	id := "file_" + strings.Repeat("c", 32)
+	upload := func(body string) (roomAttachmentMeta, error) {
+		return s.uploadAttachment(t.Context(), "user", id, "../page.html", strings.NewReader(body))
+	}
+	for _, data := range []string{"", strings.Repeat("x", 33)} {
+		if _, err := upload(data); !errors.Is(err, ErrRequest) {
+			t.Fatal("file size accepted", len(data), err)
+		}
+	}
+	body := "<html>test</html>"
+	m, err := upload(body)
+	if err != nil || m.Attachment.Kind != "file" || m.Attachment.Name != "page.html" || m.Attachment.MIMEType != "application/octet-stream" {
+		t.Fatal(m, err)
+	}
+	if again, err := upload(body); err != nil || again != m {
+		t.Fatal(again, err)
+	}
+	if _, err := upload("different"); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	if _, release, err := s.prepareRoomAttachments("user", []RoomAttachmentInput{{ID: id}}); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
+	}
+	bad := m.Attachment
+	bad.Kind = "image"
+	if validRoomAttachments(RoomMessage{Author: humanCaller.Author, Attachments: []RoomAttachment{bad}}) {
+		t.Fatal("file accepted as image")
+	}
+}
+
 func TestRoomAttachmentsMessagesRetryAndRecovery(t *testing.T) {
 	for _, log := range []bool{false, true} {
 		t.Run(fmt.Sprint(log), func(t *testing.T) {
@@ -161,7 +199,7 @@ func TestRoomAttachmentsReferenceRetentionAndPins(t *testing.T) {
 			h.store.mu.Lock()
 			h.store.attachmentStorage().now = func() time.Time { return one.CreatedAt.Add(25 * time.Hour) }
 			h.store.mu.Unlock()
-			meta, release, err := h.store.pinAttachment("user", one.Attachment.ID, 1)
+			meta, release, err := h.store.pinAttachment(Caller{Author: Author{Kind: "human", ID: "user"}}, one.Attachment.ID, 1)
 			if err != nil {
 				t.Fatal(err)
 			}

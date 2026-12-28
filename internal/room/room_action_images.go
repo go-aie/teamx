@@ -95,7 +95,7 @@ func (s *service) prepareRoomActionImages(ctx context.Context, refs []roomAction
 			return nil, ErrIdentity
 		}
 		n := slices.IndexFunc(msg.Attachments, func(a RoomAttachment) bool { return a.ID == ref.AttachmentID })
-		if n < 0 {
+		if n < 0 || msg.Attachments[n].Kind != "image" {
 			return nil, ErrIdentity
 		}
 		lease.images = append(lease.images, roomActionImage{Ref: ref, Attachment: msg.Attachments[n]})

@@ -24,6 +24,7 @@ func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
 Member business commands:
   send                          Publish a Room message with a stable ID
   inbox                         Formal input; follow the Session's input transport
+  attachment save               Save a published Room file in the current directory
   matters                       Restore and maintain business followups
   actions                       Resolve targets, execute and inspect managed actions
   policy                        Read, save and publish member long-term rules
@@ -115,6 +116,8 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 	}
 	if len(path) <= 2 {
 		switch path[0] {
+		case "attachment":
+			return attachmentCLIHelp, op == "" || op == "save"
 		case "inbox":
 			if env("TEAMX_INPUT_CONTRACT") == inputstream.Contract || op == "list" {
 				return inputCLIHelpText(op)

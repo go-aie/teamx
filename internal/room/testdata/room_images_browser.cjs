@@ -28,8 +28,8 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
     const errors=[], sends=[], uploads=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('request',r=>{
-      if(new URL(r.url()).pathname==='/v1/send')sends.push(r.postDataJSON());
-      if(new URL(r.url()).pathname==='/v1/attachments/upload')uploads.push(r.url());
+      if(new URL(r.url()).pathname.endsWith('/v1/send'))sends.push(r.postDataJSON());
+      if(new URL(r.url()).pathname.endsWith('/v1/attachments/upload'))uploads.push(r.url());
     });
     async function enter() {
       await page.goto(endpoint);
@@ -47,6 +47,7 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
       await page.locator(`#message-${seq} .room-message-attachments img`).first().waitFor();
       await page.waitForFunction(({seq,n})=>{const images=[...document.querySelectorAll(`#message-${seq} .room-message-attachments img`)];return images.length===n&&images.every(i=>i.complete&&i.naturalWidth===960);},{seq,n});
     }
+    const file = {name:'行业调研资料与本月项目进展清单.md',mimeType:'text/markdown',buffer:Buffer.from('# 行业简报')};
     await enter();
     if(cfg.phase==='send') {
       await add();await ready(1);
@@ -61,6 +62,25 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
       await page.locator('#message-input').focus();
       await page.keyboard.press(process.platform==='darwin'?'Meta+V':'Control+V');
       await ready(2);
+      if (cfg.mode === 'direct') {
+        const chooser = page.waitForEvent('filechooser');
+        await page.locator('#compose-more').click();
+        await page.locator('#add-files').click();
+        await (await chooser).setFiles(file);
+        await ready(3);
+        const transfer = await page.evaluateHandle(() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File(['drop'], '拖拽.txt', {type:'text/plain'}));
+          return dt;
+        });
+        await page.locator('#message-input').dispatchEvent('drop', {dataTransfer:transfer});
+        await ready(4);
+        await page.getByRole('button',{name:'移除文件 拖拽.txt'}).click();
+        await ready(3);
+        await page.reload(); await ready(3);
+        assert.equal(uploads.length,4);
+        assert.equal(await page.locator('.attachment-draft-file .attachment-file span').textContent(),file.name);
+      }
       assert(await page.locator('#compose-more').isEnabled());
       await page.screenshot({path:path.join(cfg.out,'draft-desktop.png')});
       await page.locator('#send').click();await preview(1,2);
@@ -100,6 +120,14 @@ const {chromium} = createRequire(path.resolve('../../packaging/verifier/package.
       const epoch=await page.locator('#message-1 img').first().evaluate(i=>new URL(i.src).searchParams.get('service_epoch'));
       assert.notEqual(epoch,evidence.pending_service_epoch);
       await page.locator('#message-1 .attachment-preview').first().click();await page.locator('.message-image-dialog').waitFor();await page.keyboard.press('Escape');
+      if (cfg.mode === 'direct') {
+        const pending = page.waitForEvent('download');
+        await page.locator('#message-1 a.attachment-file').click();
+        const download = await pending;
+        assert.equal(download.suggestedFilename(),file.name);
+        assert.deepEqual(await fs.readFile(await download.path()),file.buffer);
+        evidence.checks.push('mixed picker and drop, refresh, restart, byte-identical file download');
+      }
       assert.equal(uploads.length,0);
       evidence.checks.push('service reopened from same data -> new epoch -> saved messages and draft preview without upload');
       await page.locator('.attachment-remove').click();

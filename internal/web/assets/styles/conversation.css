@@ -873,12 +873,21 @@ textarea::placeholder {
 .attachment-strip { position:relative; grid-column:1 / -1; grid-row:2; min-width:0; }
 .attachment-drafts { display:flex; flex-wrap:nowrap; align-items:flex-start; gap:10px; min-width:0; max-height:clamp(200px,40dvh,260px); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; padding:6px; }
 .attachment-drafts::-webkit-scrollbar { display:none; }
-.attachment-scroll { position:absolute; top:6px; display:flex; align-items:center; justify-content:center; width:44px; height:96px; padding:8px; color:var(--muted); border-radius:0; }
+.attachment-scroll { position:absolute; top:6px; display:flex; align-items:center; justify-content:center; width:44px; height:min(96px,calc(100% - 12px)); padding:8px; color:var(--muted); border-radius:0; }
 .attachment-scroll-prev { left:0; background:linear-gradient(to right,#fff 35%,#ffffff00); }
 .attachment-scroll-next { right:0; background:linear-gradient(to left,#fff 35%,#ffffff00); }
 .attachment-scroll:hover { color:var(--text); }
 .attachment-scroll:focus-visible { outline-offset:-2px; }
 .attachment-draft { position:relative; flex:0 0 96px; width:96px; }
+.compose.drop-ready { outline:2px dashed var(--accent); outline-offset:-3px; background:var(--soft); }
+.attachment-draft-file { flex-basis:196px; width:196px; }
+.attachment-file { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px 10px; width:min(260px,100%); min-width:0; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); text-decoration:none; line-height:1.4; }
+.attachment-draft-file .attachment-file { padding-right:32px; }
+.attachment-file span { font-size:14px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.attachment-file small { grid-column:1; color:var(--muted); font-size:12px; }
+.attachment-file .navigation-icon { grid-area:1 / 2 / 3; color:var(--accent); width:18px; height:18px; }
+.message-text a.attachment-file { color:var(--text); text-decoration:none; }
+a.attachment-file:hover { border-color:var(--accent); background:var(--surface-hover); }
 .attachment-draft-preview { display:flex; align-items:center; justify-content:center; width:100%; height:96px; padding:3px; border:1px solid var(--line); border-radius:12px; background:var(--surface-muted); overflow:hidden; cursor:zoom-in; }
 .attachment-draft-preview:disabled { opacity:1; cursor:default; }
 .attachment-draft-preview:hover:not(:disabled) { border-color:var(--line-strong); }

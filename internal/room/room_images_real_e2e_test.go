@@ -131,8 +131,12 @@ func TestRoomImagesRealBrowserAndModel(t *testing.T) {
 				}
 			}
 			run("send")
+			expectedAttachments := 2
+			if mode == "direct" {
+				expectedAttachments++
+			}
 			before, err := svc.store.LoadRoom()
-			if err != nil || len(before.Messages) != 3 || len(before.Messages[0].Attachments) != 2 || before.Messages[1].Text != "" || before.Messages[2].Text != "ordinary text regression" {
+			if err != nil || len(before.Messages) != 3 || len(before.Messages[0].Attachments) != expectedAttachments || before.Messages[1].Text != "" || before.Messages[2].Text != "ordinary text regression" {
 				t.Fatal("browser publication mismatch", before, err)
 			}
 			closeCurrent()

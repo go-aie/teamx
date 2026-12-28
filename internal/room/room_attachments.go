@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	roomFileBytes            int64 = 16 << 20
 	roomAttachmentBytes      int64 = 2 << 20
 	roomAttachmentPixels     int64 = 16 << 20
 	roomAttachmentTotalBytes int64 = 4 << 20
@@ -43,6 +44,8 @@ type roomAttachmentMeta struct {
 	Attachment RoomAttachment `json:"attachment"`
 }
 type roomAttachmentLimits struct {
+	MaxAttachments  int      `json:"max_attachments"`
+	FileBytes       int64    `json:"file_bytes"`
 	MaxImages       int      `json:"max_images"`
 	ImageBytes      int64    `json:"image_bytes"`
 	TotalBytes      int64    `json:"total_bytes"`
@@ -56,6 +59,7 @@ type roomAttachmentLimits struct {
 func attachmentLimits(c imageMaterialConfig) roomAttachmentLimits {
 	l, _ := c.limits()
 	return roomAttachmentLimits{
+		MaxAttachments: roomAttachmentCount, FileBytes: roomFileBytes,
 		MaxImages: min(roomAttachmentCount, l.images), ImageBytes: min(roomAttachmentBytes, l.imageBytes, l.totalBytes),
 		TotalBytes: min(roomAttachmentTotalBytes, l.totalBytes), MaxPixels: min(roomAttachmentPixels, l.pixels),
 		RoomBytes: roomAttachmentQuota, RoomObjects: roomAttachmentObjects, DraftTTLSeconds: int64(roomAttachmentTTL / time.Second),
@@ -63,11 +67,22 @@ func attachmentLimits(c imageMaterialConfig) roomAttachmentLimits {
 	}
 
 }
+func (l roomAttachmentLimits) uploadBytes(id string) int64 {
+	if strings.HasPrefix(id, "file_") {
+		return l.FileBytes
+	}
+	return l.ImageBytes
+}
+
 func validRoomAttachmentID(id string) bool {
-	if len(id) != 36 || !strings.HasPrefix(id, "img_") {
+	suffix, ok := strings.CutPrefix(id, "img_")
+	if !ok {
+		suffix, ok = strings.CutPrefix(id, "file_")
+	}
+	if !ok || len(suffix) != 32 {
 		return false
 	}
-	b, err := hex.DecodeString(id[4:])
+	b, err := hex.DecodeString(suffix)
 	return err == nil && len(b) == 16 && strings.ToLower(id) == id
 }
 func cleanAttachmentName(name string) string {
@@ -83,7 +98,7 @@ func cleanAttachmentName(name string) string {
 		name = name[:len(name)-size]
 	}
 	if name == "" || name == "." || name == ".." {
-		return "image"
+		return "attachment"
 	}
 	return name
 }
@@ -110,11 +125,20 @@ func validRoomAttachments(m RoomMessage) bool {
 	var total int64
 	ids := []RoomAttachmentInput{}
 	for _, a := range m.Attachments {
-		if a.Kind != "image" || a.Name != cleanAttachmentName(a.Name) || a.Size <= 0 || a.Size > roomAttachmentBytes || a.Width <= 0 || a.Height <= 0 || int64(a.Width) > roomAttachmentPixels/int64(a.Height) || !slices.Contains([]string{"image/png", "image/jpeg", "image/webp"}, a.MIMEType) {
+		if a.Name != cleanAttachmentName(a.Name) || a.Size <= 0 {
+			return false
+		}
+		ids = append(ids, RoomAttachmentInput{a.ID})
+		if a.Kind == "file" {
+			if !strings.HasPrefix(a.ID, "file_") || a.Size > roomFileBytes || a.MIMEType != "application/octet-stream" || a.Width != 0 || a.Height != 0 {
+				return false
+			}
+			continue
+		}
+		if a.Kind != "image" || !strings.HasPrefix(a.ID, "img_") || a.Size > roomAttachmentBytes || a.Width <= 0 || a.Height <= 0 || int64(a.Width) > roomAttachmentPixels/int64(a.Height) || !slices.Contains([]string{"image/png", "image/jpeg", "image/webp"}, a.MIMEType) {
 			return false
 		}
 		total += a.Size
-		ids = append(ids, RoomAttachmentInput{a.ID})
 	}
 	return total <= roomAttachmentTotalBytes && validAttachmentInputs(ids)
 }

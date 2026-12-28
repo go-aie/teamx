@@ -1,8 +1,8 @@
 import { spaceURL } from "./space-context.mjs";
 import { randomUUID } from "./random-id.mjs";
 
-const validID = id => /^img_[a-f0-9]{32}$/.test(id);
-const fields = ["id", "name", "size", "mime_type", "width", "height", "expires_at", "uploaded"];
+const validID = id => /^(?:img|file)_[a-f0-9]{32}$/.test(id);
+const fields = ["id", "kind", "name", "size", "mime_type", "width", "height", "expires_at", "uploaded"];
 // Only identities and display metadata cross a page reload. Never persist bytes or URLs.
 export function savedAttachments(items) {
   return (Array.isArray(items) ? items : []).filter(item => item && validID(item.id)).slice(0, 4)
@@ -31,15 +31,19 @@ export function clipboardImages(data) {
   });
   return [...items, ...extra];
 }
-export const imageSummary = count => count === 1 ? "[图片]" : `[图片 ×${count}]`;
+export const isFile = item => item.kind === "file" || item.id?.startsWith("file_");
+export function attachmentSummary(items) {
+  const label = items.some(isFile) ? "附件" : "图片";
+  return items.length === 1 ? `[${label}]` : `[${label} ×${items.length}]`;
+}
 
-export async function uploadImage(fetcher, info, operator, item, file, signal) {
+export async function uploadAttachment(fetcher, info, operator, item, file, signal) {
   const query = new URLSearchParams({ room_id: info.room_id, room_instance: info.room_instance,
     service_epoch: info.service_epoch, caller_id: operator, attachment_id: item.id });
   const form = new FormData(); form.append("file", file, file.name);
   const response = await fetcher(`/v1/attachments/upload?${query}`, {method:"POST", body:form, signal, cache:"no-store"});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.message || result.error || `图片上传失败 (${response.status})`);
+  if (!response.ok) throw new Error(result.message || result.error || `附件上传失败 (${response.status})`);
   return result;
 }
 
@@ -80,7 +84,7 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
     try {
       const result = await upload({...identity}, operator, item, data.file, controller.signal);
       if (disposed || local.get(id) !== data) return;
-      if (result.attachment?.id !== id) throw new Error("图片上传回执不匹配，请重试。");
+      if (result.attachment?.id !== id) throw new Error("附件上传回执不匹配，请重试。");
       Object.assign(item, savedAttachments([{...result.attachment, uploaded:true, expires_at:result.expires_at}])[0]);
       data.status = "ready";
     } catch (error) {
@@ -92,19 +96,30 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
       if (local.get(id) === data) { data.controller = null; notify(); }
     }
   }
-  function addFiles(files, limits) {
+  function addFiles(files, limits, mode = "image") {
     if (disposed || draft.pending) return [];
-    const errors = [];
+    const errors = [], max = limits.max_attachments ?? limits.max_images;
     for (const file of files) {
-      if (draft.attachments.length >= limits.max_images) { errors.push(`每条消息最多 ${limits.max_images} 张图片。`); break; }
-      if (!limits.mime_types.includes(file.type) && !(file.type === "" && /\.(png|jpe?g|webp)$/i.test(file.name))) { errors.push("请选择 PNG、JPEG 或 WebP 图片；HEIC／HEIF 等格式请先另存为支持的格式。"); continue; }
-      if (!file.size || file.size > limits.image_bytes) { errors.push(`单张图片须大于 0 且不超过 ${formatBytes(limits.image_bytes)}。`); continue; }
-      if (draft.attachments.reduce((sum, item) => sum + item.size, 0) + file.size > limits.total_bytes) {
-        errors.push(`每条消息的图片总大小不能超过 ${formatBytes(limits.total_bytes)}。`); continue;
+      if (draft.attachments.length >= max) { errors.push(`每条消息最多 ${max} 个附件。`); break; }
+      const image = limits.mime_types.includes(file.type) || (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name));
+      const generic = mode === "file" || (mode === "drop" && !image);
+      if (generic) {
+        if (!limits.file_bytes || !file.size || file.size > limits.file_bytes) {
+          errors.push(`单个文件须大于 0 且不超过 ${formatBytes(limits.file_bytes)}。`); continue;
+        }
+      } else {
+        if (!image) { errors.push("请选择 PNG、JPEG 或 WebP 图片；HEIC／HEIF 等格式请先另存为支持的格式。"); continue; }
+        const images = draft.attachments.filter(item => !isFile(item));
+        if (images.length >= limits.max_images) { errors.push(`每条消息最多 ${limits.max_images} 张图片。`); continue; }
+        if (!file.size || file.size > limits.image_bytes) { errors.push(`单张图片须大于 0 且不超过 ${formatBytes(limits.image_bytes)}。`); continue; }
+        if (images.reduce((sum, item) => sum + item.size, 0) + file.size > limits.total_bytes) {
+          errors.push(`每条消息的图片总大小不能超过 ${formatBytes(limits.total_bytes)}。`); continue;
+        }
       }
-      const item = {id:`img_${randomUUID().replaceAll("-", "")}`, name:file.name, size:file.size, mime_type:file.type, uploaded:false};
+      const id = (generic ? "file_" : "img_") + randomUUID().replaceAll("-", "");
+      const item = {id, kind:generic ? "file" : "image", name:file.name, size:file.size, mime_type:file.type, uploaded:false};
       draft.attachments.push(item);
-      local.set(item.id, {file, url:urls.createObjectURL(file), status:"new"});
+      local.set(id, {file, url:generic ? null : urls.createObjectURL(file), status:"new"});
       void retry(item.id);
     }
     notify(); return errors;
@@ -131,13 +146,13 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
             data.status = "ready"; data.error = "";
           } else {
             data.status = data.file ? "failed" : "reselect";
-            data.error = found?.status === "expired" ? "图片已过期，请移除或重新选择" : "图片缺失或不可用，请移除或重新选择";
+            data.error = found?.status === "expired" ? "附件已过期，请移除或重新选择" : "附件缺失或不可用，请移除或重新选择";
           }
         }
       } catch (error) {
         for (const item of pending) {
           const data = local.get(item.id);
-          if (currentIdentity === identity && data?.status === "checking") { data.status = "failed"; data.error = `图片状态未确认：${error.message}`; }
+          if (currentIdentity === identity && data?.status === "checking") { data.status = "failed"; data.error = `附件状态未确认：${error.message}`; }
         }
       } finally { checking = null; notify(); if (!disposed && currentIdentity !== identity) void restore(); }
     })();
@@ -156,14 +171,16 @@ export function createAttachmentDraft({ draft, info, operator, upload, states, c
   }
   function blockReason(limits) {
     const list = items();
-    if (list.some(item => item.status === "uploading")) return "图片正在上传，完成后可发送。";
-    if (list.some(item => item.status === "checking")) return "正在确认图片状态，请稍候。";
-    if (list.some(item => item.status !== "ready")) return "请重试、移除失败图片，或重新选择图片后再发送。";
-    if (limits && (list.length > limits.max_images || list.some(item => item.size > limits.image_bytes) ||
-      list.reduce((sum, item) => sum + item.size, 0) > limits.total_bytes)) return "草稿图片超过当前限制，请移除部分图片。";
+    if (list.some(item => item.status === "uploading")) return "附件正在上传，完成后可发送。";
+    if (list.some(item => item.status === "checking")) return "正在确认附件状态，请稍候。";
+    if (list.some(item => item.status !== "ready")) return "请重试、移除失败附件，或重新选择附件后再发送。";
+    if (limits && (list.length > limits.max_attachments || list.some(item => isFile(item) && (!limits.file_bytes || item.size > limits.file_bytes)))) return "草稿附件超过当前限制，请移除部分附件。";
+    const images = list.filter(item => !isFile(item));
+    if (limits && (images.length > limits.max_images || images.some(item => item.size > limits.image_bytes) ||
+      images.reduce((sum, item) => sum + item.size, 0) > limits.total_bytes)) return "草稿图片超过当前限制，请移除部分图片。";
     return "";
   }
   return {items, addFiles, remove, retry, restore, activate, clear, blockReason,
     dispose() { disposed = true; clearTimer(expiryTimer); for (const id of local.keys()) release(id); }};
 }
-export const formatBytes = value => `${Number((value / 1048576).toFixed(2))} MiB`;
+export const formatBytes = value => value < 1024 ? `${value} B` : value < 1048576 ? `${Number((value/1024).toFixed(1))} KiB` : `${Number((value / 1048576).toFixed(2))} MiB`;

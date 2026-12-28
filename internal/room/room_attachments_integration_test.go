@@ -231,6 +231,32 @@ func TestRoomAttachmentsHTTPLifecycle(t *testing.T) {
 		}
 	}
 }
+func TestRoomFileOnlyMessageDownloadsOriginalBytes(t *testing.T) {
+	svc, err := newService(t.TempDir(), "file-message", serviceConfig{unifiedInputs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeService(t, svc)
+	server := httptest.NewServer(fixtureHTTPHandler(svc))
+	defer server.Close()
+	// The multipart fixture uses a PNG filename. Neither it nor the HTML
+	// content should cause the browser to render a generic file inline.
+	id := "file_" + strings.Repeat("f", 32)
+	data := []byte("<html>attachment</html>")
+	if status, b := attachmentUploadHTTP(t, server, svc.info, id, data, false); status != 200 {
+		t.Fatal(status, string(b))
+	}
+	send := apiRequest{ServiceInfo: svc.info, Caller: Caller{Author: Author{"human", humanOperator()}}, ClientMessageID: "file-only", Attachments: []RoomAttachmentInput{{id}}}
+	if status, b := attachmentJSON(t, server, "/v1/send", send); status != 200 {
+		t.Fatal(status, string(b))
+	}
+	status, body, headers := roomAttachmentHTTP(t, server, "GET", "/v1/attachments/content?"+attachmentQuery(svc.info, id)+"&seq=1", "", nil)
+	if status != 200 || !bytes.Equal(body, data) || !strings.HasPrefix(headers.Get("Content-Disposition"), "attachment;") ||
+		headers.Get("Content-Type") != "application/octet-stream" || headers.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(status, headers)
+	}
+}
+
 func TestRoomAttachmentsHTTPRejectsForgedDescriptorsAndLifecycle(t *testing.T) {
 	svc, err := newService(t.TempDir(), "http-attachments", serviceConfig{imageMaterials: imageMaterialConfig{MaxImages: 1, ImageBytes: 1024, TotalBytes: 1024, MaxPixels: 100}})
 	if err != nil {

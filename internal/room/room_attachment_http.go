@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,12 +30,12 @@ func (s *service) attachmentHTTPIdentity(r *http.Request, info ServiceInfo, call
 }
 
 // Validate the complete multipart shape before upload publication can succeed.
-type singleImagePart struct {
+type singleAttachmentPart struct {
 	part   *multipart.Part
 	reader *multipart.Reader
 }
 
-func (p *singleImagePart) Read(b []byte) (int, error) {
+func (p *singleAttachmentPart) Read(b []byte) (int, error) {
 	n, err := p.part.Read(b)
 	if err == io.EOF {
 		if _, next := p.reader.NextPart(); next != io.EOF {
@@ -134,11 +135,20 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 			limits.ImageBytes = roomAttachmentBytes
 		}
 		s.store.mu.Unlock()
-		if r.ContentLength > limits.ImageBytes+(64<<10) {
+		maxBytes := limits.uploadBytes(id)
+		if r.ContentLength > maxBytes+(64<<10) {
 			writeAPIError(w, attachmentError("upload body exceeds limit"))
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, limits.ImageBytes+(64<<10))
+		if strings.HasPrefix(id, "file_") {
+			// Match the browser's upload window. The default request deadline
+			// is sized for JSON and can expire before a large file arrives.
+			controller := http.NewResponseController(w)
+			deadline := time.Now().Add(time.Minute)
+			_ = controller.SetReadDeadline(deadline)
+			_ = controller.SetWriteDeadline(deadline.Add(5 * time.Second))
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(64<<10))
 		reader, err := r.MultipartReader()
 		if err != nil {
 			writeAPIError(w, ErrRequest)
@@ -159,7 +169,7 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, ErrRequest)
 			return
 		}
-		m, err := s.store.uploadAttachment(r.Context(), caller.ID, id, params["filename"], &singleImagePart{part, reader})
+		m, err := s.store.uploadAttachment(r.Context(), caller.ID, id, params["filename"], &singleAttachmentPart{part, reader})
 		if err != nil {
 			writeAPIError(w, err)
 			return
@@ -182,35 +192,7 @@ func (s *service) serveRoomAttachments(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.store.attachmentLife.RLock()
-		defer s.store.attachmentLife.RUnlock()
-		m, release, err := s.store.pinAttachment(caller.ID, id, seq)
-		if err != nil {
-			writeAPIError(w, err)
-			return
-		}
-		defer release()
-		b, _, err := s.store.readAttachment(m)
-		if err != nil {
-			writeAPIError(w, attachmentError("image is unavailable"))
-			return
-		}
-		// Clear can commit during the read; recheck native visibility before delivery.
-		current, releaseCurrent, err := s.store.pinAttachment(caller.ID, id, seq)
-		if err != nil {
-			writeAPIError(w, err)
-			return
-		}
-		defer releaseCurrent()
-		if current != m || r.Context().Err() != nil {
-			writeAPIError(w, ErrIdentity)
-			return
-		}
-		w.Header().Set("Content-Type", m.Attachment.MIMEType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": m.Attachment.Name}))
-		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-		_, _ = w.Write(b)
+		s.serveAttachmentContent(w, r, caller, id, seq, nil)
 	default:
 		http.NotFound(w, r)
 	}
@@ -247,7 +229,7 @@ func (s *service) attachmentState(operator, id string) (roomAttachmentState, err
 	if err != nil {
 		return result, err
 	}
-	m, release, err := s.store.pinAttachment(operator, id, 0)
+	m, release, err := s.store.pinAttachment(Caller{Author: Author{Kind: "human", ID: operator}}, id, 0)
 	if err != nil {
 		return result, nil
 	}
@@ -260,4 +242,63 @@ func (s *service) attachmentState(operator, id string) (roomAttachmentState, err
 	expires := m.CreatedAt.Add(roomAttachmentTTL)
 	result.ExpiresAt = &expires
 	return result, nil
+}
+
+func (s *Store) loadAttachmentContent(caller Caller, id string, seq uint64) (roomAttachmentMeta, []byte, error) {
+	s.attachmentLife.RLock()
+	defer s.attachmentLife.RUnlock()
+	m, release, err := s.pinAttachment(caller, id, seq)
+	if err != nil {
+		return m, nil, err
+	}
+	defer release()
+	b, _, err := s.readAttachment(m)
+	if err != nil {
+		return m, nil, attachmentError("attachment is unavailable")
+	}
+	return m, b, nil
+}
+
+// Both readers use the same immutable bytes. The Agent also needs a live
+// turn and a published message. A draft is never an Agent input.
+func (s *service) serveAttachmentContent(w http.ResponseWriter, r *http.Request, caller Caller, id string, seq uint64, input *inputMCPBinding) {
+	if caller.Kind == "agent" && (input == nil || seq == 0 || !strings.HasPrefix(id, "file_")) {
+		writeAPIError(w, ErrIdentity)
+		return
+	}
+	m, b, err := s.store.loadAttachmentContent(caller, id, seq)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	// The execution check may call the input actor. Hold no attachment lock
+	// or pin across it, then recheck visibility in case a clear committed.
+	if input != nil && (input.ctx.Err() != nil || input.check(r.Context()) != nil) {
+		writeAPIError(w, ErrIdentity)
+		return
+	}
+	s.store.attachmentLife.RLock()
+	current, release, err := s.store.pinAttachment(caller, id, seq)
+	if err == nil {
+		release()
+	}
+	s.store.attachmentLife.RUnlock()
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if current != m || r.Context().Err() != nil || input != nil && input.ctx.Err() != nil {
+		writeAPIError(w, ErrIdentity)
+		return
+	}
+	w.Header().Set("Content-Type", m.Attachment.MIMEType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	disposition := "inline"
+	if m.Attachment.Kind == "file" {
+		disposition = "attachment"
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": m.Attachment.Name}))
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	_, _ = w.Write(b)
 }

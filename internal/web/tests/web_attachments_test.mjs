@@ -7,7 +7,7 @@ import {launch, settle} from "./web_app_harness.mjs";
 import {fixture} from "./web_member_platform_fixture.mjs";
 
 const info = {room_id:"R", room_instance:"instance-R", service_epoch:"runtime"};
-const limits = {max_images:4, image_bytes:2*1048576, total_bytes:4*1048576, mime_types:["image/png","image/jpeg","image/webp"]};
+const limits = {max_attachments:4, file_bytes:16*1048576, max_images:4, image_bytes:2*1048576, total_bytes:4*1048576, mime_types:["image/png","image/jpeg","image/webp"]};
 const file = (name = "screen.png", size = 20, type = "image/png") => new File([new Uint8Array(size)], name, {type});
 const descriptor = (item, image = file()) => ({id:item.id, kind:"image", name:image.name, size:image.size, mime_type:image.type, width:20, height:10});
 function controller(options = {}) {
@@ -92,6 +92,26 @@ test("client limits reject unsupported, excessive and oversized selections witho
   c.model.addFiles([file(),file(),file(),file()],limits); await settle();
   assert.equal(c.draft.attachments.length,4); assert.match(c.model.blockReason({...limits,max_images:2}),/当前限制/);
   c.model.dispose();
+});
+
+test("file drafts preserve order and count with images without consuming their byte budget or creating preview URLs", async () => {
+  const c = controller({upload:async (_,__,item) => ({attachment:{...item}})});
+  const cap = {...limits, max_images:1, max_attachments:2, total_bytes:20, file_bytes:64};
+  const zip = file("资料.zip",64,"application/zip");
+  assert.match(c.model.addFiles([file("empty",0,""),file("large",65,"")],cap,"file").join(" "), /单个文件/);
+  assert.equal(c.draft.attachments.length,0);
+  assert.deepEqual(c.model.addFiles([zip,file()],cap,"drop"),[]);
+  await settle();
+  const [attachment, image] = c.model.items();
+  assert.match(attachment.id,/^file_[a-f0-9]{32}$/);
+  assert.equal(attachment.url,null);
+  assert.equal(image.kind,"image");
+  assert.equal(c.model.blockReason(cap),"");
+  assert.match(c.model.addFiles([zip],cap,"file")[0], /最多 2 个附件/);
+  assert.match(c.model.blockReason({...cap,file_bytes:63}), /限制/);
+  assert.equal(messageDisplayText({text:"",attachments:[attachment,image]},()=>""),"[附件 ×2]");
+  c.model.dispose();
+  assert.equal(c.revoked.length,1);
 });
 
 test("clipboard supports items and files without consuming text-only or remote HTML images", () => {

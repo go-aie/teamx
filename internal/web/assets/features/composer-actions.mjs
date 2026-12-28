@@ -9,7 +9,7 @@ export function createComposerActions({ env, runtime, nearBottom, scrollToBottom
   const { document, window } = env, { $ } = runtime;
   const menu = $("compose-menu"), trigger = $("compose-more");
   let mobile = false, drag = null;
-  const actions = [$("add-images"), $("plan-tasks"), $("workspace-trigger")];
+  const actions = [$("add-images"), $("add-files"), $("plan-tasks"), $("workspace-trigger")];
   const items = () => actions.filter(item => !item.hidden && !item.disabled);
 
   function position() {

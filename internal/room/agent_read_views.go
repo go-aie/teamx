@@ -1,6 +1,7 @@
 package room
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -381,14 +382,19 @@ type agentRoomAttachment struct {
 	Name     string `json:"name"`
 	MIMEType string `json:"mime_type"`
 	Size     int64  `json:"size"`
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Save     string `json:"save,omitempty"`
 }
 
-func projectRoomAttachments(attachments []RoomAttachment) []agentRoomAttachment {
+func projectRoomAttachments(seq uint64, attachments []RoomAttachment) []agentRoomAttachment {
 	var out []agentRoomAttachment
 	for _, a := range attachments {
-		out = append(out, agentRoomAttachment{a.ID, a.Kind, a.Name, a.MIMEType, a.Size, a.Width, a.Height})
+		item := agentRoomAttachment{ID: a.ID, Kind: a.Kind, Name: a.Name, MIMEType: a.MIMEType, Size: a.Size, Width: a.Width, Height: a.Height}
+		if a.Kind == "file" {
+			item.Save = fmt.Sprintf(`"$TEAMX_CLI" attachment save %d %s`, seq, a.ID)
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -441,7 +447,7 @@ func projectRoomMessage(m RoomMessage) agentRoomMessage {
 		m.ClientMessageID = ""
 	}
 	m.Text = calendarEventText(m.Text, m.Event)
-	return agentRoomMessage{Directed: projectRoomDirected(m.Directed), Attachments: projectRoomAttachments(m.Attachments), Type: m.Type, Event: projectRoomEvent(m.Event), Seq: m.Seq, ClientMessageID: m.ClientMessageID, Author: m.Author, AgentName: m.AgentName,
+	return agentRoomMessage{Directed: projectRoomDirected(m.Directed), Attachments: projectRoomAttachments(m.Seq, m.Attachments), Type: m.Type, Event: projectRoomEvent(m.Event), Seq: m.Seq, ClientMessageID: m.ClientMessageID, Author: m.Author, AgentName: m.AgentName,
 		Text: renderMentionText(m, func(at MessageMention) string {
 			if at.AgentName != "" {
 				return at.AgentName

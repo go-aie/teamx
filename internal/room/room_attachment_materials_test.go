@@ -576,3 +576,88 @@ func TestRoomAttachmentMaterialsExecutionBudgetAndReuse(t *testing.T) {
 		})
 	}
 }
+
+func TestRoomFileSaveRequiresPublishedMessageAndActiveMember(t *testing.T) {
+	h, s := roomAttachmentReaderFixture(t)
+	fileID := "file_" + strings.Repeat("a", 32)
+	payload := []byte("private file contents")
+	file, err := h.store.uploadAttachment(t.Context(), humanCaller.ID, fileID, "../../记录.txt", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := h.store.uploadAttachment(t.Context(), humanCaller.ID, "file_"+strings.Repeat("b", 32), "pending.txt", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := uploadTestAttachment(t, h.store, 1)
+	postAttachmentMessage(t, h, "", file, image)
+	a, token, revoke := historyAccess(t, s)
+	s.service.access = a
+	who := agentCallerIdentity(s.storage.id)
+	exec, done, err := a.issueExecution(executionBinding{ServiceInfo: s.service.info, Caller: who})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	s.service.requests = make(chan struct{}, 1)
+	server := httptest.NewServer(a.wrap(s.service))
+	defer server.Close()
+	a.internal = server.URL
+	env := map[string]string{
+		"TEAMX_EXECUTION_AUTH": exec, "TEAMX_ENDPOINT": server.URL,
+		"TEAMX_ROOM_ID": h.id.RoomID, "TEAMX_ROOM_INSTANCE": h.id.RoomInstance,
+		"TEAMX_SERVICE_EPOCH": s.service.info.ServiceEpoch,
+		"TEAMX_AGENT_ID":      who.ID, "TEAMX_MEMBERSHIP_ID": who.MembershipID,
+		"DSH_TEAMX_INPUT_BINDING": fmt.Sprintf(`{"token":%q}`, token),
+	}
+	args := map[string]any{"stream_ref": roomStreamRef(s.storage.id)}
+	w := httptest.NewRecorder()
+	read := simpleMCPRequest(t, a, token, "mixed", "inbox_read", args, w)
+	if read == nil || read.IsError || len(materialPixels(t, read)) != 1 {
+		t.Fatal(w.Body.String())
+	}
+	text := read.Content[0].(mcp.TextContent).Text
+	if !strings.Contains(text, "attachment save 1 "+fileID) || strings.Contains(text, string(payload)) {
+		t.Fatal(text)
+	}
+	t.Chdir(t.TempDir())
+	save := func(seq, id string) (string, error) {
+		var output bytes.Buffer
+		err := runCLIWithCatalog(t.Context(), []string{"attachment", "save", seq, id}, nil, &output, io.Discard, func(k string) string { return env[k] }, defaultPlatformCatalog())
+		if err != nil {
+			return "", err
+		}
+		var result struct {
+			Path string `json:"path"`
+		}
+		if err = json.Unmarshal(output.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Path, nil
+	}
+	for _, in := range [][2]string{{"0", fileID}, {"2", fileID}, {"1", other.Attachment.ID}, {"1", image.Attachment.ID}} {
+		if _, err := save(in[0], in[1]); err == nil {
+			t.Fatalf("unexpected access %v", in)
+		}
+	}
+	first, err := save("1", fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := save("1", fileID)
+	if err != nil || first == second || filepath.Dir(first) != "." || filepath.Ext(first) != ".txt" {
+		t.Fatal(first, second, err)
+	}
+	got, err := os.ReadFile(first)
+	if err != nil || !bytes.Equal(got, payload) || h.list(t).Members[0].ReadThrough != 0 {
+		t.Fatal("copy changed content or advanced the cursor", err)
+	}
+	revoke()
+	if _, err := save("1", fileID); err == nil {
+		t.Fatal("revoked execution read file")
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil || len(entries) != 2 {
+		t.Fatal(entries, err)
+	}
+}
