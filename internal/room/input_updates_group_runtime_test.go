@@ -201,39 +201,7 @@ func TestRunningInputGroupRuntime(t *testing.T) {
 					})
 				}
 				if real {
-					req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(realConfig.BaseURL, "/")+"/chat/completions", bytes.NewReader(data))
-					if err != nil {
-						http.Error(w, "proxy request", 502)
-						return
-					}
-					req.Header.Set("Content-Type", "application/json")
-					req.Header.Set("Authorization", "Bearer "+credential.Value)
-					resp, err := http.DefaultClient.Do(req)
-					if err != nil {
-						http.Error(w, "model unavailable", 502)
-						return
-					}
-					defer resp.Body.Close()
-					w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-					w.WriteHeader(resp.StatusCode)
-					log, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("response-%s-%02d.txt", agent, n)), os.O_CREATE|os.O_WRONLY, 0600)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					defer log.Close()
-					reader := bufio.NewReader(resp.Body)
-					for {
-						line, e := reader.ReadBytes('\n')
-						if len(line) > 0 {
-							_, _ = log.Write(line)
-							_, _ = w.Write(line)
-							_ = http.NewResponseController(w).Flush()
-						}
-						if e != nil {
-							break
-						}
-					}
+					forwardRunningModel(t, ctx, w, realConfig.BaseURL, credential, data, filepath.Join(dir, fmt.Sprintf("response-%s-%02d.txt", agent, n)))
 					return
 				}
 				result := tc.wantA
@@ -451,5 +419,41 @@ func runningInputPost(t *testing.T, ctx context.Context, endpoint string, q apiR
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, string(body))
+	}
+}
+
+func forwardRunningModel(t *testing.T, ctx context.Context, w http.ResponseWriter, baseURL string, credential *dsh.Credential, data []byte, path string) {
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(baseURL, "/")+"/chat/completions", bytes.NewReader(data))
+	if err != nil {
+		http.Error(w, "proxy request", 502)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+credential.Value)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, "model unavailable", 502)
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.WriteHeader(resp.StatusCode)
+	log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer log.Close()
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, e := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			_, _ = log.Write(line)
+			_, _ = w.Write(line)
+			_ = http.NewResponseController(w).Flush()
+		}
+		if e != nil {
+			break
+		}
 	}
 }

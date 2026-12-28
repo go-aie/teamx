@@ -646,6 +646,8 @@ python3 scripts/computer_view_acceptance.py --run --group \
 
 ## Agent 输入工作续办
 
+比较 DSH、Codex 和 Claude Code 的实际任务效果时，先看[普通成员的三项 Room 任务对照](member-task-comparison.zh.md)。其中的长讨论材料可在本地核对单页、分页和撤回位置，无需模型账号。
+
 [同一 Work 独立续办](../internal/room/work_continuation_paths_integration_test.go)先跑两条调度路径和跨执行更正回归。最后一条使用配置中的本机 DSH、真实 Shell 和隔离工作区，模型上游为回环固定响应。CLI 重启组只移走本次测试的原会话，保留退出回执。核对原写入和剩余写入各一次、Work 结清与名额归还。
 
 ```sh

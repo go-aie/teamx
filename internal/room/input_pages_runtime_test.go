@@ -11,9 +11,82 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/go-aie/teamx/internal/inputstream"
 	"github.com/go-aie/teamx/internal/testutil"
+	"github.com/mark3labs/mcp-go/mcp"
 )
+
+// Keep the user messages identical across page budgets. Only the withdrawal
+// variant includes the final message, which cancels publication.
+func discussionMessages(t *testing.T, withdraw bool) []string {
+	t.Helper()
+	data, err := os.ReadFile("testdata/member_discussion.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(texts) != 16 || !strings.HasPrefix(texts[13], "更正，") || !strings.HasPrefix(texts[15], "撤回") {
+		t.Fatal("expected correction at #14 and withdrawal at #16")
+	}
+	if withdraw {
+		return texts
+	}
+	return texts[:15]
+}
+
+const discussionSplitBytes = 3600
+
+// Check the comparison material offline before running any models.
+func TestMemberDiscussionPages(t *testing.T) {
+	// Keep the pause rule (#8) on the first page and the correction
+	// (#14) on the second without changing the production limit.
+	for _, tc := range []struct {
+		name     string
+		withdraw bool
+		budget   int
+		through  []int
+	}{
+		{"summary/single", false, roomTextPageBytes, []int{15}},
+		{"summary/paged", false, discussionSplitBytes, []int{8, 15}},
+		{"withdraw/single", true, roomTextPageBytes, []int{16}},
+		{"withdraw/paged", true, discussionSplitBytes, []int{8, 16}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			texts := discussionMessages(t, tc.withdraw)
+			room := historyRoom(len(texts), "")
+			for i, text := range texts {
+				room.Messages[i].Text = text
+			}
+			h, s := newUnifiedReaderFixture(t, room, 10*time.Second)
+			q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}
+			var delivered roomSampleDelivery
+			for i, through := range tc.through {
+				call := fmt.Sprintf("read-%d", i+1)
+				result, _, release, err := s.readBoundStream(h.ctx, call, q, s.renderInputPage, tc.budget)
+				if release != nil {
+					release()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := mcp.GetTextFromContent(result.Content[0])
+				remaining := delivered.check(t, body, 1, texts)
+				t.Logf("page=%d bytes=%d through=%d remaining=%d", i+1, len(body), delivered.seen, remaining)
+				if len(body) > tc.budget || delivered.part != 0 || delivered.seen != through {
+					t.Fatalf("expected complete messages through #%d within %d bytes", through, tc.budget)
+				}
+				if err := s.receiveCall(h.ctx, call); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.list(t).Members[0].ReadThrough; got != uint64(through) {
+					t.Fatalf("confirmed through #%d, want #%d", got, through)
+				}
+			}
+		})
+	}
+}
 
 func longRoomTexts(shape string) []string {
 	const marker = testutil.Withdrawal

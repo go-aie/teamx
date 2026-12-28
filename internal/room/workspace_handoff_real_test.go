@@ -5,7 +5,6 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -217,25 +216,7 @@ func handoffModel(t *testing.T, stream, command string) http.Handler {
 				args = map[string]string{"command": command, "description": "Check isolated workspace handoff"}
 			}
 		}
-		delta := map[string]any{"role": "assistant", "content": "OK"}
-		finish := "stop"
-		if args != nil {
-			if tool == "" {
-				t.Error("missing Room input tool")
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			a, _ := json.Marshal(args)
-			call := map[string]any{"index": 0, "id": fmt.Sprintf("check%d", n), "type": "function", "function": map[string]string{"name": tool, "arguments": string(a)}}
-			delta = map[string]any{"role": "assistant", "tool_calls": []any{call}}
-			finish = "tool_calls"
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
-			b, _ := json.Marshal(map[string]any{"id": "probe", "object": "chat.completion.chunk", "model": q.Model, "choices": []any{choice}})
-			fmt.Fprintf(w, "data: %s\n\n", b)
-		}
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		writeDSHStep(t, w, q.Model, n, tool, args)
 	})
 }
 

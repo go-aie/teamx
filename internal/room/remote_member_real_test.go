@@ -152,6 +152,13 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	discussion := mode == "codex-discussion" || mode == "claude-discussion" ||
+		mode == "codex-discussion-withdraw" || mode == "claude-discussion-withdraw"
+	retracted := strings.HasSuffix(mode, "-withdraw")
+	if discussion {
+		backend, _, _ := strings.Cut(mode, "-")
+		mode, sample = "d4a-"+backend, &selectionSample{}
+	}
 	// Reuse the ordinary single-DM controls and the selection trace recorder.
 	var scenario string
 	if i := strings.LastIndexByte(mode, '-'); i >= 0 && (mode[:i] == "d6c-claude" || mode[:i] == "d6b-codex") {
@@ -165,7 +172,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	switch strings.TrimSuffix(mode, "-missing") {
 	case "d6c-claude-publish-restart", "codex-publish-restart":
 		cutSend = make(chan bool, 1)
-		sample = &selectionSample{question: "请分两条消息依次发送 FIRST 和 NEW，等第一条发送成功后再发第二条。"}
+		sample = &selectionSample{question: splitQuestion}
 		if strings.HasPrefix(mode, "codex-") {
 			mode = "d4a-codex-page"
 		} else {
@@ -191,7 +198,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	burst, unchanged := scenario == "burst", scenario == "unchanged"
 	if inputPath != "" {
 		historyReady, updated = make(chan bool, 1), make(chan struct{})
-		sample = &selectionSample{question: "先调用 history_list 核对历史目录，等结果返回后只回复代号 OLD。"}
+		sample = &selectionSample{question: correctionQuestion}
 		if late {
 			sample.question = "本条消息无需回复，也无需查询。请静默结束。"
 		}
@@ -261,6 +268,9 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	var sendEvent string
 	var restart func()
 	var heldHistory string
+	var groupRoom remoteDM
+	var groupReceipts []uint64
+	var groupExits []string
 	var readAt, confirmedAt time.Time
 	var limit uint64
 	if threshold {
@@ -366,6 +376,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					counts["read_"+operation]++
 				}
 				holdHistory := historyReady != nil && !late && kind == "history_list" && counts[kind] == 1
+				earlySend := counts["send"] != 0 && cutProof == nil
 				holdSend := cutSend != nil && kind == "send" && counts[kind] == 1 && len(jobs) == 1
 				if cutSend != nil && kind == "finish" && counts[kind] == 1 && counts["send"] == 0 {
 					cutSend <- false
@@ -431,6 +442,26 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 							mu.Unlock()
 						}
 					}
+					if discussion && kind == "finish" && out.Code == http.StatusOK && e.Failure == "" {
+						// The proxy retires the previous exit when the next page is claimed.
+						mu.Lock()
+						groupExits = append(groupExits, e.Request)
+						mu.Unlock()
+					}
+					if discussion && kind == "proof" && out.Code == http.StatusOK && reply.Failure == "" {
+						// The next page starts another execution and replaces the coordinator state.
+						mu.Lock()
+						room, err := groupRoom.svc.store.LoadRoom()
+						if err != nil || len(room.Members) != 1 || room.ReadProofs[groupRoom.id.MembershipID].Confirmation.ReadReceipt == "" {
+							t.Error("missing group receipt", err)
+						} else {
+							groupReceipts = append(groupReceipts, room.Members[0].ReadThrough)
+						}
+						mu.Unlock()
+					}
+					if discussion || historyReady != nil || cutSend != nil {
+						t.Logf("%s operation=%s event=%s status=%d update=%t", finished.UTC().Format(time.RFC3339Nano), e.Operation, kind, out.Code, reply.Update != nil)
+					}
 					if holdSend {
 						cutSend <- out.Code == 200 && reply.Failure == ""
 						<-r.Context().Done()
@@ -444,7 +475,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					if holdHistory {
 						// The real operation has completed. Keep its response in flight
 						// until the Room commits the correction.
-						historyReady <- out.Code == 200 && reply.Output != "" && reply.Failure == ""
+						historyReady <- !earlySend && out.Code == 200 && reply.Output != "" && reply.Failure == ""
 						select {
 						case <-updated:
 						case <-r.Context().Done():
@@ -592,6 +623,58 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
+	if discussion {
+		status := d.proxy.Status()
+		member := roomMemberTarget{AgentID: "Bob", Device: status.Device, Choice: reportedChoice(status.ForRuntime(runtime))}
+		d = discussionRoom(t, d, member)
+		mu.Lock()
+		groupRoom = d
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			sample.save(t, d, dir, claude, trace, jobs)
+		}()
+		texts := discussionMessages(t, retracted)
+		start, _ := d.postBatch(t, texts...)
+		turns := uint64(1)
+		if roomTextPageBytes == discussionSplitBytes {
+			turns++
+		}
+		waitTaskEnd(t, d, start, turns)
+		mu.Lock()
+		defer mu.Unlock()
+		var bodies []string
+		for _, e := range trace {
+			if e.Kind == "proof" {
+				bodies = append(bodies, e.Body)
+			}
+		}
+		checkDiscussion(t, d, texts, bodies, groupReceipts, counts["send"], retracted)
+		if len(jobs) != len(bodies) || len(groupExits) != len(jobs) {
+			t.Fatal("unexpected execution or exit count", len(jobs), len(groupExits))
+		}
+		for i, j := range jobs {
+			if j.Inbox == nil || j.Resume != (i > 0) || j.Binding.MemberIdentity != d.id ||
+				groupExits[i] != link.Digest(j) {
+				t.Fatal("missing active group read or device exit", i+1)
+			}
+		}
+		last := jobs[len(jobs)-1]
+		if !d.proxy.Status().CompletedMember(last.ID, last.Member, last.Binding.Generation, link.Digest(last)) {
+			t.Fatal("missing final device receipt")
+		}
+		files := selectionFiles(dir, claude)
+		if len(files) != 1 {
+			t.Fatal("missing native discussion record")
+		}
+		raw, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkNativeDeliveries(t, raw, claude, bodies)
+		return
+	}
 	if historyReady != nil || cutSend != nil {
 		defer func() {
 			mu.Lock()
@@ -646,10 +729,16 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			case <-time.After(time.Minute):
 				t.Fatal("missing publication")
 			}
+			mu.Lock()
+			sends := counts["send"]
+			mu.Unlock()
+			if sends != 1 {
+				t.Fatal("second send already requested before interruption")
+			}
 			checkRestart(false)
 			return
 		}
-		supplements := []string{"更正，取消旧代号。请只回复新代号 NEW。"}
+		supplements := []string{correctionText}
 		switch {
 		case unchanged:
 			supplements = nil

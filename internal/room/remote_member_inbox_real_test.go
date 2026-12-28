@@ -110,39 +110,7 @@ func (s selectionSample) auditNative(t *testing.T, dir string, claude bool, proo
 			t.Fatal("native history differs from confirmed selection")
 		}
 	}
-	// Count model-facing records only. Native queues and diagnostic events
-	// also mirror results, but are not deliveries to the model.
-	delivered := make(map[string]int)
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		var row struct {
-			Type    string
-			Message struct{ Content json.RawMessage }
-			Payload json.RawMessage
-		}
-		if json.Unmarshal([]byte(line), &row) != nil {
-			t.Fatal("invalid native history")
-		}
-		var content json.RawMessage
-		switch {
-		case claude && row.Type == "user":
-			content = row.Message.Content
-		case !claude && row.Type == "response_item":
-			content = row.Payload
-		default:
-			continue
-		}
-		for _, body := range proofs {
-			encoded, _ := json.Marshal(body)
-			if strings.Contains(string(content), string(encoded)) {
-				delivered[body]++
-			}
-		}
-	}
-	for _, body := range proofs {
-		if delivered[body] != 1 {
-			t.Fatal("native delivery count", delivered[body])
-		}
-	}
+	checkNativeDeliveries(t, data, claude, proofs)
 	if claude {
 		var attempted, rejected int
 		ids := map[string]bool{}
@@ -190,6 +158,44 @@ func (s selectionSample) auditNative(t *testing.T, dir string, claude bool, proo
 		logMemberCodexUsage(t, dir, turns)
 	}
 }
+
+func checkNativeDeliveries(t *testing.T, data []byte, claude bool, proofs []string) {
+	t.Helper()
+	// Count model-facing records only. Native queues and diagnostic events
+	// also mirror results, but are not deliveries to the model.
+	delivered := make(map[string]int)
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var row struct {
+			Type    string
+			Message struct{ Content json.RawMessage }
+			Payload json.RawMessage
+		}
+		if json.Unmarshal([]byte(line), &row) != nil {
+			t.Fatal("invalid native history")
+		}
+		var content json.RawMessage
+		switch {
+		case claude && row.Type == "user":
+			content = row.Message.Content
+		case !claude && row.Type == "response_item":
+			content = row.Payload
+		default:
+			continue
+		}
+		for _, body := range proofs {
+			encoded, _ := json.Marshal(body)
+			if strings.Contains(string(content), string(encoded)) {
+				delivered[body]++
+			}
+		}
+	}
+	for _, body := range proofs {
+		if delivered[body] != 1 {
+			t.Fatal("native delivery count", delivered[body])
+		}
+	}
+}
+
 func (s selectionSample) save(t *testing.T, d remoteDM, dir string, claude bool, trace []link.Event, jobs []link.Job) {
 	if root := os.Getenv("TEAMX_D4B_OUTPUT"); filepath.IsAbs(root) {
 		files := selectionFiles(dir, claude)
