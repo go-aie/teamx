@@ -152,6 +152,10 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
+	larkRead := mode == "codex-lark-read" || mode == "claude-lark-read"
+	if larkRead {
+		sample = &selectionSample{}
+	}
 	discussion := mode == "codex-discussion" || mode == "claude-discussion" ||
 		mode == "codex-discussion-withdraw" || mode == "claude-discussion-withdraw"
 	retracted := strings.HasSuffix(mode, "-withdraw")
@@ -237,7 +241,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	fresh := threshold || fallback || mode == "codex-fresh" || mode == "claude-fresh" || mode == "claude-missing-fresh"
 	recovery := codexDM && mode == "codex-resume" || auto || mode == "claude-resume" || fresh || missing
 	mixedRooms := mode == "claude-group" || mode == "mixed-members"
-	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mixedRooms)
+	claude := !codexDM && (comparison || partial || recovery || disconnect || lifecycle || mode == "claude-parallel" || mode == "claude" || mode == "claude-proof" || mode == "claude-read" || mode == "claude-lark-read" || mixedRooms)
 	var runtime string
 	if claude {
 		runtime = "writer"
@@ -246,7 +250,13 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		runtime = "personal"
 	}
 	interrupt := recovery || mode == "proof" || mode == "claude-proof"
-	reads := mode == "read" || mode == "claude-read"
+	reads := mode == "read" || mode == "claude-read" || larkRead
+	readProvider := ""
+	if larkRead {
+		readProvider = "lark"
+	} else if reads {
+		readProvider = "gmail"
+	}
 	group := mode == "claude-parallel" || mode == "group-instances" || mode == "group" || mode == "group-parallel" || mode == "group-sources"
 	if !comparison && !claude && mode != "1" && !instances && !interrupt && !reads && !group {
 		t.Skip("isolated real model comparison")
@@ -276,7 +286,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 	if threshold {
 		limit = 1
 	}
-	d := newRemoteInstanceLimit(t, reads, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteInstanceLimit(t, readProvider, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if historyReady != nil && !running || cutSend != nil {
 				r.Header.Del(link.ClaudeRunningInputHeader)
@@ -366,7 +376,7 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 					operation := "other"
 					if json.Unmarshal([]byte(e.Input), &call) == nil && len(call.Args) > 0 {
 						switch call.Args[0] {
-						case "search", "message", "thread":
+						case "search", "message", "thread", "messages":
 							operation = call.Args[0]
 						}
 						if slices.Contains(call.Args, "--cursor") {
@@ -623,6 +633,22 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		restart()
 	})
+	if larkRead {
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			sample.save(t, d, dir, claude, trace, jobs)
+			t.Log("read events", counts)
+		}()
+		backend, _, _ := strings.Cut(mode, "-")
+		runLarkMemberRead(t, d, runtime, backend)
+		mu.Lock()
+		defer mu.Unlock()
+		if counts["read_messages"] == 0 || counts["send"] != 1 || len(jobs) != 1 || jobs[0].Tools != link.MemberReadTools || !d.proxy.Status().CompletedMember(jobs[0].ID, jobs[0].Member, jobs[0].Binding.Generation, link.Digest(jobs[0])) {
+			t.Fatal("missing managed read, publication or device receipt")
+		}
+		return
+	}
 	if discussion {
 		status := d.proxy.Status()
 		member := roomMemberTarget{AgentID: "Bob", Device: status.Device, Choice: reportedChoice(status.ForRuntime(runtime))}

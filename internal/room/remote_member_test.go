@@ -41,10 +41,15 @@ func newRemoteConversation(t *testing.T, reads bool, connect func(*server.Proxy,
 }
 func newRemoteInstance(t *testing.T, reads bool, runtime string, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
-	return newRemoteInstanceLimit(t, reads, runtime, 0, connect)
+	provider := ""
+	if reads {
+		provider = "gmail"
+	}
+	return newRemoteInstanceLimit(t, provider, runtime, 0, connect)
 }
-func newRemoteInstanceLimit(t *testing.T, reads bool, runtime string, limit uint64, connect func(*server.Proxy, string, link.Scope)) remoteDM {
+func newRemoteInstanceLimit(t *testing.T, provider, runtime string, limit uint64, connect func(*server.Proxy, string, link.Scope)) remoteDM {
 	t.Helper()
+	reads := provider != ""
 	scope := link.Scope{Account: humanCaller.ID, Space: "private", Execution: true, PerCollaboration: true}
 	if reads {
 		space, err := newOpaqueID()
@@ -66,9 +71,11 @@ func newRemoteInstanceLimit(t *testing.T, reads bool, runtime string, limit uint
 	a := workerTestAccess(t.TempDir(), scope)
 	var m *roomManager
 	if reads {
+		t.Setenv("TEAMX_REMOTE_MEMBER_READS", "1")
+	}
+	if provider == "gmail" {
 		m, _, _, _, _ = connectNativeWithInputs(t, true, func(m *roomManager, _ *service) { m.config.access = a })
 		m.config.cliPath = os.Args[0]
-		t.Setenv("TEAMX_REMOTE_MEMBER_READS", "1")
 		m.defaultRuntime = testTeamDefinition(t).Runtime
 	} else {
 		m = directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
@@ -976,7 +983,7 @@ func testRemoteProofContinuation(t *testing.T, question, want, mode string) {
 	if automatic && mode != "missing" {
 		limit = 1
 	}
-	d := newRemoteInstanceLimit(t, false, runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
+	d := newRemoteInstanceLimit(t, "", runtime, limit, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if mode == "unsupported" && codexPage {
 				r.Header.Del(link.CodexRecoveryHeader)

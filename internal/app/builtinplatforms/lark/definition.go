@@ -27,7 +27,9 @@ func Definition() platforms.Definition {
 		Connection: &platforms.Connection{ValidMemberAccount: validMemberAccount, Bind: func() platforms.ConnectionRuntime { return BindAccounts(NewConnectionRuntime(nil)) }, Normalize: registry.Normalize, ValidProfile: func(origin string, p platform.CLIProfile) bool {
 			return lark.ValidProfile(p) && origin == lark.Origin(p.Brand)
 		}},
-		Tool: &platforms.Tool{Guidance: toolGuidance(), Bind: BindTool, Definition: tool.Definition{Name: "lark", Description: "飞书消息与文档读取、已开放的托管动作；使用入口 --help 查看命令", Provider: "lark", Version: "lark-cli 1.0.99", InternalOnly: true}},
+		Tool: &platforms.Tool{Guidance: toolGuidance(), Bind: BindTool,
+			MemberRead: bindMemberReader, MemberReadDescription: "飞书群消息只读查询，按群名或群 ID 和时间范围读取",
+			Definition: tool.Definition{Name: "lark", Description: "飞书消息与文档读取、已开放的托管动作；使用入口 --help 查看命令", Provider: "lark", Version: "lark-cli 1.0.99", InternalOnly: true}},
 		Sources: []platforms.Source{{ID: lark.MessagesSourceID, Upgrade: notificationUpgrade(), Application: notificationApplication(), BindExecution: BindExecution, New: func() notification.Source {
 			return &lark.SearchSource{}
 		}, Bind: BindRuntime}},

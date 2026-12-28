@@ -18,7 +18,7 @@ import (
 // Pin the public binding before preparing a runtime. Even a disable/enable
 // cycle on the same account invalidates the result and its continuations.
 type memberReadGrant struct {
-	id, generation                string
+	id, generation, fingerprint   string
 	revision, version, credential uint64
 	account                       platform.AccountIdentity
 	authorization                 platform.AuthorizationEvidence
@@ -34,8 +34,9 @@ func (g *memberReadGrant) check(m *roomManager, f toolBindingsFile, e platforms.
 			current := memberReadGrant{
 				id: p.ID, generation: p.Generation, revision: f.TargetRevisions[toolBindingKey(b)],
 				version: p.Version, credential: p.CredentialVersion, account: p.Validation.Account,
-				// Runtime admission independently checks the OAuth grant. Help
-				// never asks for credentials.
+				// Admission pins the verified profile or OAuth grant on use.
+				// Help never asks for credentials.
+				fingerprint:   g.fingerprint,
 				authorization: g.authorization,
 			}
 			if current.revision == 0 || g.revision != 0 && *g != current {

@@ -32,8 +32,11 @@ func (d remoteDM) readBinding(t *testing.T, enabled bool) string {
 	if e != nil || err != nil {
 		t.Fatal(e, err)
 	}
+	if len(file.Platforms) != 1 {
+		t.Fatal("expected one isolated connection")
+	}
 	c := file.Platforms[0]
-	b := tool.Binding{AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, PlatformID: c.ID, Tool: "gmail"}
+	b := tool.Binding{AgentID: d.id.AgentID, MembershipID: d.id.MembershipID, PlatformID: c.ID, Tool: c.Provider}
 	rev := f.TargetRevisions[toolBindingKey(b)]
 	q := toolBindingChange{RoomIdentity: d.id.RoomIdentity, Caller: humanCaller, ServiceEpoch: m.epoch, ExpectedBindingRevision: &rev, Binding: b, Enabled: enabled}
 	if enabled {

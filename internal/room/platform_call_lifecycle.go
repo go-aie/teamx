@@ -122,9 +122,10 @@ func (m *roomManager) preparePlatformCallLocked(ctx context.Context, req toolsRe
 					return a, nil, nil, ErrConflict
 				}
 				if grant := req.memberRead; grant != nil {
-					if a.account.CLIProfile != nil || grant.authorization != (platform.AuthorizationEvidence{}) && grant.authorization != a.account.Authorization {
+					if a.account.CredentialFingerprint == "" || grant.fingerprint != "" && (grant.fingerprint != a.account.CredentialFingerprint || grant.authorization != a.account.Authorization) {
 						return a, nil, nil, ErrIdentity
 					}
+					grant.fingerprint = a.account.CredentialFingerprint
 					grant.authorization = a.account.Authorization
 				}
 				found = true

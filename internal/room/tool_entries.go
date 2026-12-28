@@ -291,7 +291,7 @@ func (m *roomManager) toolListLocked(ctx context.Context, req toolsRequest) ([]a
 	if req.memberRead != nil {
 		for i, e := range entries {
 			// No transport, internal routing, action or management information.
-			entries[i] = agentToolEntry{Name: e.Name, ToolType: e.ToolType, Description: e.Description, PlatformName: e.PlatformName, Username: e.Username, Status: e.Status, UnavailableReason: e.UnavailableReason, Capabilities: []string{}}
+			entries[i] = agentToolEntry{Name: e.Name, ToolType: e.ToolType, Description: m.platformCatalog.MemberReadDescription(e.Provider), PlatformName: e.PlatformName, Username: e.Username, Status: e.Status, UnavailableReason: e.UnavailableReason, Capabilities: []string{}}
 			if e.UnavailableReason == "" && e.Name != "" {
 				entries[i].Capabilities = []string{"read"}
 				entries[i].Skill = `tools_skill({"entry":"` + e.Name + `"})`

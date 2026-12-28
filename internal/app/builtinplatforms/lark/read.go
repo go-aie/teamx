@@ -1,14 +1,13 @@
 package lark
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
@@ -72,10 +71,15 @@ func (r *ConnectionRuntime) readMessages(ctx context.Context, p platform.CLIProf
 		return nil, &lark.Error{Code: "invalid_request"}
 	}
 	var messages lark.MessagesRequest
-	if q.Messages != nil {
-		dec := json.NewDecoder(bytes.NewReader(*q.Messages))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&messages) != nil || dec.Decode(new(any)) != io.EOF || !messages.Valid() {
+	var group memberQuery
+	// Only the server sets the binding revision for managed member calls.
+	member := q.Access.ToolBindingRevision != 0
+	if member {
+		if !q.Access.Valid() || q.Access.Account != a || q.Messages == nil || !platforms.DecodeSelectionValue(*q.Messages, &group) || !group.valid() {
+			return nil, &lark.Error{Code: "invalid_request"}
+		}
+	} else if q.Messages != nil {
+		if !platforms.DecodeSelectionValue(*q.Messages, &messages) || !messages.Valid() {
 			return nil, &lark.Error{Code: "invalid_request"}
 		}
 	} else if !larktypes.NativeID(q.MessageID, "om_") {
@@ -87,6 +91,9 @@ func (r *ConnectionRuntime) readMessages(ctx context.Context, p platform.CLIProf
 	client, err := r.clients.New(p)
 	if err != nil {
 		return nil, err
+	}
+	if member {
+		return r.groupMessages(ctx, client, q.Access, group)
 	}
 	var result any
 	if q.Messages != nil {

@@ -14,18 +14,22 @@ import (
 	"github.com/go-aie/teamx/internal/app/platformtools"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
+	"github.com/go-aie/teamx/internal/platform/readcursor"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
 
 // ConnectionRuntime retains the one native factory shared by account checks,
 // authorization, readers and notification collectors in this Space.
-type ConnectionRuntime struct{ clients *lark.ClientFactory }
+type ConnectionRuntime struct {
+	clients *lark.ClientFactory
+	pages   readcursor.Codec
+}
 
 func NewConnectionRuntime(clients *lark.ClientFactory) *ConnectionRuntime {
 	if clients == nil {
 		clients = lark.NewClientFactory(lark.AccountRequestInterval, time.Second, time.Minute)
 	}
-	return &ConnectionRuntime{clients: clients}
+	return &ConnectionRuntime{clients: clients, pages: readcursor.New()}
 }
 
 // ManagedProgram observes the already selected factory without program resolution.

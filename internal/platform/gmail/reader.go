@@ -2,11 +2,7 @@ package gmail
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
+	"github.com/go-aie/teamx/internal/platform/readcursor"
 )
 
 const MaxBodyBytes = 256 << 10
@@ -25,23 +22,9 @@ const MaxResponseBytes = 4 << 20
 
 // Reader keeps only a process-local continuation key, never credentials or mail.
 // Restart deliberately expires outstanding cursors; the query can be restarted.
-type Reader struct{ seal cipher.AEAD }
+type Reader struct{ pages readcursor.Codec }
 
-func NewReader() *Reader {
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		panic(err)
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		panic(err)
-	}
-	seal, err := cipher.NewGCM(block)
-	if err != nil {
-		panic(err)
-	}
-	return &Reader{seal: seal}
-}
+func NewReader() *Reader { return &Reader{pages: readcursor.New()} }
 
 type ReadRequest struct {
 	Operation string `json:"operation"`
@@ -89,7 +72,6 @@ type MessagePage struct {
 	Next     string                   `json:"next,omitempty"`
 }
 type continuation struct {
-	Expires  int64  `json:"expires"`
 	Page     string `json:"page,omitempty"`
 	Offset   int    `json:"offset,omitempty"`
 	Snapshot string `json:"snapshot,omitempty"`
@@ -107,24 +89,12 @@ func binding(a platform.AccountSnapshot, access platform.AccessContext, q ReadRe
 	return sum[:]
 }
 func (r *Reader) cursor(c continuation, scope []byte) string {
-	c.Expires = time.Now().Add(15 * time.Minute).Unix()
-	b, _ := json.Marshal(c)
-	nonce := make([]byte, r.seal.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(r.seal.Seal(nonce, nonce, b, scope))
+	return r.pages.Seal(c, scope)
 }
 func (r *Reader) open(s string, scope []byte) (continuation, error) {
 	var c continuation
-	b, e := base64.RawURLEncoding.DecodeString(s)
-	if e != nil || len(b) < r.seal.NonceSize() {
-		return c, failure("cursor_expired_or_mismatch")
-	}
-	n := r.seal.NonceSize()
-	b, e = r.seal.Open(nil, b[:n], b[n:], scope)
-	if e != nil || json.Unmarshal(b, &c) != nil || c.Expires <= time.Now().Unix() {
-		return c, failure("cursor_expired_or_mismatch")
+	if !r.pages.Open(s, scope, &c) {
+		return continuation{}, failure("cursor_expired_or_mismatch")
 	}
 	return c, nil
 }

@@ -44,7 +44,9 @@ type ProfileSettings struct {
 type Tool struct {
 	// MemberRead opts an internal account reader into remote text delivery.
 	// Only the bounded Messages operation is available on its Host.
-	MemberRead                      platformtools.Bind
+	MemberRead platformtools.Bind
+	// Override the full tool description when only a subset is available.
+	MemberReadDescription           string
 	Guidance                        *guidance.Tool
 	Bind                            platformtools.Bind
 	Process                         *ProcessAdapter
@@ -717,15 +719,33 @@ func cloneReferences(v platform.ReferenceCapabilities) platform.ReferenceCapabil
 	return v
 }
 
-func (c *Catalog) MemberRead(provider string) platformtools.Bind {
+func (c *Catalog) memberReadTool(provider string) *Tool {
 	if c != nil {
 		for _, d := range c.definitions {
-			if d.Type.Provider == provider && d.Tool != nil && d.Connection != nil && d.Connection.Authorization != nil {
-				return d.Tool.MemberRead
+			if d.Type.Provider == provider && d.Tool != nil && d.Tool.MemberRead != nil && d.Connection != nil && (d.Connection.Authorization != nil || d.ProfileAuthorization != nil) {
+				return d.Tool
 			}
 		}
 	}
 	return nil
+}
+
+func (c *Catalog) MemberRead(provider string) platformtools.Bind {
+	if t := c.memberReadTool(provider); t != nil {
+		return t.MemberRead
+	}
+	return nil
+}
+
+func (c *Catalog) MemberReadDescription(provider string) string {
+	t := c.memberReadTool(provider)
+	if t == nil {
+		return ""
+	}
+	if t.MemberReadDescription != "" {
+		return t.MemberReadDescription
+	}
+	return t.Definition.Description
 }
 
 // ToolRuntime returns only the explicitly selected built-in application adapter.
