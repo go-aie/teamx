@@ -97,6 +97,7 @@ type DispatchCheck func(context.Context, platform.TargetActionRequest, string) e
 // ActionSession carries the original action owner's guarded runtime. Framework
 // shutdown cannot stand in for a persisted result or business settlement.
 type ActionSession struct {
+	CheckGroupSource func(context.Context, platform.TargetIdentity, platform.SourceRef) error
 	GroupSendMatches func(context.Context, platform.TargetIdentity, string, time.Time) ([]string, error)
 	CapabilityBasis  *platform.CapabilityEvidence
 	Access           platform.AccessContext

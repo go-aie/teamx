@@ -135,6 +135,7 @@ const ClaudeRunningInputHeader = "X-TeamX-Claude-Running-Input"
 const ClaudeRunningInput = "claude-room/v1"
 const CodexRunningInput = "codex-room/v1"
 const RoomInbox = "room-inbox/v1"
+const NotificationSendHeader = "X-TeamX-Notification-Send"
 const MemberSendHeader = "X-TeamX-Member-Send"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
@@ -144,7 +145,7 @@ type MemberOffer struct {
 	WorkRecovery, ClaudeRunning                                   bool
 	RunningInput, SelectionRecovery, MemberSelection, MemberInbox bool
 	CodexRecovery, MemberResume, MemberRecovery                   bool
-	MemberRead, MemberSend                                        bool
+	MemberRead, MemberSend, NotificationSend                      bool
 }
 
 type Request struct {
@@ -239,6 +240,9 @@ func (c *Connector) post(ctx context.Context, action, key string, q any) (*http.
 				if c.RunningInput {
 					req.Header.Set(RunningInputHeader, CodexRunningInput)
 				}
+			}
+			if c.NotificationSend {
+				req.Header.Set(NotificationSendHeader, NotificationSendTools)
 			}
 			if c.MemberSend {
 				req.Header.Set(MemberSendHeader, MemberSendTools)

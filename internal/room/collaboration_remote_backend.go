@@ -122,13 +122,25 @@ func (v *remoteSession) threadInput(caps link.MemberInput) link.MemberInput {
 	return caps
 }
 
+// The native tool registration is fixed at thread creation, including
+// after a subscription is disabled. The live subscription grants access.
+func (v remoteSession) jobTools() string {
+	if v.Tools == link.MemberTools {
+		return ""
+	}
+	if v.Tools == link.MemberSendTools && v.CodexInbox {
+		return link.NotificationSendTools
+	}
+	return v.Tools
+}
+
 func readRemote(dir string) (remoteSession, error) {
 	var v remoteSession
 	err := persistence.ReadJSON(filepath.Join(dir, "remote.json"), &v, 128<<10)
 	if err != nil {
 		return v, err
 	}
-	if v.CodexInbox && (v.Choice.Backend != "" || v.Member == "" || v.Tools != link.MemberTools) {
+	if v.CodexInbox && (v.Choice.Backend != "" || v.Member == "" || v.Tools != link.MemberTools && v.Tools != link.MemberSendTools) {
 		return v, ErrIdentity
 	}
 	if v.Isolated && (len(v.Operation) != 26 || v.Choice.Backend != "") {
@@ -145,11 +157,23 @@ func readRemote(dir string) (remoteSession, error) {
 		return v, ErrIdentity
 	}
 	if v.Member != "" {
-		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" || (v.Tools != link.MemberTools && v.Tools != link.MemberReadTools && (v.Tools != link.MemberSendTools || v.Choice.Backend != "")) || v.Page != nil && (!v.Page.valid() || v.Page.Inbox && v.Tools != link.MemberTools) {
+		text := v.Tools == link.MemberTools
+		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" ||
+			!text && v.Tools != link.MemberReadTools && (v.Tools != link.MemberSendTools || v.Choice.Backend != "") {
 			return v, ErrIdentity
 		}
-		if v.Page != nil && v.Page.PendingOperation != "" && (v.Operation != "" || v.legacyCodexThread() && !v.Page.Selecting || v.Tools != link.MemberTools || !v.Started || v.Publication != nil) {
-			return v, ErrIdentity
+		if p := v.Page; p != nil {
+			notices := v.jobTools() == link.NotificationSendTools
+			if !p.valid() || p.Inbox && !text && !notices {
+				return v, ErrIdentity
+			}
+			if p.PendingOperation != "" {
+				// A sending thread may only resume the original Inbox selection.
+				resumable := text && (!v.legacyCodexThread() || p.Selecting) || notices && p.Selecting && p.Inbox
+				if !resumable || v.Operation != "" || !v.Started || v.Publication != nil {
+					return v, ErrIdentity
+				}
+			}
 		}
 		if p := v.Publication; p != nil {
 			// Unified input keeps committed messages in the published segments.
@@ -441,9 +465,6 @@ func (c *remoteComponent) RunPage(ctx context.Context, p []agent.ContentBlock, p
 	}
 	if c.state.Member != "" {
 		job.Member, job.BriefActivity = c.state.Member, true
-		if c.state.Tools != link.MemberTools {
-			job.Tools = c.state.Tools
-		}
 		t := remoteTurn{remoteComponent: c, page: page}
 		if err := t.prepareMember(ctx, &job); err != nil {
 			return zero, err
@@ -695,7 +716,7 @@ func (t *remoteTurn) workEnabled() bool {
 }
 func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, err error) {
 	if t.state.Member != "" {
-		if e.Operation != t.state.Operation || !e.ValidForJob(t.state.Tools, t.inbox, t.selection != "", t.runningInput) {
+		if e.Operation != t.state.Operation || !e.ValidForJob(t.state.jobTools(), t.inbox, t.selection != "", t.runningInput) {
 			return v, link.ErrAuthorization
 		}
 	}

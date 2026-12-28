@@ -893,12 +893,18 @@ go test -tags=integration -race -count=1 -v ./internal/room -run '^TestRemoteMem
 TEAMX_REMOTE_MEMBER_REAL=d4c go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberPrivateRecoveryReal$' -timeout=60m
 ```
 
-**[飞书群消息逐次确认发送](../internal/room/remote_member_send_real_test.go)**　macOS 上先用本地 CLI 夹具运行 `go test -tags=integration ./internal/room -run '^TestRemoteMemberGroupSend$' -count=1`，不使用真实账号或模型。
+**[飞书群消息逐次确认发送](../internal/room/remote_member_send_real_test.go)**　macOS 上先用本地 CLI 夹具运行 `go test -tags=integration ./internal/room -run '^TestRemoteMember(GroupSend|NotificationSend)$' -count=1`，不使用真实账号或模型。
 
 真实验收会付费调用 Codex，并以本人身份向指定群发送一条文字。仅在用户分别授权模型、目标账号、群、正文、一次发送和只读核对后运行。沿用 D4a 的隔离子 shell、D4b 的私有绝对路径 `TEAMX_D4B_OUTPUT` 和本机 `/opt/homebrew/bin/lark-cli`。将 `profile`、`expected_user_id`、`group_id`、`group_name`、`body` 和 `dispatch_record` 写入私有 JSON。最后一项是本次授权独占的、尚不存在的绝对文件路径。两轮之间由用例核对草稿并代入已授权的确认。保留派发文件和独立回执，出现中断时先核对原记录，不换路径重发。
 
 ```sh
 TEAMX_REMOTE_MEMBER_REAL=codex-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
+```
+
+**通知触发办理**还需用户授权下文的双群采集、模型接收和本地留存。使用同一账号和 Codex 0.179.0，第一群必须与发送文件逐项对应。只运行这一条独立任务。先核对两轮采集、目标群选读、另一群未读和草稿原消息，再沿用上面的确认、单次派发与重开核对。未决或失败时保留样本，不自动重跑。
+
+```sh
+TEAMX_REMOTE_MEMBER_REAL=codex-lark-notification-send TEAMX_LARK_NOTIFICATIONS_INPUT=/absolute/private/codex.json TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
 ```
 
 **[远程成员飞书群通知](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。每端按顺序运行混合选读、仅通知、确认 Room 后重启、确认群消息后重启、禁用订阅。首个失败后停止该端。新会话接手未开放。测试只在隔离 Manager 中指定成员与连接，使用正式来源判断。复验时固定已授权的 CLI 版本，核对 `TEAMX_CODEX_BINARY` 实际指向 Codex 0.179.0，Claude Code 使用 2.1.132。

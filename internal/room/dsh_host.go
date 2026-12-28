@@ -328,7 +328,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			s.input.executionContext = ctx
 			s.input.roomHistoryOnly = roomText
 			remote := s.backend.profile.remote
-			if runtime.tools == toolsRoomText && svc.isDirect && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+			if (runtime.tools == toolsRoomText || runtime.tools == toolsRoomSend) && svc.isDirect && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
 				s.input.private, err = remote.privateAccess()
 				if err != nil {
 					return nil, dshFailure(err)
@@ -360,7 +360,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 				return nil, dshFailure(e)
 			}
 		}
-		if s.input.roomHistoryOnly && runtime.tools == toolsRoomText && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+		if s.input.roomHistoryOnly && (runtime.tools == toolsRoomText || s.input.private != nil) && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
 			d, ok := directoryValue.(inputstream.Directory)
 			if !ok || d.Stop != "" {
 				return nil, dshFailure(inputstream.ErrCapacity)

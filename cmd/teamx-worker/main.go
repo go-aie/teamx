@@ -223,6 +223,7 @@ func run(ctx context.Context, args []string) error {
 			c.WorkRecovery, c.ClaudeRunning = true, true
 			c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
 			c.CodexRecovery, c.RunningInput = true, true
+			c.NotificationSend = true
 			c.MemberSend, c.MemberRead, c.ManagedCodex = true, true, true
 			c.MemberRecovery, c.MemberResume = true, true
 		}

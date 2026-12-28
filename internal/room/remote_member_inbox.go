@@ -30,7 +30,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 			return true
 		}
 		if !m.supportsRemoteText(id, source, platformID) ||
-			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads {
+			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads && !v.Runner.MemberSends {
 			return false
 		}
 		svc, _ := m.runtimeServiceLocked(id.RoomIdentity)
@@ -43,11 +43,12 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 }
 
 func (f *remoteFactory) canSelect() bool {
-	if f.proxy == nil || f.memberReads {
+	if f.proxy == nil || f.memberReads && !f.memberSends {
 		return false
 	}
 	st := f.status()
-	return st.MemberInput().PrivateNotifications && f.accepts(st)
+	caps := st.MemberInput()
+	return caps.PrivateNotifications && f.accepts(st) && (!f.memberSends || caps.NotificationSend && f.manager.memberSendsAvailable())
 }
 
 // This is an observation, never an independent grant. Recheck the saved
@@ -119,7 +120,7 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		return nil
 	}
 	mixed := s.private != nil && !onlyRoomPending(*s.roomDirectory)
-	if mixed && !caps.Selection {
+	if t.memberSends && !caps.NotificationSend || mixed && !caps.Selection {
 		return link.ErrAuthorization
 	}
 	if saved != nil && saved.More {
@@ -138,7 +139,7 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		if err != nil {
 			return err
 		}
-		if mode == link.AdvanceRoom && (t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
+		if mode == link.AdvanceRoom && (t.memberSends || t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
 			mode = link.RequiredRoom
 		}
 		if s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {

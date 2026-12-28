@@ -8,11 +8,11 @@ const claudeRunningVersion = "2.1.132"
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
-	WorkRecovery                        bool
-	Inbox, Selection, SelectionRecovery bool
-	Transfer, BoundResume, RunningInput bool
-	PrivateNotifications                bool
-	selectionTransfer                   bool
+	WorkRecovery                           bool
+	Inbox, Selection, SelectionRecovery    bool
+	Transfer, BoundResume, RunningInput    bool
+	PrivateNotifications, NotificationSend bool
+	selectionTransfer                      bool
 }
 
 // MemberInput uses the selected report, never a partially constructed Job.
@@ -48,6 +48,7 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 	c.SelectionRecovery = c.Selection && q.SelectionRecovery
 	// Notification acceptance is independent of running input and single-page recovery.
 	c.PrivateNotifications = c.PrivateNotifications && c.SelectionRecovery
+	c.NotificationSend = c.PrivateNotifications && r.Agent == "codex" && q.NotificationSend && q.MemberRead && q.MemberSend
 	return c
 }
 
@@ -66,6 +67,9 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 	}
 	c := q.MemberInput(r)
 	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead || j.Tools == MemberSendTools && (!q.MemberSend || r.Agent != "codex") {
+		return false
+	}
+	if j.Tools == NotificationSendTools && !c.NotificationSend {
 		return false
 	}
 	if j.Work != "" && !c.WorkRecovery {

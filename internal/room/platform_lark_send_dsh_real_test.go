@@ -83,7 +83,7 @@ func TestRealLarkGroupDSHSendAndRecovery(t *testing.T) {
 	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	const actionID = "l4c-real-group-1"
 	key := referenceDigest("", id, actionID)[:32]
-	c, pin := prepareRealGroupSend(t, ctx, m, output, q, key, false)
+	c, pin := prepareRealGroupSend(t, ctx, m, output, q, key, false, nil)
 	defer pin.Close()
 	account := c.Validation.Account
 	target, err := lark.GroupSendTarget(account, q.GroupID)

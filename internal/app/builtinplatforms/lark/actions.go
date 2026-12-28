@@ -157,7 +157,11 @@ func BindActions(host ActionHost, capabilities func(lark.SendReader, lark.ReplyW
 		}
 		caps.Actions[op] = cap
 	}
-	return platformtools.ActionSession{GroupSendMatches: func(ctx context.Context, target platform.TargetIdentity, body string, at time.Time) ([]string, error) {
+	return platformtools.ActionSession{CheckGroupSource: func(ctx context.Context, target platform.TargetIdentity, source platform.SourceRef) error {
+		ctx, finish := merge(ctx)
+		defer finish()
+		return lark.CheckGroupSource(ctx, pin.MessageReader(), access.Account, target, source)
+	}, GroupSendMatches: func(ctx context.Context, target platform.TargetIdentity, body string, at time.Time) ([]string, error) {
 		ctx, finish := merge(ctx)
 		defer finish()
 		return pin.GroupSendMatches(ctx, target, body, at)

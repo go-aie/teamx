@@ -171,6 +171,13 @@ func (m *roomManager) prepareReferenceActionWithBinding(ctx context.Context, id 
 	session, err := bind(host)
 	if err != nil {
 		closeCall()
+	} else if scope, ok := ctx.Value(memberSendKey{}).(*memberSendScope); ok && scope.source != nil {
+		// Resolve and execute each open a freshly pinned session. Re-read the
+		// selected revision before either operation, never on receipt replay.
+		if session.CheckGroupSource == nil || check(ctx) != nil || session.CheckGroupSource(ctx, scope.target, *scope.source) != nil || check(ctx) != nil {
+			session.Close()
+			return referenceActionSession{}, errGroupSourceChanged
+		}
 	}
 	return session, toolRuntimeError(err)
 }

@@ -222,3 +222,29 @@ func TestSendUncertainReceiptNeverRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupSendSourceMatchesSearchRevision(t *testing.T) {
+	reader, access, request := sendFixture(t, "chat")
+	msg := sampleMessage("om_task", reader.group.ID, "请确认")
+	binding := Binding{Account: access.Account}
+	src := sourceRef(State{Binding: binding, SubscriptionID: "subscription"}, msg, RevisionKey(binding, msg), reader.group)
+	for _, change := range []string{"unchanged", "edited", "withdrawn", "other group", "other receiver", "missing"} {
+		current, source := msg, src
+		switch change {
+		case "edited":
+			current.Updated = "1001001"
+		case "withdrawn":
+			current.Deleted = true
+		case "other group":
+			current.ChatID = "oc_peer"
+		case "other receiver":
+			source.Reference.RecipientID.Value = "ou_other"
+		case "missing":
+			source.Reference.Target.ID.Value = "om_missing"
+		}
+		reader.messages[msg.ID] = current
+		if err := CheckGroupSource(t.Context(), reader, access.Account, request.Target, source); (err == nil) != (change == "unchanged") {
+			t.Fatal(change, err)
+		}
+	}
+}

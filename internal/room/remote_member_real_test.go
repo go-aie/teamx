@@ -152,7 +152,8 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 		}
 		return
 	}
-	larkSend := mode == "codex-lark-send"
+	notificationSend := mode == "codex-lark-notification-send"
+	larkSend := mode == "codex-lark-send" || notificationSend
 	larkRead := mode == "codex-lark-read" || mode == "claude-lark-read"
 	if larkRead || larkSend {
 		sample = &selectionSample{}
@@ -642,10 +643,17 @@ func runRemoteDialogue(t *testing.T, mode string, sample *selectionSample, batch
 			t.Log("platform events", counts)
 		}()
 		if larkSend {
-			runLarkMemberSend(t, &d)
+			runLarkMemberSend(t, &d, sample, notificationSend)
 			mu.Lock()
 			defer mu.Unlock()
-			if counts["propose_send"] != 1 || counts["send_approved"] != 1 || counts["send"] != 1 || len(jobs) != 2 || jobs[0].Tools != link.MemberSendTools || jobs[1].Tools != link.MemberSendTools {
+			tools := link.MemberSendTools
+			if notificationSend {
+				tools = link.NotificationSendTools
+				if counts["proof"] != 3 {
+					t.Fatal("expected only Room instruction, target group and human confirmation")
+				}
+			}
+			if counts["propose_send"] != 1 || counts["send_approved"] != 1 || counts["send"] != 1 || len(jobs) != 2 || jobs[0].Tools != tools || jobs[1].Tools != tools {
 				t.Fatal("missing proposal, send or formal publication")
 			}
 			return

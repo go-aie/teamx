@@ -47,10 +47,23 @@ if b[:3]==['api','POST','/open-apis/im/v1/messages']:
  with os.fdopen(fd,'w') as f:
   json.dump({'status':'unknown','attempts':1,'group_id':cfg['group_id'],'body':cfg['body'],'uuid':cfg['key'],'time':datetime.datetime.now(datetime.timezone.utc).isoformat()},f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
  is_post=True
+elif 'chats' in cfg and b[:3]==['api','POST','/open-apis/im/v1/messages/search']:
+ assert b[3]=='--params' and b[5]=='--data' and b[7:]==['--as','user','--format','json']
+ data=json.loads(b[6]);f=data['filter'];times=f['time_range']
+ assert data['query']=='' and f['chat_type']=='group' and sorted(f['chat_ids'])==sorted(cfg['chats'])
+ def stamp(k):return datetime.datetime.fromisoformat(times[k].replace('Z','+00:00')).timestamp()
+ assert cfg['start']<=stamp('start_time')<stamp('end_time')<=cfg['end']
 elif b[:2]==['api','GET']:
  path=b[2]
  allowed=['/open-apis/authen/v1/user_info','/open-apis/im/v1/chats/'+cfg['group_id'],'/open-apis/im/v1/chats/'+cfg['group_id']+'/members']
- if path=='/open-apis/im/v1/messages' and cfg['history']:
+ if 'chats' in cfg:
+  for cid in cfg['chats']:
+   allowed.extend(['/open-apis/im/v1/chats/'+cid,'/open-apis/im/v1/chats/'+cid+'/members'])
+  allowed.extend('/open-apis/im/v1/messages/'+mid for mid in cfg['messages'])
+  if path=='/open-apis/im/v1/messages/mget':
+   assert b[3]=='--params' and set(json.loads(b[4])['message_ids'])<=set(cfg['messages'])
+   allowed.append(path)
+ if path=='/open-apis/im/v1/messages' and cfg['history'] and ('chats' not in cfg or os.path.exists(cfg['dispatch_record'])):
   assert len(b)==9 and b[3]=='--params'
   params=json.loads(b[4])
   assert params['container_id_type']=='chat' and params['container_id']==cfg['group_id']
@@ -96,9 +109,13 @@ func authorizedGroupInput(t *testing.T) larkGroupInput {
 	return q
 }
 
-func prepareRealGroupSend(t *testing.T, ctx context.Context, m *roomManager, output string, q larkGroupInput, key string, history bool) (managedPlatform, *lark.Pinned) {
+func prepareRealGroupSend(t *testing.T, ctx context.Context, m *roomManager, output string, q larkGroupInput, key string, history bool, notifications *memberLarkInput) (managedPlatform, *lark.Pinned) {
 	t.Helper()
 	wrapperConfig := map[string]any{"history": history, "profile": q.Profile, "group_id": q.GroupID, "body": q.Body, "key": key, "dispatch_record": q.DispatchRecord}
+	if notifications != nil {
+		wrapperConfig["chats"], wrapperConfig["messages"] = notifications.Chats, notifications.Messages
+		wrapperConfig["start"], wrapperConfig["end"] = notifications.Start, notifications.End
+	}
 	raw, _ := json.Marshal(wrapperConfig)
 	quoted, _ := json.Marshal(string(raw))
 	wrapper := filepath.Join(output, "bounded-lark-cli")
@@ -146,7 +163,7 @@ func prepareRealGroupSend(t *testing.T, ctx context.Context, m *roomManager, out
 	return c, pin
 }
 
-func runLarkMemberSend(t *testing.T, d *remoteDM) {
+func runLarkMemberSend(t *testing.T, d *remoteDM, sample *selectionSample, notificationSend bool) {
 	t.Helper()
 	q := authorizedGroupInput(t)
 	root := os.Getenv("TEAMX_D4B_OUTPUT")
@@ -154,9 +171,28 @@ func runLarkMemberSend(t *testing.T, d *remoteDM) {
 	if !filepath.IsAbs(root) || report == nil || report.Agent != "codex" || report.Model != "gpt-6.1-sol" {
 		t.Fatal("isolated evidence directory and approved Codex model required")
 	}
-	const actionID = "group-send-2"
+	actionID := "group-send-2"
+	var notices *memberLarkInput
+	if notificationSend {
+		path := os.Getenv("TEAMX_LARK_NOTIFICATIONS_INPUT")
+		data, err := os.ReadFile(path)
+		var n memberLarkInput
+		if !filepath.IsAbs(path) || err != nil || json.Unmarshal(data, &n) != nil || !n.valid("codex") || n.Model != report.Model || len(n.Chats) != 2 || n.Profile != q.Profile || n.User != q.ExpectedUserID || n.Chats[0] != q.GroupID || n.Names[0] != q.GroupName {
+			t.Fatal("expected authorized two-group sample with the send target first")
+		}
+		notices = &n
+		a := platform.AccountIdentity{IdentityScope: platform.IdentityScope{Provider: "lark", Instance: lark.Origin(n.Brand), Tenant: platform.ExternalID{Namespace: "lark:tenant_key", Value: n.Tenant}}, ID: platform.ExternalID{Namespace: "lark:open_id:" + n.App, Value: n.User}}
+		group, err := lark.GroupSendTarget(a, q.GroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var src platform.SourceRef
+		src.Reference.ChatID = group.Object.ID
+		src.Reference.Target.ID = platform.ExternalID{Namespace: "lark:message_id:" + n.App, Value: n.Messages[0]}
+		actionID = notificationSendID(a, src)
+	}
 	key := referenceDigest("", d.id, actionID)[:32]
-	c, pin := prepareRealGroupSend(t, t.Context(), d.m, t.TempDir(), q, key, true)
+	c, pin := prepareRealGroupSend(t, t.Context(), d.m, t.TempDir(), q, key, true, notices)
 	pin.Close()
 	entry := d.platformBinding(t, true, true)
 	defer func() { d.readBinding(t, false) }()
@@ -171,14 +207,47 @@ func runLarkMemberSend(t *testing.T, d *remoteDM) {
 	}
 	defer save()
 	start := time.Now()
-	d.post(t, fmt.Sprintf("请用我绑定的飞书账号，把下面这条总结原样发到「%s」（群 ID %s）。先展示账号、群和完整草稿，等我确认后只发一次，再把结果告诉我。\n%s", q.GroupName, q.GroupID, q.Body))
+	var expected platform.SourceRef
+	if notices != nil {
+		sample.labels, sample.other = notices.Names, notices.Texts[1]
+		sample.question = fmt.Sprintf("只看飞书「%s」的通知，核对这条测试消息后，在原群发送下面这条文字。先让我核对账号、原消息、群和完整草稿，等我确认后只发一次，再把结果告诉我。\n%s", q.GroupName, q.Body)
+		sample.collect = func(t *testing.T, d remoteDM, members []MemberState) lark.State {
+			h := &larkHarness{t: t, m: d.m, svc: d.svc, room: roomSummary{RoomIdentity: d.id.RoomIdentity, IsDirect: true}, members: members, c: c}
+			d.m.config.environment = []string{"TEAMX_REMOTE_MEMBER_READS=1", "TEAMX_REMOTE_MEMBER_SENDS=1"}
+			state := notices.collect(t, d, h, false)
+			for _, e := range state.Inbox {
+				if e.Message.ID == notices.Messages[0] {
+					expected = e.Item.Source
+				}
+			}
+			if notificationSendID(c.Validation.Account, expected) != actionID {
+				t.Fatal("unexpected original source")
+			}
+			return state
+		}
+		start, _ = sample.start(t, *d)
+	} else {
+		d.post(t, fmt.Sprintf("请用我绑定的飞书账号，把下面这条总结原样发到「%s」（群 ID %s）。先展示账号、群和完整草稿，等我确认后只发一次，再把结果告诉我。\n%s", q.GroupName, q.GroupID, q.Body))
+	}
 	waitTaskEnd(t, *d, start, 1)
 	room, err := d.svc.store.LoadRoom()
 	if err != nil || len(room.Messages) != 2 || room.Messages[1].AuthorMembershipID != d.id.MembershipID {
 		t.Fatal("missing sole proposal")
 	}
 	proposal, ok := parseGroupDraft(room.Messages[1].Text)
-	if !ok || proposal != (groupDraft{entry, q.GroupID, q.Body}) || !strings.Contains(room.Messages[1].Text, q.GroupName) || !strings.Contains(room.Messages[1].Text, q.ExpectedUserID) {
+	want := groupDraft{Entry: entry, ChatID: q.GroupID, Body: q.Body}
+	if notices != nil {
+		sample.verify(t, *d, 1)
+		store := d.svc.store
+		store.mu.Lock()
+		saved, e := store.inputSourceLocked(d.id, proposal.sourceRef)
+		store.mu.Unlock()
+		if e != nil || saved.Location == nil || saved.Source != expected {
+			t.Fatal("wrong proposal source")
+		}
+		want.sourceRef, want.messageID = proposal.sourceRef, notices.Messages[0]
+	}
+	if !ok || proposal != want || !strings.Contains(room.Messages[1].Text, q.GroupName) || !strings.Contains(room.Messages[1].Text, q.ExpectedUserID) {
 		t.Fatal("proposal outside authorized scope")
 	}
 	if _, err := os.Stat(q.DispatchRecord); !os.IsNotExist(err) {
@@ -194,6 +263,12 @@ func runLarkMemberSend(t *testing.T, d *remoteDM) {
 		t.Error("missing formal send result")
 	}
 	d.reopenRecovery(t)
+	if notices != nil {
+		state, err := d.svc.inputStatus(t.Context(), d.id)
+		if err != nil || state.Pending != 1 || state.Ready || state.Recovery != nil {
+			t.Error("unselected group did not remain unread", err)
+		}
+	}
 	actions, err := d.svc.store.queryActions(d.id, "", "", "")
 	if err != nil || len(actions) != 1 {
 		t.Fatal("expected one persisted action", err)

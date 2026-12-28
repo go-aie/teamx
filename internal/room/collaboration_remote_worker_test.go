@@ -442,6 +442,7 @@ func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy
 		c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
 		// Production offers all supported protocols on the connection.
 		c.RunningInput, c.CodexRecovery = true, true
+		c.NotificationSend = true
 		c.MemberSend, c.MemberRead, c.MemberRecovery, c.MemberResume = true, true, true, true
 	}
 	c.Execute = execute

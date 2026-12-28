@@ -45,6 +45,9 @@ func (t deviceTurn) recoverCodexPage(f opener, j link.Job, dir string) (agent.Fa
 }
 
 func (t deviceTurn) definitions() []membertools.Definition {
+	if t.tools == link.NotificationSendTools {
+		return membertools.RoomNotificationSendV1()
+	}
 	if t.tools == link.MemberSendTools {
 		return membertools.RoomSendV1()
 	}

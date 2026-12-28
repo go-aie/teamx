@@ -86,7 +86,9 @@ Server 为主动选择只读查询的新私信协商 `room-read/v1`，在文本�
 
 另行开启[逐次确认发送](lark.zh.md#远程-codex-私信逐次确认群消息)的 Codex 新私信使用 `room-send/v1`。Worker 须同时声明查询和发送能力。沿用 Room 页输入，增加 `propose_send`、`send_approved` 和 `check_send`。Server 核对实际草稿和下一条人类确认，按原操作和授权办理。已有只读会话不升级。
 
-**普通成员的执行权限。** 使用新版 TeamX Worker 时，`room-text/v1`、`room-read/v1` 和 `room-send/v1` 都只通过受管工具办理任务。[适配器](../builtin/agents/codex/factory.go)在直接交付和主动读取时都禁用 Shell 等原生工具，新建和恢复线程均核对只读沙箱。工作放行后，[工作回合](../builtin/agents/codex/server.go)仍使用只读权限和空执行环境，只接通本轮获准的工具。Code Mode 的 `exec` 可调用这些工具。需要修改文件、运行脚本或测试时，选择[代码协作 Worker](scion.zh.md)。设备预检和协作任务保留各自的命令权限。
+首轮前另行启用[通知触发办理](lark.zh.md#通知触发办理)的发送私信协商 `room-notification-send/v1`。当前仅限 Codex 0.179.0。选读和原会话续选沿用 Inbox 与 Work 的证明。`propose_send` 接收已选消息的 `source_ref` 和正文，Server 确定原账号和群。草稿和发送均要核对原消息及当前订阅，停用订阅后原工具名仍可见，旧草稿不能发送。
+
+**普通成员的执行权限。** 使用新版 TeamX Worker 时，`room-text/v1`、`room-read/v1`、`room-send/v1` 和 `room-notification-send/v1` 都只通过受管工具办理任务。[适配器](../builtin/agents/codex/factory.go)在直接交付和主动读取时都禁用 Shell 等原生工具，新建和恢复线程均核对只读沙箱。工作放行后，[工作回合](../builtin/agents/codex/server.go)仍使用只读权限和空执行环境，只接通本轮获准的工具。Code Mode 的 `exec` 可调用这些工具。需要修改文件、运行脚本或测试时，选择[代码协作 Worker](scion.zh.md)。设备预检和协作任务保留各自的命令权限。
 
 权限限制由设备端执行。隔离实测覆盖 macOS arm64 上的 Codex 0.179.0。接手旧可写线程时，模型仍可能看到 `apply_patch`，但调用时会因没有执行环境而失败。其他版本沿用相同限制，线程权限不符时停止。升级或回退前先暂停相关新派发，由原实例核对在途操作、退出和业务回执。结果未知时保留原记录，避免重复执行。
 

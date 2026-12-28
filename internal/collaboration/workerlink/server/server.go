@@ -497,6 +497,7 @@ func (p *Proxy) ServeDevice(w http.ResponseWriter, r *http.Request, origin strin
 	q.ClaudeRunning = r.Header.Get(workerlink.ClaudeRunningInputHeader) == workerlink.ClaudeRunningInput
 	q.RunningInput = r.Header.Get(workerlink.RunningInputHeader) == workerlink.CodexRunningInput
 	q.MemberInbox = r.Header.Get(workerlink.MemberInboxHeader) == workerlink.RoomInbox
+	q.NotificationSend = r.Header.Get(workerlink.NotificationSendHeader) == workerlink.NotificationSendTools
 	q.MemberSend = r.Header.Get(workerlink.MemberSendHeader) == workerlink.MemberSendTools
 	q.MemberRead = r.Header.Get(workerlink.MemberReadHeader) == workerlink.MemberReadTools
 	state, status := p.handleAt(r.Context(), origin, workerlink.Fingerprint(key), strings.TrimPrefix(r.URL.Path, workerlink.Prefix), q)

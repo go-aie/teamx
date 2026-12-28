@@ -26,7 +26,7 @@ func TestMemberGroupSendGrant(t *testing.T) {
 
 func TestGroupDraftConfirmation(t *testing.T) {
 	id := MemberIdentity{AgentID: "assistant", MembershipID: "active"}
-	q := groupDraft{"account", "oc_group", "第一行\n正文\n第二行"}
+	q := groupDraft{Entry: "account", ChatID: "oc_group", Body: "第一行\n正文\n第二行"}
 	text := q.render(platform.TargetResolution{AccountLabel: "user", TargetLabel: "group"})
 	request := RoomMessage{Author: humanCaller.Author, Seq: 1, CreatedAt: time.Now(), Text: "发给群"}
 	draft := RoomMessage{Author: agentCallerIdentity(id).Author, AuthorMembershipID: id.MembershipID, Seq: 2, Text: text}
@@ -59,6 +59,19 @@ func TestGroupDraftConfirmation(t *testing.T) {
 			t.Fatal(change, got, ok)
 		}
 	}
+	// A notice can wake the member before the first human message.
+	base.Messages = []RoomMessage{draft, confirm}
+	base.Messages[0].Seq, base.Messages[1].Seq, base.LatestSeq = 1, 2, 2
+	base.Members[0].ReadThrough = 2
+	if _, _, ok := approvedDraft(base, id); ok {
+		t.Fatal("manual draft without a human request")
+	}
+	notice := q
+	notice.messageID, notice.sourceRef = "om_task", referenceDigest("src_", "selected")
+	base.Messages[0].Text = notice.render(platform.TargetResolution{AccountLabel: "user", TargetLabel: "group"})
+	if _, got, ok := approvedDraft(base, id); !ok || got != notice {
+		t.Fatal("notification draft without preceding Room input", got)
+	}
 	g := memberReadGrant{id: "account", revision: 1, action: 1}
 	key := draftID(id, 1, text, "policy", &g)
 	if key == draftID(id, 1, text+"!", "policy", &g) || key == draftID(id, 1, text, "new policy", &g) || key == draftID(id, 3, text, "policy", &g) {
@@ -67,5 +80,19 @@ func TestGroupDraftConfirmation(t *testing.T) {
 	g.revision++
 	if key == draftID(id, 1, text, "policy", &g) {
 		t.Fatal("proposal survived reauthorization")
+	}
+}
+
+func TestNotificationSendIdentity(t *testing.T) {
+	a := platform.AccountIdentity{ID: platform.ExternalID{Value: "ou_actor"}}
+	src := platform.SourceRef{SubscriptionID: "first", ItemKey: "revision1", Reference: platform.NotificationReference{ChatID: platform.ExternalID{Value: "oc_chat"}, Target: platform.ObjectReference{ID: platform.ExternalID{Value: "om_task"}}}}
+	id := notificationSendID(a, src)
+	src.SubscriptionID, src.ItemKey = "next", "revision2"
+	if !safeMembershipID(id) || notificationSendID(a, src) != id {
+		t.Fatal("same native message did not retain its action")
+	}
+	src.Reference.Target.ID.Value = "om_other"
+	if notificationSendID(a, src) == id {
+		t.Fatal("distinct message suppressed")
 	}
 }

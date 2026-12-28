@@ -333,7 +333,7 @@ func (c *remoteComponent) memberAuthorized(ctx context.Context) error {
 
 func (t *remoteTurn) memberCall(ctx context.Context, e link.Event) (link.Reply, error) {
 	var reply link.Reply
-	if e.Kind != "cli" || !e.ValidForTools(t.state.Tools) || !t.confirmed || t.more {
+	if e.Kind != "cli" || !e.ValidForTools(t.state.jobTools()) || !t.confirmed || t.more {
 		return reply, ErrIdentity
 	}
 	s := t.input()
@@ -462,6 +462,13 @@ func (t *remoteTurn) prepareMember(ctx context.Context, job *link.Job) error {
 		return link.ErrAuthorization
 	}
 	caps := t.state.threadInput(status.MemberInput())
+	if t.memberSends && t.input().private != nil {
+		if !caps.NotificationSend {
+			return errors.New("通知办理需要支持该能力的 Worker 和新会话，请保留原工作并核对会话")
+		}
+		t.state.CodexInbox = true
+	}
+	job.Tools = t.state.jobTools()
 	saved := t.state.Page
 	if saved != nil && saved.Interrupted != nil && saved.Work == t.input().inputWorkID() {
 		return t.prepareInterruptedWork(ctx, job, t.state)

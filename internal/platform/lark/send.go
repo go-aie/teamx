@@ -200,6 +200,27 @@ func (p *Pinned) SendText(ctx context.Context, target platform.TargetIdentity, b
 	return wire.Data.ID, nil
 }
 
+// CheckGroupSource reuses the search revision, including the native
+// update time and mentions. A matching excerpt cannot prove freshness.
+func CheckGroupSource(ctx context.Context, reader MessageReader, account platform.AccountIdentity, target platform.TargetIdentity, src platform.SourceRef) error {
+	ref := src.Reference
+	if reader == nil || !validSendIdentity(target, account) || target.Object.Type != "chat" || target.Object.ID != ref.ChatID ||
+		src.Provider != account.Provider || src.Instance != account.Instance || src.Tenant != target.Tenant || !ref.Valid() ||
+		ref.AccountTenant != account.Tenant || ref.RecipientID != account.ID || ref.Target.ID.Namespace != nativeNamespace(account, "message_id") {
+		return platform.ErrReference
+	}
+	msg, err := reader.Message(ctx, account, ref.Target.ID.Value)
+	if err != nil {
+		return err
+	}
+	binding := Binding{Account: account}
+	if !msg.valid() || msg.Type != "text" || msg.Deleted ||
+		sourceRef(State{Binding: binding, SubscriptionID: src.SubscriptionID}, msg, RevisionKey(binding, msg), Chat{TenantKey: target.Tenant.Value}) != src {
+		return platform.ErrReference
+	}
+	return nil
+}
+
 func matchesSentText(m Message, account platform.AccountIdentity, chatID, body string) bool {
 	var text struct {
 		Text string `json:"text"`

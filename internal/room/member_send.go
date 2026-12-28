@@ -52,6 +52,22 @@ type memberSendScope struct {
 	device string
 	grant  *memberReadGrant
 	check  func(context.Context) error
+	source *platform.SourceRef
+	target platform.TargetIdentity
+}
+
+func (m *roomManager) sendEntry(id, generation string, account platform.AccountIdentity) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	file, err := m.platforms.Load()
+	if err == nil {
+		for _, p := range file.Platforms {
+			if p.ID == id && p.Generation == generation && p.Validation.Account == account {
+				return p.ToolEntryID
+			}
+		}
+	}
+	return ""
 }
 
 func (t *remoteTurn) sendContext(ctx context.Context, entry string) (context.Context, toolsRequest, error) {
@@ -70,22 +86,34 @@ func (t *remoteTurn) sendContext(ctx context.Context, entry string) (context.Con
 }
 
 type groupDraft struct {
-	Entry  string `json:"entry"`
-	ChatID string `json:"chat_id"`
-	Body   string `json:"body"`
+	Entry                string `json:"entry"`
+	ChatID               string `json:"chat_id"`
+	Body                 string `json:"body"`
+	sourceRef, messageID string
 }
 
 // Keep the draft in the ordinary durable Room publication. Its server-only
 // client ID commits to the exact rendering, preceding input, account grant
 // and policy. A lookalike from send(text) has a different ID.
 func (q groupDraft) render(r platform.TargetResolution) string {
-	return fmt.Sprintf("请核对以下群消息。要以此账号发送一次，请单独输入「确认发送」。\n\n```text\n%s %s\n账号 %q (%s)\n群名 %q\n正文\n%s\n```", q.Entry, q.ChatID, r.AccountLabel, r.Account.ID.Value, r.TargetLabel, q.Body)
+	var source string
+	if q.sourceRef != "" {
+		source = fmt.Sprintf("原消息 %s %s\n", q.messageID, q.sourceRef)
+	}
+	return fmt.Sprintf("请核对以下群消息。要以此账号发送一次，请单独输入「确认发送」。\n\n```text\n%s %s\n%s账号 %q (%s)\n群名 %q\n正文\n%s\n```", q.Entry, q.ChatID, source, r.AccountLabel, r.Account.ID.Value, r.TargetLabel, q.Body)
 }
 func parseGroupDraft(text string) (groupDraft, bool) {
 	var q groupDraft
 	_, block, ok := strings.Cut(text, "\n```text\n")
 	first, rest, line := strings.Cut(block, "\n")
 	q.Entry, q.ChatID, _ = strings.Cut(first, " ")
+	if text, notice := strings.CutPrefix(rest, "原消息 "); notice {
+		line, _, _ := strings.Cut(text, "\n")
+		q.messageID, q.sourceRef, _ = strings.Cut(line, " ")
+		if !validOpaqueRef(q.sourceRef, "src_") || !validText(q.messageID) {
+			return groupDraft{}, false
+		}
+	}
 	_, body, found := strings.Cut(rest, "\n正文\n")
 	var okEnd bool
 	q.Body, okEnd = strings.CutSuffix(body, "\n```")
@@ -99,11 +127,33 @@ func draftID(id MemberIdentity, seq uint64, text, token string, g *memberReadGra
 }
 func (t *remoteTurn) proposeSend(ctx context.Context, args []byte) (string, string, error) {
 	var q groupDraft
-	if inputstream.ValidateRequest(args) != nil || inputstream.StrictDecode(args, &q) != nil || !q.valid() {
+	s := t.input()
+	var src *platform.SourceRef
+	if t.state.jobTools() == link.NotificationSendTools {
+		var proposal struct {
+			Source string `json:"source_ref"`
+			Body   string `json:"body"`
+		}
+		if inputstream.ValidateRequest(args) != nil || inputstream.StrictDecode(args, &proposal) != nil || !validOpaqueRef(proposal.Source, "src_") {
+			return "", "", errors.New("No proposal posted. Supply source_ref from one selected notification and body only.")
+		}
+		src = s.groupSendSource(proposal.Source, true)
+		if src == nil {
+			return "", "", errGroupSourceChanged
+		}
+		b := s.private.binding
+		q = groupDraft{Entry: t.manager.sendEntry(b.PlatformID, b.Generation, b.Account), ChatID: src.Reference.ChatID.Value, Body: proposal.Body, sourceRef: proposal.Source, messageID: src.Reference.Target.ID.Value}
+		if !q.valid() {
+			return "", "", errors.New("No proposal posted. Check the original account grant and supply plain text up to 4096 bytes without code fences.")
+		}
+	} else if inputstream.ValidateRequest(args) != nil || inputstream.StrictDecode(args, &q) != nil || !q.valid() {
 		return "", "", errors.New("No proposal posted. Supply entry, chat_id and plain text up to 4096 bytes without code fences.")
 	}
 	ctx, req, err := t.sendContext(ctx, q.Entry)
 	if err != nil {
+		if src != nil {
+			return "", "", errGroupSourceChanged
+		}
 		return "", "", errors.New("No proposal posted. Select the exact group_send entry from tools_list.")
 	}
 	g := req.memberRead
@@ -111,12 +161,27 @@ func (t *remoteTurn) proposeSend(ctx context.Context, args []byte) (string, stri
 	if err != nil {
 		return "", "", errors.New("No proposal posted. Check the exact group chat_id.")
 	}
-	s := t.input()
+	if src != nil {
+		if !s.bindGroupSource(ctx, target, src) {
+			return "", "", errGroupSourceChanged
+		}
+		id := notificationSendID(g.account, *src)
+		actions, err := s.storage.store.queryActions(t.member, id, "", "")
+		if err != nil {
+			return "", "", err
+		}
+		if len(actions) != 0 {
+			return "", "", fmt.Errorf("No proposal posted. This message already has an action. Use check_send with id %s. Do not resend.", id)
+		}
+	}
 	room, err := s.storage.store.LoadRoom()
-	if err != nil || len(room.Messages) == 0 || !validHumanEvidence(room.Messages[len(room.Messages)-1]) {
+	if err != nil || src == nil && (len(room.Messages) == 0 || !validHumanEvidence(room.Messages[len(room.Messages)-1])) {
 		return "", "", errors.New("No proposal posted. Wait for a new human request.")
 	}
 	view, err := t.manager.resolveActionTarget(ctx, apiRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, actionResolveRequest{TurnNumber: s.execution.Turn, Locator: platform.TargetLocator{Candidate: &target}})
+	if errors.Is(err, errGroupSourceChanged) {
+		return "", "", err
+	}
 	r := view.Resolution
 	if err != nil || r.Target == nil || !sameNativeTarget(*r.Target, target) || r.Account != g.account || view.TargetRef != targetReference(t.member, target) || !validText(r.TargetLabel) || strings.Contains(r.TargetLabel+r.AccountLabel, "```") {
 		return "", "", errors.New("No proposal posted. Cannot verify the original group and account. Do not switch targets.")
@@ -136,13 +201,12 @@ func (t *remoteTurn) proposeSend(ctx context.Context, args []byte) (string, stri
 
 func approvedDraft(room RoomSnapshot, id MemberIdentity) (RoomMessage, groupDraft, bool) {
 	n := len(room.Messages)
-	if !room.IsDirect || room.RoomIdentity != id.RoomIdentity || n < 3 {
+	if !room.IsDirect || room.RoomIdentity != id.RoomIdentity || n < 2 {
 		return RoomMessage{}, groupDraft{}, false
 	}
 	draft, human := room.Messages[n-2], room.Messages[n-1]
 	if !validHumanEvidence(human) || human.Text != "确认发送" || human.ReplyTo != 0 || len(human.Attachments) != 0 || human.Seq != room.LatestSeq ||
-		!draft.ordinary() || draft.Author != agentCallerIdentity(id).Author || draft.AuthorMembershipID != id.MembershipID || draft.Seq+1 != human.Seq ||
-		!validHumanEvidence(room.Messages[n-3]) {
+		!draft.ordinary() || draft.Author != agentCallerIdentity(id).Author || draft.AuthorMembershipID != id.MembershipID || draft.Seq+1 != human.Seq {
 		return RoomMessage{}, groupDraft{}, false
 	}
 	if !memberEligible(room.Members, id.AgentID, id.MembershipID, func(v MemberState) bool {
@@ -151,7 +215,7 @@ func approvedDraft(room RoomSnapshot, id MemberIdentity) (RoomMessage, groupDraf
 		return RoomMessage{}, groupDraft{}, false
 	}
 	q, ok := parseGroupDraft(draft.Text)
-	return draft, q, ok
+	return draft, q, ok && (q.sourceRef != "" || n >= 3 && validHumanEvidence(room.Messages[n-3]))
 }
 
 func (t *remoteTurn) memberSend(ctx context.Context, name string, args []byte) link.Reply {
@@ -192,6 +256,16 @@ func (t *remoteTurn) memberSend(ctx context.Context, name string, args []byte) l
 	if err != nil {
 		return changed
 	}
+	actionID := fmt.Sprintf("group-send-%d", draft.Seq)
+	reason := "用户确认单群发送草稿 " + draft.ClientMessageID
+	if q.sourceRef != "" {
+		src := s.groupSendSource(q.sourceRef, false)
+		if src == nil || src.Reference.Target.ID.Value != q.messageID || !s.bindGroupSource(ctx, target, src) {
+			return link.Reply{Failure: errGroupSourceChanged.Error()}
+		}
+		actionID = notificationSendID(g.account, *src)
+		reason += " 原消息 " + q.messageID + " " + q.sourceRef
+	}
 	ref := targetReference(t.member, target)
 	store.mu.Lock()
 	saved, err := store.loadActionTargetLocked(t.member, ref)
@@ -216,12 +290,15 @@ func (t *remoteTurn) memberSend(ctx context.Context, name string, args []byte) l
 	}
 	action := referenceActionRequest{
 		followupCommand: followupCommand{TurnNumber: s.execution.Turn},
-		ID:              fmt.Sprintf("group-send-%d", draft.Seq), TargetRef: ref,
+		ID:              actionID, TargetRef: ref,
 		Operation: platform.OperationMessageSend, Input: ActionInput{Body: q.Body},
 		PolicyToken: policy.PolicyToken,
-		Authority:   referenceActionAuthority{RoomSeq: room.LatestSeq, Reason: "用户确认单群发送草稿 " + draft.ClientMessageID},
+		Authority:   referenceActionAuthority{RoomSeq: room.LatestSeq, Reason: reason},
 	}
 	receipt, err := t.manager.executeReferenceAction(ctx, apiRequest{ServiceInfo: req.ServiceInfo, Caller: req.Caller}, action)
+	if errors.Is(err, errGroupSourceChanged) {
+		return link.Reply{Failure: err.Error()}
+	}
 	if err != nil {
 		return link.Reply{Failure: "Send not confirmed for " + action.ID + ". Stop. Use check_send to inspect the latest saved action. Never resubmit."}
 	}
@@ -251,18 +328,7 @@ func (t *remoteTurn) checkSend(ctx context.Context, id string) link.Reply {
 		return denied
 	}
 	m := t.manager
-	m.mu.Lock()
-	file, err := m.platforms.Load()
-	m.mu.Unlock()
-	if err != nil {
-		return denied
-	}
-	var entry string
-	for _, p := range file.Platforms {
-		if p.ID == a.Access.PlatformID && p.Generation == a.Access.Generation && p.Validation.Account == a.Access.Account {
-			entry = p.ToolEntryID
-		}
-	}
+	entry := m.sendEntry(a.Access.PlatformID, a.Access.Generation, a.Access.Account)
 	ctx, req, err := t.sendContext(ctx, entry)
 	if err != nil {
 		return denied

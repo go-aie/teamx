@@ -39,6 +39,7 @@ const MemberCapability = "codex-member/r0"
 const PublicationUnknown = "Publication outcome unknown. Stop and reconcile the original message before continuing."
 
 const MemberTools = "room-text/v1"
+const NotificationSendTools = "room-notification-send/v1"
 const MemberSendTools = "room-send/v1"
 const MemberReadTools = "room-read/v1"
 
@@ -105,7 +106,7 @@ func (s Scope) AllowsJob(j Job) bool {
 		return false
 	}
 	if j.Inbox != nil {
-		if !s.Members || j.Member == "" || j.Tools != "" || !j.BriefActivity || len(*j.Inbox) > 32<<10 {
+		if !s.Members || j.Member == "" || j.Tools != "" && j.Tools != NotificationSendTools || !j.BriefActivity || len(*j.Inbox) > 32<<10 {
 			return false
 		}
 		if *j.Inbox == "" {
@@ -116,8 +117,14 @@ func (s Scope) AllowsJob(j Job) bool {
 			return false
 		}
 	}
-	if j.Tools != "" && (j.Tools != MemberReadTools && (j.Tools != MemberSendTools || j.Backend != "") || !s.Members || j.Member == "" || !j.BriefActivity) {
-		return false
+	if j.Tools != "" {
+		send := j.Tools == MemberSendTools || j.Tools == NotificationSendTools
+		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && (!send || j.Backend != "") {
+			return false
+		}
+		if j.Recovery != nil && !(j.Tools == NotificationSendTools && j.SelectionRecovery() && j.Resume) {
+			return false
+		}
 	}
 	if r := j.Recovery; r != nil {
 		// The original transfer contract has an implicit pending exit.
@@ -139,7 +146,7 @@ func (s Scope) AllowsJob(j Job) bool {
 		} else if !r.Released && (r.OriginalBody != "" || r.OriginalRole != "" || j.Backend != Claude && !j.Resume) {
 			return false
 		}
-		if j.Tools != "" || j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
+		if j.Previous != nil || !validGeneration(r.Generation) || (r.Generation == j.Binding.Generation) != j.Resume ||
 			len(r.Operation) != 26 || r.Operation == j.ID || len(r.Call) != 26 || (r.Call == j.Call) != (j.Resume && !r.Released) || r.Work == "" || !validDigest(r.Request) || !validDigest(r.ContextDigest) {
 			return false
 		}
@@ -539,10 +546,10 @@ func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
 		return running && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
 	}
 	if e.Kind == "inbox_done" || e.Kind == "inbox_page" {
-		return selection && inbox && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
+		return selection && inbox && (tools == "" || tools == MemberTools || tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
 	}
 	if e.Kind == "inbox_read" || e.Kind == "inbox_list" || e.Kind == "inbox_authorize" {
-		return (inbox || running && e.Kind == "inbox_read") && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
+		return (inbox || running && e.Kind == "inbox_read") && (tools == "" || tools == MemberTools || inbox && tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
 	}
 	if inbox && e.Kind == "page" {
 		return false
@@ -569,7 +576,8 @@ func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
 	case "page", "proof":
 		return len(e.Call) == 26 && len(e.Body) <= 4<<20
 	case "cli":
-		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (membertools.AllowsRoomTextV1(e.Args[0]) || (tools == MemberReadTools || tools == MemberSendTools) && membertools.IsRead(e.Args[0]) || tools == MemberSendTools && membertools.IsSendAction(e.Args[0]))
+		send := tools == MemberSendTools || tools == NotificationSendTools
+		return len(e.Args) == 1 && e.Call != "" && len(e.Input) <= 128<<10 && (membertools.AllowsRoomTextV1(e.Args[0]) || (tools == MemberReadTools || send) && membertools.IsRead(e.Args[0]) || send && membertools.IsSendAction(e.Args[0]))
 	}
 	return false
 }

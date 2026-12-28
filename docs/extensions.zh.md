@@ -109,6 +109,8 @@ extension.Extension{
 
 远程普通成员的文本订阅默认关闭。来源须同时提供两个纯判断，均不得访问 `RuntimeHost`。`Runtime.SupportsRemoteText` 判断 Room、目标成员和连接是否适用。`Runtime.AcceptRemoteText` 核对原生订阅范围，在实际投递时还会收到待投的 `Item`。Room 另行核对部署选择、成员、设备、订阅版本和账号。混合选读中断后默认只允许原会话续选。新会话接手须另有 `RemoteTextTransfer` 和设备能力，[飞书](lark.zh.md#远程普通成员的群通知)未开放该路径。
 
+[通知触发群发送](lark.zh.md#通知触发办理)还需独立的群发送授权和逐次人类确认。Room 从已接收的通知确定原账号和群，平台动作会话通过 `ActionSession.CheckGroupSource` 重新读取原消息，核对身份、目标和修订。缺少该能力或无法核实时，禁止基于该通知发布草稿或发起发送。查看既有操作结果另走只读核对。
+
 `RuntimeHost` 只提供当前 Provider 的账号快照与当前来源的订阅快照，不提供 manager、Store、写入或直接投递入口。`Account` 含账号身份、代际、版本及 CLI 凭据引用，不含 token。这些方法只能在 `Admit`／`CheckLoaded` 内同步调用；二者在宿主原准入锁内执行，不得等待网络或启动任务。Runner 使用 `StepHost.Read` 得到固定查询 scope，离开准入锁后执行查询，再用 `Commit` 检查保存版本和 scope；不要从 Runner 回调 RuntimeHost。
 
 `State` 自己拥有原生进度、pending、克隆、校验与确认转换。每个 Item 固定路由与配置版本，使用稳定 `DeliveryID`；仅在正式 Inbox 收件持久完成后，TeamX 调用 `Acknowledge`。订阅 ID 沿用现有投递合同的 **32 位小写十六进制值**，不能用显示名称代替。取消必须等待查询退出；不要把 context 取消当作底层工作已经完成。

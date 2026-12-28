@@ -27,13 +27,13 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(ClaudeRunningInputHeader) != ClaudeRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(MemberSendHeader) != MemberSendTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
+		if dec.Decode(&old) != nil || old.Hello == nil || old.Hello.MemberTools != MemberTools || r.Header.Get(WorkRecoveryHeader) != RoomWorkRecovery || r.Header.Get(CodexRecoveryHeader) != CodexRecovery || r.Header.Get(RunningInputHeader) != CodexRunningInput || r.Header.Get(ClaudeRunningInputHeader) != ClaudeRunningInput || r.Header.Get(SelectionRecoveryHeader) != PrivateRecovery || r.Header.Get(SelectionHeader) != PrivateInbox || r.Header.Get(MemberInboxHeader) != RoomInbox || r.Header.Get(MemberReadHeader) != MemberReadTools || r.Header.Get(NotificationSendHeader) != NotificationSendTools || r.Header.Get(MemberSendHeader) != MemberSendTools || r.Header.Get(MemberRecoveryHeader) != ClaudeRecovery || r.Header.Get(MemberResumeHeader) != ClaudeRecovery {
 			t.Error("incompatible member handshake")
 		}
 		_ = json.NewEncoder(w).Encode(State{Revision: "text"})
 	}))
 	defer s.Close()
-	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, ClaudeRunning: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberSend: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
+	c := Connector{Origin: s.URL, Client: s.Client(), MemberOffer: MemberOffer{WorkRecovery: true, CodexRecovery: true, RunningInput: true, ClaudeRunning: true, SelectionRecovery: true, MemberSelection: true, MemberInbox: true, MemberRead: true, MemberSend: true, NotificationSend: true, MemberRecovery: true, MemberResume: true}, Hello: Hello{MemberTools: MemberTools, Scope: Scope{PerCollaboration: true}}}
 	for _, action := range []string{"connect", "sync"} {
 		if v, err := c.call(t.Context(), action, Request{Hello: &c.Hello}); err != nil || v.Revision != "text" {
 			t.Fatal(action, err)
@@ -48,6 +48,21 @@ func TestGroupSendRequiresCodexAndBothOffers(t *testing.T) {
 		if q.AllowsInput(report, job) != (q.MemberRead && q.MemberSend) {
 			t.Fatal("send negotiation", q)
 		}
+	}
+	combined := Job{Member: "member", Tools: NotificationSendTools, Inbox: new("{}"), Selection: OptionalInput}
+	q := MemberOffer{MemberInbox: true, MemberSelection: true, SelectionRecovery: true, MemberRead: true, MemberSend: true, NotificationSend: true}
+	if !q.AllowsInput(report, combined) {
+		t.Fatal("missing combined offer")
+	}
+	for _, flag := range []*bool{&q.MemberRead, &q.MemberSend, &q.NotificationSend, &q.MemberInbox, &q.SelectionRecovery, &q.MemberSelection} {
+		*flag = false
+		if q.AllowsInput(report, combined) {
+			t.Fatal("incomplete offer", q)
+		}
+		*flag = true
+	}
+	if q.AllowsInput(&Report{Agent: "codex", Version: "0.180.0"}, combined) {
+		t.Fatal("unverified runtime")
 	}
 	job.Backend = Claude
 	offer := MemberOffer{MemberRead: true, MemberSend: true}
@@ -71,7 +86,7 @@ func TestMemberToolEvent(t *testing.T) {
 			e.Input = "{}"
 		}
 		selection := kind == "inbox_done" || kind == "inbox_page"
-		if e.ValidMemberEvent() || e.ValidForJob(MemberReadTools, true, selection, false) || e.ValidForJob(MemberSendTools, true, selection, false) || !e.ValidForJob(MemberTools, true, selection, false) || selection && e.ValidForJob(MemberTools, true, false, false) {
+		if e.ValidMemberEvent() || e.ValidForJob(MemberReadTools, true, selection, false) || e.ValidForJob(MemberSendTools, true, selection, false) || !e.ValidForJob(NotificationSendTools, true, selection, false) || !e.ValidForJob(MemberTools, true, selection, false) || selection && e.ValidForJob(MemberTools, true, false, false) {
 			t.Fatal("unexpected Inbox access", kind)
 		}
 		e.Args = []string{"send"}
@@ -85,7 +100,7 @@ func TestMemberToolEvent(t *testing.T) {
 	limit := strings.Repeat("x", 128<<10)
 	for _, name := range []string{"propose_send", "send_approved", "check_send"} {
 		event := Event{Kind: "cli", Args: []string{name}, Call: "c", Input: "{}"}
-		if event.ValidMemberEvent() || event.ValidForTools(MemberReadTools) || !event.ValidForTools(MemberSendTools) {
+		if event.ValidMemberEvent() || event.ValidForTools(MemberReadTools) || !event.ValidForTools(MemberSendTools) || !event.ValidForTools(NotificationSendTools) {
 			t.Fatal("unnegotiated send", name)
 		}
 	}
