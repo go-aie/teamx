@@ -159,7 +159,7 @@ func (s *session) inboxResults(rows []record, native bool) (map[string]string, e
 			}
 			if !pending {
 				q, err := inputstream.DecodeStreamRead(b.Input)
-				if b.Type != "tool_use" || b.ID != p.Read.ID || r.Type != "assistant" || native && r.Message.Model != Model || b.Name != "mcp__teamx__inbox_read" || err != nil || q != p.Read.Args {
+				if b.Type != "tool_use" || b.ID != p.Read.ID || r.Type != "assistant" || native && r.Message.Model != Model || b.Name != membertools.MCPPrefix+"inbox_read" || err != nil || q != p.Read.Args {
 					return nil, errProof
 				}
 				pending = true

@@ -373,10 +373,8 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			}
 			notification = "Input directory (JSON):\n" + string(b)
 		}
-		if roomText && !s.backend.isDirect {
-			notification = "Only send(text) publishes to the shared Room. Use @mentions when a specific person needs to act."
-		} else if roomText {
-			notification = "Reply channel for this private conversation: only send(text) reaches the human. Use it once for your answer, even for a short reply. If asked to stay silent, do not send."
+		if roomText {
+			notification = runtime.roomReplyHint(s.backend.isDirect)
 		} else if runtime.input == inputRoomPage {
 			notification = ""
 		}

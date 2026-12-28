@@ -61,10 +61,10 @@ func (s *session) run(ctx context.Context, id, prompt string, bodies []string, r
 		})
 		if len(s.Tools) > 0 {
 			mux.Handle("POST "+route+"/mcp", s.tools(ctx, id, cancel))
-			config, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"teamx": map[string]string{"type": "http", "url": base + "/mcp"}}})
+			config, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{membertools.MCPServer: map[string]string{"type": "http", "url": base + "/mcp"}}})
 			args = append(args, "--mcp-config", string(config), "--allowedTools")
 			for _, d := range s.Tools {
-				args = append(args, "mcp__teamx__"+d.Name)
+				args = append(args, membertools.MCPPrefix+d.Name)
 			}
 		}
 	}
@@ -131,7 +131,7 @@ func (s *session) validRequest(data []byte, bodies []string) bool {
 		return false
 	}
 	for _, d := range s.Tools {
-		if !slices.ContainsFunc(req.Tools, func(t struct{ Name string }) bool { return t.Name == "mcp__teamx__"+d.Name }) {
+		if !slices.ContainsFunc(req.Tools, func(t struct{ Name string }) bool { return t.Name == membertools.MCPPrefix+d.Name }) {
 			return false
 		}
 	}
@@ -211,7 +211,7 @@ func (s *session) forward(ctx context.Context, w http.ResponseWriter, r *http.Re
 }
 
 func (s *session) tools(ctx context.Context, work string, cancel context.CancelCauseFunc) http.Handler {
-	m := server.NewMCPServer("teamx", "1", server.WithToolCapabilities(false))
+	m := server.NewMCPServer(membertools.MCPServer, "1", server.WithToolCapabilities(false))
 	var mu sync.Mutex
 	used := map[string]bool{}
 	for _, d := range s.Tools {

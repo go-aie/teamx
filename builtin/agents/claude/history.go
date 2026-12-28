@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/go-aie/teamx/internal/membertools"
 )
 
 type record struct {
@@ -177,7 +179,7 @@ func pendingCall(rows []record, work, name string, args []byte) (string, error) 
 					return "", errProof
 				}
 				data, _ := json.Marshal(input)
-				if b.Name == "mcp__teamx__"+name && bytes.Equal(data, args) {
+				if b.Name == membertools.MCPPrefix+name && bytes.Equal(data, args) {
 					if id != "" {
 						return "", errProof
 					}
@@ -208,7 +210,7 @@ func (s *session) interruptedSend(rows []record, marker record) string {
 		return ""
 	}
 	last := rows[len(rows)-1]
-	if b := last.singleBlock(); last.Message.ID == "" || b.Type != "tool_use" || b.Name != "mcp__teamx__send" || b.ID == "" {
+	if b := last.singleBlock(); last.Message.ID == "" || b.Type != "tool_use" || b.Name != membertools.MCPPrefix+membertools.Send || b.ID == "" {
 		return ""
 	}
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -242,7 +244,7 @@ func parallelHistory(batch []record) bool {
 	seen := map[string]bool{}
 	for _, r := range batch {
 		b := r.singleBlock()
-		if b.Type != "tool_use" || b.Name != "mcp__teamx__history_list" && b.Name != "mcp__teamx__history_read" || seen[b.ID] {
+		if b.Type != "tool_use" || b.Name != membertools.MCPPrefix+membertools.HistoryList && b.Name != membertools.MCPPrefix+membertools.HistoryRead || seen[b.ID] {
 			return false
 		}
 		seen[b.ID] = true
@@ -261,7 +263,7 @@ func validSibling(use, result record, first, history bool) bool {
 	if history {
 		return r.resultText() != ""
 	}
-	if c.Name != "mcp__teamx__inbox_read" || r.IsError == first {
+	if c.Name != membertools.MCPPrefix+"inbox_read" || r.IsError == first {
 		return false
 	}
 	if first {

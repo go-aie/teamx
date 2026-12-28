@@ -38,6 +38,10 @@ func InboxDescription(name string) string {
 }
 
 const (
+	// MCP clients qualify the logical tool names with the registered server.
+	MCPServer = "teamx"
+	MCPPrefix = "mcp__" + MCPServer + "__"
+
 	Send        = "send"
 	HistoryList = "history_list"
 	HistoryRead = "history_read"

@@ -361,6 +361,15 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 		if j.Inbox == nil || strings.Contains(*j.Inbox, s.other) || strings.Contains(*j.Inbox, s.code) || j.Tools != "" {
 			return fail("invalid discovery")
 		}
+		if s.question == "" {
+			if len(j.Prompt) != 1 || !strings.Contains(j.Prompt[0].Text, "Notification-only wake") || strings.Contains(j.Prompt[0].Text, "Reply channel") {
+				return fail("notification prompted a reply")
+			}
+		} else if j.Backend == link.Claude && j.Recovery == nil {
+			if len(j.Prompt) != 1 || !strings.Contains(j.Prompt[0].Text, "only mcp__teamx__send(text) reaches the human") || !strings.Contains(j.Prompt[0].Text, "If asked to stay silent") {
+				return fail("missing Claude private reply or silence guidance")
+			}
+		}
 		call := j.Call
 		invoke := func(kind, input, body string) link.Reply {
 			e := link.Event{Call: call, Kind: kind, Input: input, Body: body}
