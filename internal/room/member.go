@@ -1147,6 +1147,9 @@ func (m *MemberAgent) startTurn(input UnreadChanged, snapshotSeq, readThrough ui
 			work.state.Turn.Status = "completed"
 			if runErr != nil {
 				work.state.Turn.Status = "failed"
+				if errors.Is(runErr, errMemberDeviceRevoked) {
+					work.state.Turn.Status = "interrupted"
+				}
 				work.state.Turn.Error = runErr.Error()
 			}
 			if ctx.Err() != nil {

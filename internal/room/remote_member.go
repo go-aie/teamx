@@ -100,6 +100,8 @@ func (m *roomManager) memberReadsAvailable() bool {
 }
 func memberDeviceIssue(s server.Status) string {
 	switch {
+	case s.Revoked:
+		return "设备已解除绑定"
 	case !s.Authorized:
 		return "设备授权已失效"
 	case !s.Online:
@@ -257,7 +259,17 @@ func (v remoteSession) completed(s server.Status) bool {
 	if v.Member == "" {
 		return s.Completed(v.Operation, v.Assignment)
 	}
-	return s.Device == v.Device && s.Hello.Host == v.Host && s.Scope.Account == v.Binding.UserID && s.Scope.Space == v.Binding.SpaceID && s.CompletedMember(v.Operation, v.Member, v.Binding.Generation, v.Request)
+	return v.matchesMemberDevice(s) && s.CompletedMember(v.Operation, v.Member, v.Binding.Generation, v.Request)
+}
+
+func (v remoteSession) matchesMemberDevice(s server.Status) bool {
+	return s.Device == v.Device && s.Hello.Host == v.Host && s.Scope.Account == v.Binding.UserID && s.Scope.Space == v.Binding.SpaceID
+}
+
+func (v remoteSession) interrupted(s server.Status) bool {
+	return v.Member != "" && v.Choice.Backend == "" && v.matchesMemberDevice(s) &&
+		s.MatchesRequest(v.Operation, v.Choice.Runtime, v.Request) &&
+		s.InterruptedMember(v.Operation, v.Member, v.Binding.Generation, v.Request)
 }
 func (c *remoteComponent) memberAuthorized(ctx context.Context) error {
 	if ctx.Err() != nil || !c.ready() || c.input == nil {

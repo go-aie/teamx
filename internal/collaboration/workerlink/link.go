@@ -176,6 +176,7 @@ func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]b
 
 type Connector struct {
 	MemberOffer
+	ManagedCodex         bool // Codex Room members have no local execution environment.
 	Runtimes             map[string]Runtime
 	OnIncompatible       func()
 	OnConnection         func(online bool)

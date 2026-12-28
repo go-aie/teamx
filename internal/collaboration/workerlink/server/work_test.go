@@ -987,3 +987,92 @@ func TestRuntimeReconciliation(t *testing.T) {
 		t.Fatal("lost slot or unrelated exit", err)
 	}
 }
+
+// A revoked managed member can no longer affect the Room once the server
+// has joined its handlers. A missing native exit must remain missing.
+func TestManagedMemberRevocation(t *testing.T) {
+	p, c := paired(t)
+	scope := link.Scope{Account: "owner", Space: "test", Execution: true, PerCollaboration: true}
+	p.current.Scope = scope
+	h := link.Hello{Protocol: link.Protocol, Scope: scope, Host: "device", OS: "linux", Arch: "amd64", Adapter: "codex/v1", Capability: link.Execute, MemberTools: link.MemberTools, MaxWorkers: 1}
+	device := link.Fingerprint(c.Key)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, code := p.handle(ctx, device, "connect", link.Request{Session: c.Session, Hello: &h})
+	if code != 200 {
+		t.Fatal(code)
+	}
+	s, code = p.handle(ctx, device, "report", link.Request{Session: c.Session, Revision: s.Revision, Report: &link.Report{Agent: "codex", Version: "test"}})
+	if code != 200 {
+		t.Fatal(code)
+	}
+	b := agent.ExecutionBinding{UserID: scope.Account, SpaceID: scope.Space, MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "dm", RoomInstance: "one"}, AgentID: "A", MembershipID: "a"}, Generation: "first"}
+	j := link.Job{ID: rand.Text(), Binding: b, Member: link.MemberOwner(b), Instructions: "role", Call: rand.Text()}
+	request := link.Digest(j)
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.RunMember(ctx, device, j, func(context.Context, link.Event) (link.Reply, error) {
+			// Revoke inside an accepted callback. The callback still owns the turn.
+			if err := p.Revoke(); err != nil {
+				t.Error(err)
+			}
+			if v := p.Status(); !v.PendingMembers()[j.Member] || !v.Pending(j.ID) || v.InterruptedMember(j.ID, j.Member, b.Generation, request) {
+				t.Error("released live callback")
+			}
+			return link.Reply{Output: "private"}, nil
+		}, func(context.Context) error { return nil })
+		done <- err
+	}()
+	if state, code := p.handle(ctx, device, "wait", link.Request{Session: c.Session, Revision: s.Revision}); code != 200 || len(state.Turns) != 1 {
+		t.Fatal("dispatch", code)
+	}
+	post := func(p *Proxy, e link.Event) int {
+		e.ID, e.Operation = rand.Text(), j.ID
+		data, _ := json.Marshal(e)
+		req := httptest.NewRequest("POST", "https://worker"+link.Prefix+"operation", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+		req.Header.Set("X-Worker-Session", c.Session)
+		if e.Kind == "claim" {
+			req.Header.Set(link.ManagedCodexHeader, link.ManagedCodexMode)
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w.Code
+	}
+	claim := link.Event{Kind: "claim"}
+	call := link.Event{Kind: "cli", Call: "list", Args: []string{"history_list"}, Input: "{}"}
+	if post(p, claim) != 200 {
+		t.Fatal("claim")
+	}
+	// No live callbacks on restart. Losing connectivity or authorization
+	// without a recorded revocation still requires the original receipt.
+	offline, err := Open(p.path, scope)
+	if err != nil || !offline.Status().Pending(j.ID) {
+		t.Fatal("lost offline claim", err)
+	}
+	offline.current.Expires = time.Now().Add(-time.Second)
+	if v := offline.Status(); v.Authorized || !v.Pending(j.ID) || !v.PendingMembers()[j.Member] {
+		t.Fatal("expiry released a claimed job")
+	}
+	if post(p, call) != 401 {
+		t.Fatal("released callback response after revocation")
+	}
+	if err := <-done; !errors.Is(err, link.ErrAuthorization) {
+		t.Fatal(err)
+	}
+	reopened, err := Open(p.path, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proxy := range []*Proxy{p, reopened} {
+		v := proxy.Status()
+		if !v.Revoked || v.Authorized || v.Capacity != 0 || v.Pending(j.ID) || v.PendingMembers()[j.Member] || proxy.WaitSettled(ctx, j.ID) != nil ||
+			!v.InterruptedMember(j.ID, j.Member, b.Generation, request) || v.InterruptedMember(j.ID, j.Member, "other", request) || v.InterruptedMember(j.ID, j.Member, b.Generation, "other") ||
+			v.CompletedMember(j.ID, j.Member, b.Generation, request) || v.turns[j.ID].Digest != "" {
+			t.Fatal("incorrect interruption", v)
+		}
+		if post(proxy, claim) != 401 || post(proxy, call) != 401 || post(proxy, link.Event{Kind: "finish", Request: request, Result: agent.TurnResult{StopReason: "end_turn"}}) != 401 {
+			t.Fatal("old credential accepted")
+		}
+	}
+}

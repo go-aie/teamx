@@ -653,7 +653,7 @@ TEAMX_WORK_RUNTIME_REAL=1 TEAMX_INPUT_COMPARISON_CONFIG="$PWD/.teamx/config.toml
 
 ```sh
 go test -race -count=1 ./internal/collaboration/workerlink/... ./cmd/teamx-worker
-go test -race -tags=integration -count=1 ./internal/room -run '^Test(RemoteMember|RemoteGroupConversation|InputReceiptCorrectionDisconnect|InputUpdates)'
+go test -race -tags=integration -count=1 ./internal/room -run '^Test(RemoteMember|RemoteGroupConversation|RemoteGroupDeviceRevocation|InputReceiptCorrectionDisconnect|InputUpdates)'
 go test -race -tags=integration -count=1 ./internal/agent/dsh ./builtin/agents/dsh -run '^Test(InputBridge|RunningInput|BootSettlement|CloseExitDeterminesResumeEligibility|FailedSession|ProviderFailureAllows|Resume|NormalResume|Factory)'
 ```
 
@@ -783,7 +783,8 @@ done
 - 真实模型沿用上面的更正和撤回用例。另在隔离子 shell 运行 `TEAMX_REMOTE_MEMBER_REAL=read go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=5m`。该用例使用合成 Gmail 数据，连续验证搜索与读正文、重开 Room 后引用原结果、撤权后重新发现入口。核对正式发布、查询次数和设备名额。原生记录中的私有答案不能替代 Room 发布。
 - 沿用双后端对照的隔离子 shell，另设 `TEAMX_INPUT_COMPARISON_CONFIG` 指向授权的 DSH 配置。将上条命令的模式换为 `mixed-members` 可单独运行三端混合房间，每端一项真实委托。要求三名成员各按指定身份发送一次，后续静默、无未读与待续办工作，设备操作结清。完整的 `claude-group` 仍覆盖前后私信和两种群聊。
 - 继续核对下方两种重启窗口。另用 `codex-publish-restart` 验证第一条消息已写入 Room、发送回包尚未到达时重启 Worker，单独运行也会调用真实模型。要求第一条只有 FIRST，沿原 Work 核对回执后只发送 NEW。合并两条、漏发或先发错内容均记任务失败，未触发重启时单列。
-- 受控故障要核对具体对象。取消记录中的 `user_stop` 是 Room 事件。发送回包丢失时核对同一操作、事件和调用标识，确认只发布一次。退出前不得释放原名额，结清后让同一设备接另一项委托。整机撤权要分别核对旧请求拒绝、待核实退出记录与后续处理入口，不能把零容量直接计为结清。协作 Worker 的仓库写入和旧进程交接另验。
+- 受控故障要核对具体对象。取消记录中的 `user_stop` 是 Room 事件。发送回包丢失时核对同一操作、事件和调用标识，确认只发布一次。仍获授权时，退出前不得释放原名额，结清后让同一设备接另一项委托。协作 Worker 的仓库写入和旧进程交接另验。
+- 解除设备绑定时，用 [TestManagedMemberRevocation](../internal/collaboration/workerlink/server/work_test.go) 核对旧请求拒绝、回调收尾和授权重开。用 [TestRemoteGroupDeviceRevocation](../internal/room/remote_group_revocation_integration_test.go) 验证另一成员能接手唯一的 Session 名额，原工作保留且不自动重启。真实进程复验分别在发送前、Room 提交后丢回包时解绑，阻断后续回传。重开后原成员的发布数应分别为零和一。设备容量为零不能证明操作已结清，服务端中断也不能证明远端退出。
 
 单条更正和撤回以补充消息在 Room 的创建时刻为零点。`read_callback_ms` 计至 Server 开始处理追加读取，`confirmed_ms` 计至成功处理追加证明，`publication_ms` 计至 Room 消息创建，`closure_ms` 计至观察到执行结束和设备容量恢复。撤回无发布时间。首条主动读取和初次确认不计入追加耗时。原有 `published_ms`、`settled_ms` 从测试提交前起算。原生回合、模型活动、输入与缓存 token 另读原生记录。计时不替代结果、权限和中断证据。
 

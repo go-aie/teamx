@@ -143,7 +143,9 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		delete(p.work, job.ID)
-		if p.current.pending(job.ID) {
+		if p.interrupted(job.ID) {
+			p.notify()
+		} else if p.current.pending(job.ID) {
 			next := p.current
 			if !next.Turns[job.ID].Claimed {
 				pending.Done = true
@@ -208,6 +210,7 @@ func (p *Proxy) run(ctx context.Context, device string, job link.Job, handle Han
 }
 func (s *snapshot) complete(e link.Event) {
 	t := s.Turns[e.Operation]
+	t.ManagedCodex = false
 	t.Claimed, t.Done, t.Digest = false, true, t.finishDigest(e)
 	s.setTurn(e.Operation, t)
 }
@@ -356,15 +359,23 @@ func (p *Proxy) operationHTTP(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(409)
 		return
 	}
-	if e.Kind == "claim" && !p.current.Turns[e.Operation].Claimed {
+	if e.Kind == "claim" {
 		next := p.current
 		t := next.Turns[e.Operation]
-		t.Claimed = true
-		next.setTurn(e.Operation, t)
-		if err := p.save(next); err != nil {
+		managed := t.Member != "" && op.job.Backend == "" && r.Header.Get(link.ManagedCodexHeader) == link.ManagedCodexMode
+		if t.Claimed && t.ManagedCodex != managed {
 			p.mu.Unlock()
-			w.WriteHeader(503)
+			w.WriteHeader(http.StatusConflict)
 			return
+		}
+		if !t.Claimed {
+			t.Claimed, t.ManagedCodex = true, managed
+			next.setTurn(e.Operation, t)
+			if err := p.save(next); err != nil {
+				p.mu.Unlock()
+				w.WriteHeader(503)
+				return
+			}
 		}
 	}
 	p.mu.Unlock()
@@ -537,17 +548,19 @@ func (op *operation) boundRead(reply link.Reply) link.Reply {
 	return reply
 }
 
-// WaitSettled joins a canceled turn without inferring process exit from
-// transport shutdown. An offline device keeps the original obligation.
+// WaitSettled joins the server's obligation, not necessarily a native exit.
+// A managed claim can also settle after explicit revocation and callback
+// cleanup. Loss of connectivity or expiry alone leaves it pending.
 func (p *Proxy) WaitSettled(ctx context.Context, id string) error {
 	for {
 		p.mu.Lock()
 		s, ch := p.current, p.changed
+		settled := s.Turns[id].Done || p.interrupted(id)
 		p.mu.Unlock()
-		if s.Turns[id].Done {
+		if settled {
 			return nil
 		}
-		if !s.pending(id) || !s.active() {
+		if !s.pending(id) || !s.active() && !s.Turns[id].ManagedCodex {
 			return link.ErrUnsettled
 		}
 		select {

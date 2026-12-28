@@ -29,6 +29,7 @@ func (t turn) wire(id string) workerlink.Turn {
 }
 
 type turn struct {
+	ManagedCodex  bool   `json:",omitempty"`
 	Runtime       string `json:",omitempty"`
 	Member        string `json:",omitempty"`
 	Generation    string `json:",omitempty"`
@@ -115,6 +116,9 @@ func Open(path string, scope workerlink.Scope) (*Proxy, error) {
 	owners := map[string]bool{}
 	// A claim is persisted before any job body leaves the server.
 	for id, t := range s.Turns {
+		if t.ManagedCodex && (t.Member == "" || !t.Claimed || t.Done) {
+			return nil, workerlink.ErrProtocol
+		}
 		if t.Member != "" {
 			if len(id) != 26 || owners[t.Member] || t.Claimed && t.Done {
 				return nil, workerlink.ErrProtocol
@@ -191,9 +195,13 @@ func (p *Proxy) save(next snapshot) error {
 		}
 	}
 	p.current = next
+	p.notify()
+	return nil
+}
+
+func (p *Proxy) notify() {
 	close(p.changed)
 	p.changed = make(chan struct{})
-	return nil
 }
 
 func (p *Proxy) Allow(device string) error {
@@ -301,7 +309,14 @@ func (s snapshot) canRecheck() bool {
 
 func (s snapshot) active() bool { return !s.Revoked && time.Now().Before(s.Expires) }
 
+// The grant and claim survive a restart. Run removes the live operation
+// only after joining callbacks. Neither fact proves a native process exit.
+func (p *Proxy) interrupted(id string) bool {
+	return p.current.Revoked && p.current.Turns[id].ManagedCodex && p.work[id] == nil
+}
+
 type Status struct {
+	interrupted        map[string]bool
 	offer              workerlink.MemberOffer
 	Runtimes           map[string]workerlink.Report
 	Runtime            string
@@ -326,16 +341,23 @@ func (v Status) CompletedMember(id, member, generation, request string) bool {
 	t := v.turns[id]
 	return t.Done && member != "" && t.Member == member && t.Generation == generation && t.Request == request
 }
+func (v Status) InterruptedMember(id, member, generation, request string) bool {
+	t := v.turns[id]
+	return v.interrupted[id] && t.Member == member && t.Generation == generation && t.Request == request
+}
 func (v Status) PendingMembers() map[string]bool {
 	owners := map[string]bool{}
-	for _, t := range v.turns {
-		if !t.Done && t.Member != "" {
+	for id, t := range v.turns {
+		if t.Member != "" && v.Pending(id) {
 			owners[t.Member] = true
 		}
 	}
 	return owners
 }
-func (v Status) Pending(id string) bool { t, ok := v.turns[id]; return ok && !t.Done }
+func (v Status) Pending(id string) bool {
+	t, ok := v.turns[id]
+	return ok && !t.Done && !v.interrupted[id]
+}
 func (v Status) Completed(id, assignment string) bool {
 	t := v.turns[id]
 	// Legacy single-turn grants did not record the assignment.
@@ -373,6 +395,14 @@ func (p *Proxy) Status() Status {
 		Scope: s.Scope, Name: s.Name, Paused: s.Paused, Revoked: s.Revoked, PairID: s.PairID, Origin: s.Origin,
 		LastSync: p.lastSync, turns: s.Turns, Device: s.Device, Expires: s.Expires,
 		Authorized: s.active() && p.writer.Check(true) == nil, Revision: s.Revision, Hello: s.Hello,
+	}
+	if s.Revoked {
+		v.interrupted = make(map[string]bool)
+		for id := range s.Turns {
+			if p.interrupted(id) {
+				v.interrupted[id] = true
+			}
+		}
 	}
 	if v.LastSync.IsZero() {
 		v.LastSync = s.LastSeen

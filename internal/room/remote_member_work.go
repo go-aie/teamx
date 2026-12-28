@@ -37,7 +37,7 @@ func (v remoteSession) matchesInterruptedExit(st server.Status) bool {
 	p := v.Page
 	return p != nil && p.Interrupted != nil && v.Started && v.Tools == link.MemberTools &&
 		(v.Operation == "" || v.Operation == p.Interrupted.Operation && v.Request == p.Interrupted.Request) &&
-		st.Device == v.Device && st.Hello.Host == v.Host && st.Scope.Account == v.Binding.UserID && st.Scope.Space == v.Binding.SpaceID &&
+		v.matchesMemberDevice(st) &&
 		st.Runtime == v.Choice.Runtime && st.MemberInput().WorkRecovery && st.MemberExitMatches(v.Member, *v.interruptedRecovery())
 }
 

@@ -295,6 +295,11 @@ func (b *sourceBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Older Workers used the same Room tools alongside a writable native
+// environment. Only the claiming Worker knows which execution mode it uses.
+const ManagedCodexHeader = "X-TeamX-Managed-Codex"
+const ManagedCodexMode = "tools-only/v1"
+
 func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	var v Reply
 	b, err := json.Marshal(e)
@@ -307,6 +312,9 @@ func (c *Connector) send(ctx context.Context, e Event) (Reply, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("X-Worker-Session", c.Session)
+	if e.Kind == "claim" && c.ManagedCodex {
+		req.Header.Set(ManagedCodexHeader, ManagedCodexMode)
+	}
 	client := c.Client
 	if e.Kind == "cli" && len(e.Args) == 1 && membertools.IsRead(e.Args[0]) {
 		read := *client

@@ -222,7 +222,7 @@ func run(ctx context.Context, args []string) error {
 			c.WorkRecovery, c.ClaudeRunning = true, true
 			c.MemberInbox, c.MemberSelection, c.SelectionRecovery = true, true, true
 			c.CodexRecovery, c.RunningInput = true, true
-			c.MemberRead = true
+			c.MemberRead, c.ManagedCodex = true, true
 			c.MemberRecovery, c.MemberResume = true, true
 		}
 		configureInstances(&c, instances, root, display, *quiet)

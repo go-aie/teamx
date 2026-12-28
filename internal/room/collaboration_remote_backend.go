@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	errMemberDeviceRevoked      = errors.New("设备已解除绑定，本次执行已中断，工作进度已保留")
 	errRemotePublicationUnknown = errors.New(link.PublicationUnknown)
 	errRemotePageUnconfirmed    = errors.New("original Room page awaits proof; restore the original session")
 )
@@ -155,8 +156,8 @@ func readRemote(dir string) (remoteSession, error) {
 	return v, err
 }
 
-// The catalog owns this closed Room. Only a matching completion may
-// release the original execution. Business receipts are checked separately.
+// The catalog owns this closed Room. Match the original execution before
+// releasing its reservation. Business receipts are checked separately.
 func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation string, runner RunnerConfig) error {
 	dir := filepath.Join(filepath.Dir(opts.StatePath), generation)
 	v, err := readRemote(dir)
@@ -185,7 +186,7 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if v.Binding.UserID != status.Scope.Account || v.Binding.SpaceID != status.Scope.Space {
 		return ErrIdentity
 	}
-	if status.Device != v.Device || !v.completed(status) {
+	if status.Device != v.Device || !v.completed(status) && !v.interrupted(status) {
 		return agent.ErrExitPending
 	}
 	if v.Member != "" {
@@ -210,13 +211,26 @@ func (f remoteFactory) CheckResume(dir string) error {
 	if err != nil {
 		return err
 	}
-	return f.checkSettled(v)
+	return f.checkSettled(v, true)
 }
-func (f remoteFactory) checkSettled(v remoteSession) error {
+func (f remoteFactory) checkSettled(v remoteSession, resume bool) error {
 	if f.device != "" && (v.Device != f.device || v.Choice.Runtime != f.choice.Runtime || v.Choice.Backend != f.choice.Backend) {
 		return ErrIdentity
 	}
-	if v.Operation != "" && (f.proxy == nil || f.device != v.Device || !v.completed(f.proxy.Status())) {
+	if v.Operation == "" {
+		return nil
+	}
+	if f.proxy == nil || f.device != v.Device {
+		return agent.ErrExitPending
+	}
+	s := f.proxy.Status()
+	if v.interrupted(s) {
+		if resume {
+			return errMemberDeviceRevoked
+		}
+		return nil
+	}
+	if !v.completed(s) {
 		return agent.ErrExitPending
 	}
 	return nil
@@ -229,7 +243,7 @@ func (f remoteFactory) CheckReset(dir string) error {
 	if v.Page != nil && !v.Page.Confirmed {
 		return errRemotePageUnconfirmed
 	}
-	return f.checkSettled(v)
+	return f.checkSettled(v, false)
 }
 
 // Only later member rotations may adopt a new device default. The first
@@ -249,10 +263,7 @@ func (f remoteFactory) CheckResumeConfig(l agent.Launch) error {
 	if (v.Member != "") != (f.member != (MemberIdentity{})) || v.Member != "" && (v.Tools != f.memberToolSet() || v.Host != f.host || v.Binding.MemberIdentity != f.member) || v.Device != f.device || v.Assignment != l.ToolEnv["TEAMX_ASSIGNMENT_ID"] || v.Instructions != link.Fingerprint(l.Instructions) || v.Binding != l.ExecutionBinding {
 		return ErrIdentity
 	}
-	if v.Operation != "" && (f.proxy == nil || !v.completed(f.proxy.Status())) {
-		return agent.ErrExitPending
-	}
-	return nil
+	return f.checkSettled(v, true)
 }
 
 type remoteComponent struct {
@@ -328,7 +339,15 @@ func (c *remoteComponent) Close(ctx context.Context) error {
 	if c.state.Operation != "" {
 		use, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if c.proxy.WaitSettled(use, c.state.Operation) != nil || !c.state.completed(c.proxy.Status()) {
+		if c.proxy.WaitSettled(use, c.state.Operation) != nil {
+			return agent.ErrExitPending
+		}
+		status := c.proxy.Status()
+		if c.state.interrupted(status) {
+			// Keep the original request and any unresolved publication intact.
+			return nil
+		}
+		if !c.state.completed(status) {
 			return agent.ErrExitPending
 		}
 		c.state.Operation, c.state.Request = "", ""
@@ -505,7 +524,11 @@ func (t *remoteTurn) dispatch(ctx context.Context, job link.Job) (agent.TurnResu
 	if t.confirmed && page != nil {
 		c.state.Started = true
 	}
-	if settled := c.status(); !settled.Pending(job.ID) {
+	if settled := c.status(); c.state.interrupted(settled) {
+		// All callbacks have joined. Close the disabled Session now, without
+		// turning revocation into a receipt that could authorize recovery.
+		return result, errors.Join(errBackendDisabled, errMemberDeviceRevoked, err, c.save())
+	} else if !settled.Pending(job.ID) {
 		completed := c.state.completed(settled)
 		before, after := s.MemberInput(), settled.MemberInput()
 		exitMatches := func(failure error) bool {
