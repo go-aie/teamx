@@ -220,3 +220,80 @@ func TestRetainedServiceCLIUpgrade(t *testing.T) {
 		previous = actual
 	}
 }
+
+func TestMemberWebAccess(t *testing.T) {
+	f, r := policyFixture(t)
+	f.verified.identity = &agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("test"))}
+	original, err := f.Identify(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, n := range []NetworkConfig{
+		{Policy: "restricted"},
+		{Policy: "allowlist", AllowedDomains: []string{"Docs.example", "docs.example"}},
+		{Policy: "public"},
+	} {
+		t.Run(n.Policy, func(t *testing.T) {
+			configured, err := f.WithNetwork(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			space := configured.ForSpace("user", "space").(*Factory)
+			id, err := space.Identify(r)
+			if err != nil || seen[id.PolicySHA256] || (agent.CheckExecutionCompatibility(&id, &original) == nil) != (n.Policy == "restricted") {
+				t.Fatal("unexpected recovery policy", id, err)
+			}
+			seen[id.PolicySHA256] = true
+			cmd, err := space.launch(r, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cmd.Files[0].Close()
+			var control struct{ Policy policy }
+			if err := json.NewDecoder(cmd.Files[0]).Decode(&control); err != nil {
+				t.Fatal(err)
+			}
+			net := control.Policy.Network
+			want := []string{"callback.example:8443", "model.example:443"}
+			if n.Policy == "allowlist" {
+				want = []string{"callback.example:8443", "docs.example:443", "docs.example:80", "model.example:443"}
+			}
+			if !slices.Equal(net.AllowedDomains, want) || net.StrictAllowlist != (n.Policy != "public") || !net.RequireHostMatch ||
+				!slices.Equal(net.DeniedResolvedAddresses, f.basePolicy().Network.DeniedResolvedAddresses) ||
+				(cmd.Args[2] == supervisor) != (n.Policy == "restricted") {
+				t.Fatal("wrong member web policy", net)
+			}
+			probe := r
+			probe.Binding.Probe = true
+			base, err := f.Identify(probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := space.Identify(probe); err != nil || got != base {
+				t.Fatal("probe inherited web access", got, err)
+			}
+			unapproved := r
+			unapproved.Endpoints = []string{"https://docs.example"}
+			if _, err := space.policy(unapproved); err == nil {
+				t.Fatal("web access expanded model or callback authority")
+			}
+		})
+	}
+}
+
+func TestWebAccessRejectsAmbiguousGrants(t *testing.T) {
+	for _, n := range []NetworkConfig{
+		{}, {Policy: "all"}, {Policy: "allowlist"},
+		{Policy: "public", AllowedDomains: []string{"docs.example"}}, {Policy: "restricted", AllowedDomains: []string{}},
+	} {
+		if n.Validate() == nil {
+			t.Errorf("accepted %+v", n)
+		}
+	}
+	for _, host := range []string{"", "*", "*.example.com", "127.0.0.1", "::1", "127.1", "localhost", "a.localhost", "a.execution.invalid", "https://docs.example", "docs.example:8080", "docs.example/path", "a..example", "-a.example", "docs.example.", "K.example"} {
+		if (NetworkConfig{Policy: "allowlist", AllowedDomains: []string{host}}).Validate() == nil {
+			t.Errorf("accepted %q", host)
+		}
+	}
+}

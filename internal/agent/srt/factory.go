@@ -56,6 +56,7 @@ type Config struct {
 type Factory struct {
 	serviceCLI  string // exact verified host executable for a retained runtime
 	config      Config
+	network     NetworkConfig
 	native      agent.ExecutionFactory
 	user, space string
 	leases      *leases
@@ -196,10 +197,14 @@ func (f *Factory) Identify(r agent.ExecutionRequest) (agent.ExecutionIdentity, e
 		// Bind the grant to the verified service CLI role across upgrades.
 		// Reconstruct the previous policy only by removing that one grant.
 		material := struct {
-			Binding    agent.ExecutionBinding
-			Policy     policy
-			ServiceCLI bool `json:",omitempty"`
+			Binding       agent.ExecutionBinding
+			Policy        policy
+			ServiceCLI    bool   `json:",omitempty"`
+			WebSupervisor string `json:",omitempty"`
 		}{Binding: r.Binding, Policy: effective}
+		if effective.web {
+			material.WebSupervisor = digest([]byte(networkSupervisor))
+		}
 		if f.serviceCLI != "" && !r.Binding.Probe {
 			reads := material.Policy.Filesystem.AllowRead
 			i, found := slices.BinarySearch(reads, f.serviceCLI)

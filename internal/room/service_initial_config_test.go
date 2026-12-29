@@ -125,7 +125,10 @@ func TestServiceInitialConfigSelectsCompositionBeforeIdentityReservation(t *test
 	r := serviceRegistration{Root: t.TempDir(), Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid()}
 	r.Execution = "srt"
 	input := filepath.Join(t.TempDir(), "initial.toml")
-	serviceTestFile(t, input, hostedServiceSeed, 0600)
+	serviceTestFile(t, input, hostedServiceSeed+`[deployment.network]
+policy = "allowlist"
+allowed_domains = ["docs.example"]
+`, 0600)
 	seed, err := readServiceInitialConfig(input)
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +147,11 @@ func TestServiceInitialConfigSelectsCompositionBeforeIdentityReservation(t *test
 	}
 	if c.Deployment.Mode != "multi-user" || c.Runtime == nil || c.Runtime.DSH.BinaryPath != filepath.Join(r.Root, "current/bin/dsh") || c.Access.LoginEnabled == nil || !*c.Access.LoginEnabled || c.Server.PublicBaseURL != "https://assistant.example.com" {
 		t.Fatal("composition did not preserve managed runtime and authentication")
+	}
+	loaded, err := loadStartupConfig(path, true)
+	if err != nil || loaded.Deployment.Network == nil || loaded.Deployment.Network.Policy != "allowlist" ||
+		len(loaded.Deployment.Network.AllowedDomains) != 1 || loaded.Deployment.Network.AllowedDomains[0] != "docs.example" {
+		t.Fatal("installation lost deployment network settings", err)
 	}
 	if err := initializeServiceConfig(r, "/published/release", seed); err != nil {
 		t.Fatal("interrupted installation could not resume", err)
@@ -215,5 +223,21 @@ func TestServiceInitialConfigRejectsHostOverridesAndDamagedHomes(t *testing.T) {
 	}
 	if _, err := readServiceInitialConfig(path); err == nil {
 		t.Fatal("public seed accepted")
+	}
+}
+
+func TestDeploymentNetworkValidation(t *testing.T) {
+	for _, src := range []string{
+		"[deployment]\nmode='personal'\n[deployment.network]\npolicy='public'\n",
+		hostedServiceSeed + "[deployment.network]\npolicy='allowlist'\nallowed_domains=['*']\n",
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		serviceTestFile(t, path, src, 0600)
+		if _, err := readServiceInitialConfig(path); err == nil || !strings.Contains(err.Error(), "deployment.network") {
+			t.Fatal("invalid installation seed", err)
+		}
+		if _, err := loadStartupConfig(path, true); err == nil || !strings.Contains(err.Error(), "deployment.network") {
+			t.Fatal("invalid deployment config", err)
+		}
 	}
 }

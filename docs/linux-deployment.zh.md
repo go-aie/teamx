@@ -148,6 +148,30 @@ sudo bash /srv/teamx-delivery/install.sh --archive "$TEAMX_ARCHIVE" \
 
 安装器创建或复用专用普通账号，校验完整包、宿主依赖和真实 namespace，准备私有 home、安装登记、执行描述与 systemd，并启动认证检查。无需先运行 `start init`；不要以 root 长期运行 `serve`。同一稳定命令和固定服务名只管理一个登记实例。
 
+### 多用户版成员联网
+
+管理员在部署根目录的 `config.toml` 中统一设置所有空间的 SRT 成员联网范围。新装时也可写入 `initial.toml`。省略整节即保持原有限制。个人部署请省略此节。
+
+只允许访问指定网站时，可以这样配置。
+
+```toml
+[deployment.network]
+policy = "allowlist"
+allowed_domains = ["docs.example.com", "api.deepseek.com"]
+```
+
+| `policy` | 成员会话的额外访问范围 |
+|---|---|
+| `restricted`（默认） | 无。只使用本次执行获准的基础端点。 |
+| `allowlist` | 仅允许 `allowed_domains` 中的精确域名，至少填写一个。子域名分别列出，填写 ASCII 域名，不带协议、端口、路径或通配符。 |
+| `public` | 允许公网域名。所有成员及其运行的程序均可向外部网站发送数据，启用前请确认部署允许这一范围。 |
+
+只有 `allowlist` 可以填写 `allowed_domains`。额外访问经 SRT 代理，限域名的 TCP 80、443 端口。直接 IP、回环、内网地址和宿主网卡地址不在额外授权内。客户端需要支持代理。策略不限制 HTTP 方法或路径，不能用来授予只读权限。
+
+模型和 TeamX 回调仍需单独登记 `--srt-endpoint`。模型探测、平台命令和仓库命令不继承额外授权。开放域名可以让 DSH 的 `web_fetch` 读取相应网页，`web_search` 仍需可用的搜索服务和凭据。SRT 暂不支持私信凭据卡片。
+
+**修改策略前先安排会话切换。** 服务重启后读取新配置。有效授权发生变化时，旧会话无法按新策略直接恢复。需要保留私有上下文时请维持原配置，否则可在结清原任务后[显式轮换会话](agent-runtime.zh.md#正常恢复与显式轮换)。轮换不迁移私有上下文。无需修改安装登记或 SRT 描述文件。
+
 ## 5. HTTPS 与用户登录
 
 宿主原生 Caddy 示例（替换域名与端口，保留其他站点）：

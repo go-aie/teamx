@@ -32,6 +32,7 @@ func (p filesystemPolicy) MarshalJSON() ([]byte, error) {
 }
 
 type policy struct {
+	web        bool
 	routes     []endpointRoute
 	Network    networkPolicy    `json:"network"`
 	Filesystem filesystemPolicy `json:"filesystem"`
@@ -234,6 +235,9 @@ func (f *Factory) policy(r agent.ExecutionRequest) (policy, error) {
 			}
 		}
 	}
+	if !b.Probe && !versionOnly {
+		f.network.apply(&p)
+	}
 	p.Network.AllowedDomains = sortedUnique(p.Network.AllowedDomains)
 	for _, path := range []string{workspace, filepath.Join(state, "home"), filepath.Join(state, "agents"), filepath.Join(state, "tmp")} {
 		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, path)
@@ -316,6 +320,10 @@ func (f *Factory) launch(r agent.ExecutionRequest, check bool, supervisorTemp ..
 	if len(supervisorTemp) > 0 {
 		env = append(env, "TMPDIR="+supervisorTemp[0])
 	}
-	return agent.ExecutionRequest{BinaryPath: f.config.Node.Path, Args: []string{"--input-type=module", "-e", supervisor},
+	script := supervisor
+	if p.web {
+		script = networkSupervisor
+	}
+	return agent.ExecutionRequest{BinaryPath: f.config.Node.Path, Args: []string{"--input-type=module", "-e", script},
 		Environment: env, Workspace: r.Workspace, StateDir: r.StateDir, Binding: r.Binding, Files: []*os.File{file}, Supervised: !check, RelayExecutables: []string{f.config.Socat.Path}}, nil
 }

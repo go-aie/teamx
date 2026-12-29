@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/go-aie/teamx/agent"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -61,6 +62,7 @@ type startupConfig struct {
 			Kind     string `toml:"kind"`
 			Manifest string `toml:"manifest"`
 		} `toml:"execution"`
+		Network   *srt.NetworkConfig      `toml:"network"`
 		Resources executionResourceLimits `toml:"resources"`
 	} `toml:"deployment"`
 }
@@ -128,6 +130,9 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 		return startupConfig{}, fmt.Errorf("deployment.gitlab requires multi-user mode")
 	}
 	config.path = path
+	if err := config.validateDeploymentNetwork(); err != nil {
+		return startupConfig{}, err
+	}
 	if err := config.Deployment.Resources.validate(); err != nil {
 		return startupConfig{}, err
 	}

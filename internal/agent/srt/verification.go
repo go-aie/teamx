@@ -102,6 +102,7 @@ func (f *Factory) WithRetainedRuntime(ctx context.Context, c Config, cli string)
 	// Do not mutate the shared verification cache or the frozen descriptor.
 	bound := *next
 	bound.serviceCLI = cli
+	bound.network = f.network
 	return &bound, nil
 }
 

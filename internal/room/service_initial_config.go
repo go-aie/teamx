@@ -59,6 +59,9 @@ func readServiceInitialConfig(path string) (map[string]any, error) {
 	} else if c.Deployment.Authentication.Provider != "" || c.Deployment.GitLab.Enabled {
 		return nil, errors.New("managed authentication and GitLab require multi-user deployment")
 	}
+	if err := c.validateDeploymentNetwork(); err != nil {
+		return nil, err
+	}
 	if err := c.Deployment.Resources.validate(); err != nil {
 		return nil, err
 	}

@@ -13,6 +13,16 @@ import (
 	"github.com/go-aie/teamx/internal/agent/srt"
 )
 
+func (c startupConfig) validateDeploymentNetwork() error {
+	if c.Deployment.Network == nil {
+		return nil
+	}
+	if c.Deployment.Mode != "multi-user" {
+		return errors.New("deployment.network requires multi-user mode")
+	}
+	return c.Deployment.Network.Validate()
+}
+
 // Deployment assembly is the only place that knows the chosen implementation.
 // Space settings and Agent requests cannot choose a launcher or weaken policy.
 func selectAgentExecution(ctx context.Context, c *startupConfig, plannedEndpoint ...string) error {
@@ -59,6 +69,12 @@ func selectAgentExecution(ctx context.Context, c *startupConfig, plannedEndpoint
 		}
 		protectSRTDeploymentRoots(&config, *c)
 		selected := srt.New(config)
+		if c.Deployment.Network != nil {
+			selected, err = selected.WithNetwork(*c.Deployment.Network)
+			if err != nil {
+				return err
+			}
+		}
 		if err := selected.Check(ctx); err != nil {
 			return err
 		}

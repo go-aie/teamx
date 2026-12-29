@@ -113,6 +113,8 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 ## Agent 执行观察与退出边界
 
+[多用户版成员联网](linux-deployment.zh.md#多用户版成员联网)的配置、授权范围与恢复身份由 `go test ./internal/agent/srt ./internal/room -run 'Test(MemberWebAccess|WebAccessRejectsAmbiguousGrants|DeploymentNetworkValidation|ServiceInitialConfig)'` 覆盖。运行 `node --test internal/agent/srt/network_test.mjs` 检查公网域名、端口及回调地址解析。真实 Linux 代理另验，分别记录两种域名的放行与拒绝、内网拒绝和内部回调结果。
+
 按[产品保证与验收范围](agent-runtime.zh.md#产品保证与验收范围)选择场景。对同一次中断，分别记录以下结果。
 
 1. **冲突保护。** 缺少退出或业务回执时，原请求和相应占用仍可追踪，未误报成功、重复操作或放行冲突接手。
