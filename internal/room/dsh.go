@@ -424,7 +424,7 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 	instructions := b.sessionInstructions(opts, ref, operator, lead)
 	p := b.profile
 	component := dsh.Options{
-		ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory, Direct: b.isDirect},
+		ExecutionBinding: agent.ExecutionBinding{UserID: operator, SpaceID: space, MemberIdentity: opts.MemberIdentity, Generation: ref.Directory},
 		StateDir:         filepath.Join(filepath.Dir(opts.StatePath), ref.Directory),
 		Instructions:     instructions, ToolEnv: toolEnv,
 		Limits:                   dsh.Limits{TextBytes: 64 << 10, TurnTimeout: b.turnTimeout},
@@ -438,6 +438,8 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		component.BinaryPath, component.Workspace = p.BinaryPath, p.Workspace
 	}
 	if !b.runner.usesRoomPage() {
+		// Direct gates local credentials and is not part of a persisted Worker binding.
+		component.ExecutionBinding.Direct = b.isDirect
 		component.Execution, component.Environment = b.execution, b.environment
 		component.BinaryArgs, component.Artifact, component.Model = p.BinaryArgs, p.Artifact, p.Model.Clone()
 	}

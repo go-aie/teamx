@@ -625,7 +625,7 @@ func TestWorkContinuationRecoveryCalendarOnlyAndLateInput(t *testing.T) {
 			if first.Agent.Turn.WorkID != root {
 				t.Fatal("worker lost late input association", first)
 			}
-			f.advance(16 * time.Second)
+			f.advanceToWorkRetry(t, first)
 			next := f.attempt(t)
 			if inspectContinuation(t, next.input).WorkID != root {
 				t.Fatal("mixed continuation changed root")
