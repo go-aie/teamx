@@ -29,7 +29,7 @@ func TestServicePruneRequiresAuthenticatedRunningInstallation(t *testing.T) {
 				// This private fixture deliberately has no registered system unit.
 				// Keep the CLI identity boundary, then exercise the authenticated
 				// retention path without writing /etc or requiring a root test run.
-				if err == nil || !strings.Contains(err.Error(), "system service operations require root and the registered system unit") {
+				if err == nil || !strings.Contains(err.Error(), "unexpected system service unit in installation registration") {
 					t.Fatal("accepted an unregistered Linux system installation", err)
 				}
 				if _, err := os.Stat(unused); err != nil {

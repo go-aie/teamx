@@ -18,7 +18,7 @@ const version = 'v0.0.0';
 const digest = file => hash(fs.readFileSync(file));
 // Tiny synthetic archives exercise the release protocol. They contain no
 // runtime and do not establish real platform, model, browser or Git acceptance.
-function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n\n---\n\n## 更新内容\n\n测试发行说明。\n" } = {}) {
+function fixture(t, { omit, retry = false, notes = "## What's Changed\n\nA synthetic release.\n\n---\n\n## 更新内容\n\n测试发行说明。\n" } = {}) {
   const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-publish-test-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const source = p.join(temp, 'source'), candidates = p.join(temp, 'candidates'), verifications = p.join(temp, 'verifications');
@@ -46,6 +46,9 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
   const context = { repository: 'example/teamx', version, commit, workflow: '.github/workflows/release.yml', run_id: 101, run_attempt: 2 };
   const rows = [];
   for (const row of matrix) {
+    const rebuilt = retry && row.target === 'darwin-arm64' && row.profile === 'core';
+    const buildAttempt = rebuilt ? 3 : 2;
+    const verifyAttempt = retry ? (rebuilt ? 4 : 3) : 2;
     const name = `teamx-${version}-${row.target}-${row.profile}`, bundle = p.join(temp, name);
     fs.mkdirSync(p.join(bundle, 'THIRD_PARTY_NOTICES'), { recursive: true });
     fs.copyFileSync(p.join(source, 'LICENSE'), p.join(bundle, 'LICENSE'));
@@ -60,7 +63,7 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
     const signing = signingPolicy(row.target), input = { path: 'packaging/dsh/package.json', sha256: digest(p.join(source, 'packaging/dsh/package.json')) };
     const manifest = { version, channel: 'release', target: row.target, profile: row.profile,
       source: { commit, dirty: false, build_inputs: [input], packaging_inputs: [input] },
-      distribution: { schema_version: 2, kind: 'release_archive', signing, build: { run_id: 101, run_attempt: 2 } },
+      distribution: { schema_version: 2, kind: 'release_archive', signing, build: { run_id: 101, run_attempt: buildAttempt } },
       dependency_lock_sha256: digest(p.join(source, 'packaging/dependencies.lock.json')),
       qualification_baseline: lock.targets[row.target].qualification_baseline,
       dependencies: Object.fromEntries(profileDependencies(row.profile, lock).map(name => [name, {}])) };
@@ -82,7 +85,7 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
       profile: row.profile, signing, notarization: { status: row.target.startsWith('darwin-') ? 'not_run' : 'not_applicable' } });
     const receipt = inspectCandidate(directory, row.target, row.profile, commit, version, source);
     writeJSON(p.join(directory, 'candidate.json'), receipt);
-    const verification = verificationReport(receipt, smoke, { run_id: 101, run_attempt: 2 }, source);
+    const verification = verificationReport(receipt, smoke, context, source, verifyAttempt);
     const verificationDir = p.join(verifications, verificationName(version, row, 2)); fs.mkdirSync(verificationDir);
     const verificationFile = p.join(verificationDir, 'verification.json'); writeJSON(verificationFile, verification);
     if (row.profile === 'core') {
@@ -93,7 +96,7 @@ function fixture(t, { omit, notes = "## What's Changed\n\nA synthetic release.\n
       const binary = p.join(dir, 'teamx-worker');
       fs.writeFileSync(binary, `#!/bin/sh\necho teamx-worker ${version} ${row.target.replace('-', '/')} protocol=${workerProtocol(source)}\n`, { mode: 0o755 });
       writeJSON(p.join(dir, 'manifest.json'), { version, target: row.target, channel: 'release', commit, dirty: false,
-        protocol: workerProtocol(source), build: { run_id: 101, run_attempt: 2 }, binary_sha256: digest(binary) });
+        protocol: workerProtocol(source), build: { run_id: 101, run_attempt: verifyAttempt }, binary_sha256: digest(binary) });
       const file = p.join(verificationDir, stem + '.tar.gz');
       run('tar', ['-czf', file, '-C', temp, stem], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
       fs.writeFileSync(file + '.sha256', `${digest(file)}  ${p.basename(file)}\n`);
@@ -176,6 +179,22 @@ test('full matrix assembles original bytes, installer, notices and CI reports wi
   const notices = run('tar', ['-tf', p.join(f.output, 'LICENSES.tar.gz')]);
   assert.ok(notices.includes('linux-arm64-standard/THIRD_PARTY_NOTICES/NOTICE'));
   assert.ok(!notices.includes('git-source'));
+});
+
+test('retry assembles seven original archives and one rebuilt archive with later native verifications', t => {
+  const f = fixture(t, { retry: true });
+  const assemble = (run_id, run_attempt) => assembleRelease(f.candidates, f.verifications, f.context, f.output,
+    f.source, { run_id, run_attempt });
+  assert.throws(() => assemble(102, 5), /Assembly does not belong/);
+  assert.throws(() => assemble(101, 3), /Invalid verification attempt/);
+  const seal = assemble(101, 5);
+  checkReleaseDirectory(f.output, f.context, seal.checksums_sha256, f.source);
+  const attempts = f.rows.map(({ receipt }) => {
+    assert.equal(digest(p.join(f.output, receipt.archive)), receipt.archive_sha256);
+    const report = json(p.join(f.output, receipt.archive.replace('.tar.gz', '-verification.json')));
+    return [report.batch.run_attempt, report.verification_attempt];
+  });
+  assert.deepEqual(attempts.sort(), [...Array(7).fill([2, 3]), [3, 4]]);
 });
 
 test('Worker installer pins the release and preserves an existing installation on digest failure', t => {

@@ -243,6 +243,8 @@ test('CI verification rejects different batches, partial smoke, changed sources 
     { batch: { ...batch, run_attempt: 3 } }, { checks: { archive_identity: 'passed' } },
     { kind: 'candidate_assessment' }, { private: 'must not be published' }])
     assert.throws(() => checkVerification(receipt, { ...report, ...change }, batch, f.source), /mismatched archive verification/);
+  assert.throws(() => checkVerification(receipt, report, { ...batch, run_attempt: 3 }, f.source), /build batch differs/);
+  assert.throws(() => checkVerification(receipt, { ...report, verification_attempt: 1 }, batch, f.source), /build batch differs/);
   assert.throws(() => checkVerification(receipt, report, { ...batch, run_id: 202 }, f.source), /build batch differs/);
   assert.throws(() => checkVerification(receipt, report, { run_id: '101', run_attempt: 2 }, f.source), /Invalid verification batch/);
   assert.throws(() => checkVerification(receipt, { ...report, download_smoke: { ...report.download_smoke, status: 'not_run' } }, batch, f.source), /smoke report mismatch/);

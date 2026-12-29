@@ -436,7 +436,7 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	}
 	waitDispatch(t, m, q, func(j collaborationJournal) bool {
 		r = svc.collaborationExecution(j.Assignments[1].ID)
-		return r != nil && r.Admitted()
+		return builtinWorkerReadyForDelivery(r)
 	})
 	material.Caller = agentCallerIdentity(r.Worker())
 	file, err = readMaterial()
@@ -451,6 +451,12 @@ func TestBuiltinCollaborationRoom(t *testing.T) {
 	if calls, _ := os.ReadFile(filepath.Join(dir, "queries")); len(calls) > 0 {
 		t.Fatal("task platform called")
 	}
+}
+
+// The controlled Worker ends its first turn without submitting. That advances
+// the execution revision, so take over delivery only after the turn is recorded.
+func builtinWorkerReadyForDelivery(r *collaboration.Runner) bool {
+	return r != nil && r.Admitted() && r.Snapshot().Turn > 0
 }
 
 func finishBuiltinTask(t *testing.T, m *roomManager, id RoomIdentity, d collaboration.Definition, r *collaboration.Runner) {
@@ -652,7 +658,7 @@ func builtinDerivedIntegration(t *testing.T, mode collaboration.SubtaskMergeMode
 				return false
 			}
 			runner = svc.collaborationExecution(j.Assignments[index].ID)
-			return runner != nil && runner.Admitted()
+			return builtinWorkerReadyForDelivery(runner)
 		})
 		dispatchControl(t, m, qExec, "pause_dispatch", fmt.Sprintf("hold-%d", index), 0)
 		if (runner.Snapshot().Assignment.Task == final) != (index == 3) {
@@ -721,7 +727,7 @@ func pauseFirstBuiltinWorker(t *testing.T, m *roomManager, q collaborationExecut
 			return false
 		}
 		runner = svc.collaborationExecution(j.Assignments[0].ID)
-		return runner != nil && runner.Admitted()
+		return builtinWorkerReadyForDelivery(runner)
 	})
 	dispatchControl(t, m, q, "pause_dispatch", "hold-before-restart", 0)
 	m.mu.Lock()

@@ -91,13 +91,16 @@ curl -fsSL https://github.com/go-aie/teamx/releases/latest/download/install.sh |
 
 ## 失败与重跑
 
-- **checks、构建、复验或汇总失败**：查看对应 job 日志。相同源码上的暂时故障解决后，选择 **Re-run all jobs**，生成完整新批次；只重跑部分 build／verify／assemble 会被拒绝。源码需要修改时，修复后使用新的版本 tag。
+先查看失败任务的日志和注解。每次运行 `checks` 都会确定一批产物，固定源码、依赖和 macOS 签名方式。同一次工作流内，局部重跑沿用上次成功的 `checks` 输出。重新运行全部任务会创建新批次。
+
+- **构建、复验或汇总遇到临时故障**，包括 GitHub 未能分配运行机时，优先用 **Re-run failed jobs**，也可以在单个失败或取消的任务上选择 **Re-run job**。GitHub 会连带运行下游任务。若 8 个构建只差 1 个，补齐后复验全部 8 个包。若只差 1 个复验，直接复用原始归档和其余复验报告，再汇总发布。
+- **检查失败或需要重建整批产物**，选择 **Re-run all jobs**。例如原产物已过期、同名上传发生冲突或签名配置需要调整。不要手动替换已上传的文件。重跑沿用原提交，修改代码或工作流后需要新的标签推送。
 - **只有 publish 失败**：可在同一次运行中只重跑 publish，复用原 assemble 输出的 artifact ID、上下文与 checksum seal，不重新组包。已有远端资产先下载核验，只补缺失文件。
 - **草稿不匹配或存在重复记录**：发布停止。同一 tag 仅在草稿正文与 seal 一致时恢复；新构建批次不能覆盖旧草稿。维护者先检查远端状态，再明确处理冲突，不直接替换资产。
 - **tag 被移动、远端资产损坏或多出文件**：停止发布，检查来源与远端内容；不将新旧批次拼接。
 - **发布响应丢失或已公开**：先查看远端 Release。已公开版本不会被重跑覆盖；新内容使用新版本 tag。
 
-Artifact 保留 30 天。恢复依赖原封存资产仍可下载，不能从其他运行或批次补齐。GitHub 的重跑会保留未重跑 job 的 outputs，详情见[官方重跑说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)。
+Artifact 保留 30 天。汇总要求同一工作流运行、同一批次和完整矩阵。`release.json` 的 `context.run_attempt` 是启动该批次的 `checks` 所在的尝试编号。每份 `*-verification.json` 的 `batch.run_attempt` 和 `verification_attempt` 分别记录实际构建与复验所在的尝试编号。只有相应复验任务产出的 Worker 能随该包发布。GitHub 的重跑会保留未重跑 job 的 outputs，详情见[官方重跑说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)。
 
 ## 独立本地验收
 

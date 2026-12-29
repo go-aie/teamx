@@ -89,8 +89,10 @@ function checkContext(context, sourceRoot) {
 
 // No target code is executed here. Each target has already run its native
 // smoke checks; the release host rechecks all bytes, identities and CI reports.
-export function assembleRelease(candidates, verifications, context, output, sourceRoot = root) {
+export function assembleRelease(candidates, verifications, context, output, sourceRoot = root, job = context) {
   const matrix = checkContext(context, sourceRoot);
+  must(job?.run_id === context.run_id && Number.isSafeInteger(job.run_attempt) &&
+    job.run_attempt >= context.run_attempt, 'Assembly does not belong to this release batch');
   const notes = releaseNotes(sourceRoot, context.version);
   const lock = json(p.join(sourceRoot, 'packaging/dependencies.lock.json'));
   must(matrix.every(row => !hasDependency(row.profile, 'git', lock) || !lock.targets[row.target].blockers.includes('git_tls_runtime')),
@@ -121,9 +123,11 @@ export function assembleRelease(candidates, verifications, context, output, sour
         const expected = ['verification.json'];
         if (worker) expected.push(workerArchive(row.target), workerArchive(row.target) + '.sha256');
         must(same(fs.readdirSync(reportDir).sort(), expected.sort()), 'Unexpected CI verification files');
-        if (worker) stageWorker(reportDir, stage, row.target, context, sourceRoot);
         const verification = checkVerification(receipt, json(p.join(reportDir, 'verification.json')),
-          { run_id: context.run_id, run_attempt: context.run_attempt }, sourceRoot);
+          context, sourceRoot, job.run_attempt);
+        // The Worker is built by this archive's verification job.
+        if (worker) stageWorker(reportDir, stage, row.target,
+          { ...context, run_attempt: verification.verification_attempt }, sourceRoot);
         const verificationFile = receipt.archive.replace('.tar.gz', '-verification.json');
         writeJSON(p.join(stage, verificationFile), verification);
         fs.copyFileSync(p.join(dir, receipt.archive), p.join(stage, receipt.archive));
@@ -289,7 +293,9 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT,
         Object.entries(plan).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}\n`).join(''));
     } else if (command === 'assemble' && args.length === 4) {
-      const result = assembleRelease(args[0], args[1], json(args[2]), args[3]);
+      const job = releaseBatch();
+      must(job, 'CI build batch is required for assembly');
+      const result = assembleRelease(args[0], args[1], json(args[2]), args[3], root, job);
       if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `checksums_sha256=${result.checksums_sha256}\n`);
       console.log(JSON.stringify(result));
     } else if (command === 'publish' && args.length === 3) {

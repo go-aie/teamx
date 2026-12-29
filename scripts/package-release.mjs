@@ -111,27 +111,38 @@ export function withInspectedCandidate(directory, target, profile, commit, versi
 }
 
 export function verifyCandidate(directory, target, profile, commit, version, output) {
-  const batch = releaseBatch();
-  must(batch, 'CI build batch is required for download verification');
+  const job = releaseBatch();
+  must(job, 'CI build batch is required for download verification');
   assertNative(target);
   assertReleaseSource(root, version, commit);
   must(!fs.existsSync(output), 'Candidate verification report already exists');
   const receipt = inspectCandidate(directory, target, profile, commit, version);
-  must(same(receipt.manifest.distribution.build, batch), 'Archive build batch differs');
+  const checks = { run_id: job.run_id, run_attempt: Number(process.env.RELEASE_CHECKS_ATTEMPT) };
+  checkedBuild(receipt, checks, job.run_attempt);
   const smoke = downloadSmoke(directory, receipt, root, verifierPaths);
   assertReleaseSource(root, version, commit);
   fs.mkdirSync(p.dirname(output), { recursive: true });
-  writeJSON(output, verificationReport(receipt, smoke, batch));
+  writeJSON(output, verificationReport(receipt, smoke, checks, root, job.run_attempt));
+}
+
+// Only a new checks job starts a batch. A retry may finish a missing build
+// or verify an earlier archive, but never use one from before that batch.
+function checkedBuild(receipt, checks, verificationAttempt) {
+  const build = receipt.manifest.distribution.build;
+  must(Number.isSafeInteger(checks?.run_id) && checks.run_id > 0 &&
+    Number.isSafeInteger(checks.run_attempt) && checks.run_attempt > 0 &&
+    Number.isSafeInteger(verificationAttempt), 'Invalid verification batch');
+  must(build?.run_id === checks.run_id && Number.isSafeInteger(build.run_attempt) &&
+    checks.run_attempt <= build.run_attempt && build.run_attempt <= verificationAttempt, 'Archive build batch differs');
+  return { run_id: build.run_id, run_attempt: build.run_attempt };
 }
 
 // Reports describe only checks actually completed by the native CI jobs.
-export function verificationReport(receipt, smoke, batch, sourceRoot = root) {
-  must(batch && /^[1-9]\d*$/.test(String(batch.run_id)) && Number.isSafeInteger(batch.run_id) &&
-    /^[1-9]\d*$/.test(String(batch.run_attempt)) && Number.isSafeInteger(batch.run_attempt), 'Invalid verification batch');
+export function verificationReport(receipt, smoke, checks, sourceRoot = root, verificationAttempt = checks.run_attempt) {
+  const batch = checkedBuild(receipt, checks, verificationAttempt);
   checkSmoke(smoke, receipt, sourceRoot);
-  must(same(receipt.manifest.distribution.build, batch), 'Archive build batch differs');
   const report = { schema_version: 2, kind: 'archive_verification', status: 'passed',
-    batch, archive: receipt.archive, archive_sha256: receipt.archive_sha256,
+    batch, verification_attempt: verificationAttempt, archive: receipt.archive, archive_sha256: receipt.archive_sha256,
     version: receipt.manifest.version, commit: receipt.manifest.source.commit,
     target: receipt.manifest.target, profile: receipt.manifest.profile,
     manifest_sha256: hash(JSON.stringify(receipt.manifest, null, 2) + '\n'),
@@ -144,8 +155,9 @@ export function verificationReport(receipt, smoke, batch, sourceRoot = root) {
   return report;
 }
 
-export function checkVerification(receipt, report, batch, sourceRoot = root) {
-  const expected = verificationReport(receipt, report?.download_smoke, batch, sourceRoot);
+export function checkVerification(receipt, report, checks, sourceRoot = root, assemblyAttempt = checks.run_attempt) {
+  must(report?.verification_attempt <= assemblyAttempt, 'Invalid verification attempt');
+  const expected = verificationReport(receipt, report.download_smoke, checks, sourceRoot, report.verification_attempt);
   must(same(report, expected), 'Incomplete or mismatched archive verification');
   return expected;
 }

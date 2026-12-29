@@ -54,7 +54,7 @@ function dependencies(job) {
 const context = {
   github: { run_id: '101', run_attempt: '2' },
   needs: {
-    checks: { outputs: { version: 'v1.2.3', commit: 'a'.repeat(40), context: JSON.stringify({
+    checks: { outputs: { batch: '2', version: 'v1.2.3', commit: 'a'.repeat(40), context: JSON.stringify({
       repository: 'example/teamx', version: 'v1.2.3', commit: 'a'.repeat(40),
       workflow: '.github/workflows/release.yml', run_id: 101, run_attempt: 2
     }) } },
@@ -133,11 +133,15 @@ test('native target profiles queue without cancellation and remain separate acro
   assert.ok([...all[0]].every(group => !all[1].has(group)));
 });
 
-test('all eight built archives and verification reports map to their same-run artifact names', () => {
+test('partial retries use the artifact names from checks for every target, including prior successes', () => {
+  const outputs = field(jobs.checks, 4, 'outputs').body;
+  assert.equal(evaluate(field(outputs, 6, 'batch').value, context), '2');
+  const retry = { ...context, github: { ...context.github, run_attempt: '3' } };
+  assert.equal(evaluate(field(outputs, 6, 'batch').value, retry), '3'); // re-running checks starts a fresh batch
   const matrix = ['core', 'standard'].flatMap(profile => snapshotPlan(root, profile).matrix.include);
   assert.equal(matrix.length, 8);
   for (const row of matrix) {
-    const inputs = { ...context, matrix: row };
+    const inputs = { ...retry, matrix: row };
     assert.equal(evaluate(withValue(action(jobs.build, 'upload-artifact'), 'name'), inputs), candidateName('v1.2.3', row, 2));
     assert.equal(evaluate(withValue(action(jobs.verify, 'download-artifact'), 'name'), inputs), candidateName('v1.2.3', row, 2));
     assert.equal(evaluate(withValue(action(jobs.verify, 'upload-artifact'), 'name'), inputs), verificationName('v1.2.3', row, 2));
@@ -150,27 +154,14 @@ test('all eight built archives and verification reports map to their same-run ar
   assert.equal(field(worker, 8, 'if').value, "${{ matrix.worker }}");
   assert.match(runCode(worker), /install-worker.sh --archive/);
   const verify = steps(jobs.verify).find(step => /^        id: verify$/m.test(step));
+  assert.equal(evaluate(field(field(verify, 8, 'env').body, 10, 'RELEASE_CHECKS_ATTEMPT').value, retry), '2');
   assert.ok(runCode(verify).includes('"$RUNNER_TEMP/verification.json"'));
   const downloads = steps(jobs.assemble).filter(step => step.includes('uses: actions/download-artifact@'));
-  assert.deepEqual(downloads.map(step => evaluate(withValue(step, 'pattern'), context)),
+  assert.deepEqual(downloads.map(step => evaluate(withValue(step, 'pattern'), retry)),
     ['candidate-v1.2.3-*-*-2', 'candidate-verification-v1.2.3-*-*-2']);
   for (const download of downloads) assert.equal(withValue(download, 'merge-multiple'), 'false');
   for (const job of [jobs.verify, jobs.assemble, jobs.publish])
     assert.doesNotMatch(job, /^          (?:run-id|repository|github-token):/m);
-});
-
-test('build, verify and assembly run their actual shell guards and refuse a partial retry', () => {
-  for (const name of ['build', 'verify', 'assemble']) {
-    const guard = steps(jobs[name])[0];
-    const expected = evaluate(field(field(guard, 8, 'env').body, 10, 'RELEASE_ATTEMPT').value, context);
-    for (const attempt of ['2', '3']) {
-      const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', runCode(guard)], {
-        encoding: 'utf8', env: { RELEASE_ATTEMPT: expected, GITHUB_RUN_ATTEMPT: attempt }
-      });
-      assert.equal(result.status, attempt === '2' ? 0 : 1, name);
-      if (attempt === '3') assert.match(result.stderr, /Re-run all jobs/);
-    }
-  }
 });
 
 test('publish retry downloads the original artifact and forwards the original context and seal through Bash', t => {

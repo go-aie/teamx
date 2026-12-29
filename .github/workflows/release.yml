@@ -31,6 +31,9 @@ jobs:
       node_version: ${{ steps.plan.outputs.node_version }}
       dependency_key: ${{ steps.plan.outputs.dependency_key }}
       context: ${{ steps.plan.outputs.context }}
+      # A partial retry keeps the original checks outputs. A fresh plan gets a new namespace.
+      batch: ${{ github.run_attempt }}
+      macos_signing: ${{ vars.TEAMX_MACOS_SIGNING || 'unsigned' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -69,14 +72,6 @@ jobs:
       group: release-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
       cancel-in-progress: false
     steps:
-      - name: Require a complete build attempt
-        env:
-          RELEASE_ATTEMPT: ${{ fromJSON(needs.checks.outputs.context).run_attempt }}
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" != "$RELEASE_ATTEMPT" ]]; then
-            echo 'Build, verify and assemble must run together. Re-run all jobs to create a complete new batch.' >&2
-            exit 1
-          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.checks.outputs.commit }}
@@ -101,7 +96,7 @@ jobs:
       # Opt-in only. Missing credentials or any signing/notarization failure
       # fails the job; never retry it as unsigned or re-sign an accepted archive.
       - name: Prepare isolated Apple signing credentials
-        if: ${{ startsWith(matrix.target, 'darwin-') && vars.TEAMX_MACOS_SIGNING == 'developer-id' }}
+        if: ${{ startsWith(matrix.target, 'darwin-') && needs.checks.outputs.macos_signing == 'developer-id' }}
         env:
           TEAMX_MACOS_P12_BASE64: ${{ secrets.TEAMX_MACOS_P12_BASE64 }}
           TEAMX_MACOS_P12_PASSWORD: ${{ secrets.TEAMX_MACOS_P12_PASSWORD }}
@@ -117,13 +112,13 @@ jobs:
           CANDIDATE_COMMIT: ${{ needs.checks.outputs.commit }}
           CANDIDATE_TARGET: ${{ matrix.target }}
           CANDIDATE_PROFILE: ${{ matrix.profile }}
-          MACOS_SIGNING: ${{ startsWith(matrix.target, 'darwin-') && vars.TEAMX_MACOS_SIGNING || 'unsigned' }}
+          MACOS_SIGNING: ${{ startsWith(matrix.target, 'darwin-') && needs.checks.outputs.macos_signing || 'unsigned' }}
           TEAMX_SIGN_IDENTITY: ${{ vars.TEAMX_SIGN_IDENTITY }}
         run: |
           ./scripts/package.sh --channel release --version "$CANDIDATE_VERSION" --profile "$CANDIDATE_PROFILE" --target "$CANDIDATE_TARGET" --macos-signing "${MACOS_SIGNING:-unsigned}" --output-dir "$RUNNER_TEMP/candidate"
           node scripts/package-release.mjs record "$RUNNER_TEMP/candidate" "$CANDIDATE_TARGET" "$CANDIDATE_PROFILE" "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
       - name: Delete temporary keychain and credential material
-        if: ${{ always() && startsWith(matrix.target, 'darwin-') && vars.TEAMX_MACOS_SIGNING == 'developer-id' }}
+        if: ${{ always() && startsWith(matrix.target, 'darwin-') && needs.checks.outputs.macos_signing == 'developer-id' }}
         run: node scripts/package-signing.mjs cleanup "$RUNNER_TEMP/apple-signing"
       # The DNS probe is advisory; upload, verification and attempt seals remain required.
       - name: Prepare artifact DNS
@@ -133,7 +128,7 @@ jobs:
         continue-on-error: true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: candidate-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
+          name: candidate-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ needs.checks.outputs.batch }}
           path: |
             ${{ runner.temp }}/candidate/*.tar.gz
             ${{ runner.temp }}/candidate/*.tar.gz.sha256
@@ -157,14 +152,6 @@ jobs:
       group: release-verify-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
       cancel-in-progress: false
     steps:
-      - name: Require a complete build attempt
-        env:
-          RELEASE_ATTEMPT: ${{ fromJSON(needs.checks.outputs.context).run_attempt }}
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" != "$RELEASE_ATTEMPT" ]]; then
-            echo 'Build, verify and assemble must run together. Re-run all jobs to create a complete new batch.' >&2
-            exit 1
-          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.checks.outputs.commit }}
@@ -176,11 +163,12 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: candidate-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
+          name: candidate-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ needs.checks.outputs.batch }}
           path: ${{ runner.temp }}/downloaded
       - name: Verify downloaded bytes and isolated archive smoke
         id: verify
         env:
+          RELEASE_CHECKS_ATTEMPT: ${{ needs.checks.outputs.batch }}
           CANDIDATE_TARGET: ${{ matrix.target }}
           CANDIDATE_PROFILE: ${{ matrix.profile }}
           CANDIDATE_COMMIT: ${{ needs.checks.outputs.commit }}
@@ -210,7 +198,7 @@ jobs:
         continue-on-error: true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: candidate-verification-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ github.run_attempt }}
+          name: candidate-verification-${{ needs.checks.outputs.version }}-${{ matrix.target }}-${{ matrix.profile }}-${{ needs.checks.outputs.batch }}
           path: |
             ${{ runner.temp }}/verification.json
             ${{ runner.temp }}/teamx-worker-*.tar.gz*
@@ -226,14 +214,6 @@ jobs:
       checksums_sha256: ${{ steps.seal.outputs.checksums_sha256 }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Require a complete build attempt
-        env:
-          RELEASE_ATTEMPT: ${{ fromJSON(needs.checks.outputs.context).run_attempt }}
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" != "$RELEASE_ATTEMPT" ]]; then
-            echo 'Build, verify and assemble must run together. Re-run all jobs to create a complete new batch.' >&2
-            exit 1
-          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.checks.outputs.commit }}
@@ -245,12 +225,12 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: candidate-${{ needs.checks.outputs.version }}-*-*-${{ github.run_attempt }}
+          pattern: candidate-${{ needs.checks.outputs.version }}-*-*-${{ needs.checks.outputs.batch }}
           path: ${{ runner.temp }}/candidates
           merge-multiple: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: candidate-verification-${{ needs.checks.outputs.version }}-*-*-${{ github.run_attempt }}
+          pattern: candidate-verification-${{ needs.checks.outputs.version }}-*-*-${{ needs.checks.outputs.batch }}
           path: ${{ runner.temp }}/verifications
           merge-multiple: false
       - name: Aggregate the complete matrix, installer, licenses and checksums
