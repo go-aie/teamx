@@ -609,10 +609,20 @@ func TestAccessUserDisplayNamePreservesCaller(t *testing.T) {
 
 func TestAccessLoginAssetsLoadBeforeLogin(t *testing.T) {
 	_, _, handler := accessFixture(t)
+	checkLoginAssets(t, "/access", func(path string) *httptest.ResponseRecorder {
+		return accessRequest(handler, http.MethodGet, path, "", "", "", nil)
+	})
+	if response := accessRequest(handler, http.MethodGet, "/ui/styles/settings.css", "", "", "", nil); response.Code != http.StatusUnauthorized {
+		t.Fatal("unrelated UI asset became public", response.Code)
+	}
+}
+
+func checkLoginAssets(t *testing.T, page string, get func(string) *httptest.ResponseRecorder) {
+	t.Helper()
 	// Follow the actual page dependencies so a new import cannot silently make
 	// login depend on an authenticated session. Do not expose other UI assets.
-	dependencies := regexp.MustCompile(`(?m)(?:src|href)=["']([^"']+)["']|^import\s+.*?\sfrom\s+["']([^"']+)["']|@import\s+["']([^"']+)["']`)
-	queue, seen := []string{"/access"}, map[string]bool{}
+	dependencies := regexp.MustCompile(`(?m)(?:src|href)=["']([^"']+)["']|^import\s+.*?\sfrom\s+["']([^"']+)["']|@import\s+(?:url\()?["']([^"']+)["']`)
+	queue, seen := []string{page}, map[string]bool{}
 	for len(queue) > 0 {
 		asset := queue[0]
 		queue = queue[1:]
@@ -620,7 +630,7 @@ func TestAccessLoginAssetsLoadBeforeLogin(t *testing.T) {
 			continue
 		}
 		seen[asset] = true
-		response := accessRequest(handler, http.MethodGet, asset, "", "", "", nil)
+		response := get(asset)
 		contentType := map[string]string{".mjs": "javascript", ".css": "text/css", ".svg": "image/svg+xml"}[filepath.Ext(asset)]
 		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), contentType) {
 			t.Fatal(asset, response.Code, response.Header().Get("Content-Type"))
@@ -643,9 +653,6 @@ func TestAccessLoginAssetsLoadBeforeLogin(t *testing.T) {
 				}
 			}
 		}
-	}
-	if response := accessRequest(handler, http.MethodGet, "/ui/styles/settings.css", "", "", "", nil); response.Code != http.StatusUnauthorized {
-		t.Fatal("unrelated UI asset became public", response.Code)
 	}
 }
 

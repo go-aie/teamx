@@ -1,10 +1,20 @@
-:root { --icon-size:40px; --text-secondary:var(--text); --line-strong:var(--field-border); }
+:root { --icon-size:40px; --text-secondary:var(--text); --line-strong:var(--field-border); --danger-hover:#88392f; --danger-soft:#fcf0ee; }
+/* Wait for the session check before choosing the login or directory header. */
+main:has(#login-form[hidden]):has(#directory[hidden]) header { display:none; }
 main:has(#directory:not([hidden])) { max-width:800px; margin:2vh auto; }
 header:has(#logout:not([hidden])),#create,li,.actions { display:flex; align-items:center; gap:12px; }
 header:has(#logout:not([hidden])) { margin-bottom:36px; }
 header:has(#logout:not([hidden])) .brand { flex-direction:row; gap:10px; margin:0; font-size:21px; }
 header:has(#logout:not([hidden])) .brand-mark { width:30px; }
 #directory,dialog { --control-height:42px; --primary-height:42px; --font-body:14px; }
+.confirmation-dialog {
+  --font-title:20px;
+  --space-4:16px;
+  --space-5:20px;
+  --radius-dialog:12px;
+  --shadow-dialog:0 20px 64px #1f232926;
+  --backdrop:#1f232955;
+}
 h1,h2 { margin:0; font-size:24px; letter-spacing:-.4px; }
 #feedback:not(:empty) { margin-bottom:16px; }
 #name-hint { margin-top:8px; }

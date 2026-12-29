@@ -1,3 +1,4 @@
+import { createConfirmation } from "./confirmation.mjs";
 import { createCopyIcon, createRefreshIcon } from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
@@ -5,6 +6,7 @@ const login = byId("login-form"), directory = byId("directory"), users = byId("u
 const logout = byId("logout"), refresh = byId("refresh"), receipt = byId("receipt");
 const feedback = byId("feedback"), secret = byId("secret");
 const copy = byId("copy"), copyFeedback = byId("copy-feedback");
+const confirmAction = createConfirmation(document);
 refresh.append(createRefreshIcon(document));
 copy.append(createCopyIcon(document));
 
@@ -17,6 +19,7 @@ function showCopyState(copied, message = "") {
 
 function showLogin() {
   receipt.close();
+  byId("confirmation-dialog").close();
   byId("delete-dialog").close();
   secret.textContent = "";
   users.replaceChildren();
@@ -55,19 +58,22 @@ function userRow(user, locked) {
     button.textContent = label;
     button.className = style;
     button.disabled = locked;
-    button.onclick = () => {
+    button.onclick = async () => {
       if (input.action === "delete") {
         confirmDeletion(user);
         return;
       }
-      if (confirm(label + "（" + user.name + "）？\n" + warning)) {
+      if (await confirmAction({
+        title: input.action === "reset" ? `重置「${user.name}」的密码？` : `${label}「${user.name}」？`,
+        message: warning, confirmLabel: label, danger: input.status !== "active"
+      })) {
         run("users", {user_id: user.id, ...input});
       }
     };
     actions.append(button);
   }
   if (user.status !== "deleting") {
-    action("重置密码", "旧密码和会话将失效，运行中的空间将重启。停用状态保持不变。", {action: "reset"}, "secondary-button");
+    action("重置密码", "旧密码和现有会话将失效，运行中的空间将重启。\n账号的启用或停用状态不变。", {action: "reset"}, "secondary-button");
     if (active) action("停用", "将撤销登录并归档该用户的空间。", {status: "disabled"}, "text-button danger-button");
     else action("恢复", "允许该用户重新登录。已归档空间需由用户自行恢复。", {status: "active"}, "text-button");
   }

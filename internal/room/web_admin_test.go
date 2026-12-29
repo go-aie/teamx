@@ -37,6 +37,9 @@ func initWebAdmin(t *testing.T, s *spaceServer, deployment string) string {
 
 func TestWebAdminAccessBoundary(t *testing.T) {
 	s, deployment := localAccountServer(t, t.TempDir())
+	checkLoginAssets(t, "/admin", func(path string) *httptest.ResponseRecorder {
+		return hostedRequest(s, path, nil, nil, "")
+	})
 	token := initWebAdmin(t, s, deployment)
 	admin := loginWebAdmin(t, s, token)
 	if len(s.directory.Spaces) != 0 || len(s.access.users.saved.Users) != 0 || len(s.access.sessions) != 0 {
