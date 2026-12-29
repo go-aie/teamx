@@ -22,7 +22,7 @@ const fs=require('node:fs');
   await open();assert.equal(await page.locator('#files-directory').getAttribute('aria-label'),'打开所在目录：docs');
   await page.locator('#files-source-toggle').click();await page.locator('#files-body pre').waitFor();
   await page.locator('#files-refresh').click();await page.waitForFunction(()=>document.querySelector('#files-body').getAttribute('aria-busy')==='false');
-  assert.equal(await page.locator('#files-source-toggle').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#files-source-toggle').getAttribute('aria-label'),'查看预览');
   await page.locator('#files-expand').click();await page.keyboard.press('Escape');assert.equal(await page.locator('#files-page').isVisible(),true);
   await page.keyboard.press('Escape');assert.equal(await page.locator('#files-page').isVisible(),false);
   assert.equal(await links.first().evaluate(el=>document.activeElement===el),true);

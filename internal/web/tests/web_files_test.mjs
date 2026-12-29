@@ -31,8 +31,8 @@ test('workspace files own the rail, preserve drafts and settings, and keep text 
  ui.el('files-filter').value='note';await ui.el('files-filter').emit('input');ui.el('files-body').scrollTop=78;
  await preview(ui);assert.equal(ui.el('files-list-tools').hidden,true);
  await ui.el('files-source-toggle').emit('click');assert.equal(ui.el('files-body').children[0].textContent,'# 当前文件');
- await ui.el('files-refresh').emit('click');assert.equal(ui.el('files-source-toggle').getAttribute('aria-pressed'),'true');
- await ui.el('files-back').emit('click');assert.equal(ui.el('files-filter').value,'note');assert.equal(ui.el('files-body').scrollTop,78);
+ await ui.el('files-refresh').emit('click');assert.equal(ui.el('files-source-toggle').getAttribute('aria-label'),'查看预览');
+ assert.equal(ui.el('files-back').hidden,true);await ui.el('files-directory').emit('click');await settle();assert.equal(ui.el('files-filter').value,'note');assert.equal(ui.el('files-body').scrollTop,78);
  await ui.el('files-expand').emit('click');assert.equal(ui.el('conversation').inert,true);
  await ui.el('files-expand').emit('click');assert.equal(ui.el('files-expand').getAttribute('aria-expanded'),'false');
  await ui.el('files-close').emit('click');assert.equal(ui.el('activity-dialog').hidden,false);assert.equal(ui.el('activity-dialog').open,true);
@@ -117,7 +117,7 @@ test('a late preview cannot replace the directory selected from another source',
  let release;api.delay(url=>url.pathname.endsWith('/preview')?new Promise(resolve=>release=resolve):undefined);
  const pending=ui.el('files-body').children[0].emit('click');await settle();
  // Sources are changed from the list, after returning out of the pending file.
- await ui.el('files-back').emit('click');ui.el('files-source').value='member-b';await ui.el('files-source').emit('change');await settle();
+ await ui.document.emit('keydown',{key:'Escape'});ui.el('files-source').value='member-b';await ui.el('files-source').emit('change');await settle();
  release({name:'OLD',preview_kind:'text',text:'OLD'});await pending;await settle();
  assert.equal(ui.el('files-source').value,'member-b');assert.equal(ui.el('files-list-tools').hidden,false);assert.equal(ui.el('files-body').children[0].children[1].textContent,'note.md');
 });
@@ -161,12 +161,12 @@ const clickEntry=async(ui,path)=>{await entries(ui).find(item=>item.dataset.path
 test('directory sorting keeps folders first, uses natural names and never rereads for sorting or filtering',async()=>{
  const api=directoryFixture(),ui=await launch(api);await open(ui);
  assert.deepEqual(paths(ui),['docs2','docs10','file2.md','file10.md']);
- assert.equal(ui.el('files-up').disabled,true);assert.equal(ui.el('files-back').hidden,true);
+ assert.equal(ui.el('files-back').hidden,true);
  const before=api.calls.length;
- ui.window.innerWidth=390;await ui.el('files-options-toggle').emit('click');
- assert.equal(ui.document.activeElement,ui.el('files-sort-mobile'));
- ui.el('files-sort-mobile').value='modified';await ui.el('files-sort-mobile').emit('change');
- assert.equal(ui.el('files-sort').value,'modified');assert.equal(ui.el('files-options').hidden,true);
+ await ui.el('files-options-toggle').emit('click');
+ assert.equal(ui.document.activeElement,ui.el('files-sort-name'));
+ await ui.el('files-sort-modified').emit('change');
+ assert.equal(ui.el('files-sort-modified').checked,true);assert.equal(ui.el('files-options').hidden,true);
  assert.equal(api.calls.length,before);
  assert.deepEqual(paths(ui),['docs2','docs10','file2.md','file10.md']);
  // Make the older natural name the newest to exercise the alternate order.
@@ -180,16 +180,16 @@ test('directory sorting keeps folders first, uses natural names and never reread
 test('up, breadcrumbs and preview return restore directory filters, scroll and focused entries independently of expansion',async()=>{
  const api=directoryFixture(),ui=await launch(api);await open(ui);
  ui.el('files-filter').value='docs';await ui.el('files-filter').emit('input');ui.el('files-body').scrollTop=47;
- await clickEntry(ui,'docs2');assert.equal(ui.el('files-filter').value,'');assert.equal(ui.el('files-up').disabled,false);
+ await clickEntry(ui,'docs2');assert.equal(ui.el('files-filter').value,'');assert.equal(ui.el('files-back').hidden,true);
  ui.el('files-filter').value='note';await ui.el('files-filter').emit('input');ui.el('files-body').scrollTop=82;
  await clickEntry(ui,'docs2/note.md');await ui.el('files-expand').emit('click');
- await ui.el('files-back').emit('click');
+ await ui.el('files-directory').emit('click');await settle();
  assert.equal(ui.el('files-expand').getAttribute('aria-expanded'),'true');
  assert.equal(ui.el('files-filter').value,'note');assert.equal(ui.el('files-body').scrollTop,82);
  assert.equal(ui.document.activeElement.dataset.path,'docs2/note.md');
- await ui.el('files-up').emit('click');await settle();
+ await ui.el('files-body').emit('keydown',{key:'ArrowUp',altKey:true});await settle();
  assert.equal(ui.el('files-filter').value,'docs');assert.equal(ui.el('files-body').scrollTop,47);
- assert.equal(ui.document.activeElement.dataset.path,'docs2');assert.equal(ui.el('files-up').disabled,true);
+ assert.equal(ui.document.activeElement.dataset.path,'docs2');
  await clickEntry(ui,'docs10');
  // A missing child can still return to its parent without losing orientation.
  assert.match(ui.el('files-error').textContent,/文件已不存在/);
@@ -206,8 +206,8 @@ test('path editing cancels locally, locates deep directories, exposes collapsed 
  await ui.el('files-locate').emit('submit');await settle();
  assert.equal(ui.el('files-locate').hidden,true);assert.deepEqual(paths(ui),['one/two/three/four/note.md']);
  const overflow=ui.el('files-path-segments').children.find(item=>item.tag==='details');
- assert.deepEqual(overflow.children[1].children.map(item=>item.textContent),['one','two']);
- await overflow.children[1].children[0].emit('click');await settle();assert.deepEqual(paths(ui),['one/two']);
+ assert.deepEqual(overflow.children[1].children.map(item=>item.textContent),['助理 a','one','two']);
+ await overflow.children[1].children[1].emit('click');await settle();assert.deepEqual(paths(ui),['one/two']);
  await ui.el('files-path-edit').emit('click');ui.el('files-locate-path').value='missing';await ui.el('files-locate').emit('submit');
  assert.equal(ui.el('files-locate').hidden,false);assert.equal(ui.el('files-locate-path').value,'missing');
  assert.match(ui.el('files-error').textContent,/文件已不存在/);
@@ -232,19 +232,20 @@ test('message breadcrumbs explicitly enter the original source directory and rej
  assert.equal(api.calls.filter(call=>new URL(call.path,'http://fixture').pathname==='/v1/workspace/files').length,0);
 });
 
-test('preview headings show the filename once, expose its containing directory and keep view modes explicit and idempotent',async()=>{
+test('preview path ends with the filename and one local action switches between source and preview',async()=>{
  const api=directoryFixture(),ui=await launch(api);await open(ui);await clickEntry(ui,'docs2');await clickEntry(ui,'docs2/note.md');
  assert.equal(ui.el('files-title').textContent,'note.md');assert.equal(ui.el('files-title').title,'docs2/note.md');
  assert.equal(ui.el('files-directory').textContent,'docs2');assert.equal(ui.el('files-directory').hidden,false);
  assert.ok(ui.el('files-path-segments').children.every(item=>item.textContent!=='note.md'));
  assert.match(ui.el('files-status').textContent,/^16 B · /);assert.match(ui.el('files-status').title,/当前磁盘文件内容/);
- assert.equal(ui.el('files-view-mode').hidden,false);assert.equal(ui.el('files-preview-mode').getAttribute('aria-pressed'),'true');
- const reads=api.calls.length;
- await ui.el('files-source-toggle').emit('click');const content=ui.el('files-body').children[0];ui.el('files-body').scrollTop=64;
- assert.equal(ui.el('files-preview-mode').getAttribute('aria-pressed'),'false');assert.equal(ui.el('files-source-toggle').getAttribute('aria-pressed'),'true');
- await ui.el('files-source-toggle').emit('click');assert.equal(ui.el('files-body').children[0],content);assert.equal(ui.el('files-body').scrollTop,64);
- await ui.el('files-preview-mode').emit('click');assert.equal(ui.el('files-source-toggle').getAttribute('aria-pressed'),'false');
+ assert.equal(ui.el('files-title').hidden,false);assert.equal(ui.el('files-back').hidden,true);
+ const toggle=ui.el('files-source-toggle'),reads=api.calls.length;
+ assert.equal(toggle.hidden,false);assert.equal(toggle.getAttribute('aria-label'),'查看源码');
+ await toggle.emit('click');assert.equal(ui.el('files-body').children[0].tag,'pre');
+ assert.equal(toggle.getAttribute('aria-label'),'查看预览');
+ await toggle.emit('click');assert.equal(ui.el('files-body').children[0].tag,'div');
+ assert.equal(toggle.getAttribute('aria-label'),'查看源码');
  assert.equal(api.calls.length,reads);
  await ui.el('files-directory').emit('click');await settle();assert.deepEqual(paths(ui),['docs2/nested','docs2/note.md']);
- assert.equal(ui.el('files-view-mode').hidden,true);
+ assert.equal(toggle.hidden,true);assert.equal(ui.el('files-title').hidden,true);
 });

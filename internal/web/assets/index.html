@@ -410,29 +410,40 @@
         <div id="task-sets-body" class="files-body"></div>
       </section>
       <section id="files-page" class="auxiliary-page files-page" aria-label="文件" hidden>
-        <header class="auxiliary-header files-header">
+        <header id="files-header" class="auxiliary-header files-header">
           <button id="files-back" type="button" class="text-button back-button" aria-label="返回列表" title="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
-          <div class="files-heading"><h2 id="files-title">文件</h2><div id="files-meta" class="files-meta" hidden><p id="files-status" class="quiet" role="status"></p></div></div>
-          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
-          <a id="files-download" class="icon-button" aria-label="下载文件" title="下载文件" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>
-          <button id="files-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
-          <button id="files-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭文件" title="关闭文件"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-        </header>
-        <div class="files-location">
           <div id="files-breadcrumb-row" class="files-breadcrumb-row">
             <div id="files-source-field" class="files-source-field" hidden><label for="files-source" class="sr-only">工作目录来源</label><select id="files-source" class="field-control"></select></div>
-            <nav id="files-path" class="files-path" aria-label="文件路径"><span id="files-path-segments" class="files-path-segments"></span><button id="files-directory" type="button" class="files-crumb files-current-directory" hidden></button></nav>
+            <nav id="files-path" class="files-path" aria-label="文件路径">
+              <span id="files-path-segments" class="files-path-segments"></span>
+              <button id="files-directory" type="button" class="files-crumb" hidden></button>
+              <span class="files-crumb-separator" aria-hidden="true">/</span>
+              <h2 id="files-title" hidden></h2>
+            </nav>
             <button id="files-path-edit" class="icon-button" type="button" aria-label="输入相对路径" title="输入相对路径"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M5 15 15 5a3 3 0 0 1 4 4L9 19l-5 1Z"/></svg></button>
-            <div id="files-view-mode" class="files-view-mode" role="group" aria-label="文件显示方式" hidden><button id="files-preview-mode" class="text-button" type="button" aria-pressed="true">预览</button><button id="files-source-toggle" class="text-button" type="button" aria-pressed="false">源码</button></div>
           </div>
           <form id="files-locate" hidden><input id="files-locate-path" class="field-control" placeholder="相对路径，如 docs/说明.md" aria-label="相对路径定位" autocomplete="off"><button type="submit" class="text-button">定位</button><button id="files-path-cancel" type="button" class="icon-button" aria-label="取消路径输入" title="取消"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
-        </div>
-        <div id="files-list-tools" class="files-list-tools">
-          <button id="files-up" type="button" class="icon-button" aria-label="上一级目录" title="上一级目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-6 6 6-6 6 6"/></svg></button>
-          <input id="files-filter" class="field-control" type="search" placeholder="筛选当前目录…" aria-label="筛选当前目录" autocomplete="off">
-          <select id="files-sort" class="field-control" aria-label="排序方式"><option value="name">名称排序</option><option value="modified">最近修改</option></select>
+          <button id="files-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
+          <button id="files-close" type="button" class="icon-button auxiliary-close" aria-label="关闭文件" title="关闭文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </header>
+        <div id="files-toolbar" class="files-toolbar">
+          <label id="files-list-tools" class="files-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="files-filter" class="field-control" type="search" placeholder="筛选当前目录…" aria-label="筛选当前目录" autocomplete="off">
+          </label>
+          <p id="files-status" class="quiet" role="status" hidden></p>
+          <button id="files-source-toggle" class="icon-button" type="button" hidden></button>
+          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
+          <a id="files-download" class="icon-button" hidden></a>
           <button id="files-options-toggle" type="button" class="icon-button" aria-label="目录选项" title="目录选项" aria-expanded="false" aria-controls="files-options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
-          <div id="files-options" class="files-options menu-surface" hidden><div class="files-mobile-sort"><label for="files-sort-mobile">排序方式</label><select id="files-sort-mobile" class="field-control"><option value="name">名称排序</option><option value="modified">最近修改</option></select></div><label class="files-hidden"><input id="files-hidden" type="checkbox">显示隐藏项</label></div>
+          <div id="files-options" class="files-options menu-surface" hidden>
+            <fieldset>
+              <legend>排序方式</legend>
+              <label><input id="files-sort-name" type="radio" name="files-sort" checked>名称排序</label>
+              <label><input id="files-sort-modified" type="radio" name="files-sort">最近修改</label>
+            </fieldset>
+            <label><input id="files-hidden" type="checkbox">显示隐藏项</label>
+          </div>
         </div>
         <p id="files-error" class="files-feedback" role="alert" hidden></p>
         <p id="files-truncated" class="files-feedback quiet" hidden>列表不完整，筛选仅作用于已返回条目。可用相对路径定位其他文件。</p>

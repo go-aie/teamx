@@ -22,7 +22,7 @@ async function verifyConversationTools(page, shot) {
   assert.equal(await page.locator('#agent-controls').isVisible(),true);
   await shot('desktop-settings');
   await page.locator('#conversation-files').click();await page.locator('#files-page').waitFor();
-  assert.equal(await page.locator('#files-title').innerText(),'文件');await page.locator('#files-close').click();
+  await page.locator('#files-header #files-breadcrumb-row').waitFor();await page.locator('#files-close').click();
   await page.locator('#room-menu-label').click();
   assert.deepEqual(await page.locator('.conversation-menu-action:visible > span').allTextContents(),['文件','日历','电脑','设置']);
   await shot('desktop-conversation-tools-menu');

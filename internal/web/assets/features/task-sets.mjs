@@ -624,16 +624,15 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     const text=new TextDecoder().decode(bytes(file.data));
     header({name:"document",back:()=>run(previousPage),
       backLabel:history.at(-1).doc?"返回上个文档":history.length>1?"返回文件列表":"返回详情"});
-    const modes=el("div","","files-view-mode"),rendered=el("button","预览","text-button"),raw=el("button","源码","text-button");
-    modes.setAttribute("role","group");modes.setAttribute("aria-label","文件显示方式");
-    modes.append(rendered,raw);
-    const save=el("button","下载","text-button");save.type="button";
-    const controls=documentControls(rendered,raw,save,value=>{
-      if(!pending&&content.isConnected&&page.sourceMode!==value){error.textContent="";display(value);}
+    const toggle=el("button","","icon-button"),save=el("button","","icon-button");
+    toggle.type=save.type="button";
+    const controls=documentControls(document,toggle,save,()=>{
+      if(!pending&&content.isConnected){error.textContent="";display(!page.sourceMode);}
     });
-    const content=el("div");
+    const content=el("div"),tools=el("div","","files-toolbar");
+    tools.append(el("p",path+" · v"+v.version,"quiet"),toggle,save);
     page={v,path,cleanup:[]};
-    body.replaceChildren(bar(modes,save),el("p",path+" · v"+v.version,"quiet"),content);
+    body.replaceChildren(tools,content);
     function display(value){
       for(const close of page.cleanup.splice(0))close();
       page.sourceMode=value;controls(value,{save:()=>run(()=>download(file,path.split("/").pop()))});

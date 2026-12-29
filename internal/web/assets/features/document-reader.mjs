@@ -1,25 +1,28 @@
+import { createPathIcon } from "../icons.mjs";
 import { markdownHTML, openImagePreview } from "../markdown.mjs";
 import { workspaceHeadingID } from "../workspace-file-path.mjs";
 
 // The host supplies native controls, navigation and authorized download targets.
-export function documentControls(preview, source, download, change) {
-  const modes = [preview, source];
-  for (const button of modes) {
-    button.addEventListener("click", () => change(button === source));
-    button.addEventListener("keydown", event => {
-      if (!["ArrowLeft","ArrowRight"].includes(event.key)) return;
-      event.preventDefault();
-      const other = button === source ? preview : source;
-      other.focus({preventScroll:true});
-      other.click();
-    });
-  }
+export function documentControls(document, toggle, download, change) {
+  const code = createPathIcon(document,"m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16");
+  const eye = createPathIcon(document,"M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z");
+  toggle.addEventListener("click",change);
+  toggle.addEventListener("keydown",event=>{
+    if (!["ArrowLeft","ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) toggle.click();
+  });
+  download.append(createPathIcon(document,"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"));
+  download.title = "下载文件";
+  download.setAttribute("aria-label",download.title);
   let save;
   download.addEventListener("click",()=>save?.());
-  return (sourceMode, target) => {
+  return (sourceMode, target, html = false) => {
     save = target?.save;
-    preview.setAttribute("aria-pressed",String(!sourceMode));
-    source.setAttribute("aria-pressed",String(sourceMode));
+    const label = sourceMode ? "查看预览" : "查看源码";
+    toggle.setAttribute("aria-label",label);
+    toggle.title = html ? label + "（预览不运行脚本或加载外部资源）" : label;
+    toggle.replaceChildren(sourceMode ? eye : code);
     download.hidden = !target;
     if (target?.href) {
       download.href = target.href;

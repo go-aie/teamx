@@ -121,9 +121,9 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-options").hidden = true; $("files-options-toggle").setAttribute("aria-expanded","false");
   }
   function editPath(editing) {
-    pathEditing = editing; closeOptions();
+    pathEditing = editing; closeOptions(); renderBack();
     $("files-locate").hidden = !editing; $("files-breadcrumb-row").hidden = editing;
-    if (editing) { $("files-locate-path").value = preview?.path || directory; $("files-locate-path").focus(); $("files-locate-path").select?.(); }
+    if (editing) { $("files-locate-path").value = directory; $("files-locate-path").focus(); $("files-locate-path").select?.(); }
     else $("files-path-edit").focus({preventScroll:true});
     runtime.navigationChanged();
   }
@@ -132,25 +132,49 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     return messageSeq !== null ? containingDirectory(path) : readDirectory(path,{focus:true});
   }
   function up() { if (directory && source && !preview) return navigateDirectory(directory.split("/").slice(0,-1).join("/")); }
+  function renderBack() {
+    const button = $("files-back");
+    button.hidden = !compactViewport(window) && !history.length;
+    if (history.length) button.title = history.at(-1).path === preview?.path ? "返回上个阅读位置" : "返回上个文档";
+    else if (preview) button.title = messageSeq !== null ? "返回会话" : "返回列表";
+    else if (pathEditing) button.title = "取消路径输入";
+    else button.title = directory && source ? "返回上一级目录" : "返回会话";
+    button.setAttribute("aria-label",button.title);
+  }
+  function focusNavigation() {
+    const target = $("files-back").hidden ? (preview ? "files-directory" : "files-close") : "files-back";
+    $(target).focus({preventScroll:true});
+  }
+  // The rail can be resized independently of the window.
+  const pathCapacity = width => width < 480 ? 0 : width < 800 ? 1 : 3;
+  let capacity = pathCapacity($("files-page").clientWidth);
   function renderPath() {
     const nav = $("files-path-segments"), fullPath = preview ? preview.path.split("/").slice(0,-1).join("/") : directory;
-    nav.replaceChildren(); $("files-path").title = fullPath || "工作目录";
-    $("files-path").setAttribute("aria-label",preview ? "所在目录" : "文件路径");
+    nav.replaceChildren(); $("files-path").title = preview?.path || fullPath || "工作目录";
     $("files-locate").hidden = !pathEditing;
     $("files-breadcrumb-row").hidden = pathEditing;
     $("files-path-edit").hidden = !!preview;
     $("files-path-edit").disabled = !source;
+    $("files-title").hidden = !preview;
+    if (preview) $("files-title").setAttribute("aria-current","page");
+    else $("files-title").removeAttribute("aria-current");
+    $("files-title").textContent = preview?.name || "";
+    $("files-title").title = preview?.path || "";
+    const selecting = !$("files-source-field").hidden;
+    $("files-path").hidden = selecting && !fullPath;
     const directoryButton = $("files-directory"); directoryButton.hidden = !preview; directoryButton.disabled = loading;
     directoryButton.textContent = source ? fullPath.split("/").at(-1) || source.label : "文件";
     directoryButton.title = source ? `打开所在目录：${fullPath || "根目录"}` : "选择当前工作目录来源";
     directoryButton.setAttribute("aria-label",directoryButton.title);
+    if (!fullPath && (preview || selecting)) return;
     const root = document.createElement("button"); root.type = "button"; root.className = "files-crumb files-crumb-root";
     root.title = `${source?.label || "工作目录"} · 根目录`; root.setAttribute("aria-label",`返回根目录：${source?.label || "工作目录"}`);
-    if (!$("files-source-field").hidden) root.append(icon("m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7",""));
+    const foldRoot = !capacity && (preview || fullPath.includes("/"));
+    if (selecting && !foldRoot) root.append(icon("m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7",""));
     else root.textContent = source?.label || "工作目录";
     root.disabled = !source || !fullPath || loading;
     if (!fullPath && !preview) root.setAttribute("aria-current","page");
-    root.addEventListener("click",()=>navigateDirectory("")); if (fullPath || !preview) nav.append(root);
+    root.addEventListener("click",()=>navigateDirectory(""));
     const segments = fullPath.split("/").filter(Boolean);
     const separator = () => { const span = document.createElement("span"); span.className = "files-crumb-separator"; span.textContent = "/"; span.setAttribute("aria-hidden","true"); nav.append(span); };
     const crumb = (index, current = false) => {
@@ -160,16 +184,25 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       else { item.type = "button"; item.disabled = !source || loading; item.addEventListener("click",()=>navigateDirectory(path)); }
       return item;
     };
-    if (segments.length > 2) {
-      separator(); const overflow = document.createElement("details"), summary = document.createElement("summary"), menu = document.createElement("div");
+    // The containing directory already has a dedicated button in preview.
+    if (preview) segments.pop();
+    const items = segments.map((_,i)=>crumb(i,!preview && i === segments.length-1));
+    const keep = preview ? capacity : 2;
+    const prefix = [];
+    if (foldRoot) items.unshift(root);
+    else prefix.push(root);
+    if (items.length > keep) {
+      const overflow = document.createElement("details"), summary = document.createElement("summary"), menu = document.createElement("div");
       overflow.className = "files-crumb-overflow"; summary.textContent = "…"; summary.title = "展开上级路径"; summary.setAttribute("aria-label","展开上级路径");
       menu.className = "files-crumb-menu menu-surface";
-      for (let i=0;i<segments.length-2;i++) menu.append(crumb(i));
-      overflow.append(summary,menu); nav.append(overflow);
+      menu.append(...items.splice(0,items.length-keep));
+      overflow.append(summary,menu); prefix.push(overflow);
     }
-    for (let i=Math.max(0,segments.length-2);i<segments.length;i++) {
-      separator(); if (!preview || i < segments.length-1) nav.append(crumb(i,i === segments.length-1));
+    for (const item of [...prefix,...items]) {
+      if (nav.childElementCount) separator();
+      nav.append(item);
     }
+    if (preview) separator();
   }
   function renderListing(body) {
     const visible = listing.entries.filter(item => item.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())).sort((a,b) =>
@@ -197,38 +230,29 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
   function render() {
     $("files-page").hidden = !opened;
     if (!opened) return;
-    $("files-page").classList.toggle("files-preview",!!preview);
     renderSources();
-    $("files-title").textContent = preview ? preview.name : "文件";
-    $("files-title").title = preview?.path || "文件";
-    $("files-back").hidden = !preview;
-    const backLabel = history.length ? "返回上个文档" : messageSeq !== null ? "返回会话" : "返回列表";
-    $("files-back").setAttribute("aria-label",backLabel); $("files-back").title = backLabel;
-    if (preview && compactViewport(window) && document.activeElement === $("files-close")) $("files-back").focus({preventScroll:true});
     renderPath();
-    $("files-list-tools").hidden = !!preview;
-    $("files-up").disabled = !directory || !source || loading;
+    renderBack();
+    $("files-list-tools").hidden = $("files-options-toggle").hidden = !!preview;
     $("files-list-heading").hidden = !!preview || !listing;
     $("files-count").hidden = !!preview || !listing;
-    $("files-sort").value = sortOrder;
-    $("files-sort-mobile").value = sortOrder;
+    for (const order of ["name","modified"]) $("files-sort-"+order).checked = sortOrder === order;
     const html = preview?.preview_kind === "html";
-    $("files-view-mode").hidden = !hasSourceMode();
     $("files-source-toggle").hidden = !hasSourceMode();
-    $("files-preview-mode").textContent = html ? "静态预览" : "预览";
-    $("files-preview-mode").title = html ? "仅显示内嵌样式和图片，不运行脚本或加载外部资源" : "";
     let target;
     if (source && preview?.download_available) {
       const q = query(preview.path); q.set("download","true");
       target = {href:spaceURL("/v1/workspace/files/content?"+q),name:preview.name};
     }
-    controls(sourceMode,target);
+    controls(sourceMode,target,html);
     $("files-refresh").disabled = !state.managed || !state.info;
+    $("files-refresh").setAttribute("aria-busy",String(loading));
     $("files-error").textContent = error; $("files-error").hidden = !error;
     const hasMetadata = preview && !["pending","failed"].includes(preview.preview_kind);
     $("files-status").textContent = loading ? "正在读取…" : hasMetadata ? `${fileSize(preview.size)} · ${modifiedDate(preview.mtime)}` : "";
     $("files-status").title = hasMetadata ? `当前磁盘文件内容 · ${preview.size.toLocaleString()} 字节 · ${new Date(preview.mtime).toLocaleString()}` : "";
-    $("files-meta").hidden = !loading && !hasMetadata;
+    $("files-status").hidden = !preview && !loading;
+    $("files-status").classList.toggle("sr-only",!preview);
     $("files-truncated").hidden = !listing?.truncated || !!preview;
     unbindImages();
     const body = $("files-body"), position = {top:body.scrollTop,left:body.scrollLeft}; body.replaceChildren();
@@ -237,7 +261,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       if (html && !sourceMode) {
         const frame = document.createElement("iframe");
         frame.className = "files-html";
-        frame.title = `静态预览：${preview.name}`;
+        frame.title = `预览：${preview.name}`;
         frame.setAttribute("sandbox","");
         frame.referrerPolicy = "no-referrer";
         frame.src = spaceURL(preview.content_url);
@@ -277,13 +301,13 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     if (path !== preview.path) return readPreview(path,{fragment,previous});
     showError("");
     scrollDocument(body,fragment,showError);
-    if (!error) { remember(previous); runtime.navigationChanged(); }
+    if (!error) { remember(previous); renderBack(); runtime.navigationChanged(); }
   }
   function restorePosition(previous) {
     const body = $("files-body");
     body.scrollTop = previous.scroll; body.scrollLeft = previous.left || 0;
     const link = body.querySelectorAll("button.workspace-file-link")[previous.link];
-    (link || $("files-back")).focus({preventScroll:true});
+    if (link) link.focus({preventScroll:true}); else focusNavigation();
   }
   function bindImage(button,automatic) {
     const path = button.dataset.filePath, item = resources.get(path);
@@ -416,7 +440,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       else {
         $("files-body").scrollLeft = 0;
         scrollDocument($("files-body"),fragment,showError);
-        if (!refresh) $("files-back").focus({preventScroll:true});
+        if (!refresh) focusNavigation();
       }
     } catch (err) {
       await failure(err,read);
@@ -450,7 +474,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     if (overflow) { overflow.open = false; overflow.firstChild.focus(); return; }
     if (layoutUI.auxiliaryExpanded) { layoutUI.toggleAuxiliaryExpanded(); return; }
     if (preview) return returnFromPreview();
-    if (directory) void up();
+    if (directory && source) return up();
     else close();
   }
   function hide() {
@@ -475,14 +499,14 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     messageSeq = null; legacyMessage = false; sources = []; limits = null;
     messageMembership = null;
     $("files-filter").value = ""; $("files-locate-path").value = ""; identity = context(); workspaceSignature = null;
-    layoutUI.openAuxiliary("files"); render(); $("files-close").focus({preventScroll:true});
+    layoutUI.openAuxiliary("files"); render(); focusNavigation();
   }
   async function open(opener = $("room-menu-label")) {
     if (opened) return;
     if (identity === context()) {
       conversationToolsUI.close(); returnView = captureReturnView(env,runtime,{opener,restoreScroll:false}); opened = true; layoutUI.openAuxiliary("files"); render();
       if (hiddenScroll) { $("files-body").scrollTop = hiddenScroll.top; $("files-body").scrollLeft = hiddenScroll.left; }
-      $(compactViewport(window) && preview ? "files-back" : "files-close").focus({preventScroll:true});
+      focusNavigation();
       if (messageSeq === null && state.managed && state.info) await readSources({choose:!source && !selectionRequired});
       if (!opened) return;
       if (messageSeq !== null && preview && source && !legacyMessage) await readPreview(preview.path,{refresh:true,restore:{sourceMode,scroll:hiddenScroll?.top || 0}});
@@ -541,12 +565,19 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       } else void readSources({choose:false});
     }
   }
-  const controls = documentControls($("files-preview-mode"),$("files-source-toggle"),$("files-download"),value => {
-    if (!loading && hasSourceMode() && sourceMode !== value) {
-      begin(); sourceMode = value; error = ""; render();
+  const controls = documentControls(document,$("files-source-toggle"),$("files-download"),() => {
+    if (!loading && hasSourceMode()) {
+      begin(); sourceMode = !sourceMode; error = ""; render();
     }
   });
   function mount() {
+    window.addEventListener("resize",()=>{ if (opened) renderBack(); });
+    if (window.ResizeObserver) new window.ResizeObserver(([entry])=>{
+      const next = pathCapacity(entry.contentRect.width);
+      if (capacity === next) return;
+      capacity = next;
+      if (opened) renderPath();
+    }).observe($("files-page"));
     document.addEventListener("pointerdown", event => {
       if (!$("files-options").contains(event.target) && !$("files-options-toggle").contains(event.target)) closeOptions();
       for (const details of $("files-path").querySelectorAll("details[open]")) if (!details.contains(event.target)) details.open = false;
@@ -556,20 +587,19 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       if (!$("conversation-menu").hidden) return;
       if (opened) { event.preventDefault(); back(); }
     });
-    $("files-close").addEventListener("click",() => close()); $("files-back").addEventListener("click",returnFromPreview);
+    $("files-close").addEventListener("click",() => close());
+    $("files-back").addEventListener("click",()=>preview ? returnFromPreview() : back());
     $("files-directory").addEventListener("click",()=>navigateDirectory(preview?.path.split("/").slice(0,-1).join("/") || ""));
-    $("files-up").addEventListener("click",up);
     $("files-path-edit").addEventListener("click",()=>editPath(true));
     $("files-path-cancel").addEventListener("click",()=>editPath(false));
     $("files-options-toggle").addEventListener("click",()=>{
       const options = $("files-options"); options.hidden = !options.hidden;
       $("files-options-toggle").setAttribute("aria-expanded",String(!options.hidden));
-      if (!options.hidden) $(compactViewport(window) ? "files-sort-mobile" : "files-hidden").focus();
+      if (!options.hidden) $("files-sort-"+sortOrder).focus();
     });
-    for (const id of ["files-sort","files-sort-mobile"]) $(id).addEventListener("change",()=>{
-      sortOrder = $(id).value;
-      if (id === "files-sort-mobile") { closeOptions(); $("files-options-toggle").focus(); }
-      render();
+    for (const order of ["name","modified"]) $("files-sort-"+order).addEventListener("change",()=>{
+      sortOrder = order;
+      closeOptions(); $("files-options-toggle").focus(); render();
     });
     $("files-body").addEventListener("keydown",event=>{
       if (preview || loading) return;
