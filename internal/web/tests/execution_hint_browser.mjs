@@ -51,10 +51,11 @@ try {
     api.view.scope.lead={agent_id:api.members[0].agent_id,membership_id:api.members[0].membership_id};
     api.view.assignments[0].worker={agent_id:api.members[1].agent_id,membership_id:api.members[1].membership_id};
     const original=api.hook;
+    const activeTool={title:'go test',status:'in_progress',elapsedMs:124000};
     api.hook=(path,body)=>{
       if(path==='/v1/member/activity')return {member:api.members.find(m=>m.membership_id===body.membership_id),
         last_output:{result:{text:'此前的工作已完成'}},
-        current_output:{elapsed_ms:660000,result:{activitySummary:true,events:[{seq:1,kind:'tool',tool:{title:'go test',status:'in_progress',elapsedMs:124000}}]}}};
+        current_output:{elapsed_ms:660000,result:{activitySummary:true,events:[{seq:1,kind:'tool',tool:activeTool}]}}};
       if(path==='/v1/member/cancel'){
         const m=api.members.find(m=>m.membership_id===body.membership_id);
         assert.equal(body.execution_id,m.execution.execution_id);m.execution.stopping=true;
@@ -121,12 +122,20 @@ try {
     assert.match(await tool.innerText(),/go test\s*执行中/);
     assert.equal(await page.locator('#activity-timeline summary').count(),0);
     assert.ok(await tool.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const spinner=page.locator('#activity-output .activity-state-icon:visible');
+    assert.equal(await spinner.count(),1);
+    assert.equal(await tool.locator('.activity-state-icon').evaluate(el=>getComputedStyle(el).animationName),'activity-spin');
     assert.match(await tool.innerText(),/2分/);
     assert.match(await page.locator('#activity-elapsed').innerText(),/11分/);
     assert.ok(await page.locator('#activity-previous').evaluate(el=>
       el.getBoundingClientRect().bottom<=document.getElementById('activity-output-title').getBoundingClientRect().top));
     await page.locator('#activity-previous summary').click();
     assert.equal(await page.locator('#activity-previous-text').innerText(),'此前的工作已完成');
+    activeTool.status='completed';
+    await page.evaluate(()=>window.activityApp.refresh());
+    await page.locator('#activity-running .activity-state-icon').waitFor({state:'visible'});
+    assert.equal(await spinner.count(),1);
+    assert.match(await tool.innerText(),/已完成/);
     assert.ok(await page.locator('#activity-body').evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.equal(await page.locator('#close-activity').getAttribute('aria-label'),'返回 Agent 活动');
     await page.locator('#close-activity').click();await panel.waitFor({state:'visible'});

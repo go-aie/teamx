@@ -3,7 +3,7 @@ import { createExecutionHint } from "../execution-hint.mjs";
 import { compactViewport } from "../client.mjs";
 import { createActivityReader, sameService } from "../client.mjs";
 import { renderAvatar } from "../avatars.mjs";
-import { createNavigationIcon } from "../icons.mjs";
+import { createNavigationIcon, createStateIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { beginRead, readState } from "../read-state.mjs";
 import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, memberExecutionFailed as runtimeFailed, memberExecutionMessage, memberExecutionDiagnostic } from "../member-execution.mjs";
@@ -461,6 +461,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   let activityFollowing = true, activityScrollTop = 0;
 
   const activityTimelineRows = new Map();
+  const runningIcon = () => createStateIcon(document, {mark:"run", moving:true});
 
   let activityFocus = null;
   let activityReturn = null, returningActivity = null;
@@ -927,7 +928,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if (active) running.push({element, ms});
     }
     duration($("activity-elapsed"), output.elapsed_ms, live);
-    renderActivityTimeline(events, JSON.stringify([selected.info, selected.membership_id, total]), live, duration);
+    renderActivityTimeline(activityRows(events), JSON.stringify([selected.info, selected.membership_id, total]), {
+      live, moving: live && !stopping && !settling, duration
+    });
     if (running.length) {
       const sampled = env.performance.now();
       function tick() {
@@ -961,7 +964,19 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     return (seconds >= 60 ? Math.floor(seconds / 60) + "分" : "") + seconds % 60 + "秒";
   }
 
-  function renderActivityTimeline(events, context, live, duration) {
+  // Keep the first position of a call even when another event separates its
+  // updates. Without a call ID, equally named tools may be independent.
+  function activityRows(events) {
+    const rows = new Map();
+    for (const event of events) {
+      const key = event.tool?.id || event.seq;
+      const first = rows.get(key);
+      rows.set(key, first ? {...first, tool:{...first.tool, ...event.tool}} : event);
+    }
+    return [...rows.values()];
+  }
+
+  function renderActivityTimeline(events, context, {live, moving, duration}) {
     const timeline = $("activity-timeline");
     if (activityTimelineContext !== context) {
       activityTimelineContext = context;
@@ -974,10 +989,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if (!retained.has(seq)) { row.details.remove(); activityTimelineRows.delete(seq); }
     }
     const statuses = { pending: live ? "等待中" : "结果未知", in_progress: live ? "执行中" : "结果未知", completed: "已完成", failed: "失败" };
-    // DSH may retain several spans for the same tool. Only its latest
-    // span can still be running.
-    const latest = new Map();
-    for (const {seq, tool} of events) if (tool?.id) latest.set(tool.id, seq);
+    let toolRunning = false;
     for (const [index, event] of events.entries()) {
       const tool = event.tool;
       const compact = !!tool && !tool.input && !tool.output && !tool.detailsTruncated;
@@ -1003,13 +1015,23 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
         timeline.insertBefore(details, timeline.children[index] ?? null);
       }
       row.title.textContent = tool ? `工具 · ${tool.title || tool.id || "未知调用"}` : event.kind === "thought" ? "思考" : "内部回复";
-      row.status.textContent = tool ? statuses[tool.status] || tool.status || "状态未记录" : "";
+      const label = tool ? statuses[tool.status] || tool.status || "状态未记录" : "";
+      if (row.status.textContent !== label) row.status.textContent = label;
       row.status.hidden = !tool;
       const running = live && tool?.status === "in_progress";
+      if (moving && running) {
+        toolRunning = true;
+        if (!row.icon) {
+          row.icon = runningIcon();
+          row.status.prepend(row.icon);
+        }
+      } else if (row.icon) {
+        row.icon.remove();
+        row.icon = null;
+      }
       row.status.classList.toggle("running", running);
       row.status.classList.toggle("failed", tool?.status === "failed");
-      const newest = !tool?.id || latest.get(tool.id) === event.seq;
-      duration(row.elapsed, newest ? tool?.elapsedMs : 0, running);
+      duration(row.elapsed, tool?.elapsedMs, running);
       row.text.textContent = event.text || ""; row.text.hidden = !!tool;
       row.inputLabel.hidden = row.input.hidden = !tool?.input;
       row.outputLabel.hidden = row.output.hidden = !tool?.output;
@@ -1017,6 +1039,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       row.truncated.textContent = tool ? "调用内容已截断" : "内容超出保留上限，文本已截断。";
       row.truncated.hidden = !(event.textTruncated || tool?.detailsTruncated);
     }
+    $("activity-running").hidden = !moving || toolRunning;
   }
 
   function closeAgentDetail() {
@@ -1170,6 +1193,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if (source) roomsUI.openRoomLink(source);
     });
     executionHint.mount();
+    $("activity-running").append(runningIcon());
     document.addEventListener("pointerdown", event => {
       if (memberActionMenu && !memberActionMenu.menu.contains(event.target) && !memberActionMenu.toggle.contains(event.target)) closeMemberActionMenu();
     });

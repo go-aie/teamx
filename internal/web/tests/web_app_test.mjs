@@ -1650,7 +1650,7 @@ test("late stop responses cannot change another Room or a replacement member", a
   assert.equal(api.calls.filter(call => call.path === "/v1/member/cancel").length,1);
 });
 
-test("activity flow keeps interleaved order, row identity and disclosure choices through completion and retention", async () => {
+test("activity updates each tool call in place across interleaved events, completion and retention", async () => {
   const api = server([makeRoom("A")]);
   const member = { agent_id: "reviewer", membership_id: "generation-1", status: "running", read_through: 0,
     unread_count: 1, runner: { profile: "runtime" }, execution: { active: true, agent: { turn_number: 1 } } };
@@ -1671,6 +1671,9 @@ test("activity flow keeps interleaved order, row identity and disclosure choices
   const titles = () => rows().map(row => row.children[0].children[0].textContent);
   assert.deepEqual(titles(), ["思考", "工具 · 运行测试", "思考", "内部回复"]);
   const [thought, tool, laterThought, reply] = rows();
+  const tail = ui.el("activity-running");
+  assert.equal(tool.querySelectorAll("svg").length, 1);
+  assert.equal(tail.hidden, true);
   assert.deepEqual(rows().map(row => row.open), [false, false, false, true]);
   thought.open = true; tool.open = true; reply.open = false;
   result.events[0].text += "，准备测试";
@@ -1680,22 +1683,28 @@ test("activity flow keeps interleaved order, row identity and disclosure choices
   assert.equal(rows()[0], thought); assert.equal(rows()[1], tool); assert.equal(rows()[3], reply);
   assert.deepEqual(rows().slice(0, 4).map(row => row.open), [true, true, false, false]);
   assert.equal(thought.children[1].children[0].textContent, "检查文件，准备测试");
-  assert.deepEqual(titles(), ["思考", "工具 · 运行测试", "思考", "内部回复", "工具 · 运行测试", "内部回复"]);
-  assert.equal(rows()[1].children[0].children[1].textContent, "执行中");
-  assert.equal(rows()[4].children[0].children[1].textContent, "已完成");
-  assert.equal(rows()[4].children[1].children[4].textContent, "tests passed");
-  assert.equal(rows()[5].children[1].children[0].textContent, "<script>literal reply</script>");
+  assert.deepEqual(titles(), ["思考", "工具 · 运行测试", "思考", "内部回复", "内部回复"]);
+  assert.equal(tool.children[0].children[1].textContent, "已完成");
+  assert.equal(tool.querySelectorAll("svg").length, 0);
+  assert.equal(tail.hidden, false);
+  assert.equal(tool.children[1].children[2].textContent, "go test");
+  assert.equal(tool.children[1].children[4].textContent, "tests passed");
+  assert.equal(rows()[4].children[1].children[0].textContent, "<script>literal reply</script>");
+  result.events.push({ seq: 7, kind: "tool", tool: { id: "other", title: "运行测试", status: "failed" } });
   member.execution.active = false;
   result.stopReason = "end_turn";
   result.text = "处理中<script>literal reply</script>";
   output = { member, last_output: { result } };
   await ui.refresh(); await settle();
   assert.equal(rows().length, 6);
+  assert.equal(rows()[5].children[0].children[1].textContent, "失败");
+  assert.equal(tool.children[0].children[1].textContent, "已完成");
   assert.equal(rows()[0], thought); assert.equal(rows()[3].open, false);
   assert.equal(ui.el("activity-output-title").textContent, "最近回合 · 已完成");
+  assert.equal(tail.hidden, true);
   result.events = result.events.slice(2); result.eventsTruncated = true;
   await ui.refresh(); await settle();
-  assert.equal(rows().length, 4); assert.equal(rows()[0], laterThought); assert.equal(rows()[1], reply);
+  assert.equal(rows().length, 5); assert.equal(rows()[0], laterThought); assert.equal(rows()[1], reply);
   assert.equal(ui.el("activity-timeline-truncated").hidden, false);
   member.execution.agent.turn_number = 2; member.execution.active = true;
   output = { member, current_output: { result: { events: [] } } };
@@ -1791,6 +1800,7 @@ test("activity distinguishes running, stopping and stopped while preserving real
   const thought = ui.el("activity-timeline").children[0];thought.open=true;
   member.execution.stopping=true;await ui.refresh();await settle();
   assert.equal(ui.el("activity-output-title").textContent,"当前回合 · 正在停止");
+  assert.equal(ui.el("activity-running").hidden,true);
   assert.equal(ui.el("activity-status").textContent,"正在停止");
   result.events=[];await ui.refresh();await settle();
   assert.equal(ui.el("activity-timeline-empty").textContent,"等待当前执行结束…");

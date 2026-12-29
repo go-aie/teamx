@@ -299,7 +299,8 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
   margin:0;
 }
 .activity-event-status { margin-left:auto; }
-.activity-event-status.running { color:var(--accent); }
+.activity-event-status.running { display:flex; align-items:center; gap:5px; color:var(--accent); }
+#activity-running { display:flex; padding:16px 0; color:var(--accent); }
 .activity-event-status.failed { color:var(--danger); }
 .activity-event-elapsed { font-variant-numeric:tabular-nums; }
 .activity-event-status, .activity-event-elapsed {
