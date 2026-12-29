@@ -670,10 +670,11 @@ func (s *service) members(ctx context.Context) (serviceMembers, error) {
 			status, inspectErr := target.Call[MemberStatus](inspectCtx, InspectMember{id})
 			cancel()
 			if inspectErr == nil {
+				status.describeContextOverflow(s.store, id, list.LatestSeq)
 				item.Status, item.Notification, item.Execution = status.Status, status.Notification, &status
 			} else if errors.Is(inspectErr, context.DeadlineExceeded) {
 				item.Status = "status_delayed"
-				item.Execution = &MemberStatus{Status: item.Status, Notice: executionNotice(MemberStatus{Status: item.Status})}
+				item.Execution = &MemberStatus{Status: item.Status, Notice: executionNotice(MemberStatus{Status: item.Status}, nil)}
 			} else {
 				item.Status = "unavailable"
 			}

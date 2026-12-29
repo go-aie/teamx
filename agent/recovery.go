@@ -54,7 +54,20 @@ type FailureFacts struct {
 	SessionDisabled   bool
 	ResumeUnsupported bool
 	Stop              TurnStop
+	Model             ModelFailure
 }
+
+// ModelFailure is a presentation hint. Even a mixed failure that cannot be
+// retried may identify a model issue. Only the host supplies user-facing text.
+type ModelFailure string
+
+const (
+	ModelQuotaExhausted        ModelFailure = "model_quota_exhausted"
+	ModelAuthentication        ModelFailure = "model_authentication"
+	ModelRateLimited           ModelFailure = "model_rate_limited"
+	ModelNotFound              ModelFailure = "model_not_found"
+	ModelContextWindowExceeded ModelFailure = "model_context_window_exceeded"
+)
 
 type TurnStop uint8
 

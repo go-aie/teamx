@@ -141,7 +141,8 @@ func TestUnconfiguredReasoningPreservesLegacyRecoveryDigest(t *testing.T) {
 	if configDigest(opts) != hex.EncodeToString(hash[:]) {
 		t.Fatal("unset reasoning changed original session fingerprint")
 	}
-	data, err := json.Marshal(profile(opts))
+	// This is also the exact pre-compaction profile accepted on resume.
+	data, err := json.Marshal(baseProfile(opts))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -163,8 +163,9 @@ type historyStream struct {
 // Rebuildable native visibility metadata, published with the validated Room
 // root. Directory discovery never needs to decode the Room's body segments.
 type roomHistoryIndex struct {
-	key     string
-	records []RoomMessage
+	key       string
+	records   []RoomMessage
+	lastReply map[Caller]uint64
 }
 
 func roomHistoryKey(room RoomSnapshot) string {
@@ -177,8 +178,11 @@ func (store *Store) indexRoomHistory(room RoomSnapshot) {
 	if store.roomHistoryIndex != nil && store.roomHistoryIndex.key == key {
 		return
 	}
-	index := &roomHistoryIndex{key: key, records: make([]RoomMessage, 0, len(room.Messages))}
+	index := &roomHistoryIndex{key: key, records: make([]RoomMessage, 0, len(room.Messages)), lastReply: make(map[Caller]uint64)}
 	for _, m := range room.Messages {
+		if room.memberReply(m) {
+			index.lastReply[Caller{Author: m.Author, MembershipID: m.AuthorMembershipID}] = m.Seq
+		}
 		metadata := RoomMessage{Type: m.Type, Author: m.Author, AuthorMembershipID: m.AuthorMembershipID, Seq: m.Seq, CreatedAt: m.CreatedAt}
 		if m.Directed != nil {
 			metadata.Directed = &RoomDirected{Targets: slices.Clone(m.Directed.Targets)}
@@ -189,6 +193,15 @@ func (store *Store) indexRoomHistory(room RoomSnapshot) {
 		index.records = append(index.records, metadata)
 	}
 	store.roomHistoryIndex = index
+}
+
+func (store *Store) lastMemberReply(id MemberIdentity) uint64 {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.roomHistoryIndex == nil {
+		return 0
+	}
+	return store.roomHistoryIndex.lastReply[agentCallerIdentity(id)]
 }
 
 func (q *historyQuery) cursor(offset int) string {

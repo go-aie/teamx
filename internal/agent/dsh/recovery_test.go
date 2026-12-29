@@ -1,6 +1,7 @@
 package dsh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -196,12 +197,32 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	if err := CheckResume(opts.StateDir); err != nil {
 		t.Fatal(err)
 	}
+	// An older generation has the same model and instructions but no
+	// compaction policy. Only a real resume may refresh the derived budget.
+	home := filepath.Join(opts.StateDir, "home")
+	path := filepath.Join(home, "cordis.patch.yml")
+	current, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicJSON(home, "cordis.patch.yml", baseProfile(s.opts)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckResumeConfig(opts); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte("compaction-basic")) {
+		t.Fatal("preflight changed the saved profile", err)
+	}
 	opts.ToolEnv["TEAMX_SERVICE_EPOCH"] = "current"
 	resumed, err := Resume(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resumed.Close(context.Background())
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, current) {
+		t.Fatal("resume did not restore the current profile", err)
+	}
 	if resumed.id != s.id {
 		t.Fatal("replaced session")
 	}
@@ -216,6 +237,36 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	}
 	if _, err := Resume(context.Background(), opts); !errors.Is(err, ErrLocked) {
 		t.Fatal(err)
+	}
+}
+
+func TestModelCompactionBudget(t *testing.T) {
+	for _, tc := range []struct {
+		protocol                          string
+		window, output, headroom, summary int
+	}{
+		{"openai-completions", 0, 0, 8192, 4096},
+		{"openai-completions", 131072, 32768, 16384, 16384},
+		{"openai-completions", 1048576, 32768, 65536, 32768},
+		{"openai-completions", 65536, 60000, 2768, 2768},
+		{"deepseek-messages", 0, 0, 0, 0},
+	} {
+		opts := Options{Model: ModelConfig{Protocol: tc.protocol, ModelID: "fixture", ContextWindow: tc.window, MaxTokens: tc.output}}
+		var got, want []any
+		for _, patch := range profile(opts) {
+			if patch["id"] == "compaction-basic" {
+				got = append(got, patch["config"])
+			}
+		}
+		if tc.protocol == "openai-completions" {
+			want = []any{map[string]any{"modelPolicies": []map[string]any{{
+				"provider": "teamx", "model": "fixture",
+				"headroomTokens": tc.headroom, "maxTokens": tc.summary,
+			}}}}
+		}
+		if !bytes.Equal(mustJSON(got), mustJSON(want)) {
+			t.Fatalf("model %+v: got %v, want %v", tc, got, want)
+		}
 	}
 }
 

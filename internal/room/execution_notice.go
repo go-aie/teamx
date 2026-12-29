@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 func (m *MemberAgent) recoveringSession() bool {
@@ -53,10 +55,36 @@ func (m *MemberAgent) recoveryWaitNotice() *ExecutionNotice {
 	return nil
 }
 
+func backendModelNotice(backend Backend, diagnostic string) *ExecutionNotice {
+	classifier, ok := backend.(interface {
+		diagnosticFacts(string) agent.FailureFacts
+	})
+	if !ok {
+		return nil
+	}
+	kind := classifier.diagnosticFacts(diagnostic).Model
+	var message string
+	switch kind {
+	case agent.ModelQuotaExhausted:
+		message = "模型账号额度不足，请检查账号账单或更换模型连接。"
+	case agent.ModelAuthentication:
+		message = "模型连接验证失败，请在设置中检查模型凭据。"
+	case agent.ModelRateLimited:
+		message = "模型服务请求受限，请稍后重试。"
+	case agent.ModelNotFound:
+		message = "当前模型不可用，请在设置中检查或更换模型。"
+	case agent.ModelContextWindowExceeded:
+		message = "本轮处理因超出模型上下文窗口而中断。请检查模型的上下文窗口设置。"
+	default:
+		return nil
+	}
+	return &ExecutionNotice{Code: string(kind), Message: message}
+}
+
 // Safe authored messages are separate from the full error chain retained for
 // diagnostics. Saved snapshots contain strings, so only known diagnostics are
 // recognized; unrecognized text is never copied into the user-facing message.
-func executionNotice(s MemberStatus) *ExecutionNotice {
+func executionNotice(s MemberStatus, backend Backend) *ExecutionNotice {
 	if s.Status == "status_delayed" {
 		return &ExecutionNotice{Code: "status_delayed", Message: "状态读取延迟，正在重试。"}
 	}
@@ -107,7 +135,7 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 	if s.Error == "" {
 		return nil
 	}
-	modelNotice := backendModelNotice(s.Error)
+	modelNotice := backendModelNotice(backend, s.Error)
 	code, message := "execution_failed", "助理本次未能完成工作，可重试。对话和任务记录已保留。"
 	switch {
 	case strings.Contains(s.Error, "Inbox output confirmation failed"):
@@ -121,9 +149,51 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 	case s.Status == "checkpoint_failed":
 		code, message = "state_unavailable", "助理暂时无法保存运行状态，已停止执行。可查看诊断详情。"
 	case s.SessionResetRequired:
+		if t := s.currentFailedTurn(); t != nil && t.Error != s.Error {
+			if notice := backendModelNotice(backend, t.Error); notice != nil && notice.Code == string(agent.ModelContextWindowExceeded) {
+				return notice
+			}
+		}
 		code, message = "session_unavailable", "助理暂时无法恢复。对话和任务记录已保留，可查看诊断详情。"
 	}
 	return &ExecutionNotice{Code: code, Message: message}
+}
+
+func (s MemberStatus) currentFailedTurn() *TurnRecord {
+	if s.Active || s.Agent == nil {
+		return nil
+	}
+	t := s.Agent.Turn
+	if t == nil || t.Status != "failed" || t.Number != s.Agent.TurnNumber || t.StopIntent == stopIntentUser ||
+		t.WorkGeneration != s.CurrentGeneration {
+		return nil
+	}
+	if t.Error == s.Error {
+		return t
+	}
+	// On restart a resume check can replace the live error. Only the same
+	// blocked Work and execution can corroborate the saved turn's cause.
+	w := s.WorkContinuation
+	if s.SessionResetRequired && w != nil && w.State == "blocked" && w.WorkID != "" && w.WorkID == t.WorkID &&
+		w.Execution == workExecution(t) && w.Reason == t.Error {
+		return t
+	}
+	return nil
+}
+
+func (s *MemberStatus) describeContextOverflow(store *Store, id MemberIdentity, latest uint64) {
+	if s.Notice == nil || s.Notice.Code != string(agent.ModelContextWindowExceeded) {
+		return
+	}
+	t := s.currentFailedTurn()
+	// The admission snapshot excludes replies from previous attempts. Use
+	// only committed Room history visible in this member listing.
+	if t == nil || s.Agent.MemberIdentity != id || t.SnapshotSeq >= latest {
+		return
+	}
+	if seq := store.lastMemberReply(id); seq > t.SnapshotSeq && seq <= latest {
+		s.Notice.Message = fmt.Sprintf("本轮已发送消息 #%d，后续处理因超出模型上下文窗口而中断。请检查模型的上下文窗口设置。", seq)
+	}
 }
 
 // A retained turn diagnostic alone does not describe current admission.

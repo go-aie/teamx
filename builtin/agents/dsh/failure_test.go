@@ -36,6 +36,8 @@ func TestFailureClassification(t *testing.T) {
 		{errors.Join(status(503), errors.New("failed to save checkpoint")), false},
 		{errors.Join(dsh.ErrRateLimited, dsh.ErrCleanupPending), false},
 		{errors.Join(dsh.ErrUncertain, dsh.ErrAuthentication), false},
+		{errors.Join(dsh.ErrUncertain, dsh.ErrContextWindowExceeded), false},
+		{fmt.Errorf("%w: %w", dsh.ErrRecoveryUnsupported, dsh.ErrContextWindowExceeded), false},
 		{errors.Join(dsh.ErrUnavailable, dsh.ErrModelNotFound), false},
 		{errors.Join(dsh.ErrQuotaExceeded, status(503)), false},
 		{errors.Join(dsh.ErrLocked, context.Canceled), false},
@@ -55,6 +57,29 @@ func TestFailureClassification(t *testing.T) {
 	}
 	if f.ClassifyDiagnostic(dsh.ErrUncertain.Error()).Retryable || f.ClassifyDiagnostic("HTTP 5").Retryable {
 		t.Fatal("incomplete diagnostic became a candidate")
+	}
+}
+
+func TestModelFailureHints(t *testing.T) {
+	f := factory{}
+	for _, tc := range []struct {
+		err  error
+		want agent.ModelFailure
+	}{
+		{dsh.ErrQuotaExceeded, agent.ModelQuotaExhausted},
+		{dsh.ErrAuthentication, agent.ModelAuthentication},
+		{dsh.ErrRateLimited, agent.ModelRateLimited},
+		{dsh.ErrModelNotFound, agent.ModelNotFound},
+		{dsh.ErrContextWindowExceeded, agent.ModelContextWindowExceeded},
+		{errors.New("ACP request failed (code -32603)"), ""},
+	} {
+		// An unrelated failure must deny recovery without hiding the hint.
+		err := errors.Join(fmt.Errorf("prompt: %w", tc.err), dsh.ErrCleanupPending)
+		for _, facts := range []agent.FailureFacts{f.ClassifyFailure(err), f.ClassifyDiagnostic(err.Error())} {
+			if facts.Model != tc.want || facts.Retryable || facts.Cancelled || facts.Stop != 0 {
+				t.Errorf("%v: want hint %q without retry, got %+v", tc.err, tc.want, facts)
+			}
+		}
 	}
 }
 

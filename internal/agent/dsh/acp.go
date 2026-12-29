@@ -30,6 +30,10 @@ var httpStatusPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)(?:^|[:"]\s*)([45]\d{2}):(?:\s|$)`),
 }
 
+// ACP can carry a provider code or just the pi-ai adapter's fixed diagnostic.
+// A generic internal error or an output token limit says nothing about context.
+var contextOverflow = regexp.MustCompile(`\b(?:context_window_exceeded|context_length_exceeded|pi-ai detected context overflow)\b`)
+
 // Remote messages/data can contain credentials or tool content. Public errors
 // retain numeric codes and fixed provider hints only; private model output
 // is returned separately.
@@ -62,6 +66,9 @@ func (e *rpcError) Unwrap() error {
 	}
 	if strings.Contains(detail, "model_unavailable") {
 		return ErrModelUnavailable
+	}
+	if contextOverflow.MatchString(detail) {
+		return ErrContextWindowExceeded
 	}
 	for _, pattern := range httpStatusPatterns {
 		if match := pattern.FindStringSubmatch(detail); match != nil {

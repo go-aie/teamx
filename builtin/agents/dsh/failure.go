@@ -15,18 +15,20 @@ import (
 
 var _ agent.FailureClassifier = factory{}
 
-// ModelNoticeCode recognizes only fixed provider hints in saved diagnostics.
-// Presentation is independent of eligibility to retry the complete failure.
-func ModelNoticeCode(text string) string {
+// Keep the same priority for typed failures and saved diagnostics. A hint
+// survives an unrelated shutdown error without making the chain retryable.
+func modelFailure(matches func(error) bool) agent.ModelFailure {
 	switch {
-	case strings.Contains(text, dsh.ErrQuotaExceeded.Error()):
-		return "model_quota_exhausted"
-	case strings.Contains(text, dsh.ErrAuthentication.Error()):
-		return "model_authentication"
-	case strings.Contains(text, dsh.ErrRateLimited.Error()):
-		return "model_rate_limited"
-	case strings.Contains(text, dsh.ErrModelNotFound.Error()):
-		return "model_not_found"
+	case matches(dsh.ErrQuotaExceeded):
+		return agent.ModelQuotaExhausted
+	case matches(dsh.ErrAuthentication):
+		return agent.ModelAuthentication
+	case matches(dsh.ErrRateLimited):
+		return agent.ModelRateLimited
+	case matches(dsh.ErrModelNotFound):
+		return agent.ModelNotFound
+	case matches(dsh.ErrContextWindowExceeded):
+		return agent.ModelContextWindowExceeded
 	}
 	return ""
 }
@@ -39,6 +41,7 @@ func retryableStatus(code int) bool {
 // particular a provider refusal can also be wrapped in ErrUncertain.
 func (factory) ClassifyFailure(err error) agent.FailureFacts {
 	var facts agent.FailureFacts
+	facts.Model = modelFailure(func(target error) bool { return errors.Is(err, target) })
 	transport := errors.Is(err, dsh.ErrTransportClosed)
 	incompatible := errors.Is(err, dsh.ErrRecoveryUnsupported)
 	facts.SessionDisabled = incompatible || errors.Is(err, dsh.ErrUnavailable) || errors.Is(err, dsh.ErrUncertain)
@@ -97,7 +100,7 @@ func (factory) ClassifyFailure(err error) agent.FailureFacts {
 		return e != nil && incompatible && compatibilityDetail(e.Error())
 	}
 	if !visit(err) || facts.Stop != 0 && (facts.Retryable || facts.Cancelled || errors.Is(err, ErrBackendDisabled) || errors.Is(err, ErrNoSession)) {
-		return agent.FailureFacts{SessionDisabled: facts.SessionDisabled}
+		return agent.FailureFacts{SessionDisabled: facts.SessionDisabled, Model: facts.Model}
 	}
 	facts.ResumeUnsupported = incompatible
 	return facts
@@ -122,6 +125,12 @@ var savedRequest = regexp.MustCompile(`^ACP request failed \(code -?[0-9]+\): `)
 var cancelledRead = regexp.MustCompile(`^input read failed \(stage=result, page=[^,()]+, reason=canceled\)$`)
 
 func (factory) ClassifyDiagnostic(text string) agent.FailureFacts {
+	facts := diagnosticRecovery(text)
+	facts.Model = modelFailure(func(target error) bool { return strings.Contains(text, target.Error()) })
+	return facts
+}
+
+func diagnosticRecovery(text string) agent.FailureFacts {
 	if text == errors.Join(ErrMemberPaused, dsh.ErrTransportClosed, ErrNoSession).Error() || transportOpenHistory.MatchString(text) {
 		return agent.FailureFacts{Retryable: true}
 	}
@@ -138,7 +147,7 @@ func (factory) ClassifyDiagnostic(text string) agent.FailureFacts {
 		if facts.ResumeUnsupported && compatibilityDetail(line) {
 			continue
 		}
-		for _, denied := range []error{dsh.ErrCleanupPending, dsh.ErrLocked, dsh.ErrProtocol, dsh.ErrAuthentication, dsh.ErrModelNotFound, dsh.ErrQuotaExceeded, dsh.ErrTLS} {
+		for _, denied := range []error{dsh.ErrCleanupPending, dsh.ErrLocked, dsh.ErrProtocol, dsh.ErrAuthentication, dsh.ErrModelNotFound, dsh.ErrQuotaExceeded, dsh.ErrContextWindowExceeded, dsh.ErrTLS} {
 			if strings.Contains(line, denied.Error()) {
 				return agent.FailureFacts{}
 			}

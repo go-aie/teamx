@@ -206,6 +206,7 @@ func TestFirstModelInvalidParametersIdentifyFieldWithoutStartingValidation(t *te
 		{"missing model", "model_id", "模型 ID", func(p *ModelParameters) { p.ModelID = "" }},
 		{"protocol", "protocol", "接口协议", func(p *ModelParameters) { p.Protocol = "invalid" }},
 		{"token limits", "max_tokens", "不能超过", func(p *ModelParameters) { p.ContextWindow = 1024 }},
+		{"no compaction budget", "max_tokens", "压缩摘要", func(p *ModelParameters) { p.MaxTokens = 65536 }},
 		{"negative context", "context_window", "正整数", func(p *ModelParameters) { p.ContextWindow = -1 }},
 		{"messages context", "context_window", "请留空", func(p *ModelParameters) { p.Protocol = "deepseek-messages"; p.ContextWindow = 65536 }},
 		{"messages image", "input_modalities", "不支持图片", func(p *ModelParameters) {

@@ -127,6 +127,14 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   assert.equal(ui.el("activity-diagnostics").hidden,false);
   assert.equal(ui.el("agent-error").classList.contains("form-error"),true);
 
+  member.execution.work_continuation={state:"blocked",reason:raw};
+  member.execution.notice={code:"model_context_window_exceeded",message:"本轮已发送消息 #9，后续处理因超出模型上下文窗口而中断。请检查模型的上下文窗口设置。"};
+  await ui.refresh();await settle();
+  assert.equal(ui.el("agent-error").textContent,member.execution.notice.message);
+  assert.equal(ui.el("activity-execution-error").textContent,member.execution.notice.message);
+  assert.equal(ui.el("activity-diagnostic-error").textContent,raw);
+  delete member.execution.work_continuation;
+
   member.status="idle";member.execution.error="";member.execution.notice=null;
   member.execution.paused=false;member.execution.session_reset_required=false;
   await ui.refresh();await settle();

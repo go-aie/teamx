@@ -197,6 +197,15 @@ func (s *inputSession) continuationContext(ctx context.Context, fresh bool) (*wo
 	return w, nil
 }
 
+// Scheduled reports and followup notices have separate publication owners.
+func (room RoomSnapshot) memberReply(m RoomMessage) bool {
+	if !m.ordinary() || m.Author.Kind != "agent" || m.AuthorMembershipID == "" {
+		return false
+	}
+	receipt, ok := room.FollowupNoticeReceipts[m.ClientMessageID]
+	return !ok || receipt.Seq != m.Seq
+}
+
 // A member has one open Work. Recover its retained sends from before this
 // attempt, including messages whose acknowledgements never reached the sender.
 func (s *inputSession) publishedReplies(room RoomSnapshot, after uint64) ([]agentRoomMessage, int) {
@@ -207,11 +216,7 @@ func (s *inputSession) publishedReplies(room RoomSnapshot, after uint64) ([]agen
 		if m.Seq <= after {
 			break
 		}
-		if m.Seq > s.startSeq || !m.ordinary() || m.Author != self.Author || m.AuthorMembershipID != self.MembershipID {
-			continue
-		}
-		// Scheduled reports and followup notices have separate owners.
-		if receipt, ok := room.FollowupNoticeReceipts[m.ClientMessageID]; ok && receipt.Seq == m.Seq {
+		if m.Seq > s.startSeq || m.Author != self.Author || m.AuthorMembershipID != self.MembershipID || !room.memberReply(m) {
 			continue
 		}
 		if len(replies) < 4 {

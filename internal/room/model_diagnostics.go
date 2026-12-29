@@ -39,6 +39,9 @@ func modelConfigDiagnostic(err error) error {
 		if field.Reason == "context_window" {
 			message = "输出长度上限不能超过上下文窗口，请减小输出上限或增大上下文窗口；留空的参数也会使用默认限制。"
 		}
+		if field.Reason == "compaction" {
+			message = "上下文窗口还需容纳输入和压缩摘要，请减小输出上限或增大上下文窗口。"
+		}
 	case "input_modalities":
 		message = "输入类型必须包含文本，且只能选择不重复的文本和图片。"
 		if field.Reason == "protocol" {

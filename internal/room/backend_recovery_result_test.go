@@ -222,7 +222,10 @@ func (f classifiedFactory) ClassifyFailure(err error) agent.FailureFacts {
 }
 
 func (f classifiedFactory) ClassifyDiagnostic(text string) agent.FailureFacts {
-	return agent.FailureFacts{Retryable: strings.Contains(text, f.retry.Error())}
+	if text == "fixture context exhausted" {
+		return agent.FailureFacts{Model: agent.ModelContextWindowExceeded}
+	}
+	return agent.FailureFacts{Retryable: f.retry != nil && strings.Contains(text, f.retry.Error())}
 }
 
 func TestSessionRecoverySelectedClassifier(t *testing.T) {

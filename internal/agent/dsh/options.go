@@ -19,24 +19,25 @@ import (
 )
 
 var (
-	ErrBusy                = errors.New("DSH session busy")
-	ErrUnavailable         = errors.New("DSH session unavailable")
-	ErrTransportClosed     = errors.New("ACP transport EOF")
-	ErrLocked              = errors.New("DSH state directory locked")
-	ErrRecoveryUnsupported = errors.New("DSH original session recovery unavailable; require verified normal shutdown and matching backend state")
-	ErrUncertain           = errors.New("DSH turn outcome may be uncertain; session disabled")
-	ErrProtocol            = errors.New("invalid ACP protocol")
-	ErrCancelled           = errors.New("DSH turn cancelled")
-	ErrCleanupPending      = errors.New("DSH cleanup remains owned")
-	ErrRateLimited         = errors.New("model service rate limited (HTTP 429); wait before retrying")
-	ErrQuotaExceeded       = errors.New("model service quota exhausted; check account billing and quota")
-	ErrModelNotFound       = errors.New("configured model not found (HTTP 404, model_not_found); check model ID and endpoint")
-	ErrModelUnavailable    = errors.New("configured model unavailable (HTTP 503, model_unavailable); no upstream endpoint available; check model availability or retry later")
-	ErrAuthentication      = errors.New("model service authentication failed (HTTP 401); check API key and endpoint")
-	ErrDNS                 = errors.New("model service DNS lookup failed")
-	ErrConnection          = errors.New("model service connection failed")
-	ErrTLS                 = errors.New("model service TLS verification failed")
-	ErrUpstreamTimeout     = errors.New("model service request timed out")
+	ErrBusy                  = errors.New("DSH session busy")
+	ErrUnavailable           = errors.New("DSH session unavailable")
+	ErrTransportClosed       = errors.New("ACP transport EOF")
+	ErrLocked                = errors.New("DSH state directory locked")
+	ErrRecoveryUnsupported   = errors.New("DSH original session recovery unavailable; require verified normal shutdown and matching backend state")
+	ErrUncertain             = errors.New("DSH turn outcome may be uncertain; session disabled")
+	ErrProtocol              = errors.New("invalid ACP protocol")
+	ErrCancelled             = errors.New("DSH turn cancelled")
+	ErrCleanupPending        = errors.New("DSH cleanup remains owned")
+	ErrRateLimited           = errors.New("model service rate limited (HTTP 429); wait before retrying")
+	ErrQuotaExceeded         = errors.New("model service quota exhausted; check account billing and quota")
+	ErrModelNotFound         = errors.New("configured model not found (HTTP 404, model_not_found); check model ID and endpoint")
+	ErrModelUnavailable      = errors.New("configured model unavailable (HTTP 503, model_unavailable); no upstream endpoint available; check model availability or retry later")
+	ErrContextWindowExceeded = errors.New("model context window exceeded (CONTEXT_WINDOW_EXCEEDED)")
+	ErrAuthentication        = errors.New("model service authentication failed (HTTP 401); check API key and endpoint")
+	ErrDNS                   = errors.New("model service DNS lookup failed")
+	ErrConnection            = errors.New("model service connection failed")
+	ErrTLS                   = errors.New("model service TLS verification failed")
+	ErrUpstreamTimeout       = errors.New("model service request timed out")
 )
 
 // HTTPStatusError retains an upstream HTTP failure when no known provider
@@ -183,6 +184,9 @@ func (m ModelConfig) checkConfig() error {
 		if maxTokens > contextWindow {
 			return modelConfigError("max_tokens", "context_window", "model max_tokens must not exceed context_window")
 		}
+		if compactionHeadroom(contextWindow, maxTokens) <= 0 {
+			return modelConfigError("max_tokens", "compaction", "model max_tokens must leave room for input and compaction")
+		}
 	} else if m.ContextWindow != 0 {
 		return modelConfigError("context_window", "protocol", "model context_window requires openai-completions")
 	}
@@ -202,6 +206,13 @@ func (m ModelConfig) tokenLimits() (contextWindow, maxTokens int) {
 		maxTokens = 4096
 	}
 	return
+}
+
+// DSH reserves 64K on top of the completion limit by default. Scale down
+// for smaller windows, leaving at least half the remaining budget for
+// input so the pressure threshold stays above DSH's 16% retained tail.
+func compactionHeadroom(window, output int) int {
+	return min(65536, max(1, window/8), (window-output)/2)
 }
 
 // DefaultTurnTimeout bounds the entire prompt, including model and tool time.

@@ -218,9 +218,10 @@ func CheckResumeConfig(opts Options) error {
 	if err != nil {
 		return err
 	}
-	return checkResumeConfig(&opts, ref)
+	return checkResumeConfig(&opts, ref, false)
 }
-func checkResumeConfig(opts *Options, ref reference) error {
+
+func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error {
 	opts.credentialBridge = ref.CredentialBridge
 	if opts.credentialBridge && !supportsCredentials(*opts) {
 		return ErrRecoveryUnsupported
@@ -267,7 +268,9 @@ func checkResumeConfig(opts *Options, ref reference) error {
 	if err != nil {
 		return err
 	}
-	files := map[string][]byte{filepath.Join("home", "AGENTS.md"): []byte(opts.Instructions), filepath.Join("home", "cordis.patch.yml"): append(patch, '\n')}
+	patchName := filepath.Join("home", "cordis.patch.yml")
+	files := map[string][]byte{filepath.Join("home", "AGENTS.md"): []byte(opts.Instructions), patchName: append(patch, '\n')}
+	legacyProfile := false
 	if opts.credentialBridge {
 		name, body := credentialModule(*opts)
 		files[name] = body
@@ -279,9 +282,22 @@ func checkResumeConfig(opts *Options, ref reference) error {
 		}
 		data, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 		_ = f.Close()
-		if readErr != nil || !bytes.Equal(data, expected) {
-			return fmt.Errorf("%w: materialized backend configuration changed", ErrRecoveryUnsupported)
+		if readErr == nil && bytes.Equal(data, expected) {
+			continue
 		}
+		// Only the exact previous profile can acquire a derived compaction
+		// policy. Check every frozen file before writing under the resume lock.
+		if readErr == nil && name == patchName && opts.Model.Protocol == "openai-completions" {
+			old, err := json.MarshalIndent(baseProfile(*opts), "", "  ")
+			if err == nil && bytes.Equal(data, append(old, '\n')) {
+				legacyProfile = true
+				continue
+			}
+		}
+		return fmt.Errorf("%w: materialized backend configuration changed", ErrRecoveryUnsupported)
+	}
+	if upgradeProfile && legacyProfile {
+		return atomicJSON(filepath.Join(dir, "home"), "cordis.patch.yml", profile(*opts))
 	}
 	return nil
 }
@@ -344,7 +360,7 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 		if err != nil {
 			return nil, ref, err
 		}
-		if err := checkResumeConfig(opts, ref); err != nil {
+		if err := checkResumeConfig(opts, ref, true); err != nil {
 			return nil, ref, err
 		}
 		// Consume settlement evidence before any launch, including failed
@@ -417,6 +433,22 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 const modelRequestMaxRetries = 5
 
 func profile(opts Options) []map[string]any {
+	patches := baseProfile(opts)
+	if opts.Model.Protocol != "openai-completions" {
+		return patches
+	}
+	window, output := opts.Model.tokenLimits()
+	headroom := compactionHeadroom(window, output)
+	policy := map[string]any{
+		"provider": provider(opts.Model), "model": opts.Model.ModelID,
+		"headroomTokens": headroom, "maxTokens": min(headroom, output),
+	}
+	return append(patches, map[string]any{"id": "compaction-basic", "config": map[string]any{
+		"modelPolicies": []map[string]any{policy},
+	}})
+}
+
+func baseProfile(opts Options) []map[string]any {
 	patches := []map[string]any{
 		{"id": "acp", "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
 		{"id": "approval", "config": map[string]any{"policy": "ask"}},

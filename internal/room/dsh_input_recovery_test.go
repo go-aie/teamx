@@ -106,7 +106,7 @@ func TestInputReceiptRecoveryFromSettledHistory(t *testing.T) {
 		if !errors.Is(err, inputstream.ErrBusy) {
 			t.Fatalf("unverified page admitted: %v", err)
 		}
-		if n := executionNotice(MemberStatus{Status: "work_blocked", Error: err.Error()}); n == nil || n.Code != "input_delivery_unconfirmed" {
+		if n := executionNotice(MemberStatus{Status: "work_blocked", Error: err.Error()}, nil); n == nil || n.Code != "input_delivery_unconfirmed" {
 			t.Fatal(n)
 		}
 		if pending, err := s.storage.repository.PendingLocations(nil); err != nil || len(pending) != 1 {

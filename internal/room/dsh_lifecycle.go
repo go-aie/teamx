@@ -255,12 +255,16 @@ func (b dshBackend) recoverableHistory(a AgentSnapshot) bool {
 			return false
 		}
 	}
+	facts := b.diagnosticFacts(t.Error)
+	return facts.Retryable || facts.Cancelled && t.StopIntent == stopIntentNone
+}
+
+func (b dshBackend) diagnosticFacts(text string) agent.FailureFacts {
 	if checker, ok := b.componentFactory().(agent.FailureClassifier); ok {
-		facts := checker.ClassifyDiagnostic(t.Error)
-		return facts.Retryable || facts.Cancelled && t.StopIntent == stopIntentNone
+		return checker.ClassifyDiagnostic(text)
 	}
-	diagnostic := strings.TrimPrefix(t.Error, errBackendPaused.Error()+"\n")
-	return diagnostic == context.DeadlineExceeded.Error() || diagnostic == context.Canceled.Error() && t.StopIntent == stopIntentNone
+	diagnostic := strings.TrimPrefix(text, errBackendPaused.Error()+"\n")
+	return agent.FailureFacts{Retryable: diagnostic == context.DeadlineExceeded.Error(), Cancelled: diagnostic == context.Canceled.Error()}
 }
 
 // Failed Open/Resume may return no owned Session. Only independently verified

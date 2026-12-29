@@ -311,7 +311,7 @@ func (m *MemberAgent) status() MemberStatus {
 			}
 		}
 	}
-	result.Notice = executionNotice(result)
+	result.Notice = executionNotice(result, m.Backend)
 	if m.deviceWait > 0 && result.Status == "waiting" {
 		result.Notice = &ExecutionNotice{Code: "device_wait", Message: "消息已保留，设备可用且有名额后将自动继续。"}
 	}
