@@ -5,6 +5,33 @@ export function setModelKeyVisible($, visible) {
   $("toggle-key").setAttribute("aria-label", visible ? "隐藏 API Key" : "显示 API Key");
   $("toggle-key").setAttribute("aria-pressed", String(visible));
 }
+// The login method is deployment-wide. Look it up only when the link could be useful.
+export function bindModelKeyField($, request) {
+  let openCSG;
+  function updateLink() {
+    const gateway = $("base-url").value.trim().replace(/\/$/, "") === "https://ai.space.opencsg.com/v1";
+    const eligible = gateway && $("protocol").value === "openai-completions" && !$("key-input").hidden;
+    $("key-link").hidden = !(eligible && openCSG);
+    if (eligible && openCSG === undefined) {
+      openCSG = false;
+      request("/v1/access/method").then(method => {
+        openCSG = method.method === "external" && method.provider === "opencsg";
+        updateLink();
+      }).catch(() => { /* Optional guidance must not block manual setup. */ });
+    }
+  }
+  $("base-url").addEventListener("input", updateLink);
+  $("base-url").addEventListener("change", updateLink);
+  $("protocol").addEventListener("change", updateLink);
+  return function setKeyReuse(reuse) {
+    $("api-key").hidden = reuse; $("api-key").required = !reuse;
+    $("key-input").hidden = reuse; setModelKeyVisible($, false);
+    if (reuse) $("api-key").value = "";
+    $("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : "密钥保存在运行 TeamX 的设备上。";
+    updateLink();
+  };
+}
+
 // Preserve omission versus explicit false in optional model parameters.
 export function fillModelParameters($, model = {}) {
   $("protocol").value = model.protocol || "openai-completions";

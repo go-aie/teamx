@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync"
@@ -157,6 +158,25 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			finish(false)
 			return
 		}
+		// Only classify failures after the browser proof. Never log callback
+		// parameters, provider response bodies or arbitrary error strings.
+		reject := func(stage string, err error) {
+			var failure *authn.Failure
+			switch {
+			case errors.Is(err, errGatewayBootstrap):
+				stage, failureCode = "model_key", "model_key_unavailable"
+			case errors.Is(err, ErrIdentity):
+				stage = "admission"
+			case errors.As(err, &failure):
+				stage = "grant"
+			case errors.Is(err, errSessionCapacity):
+				stage, failureCode = "session", "session_capacity_reached"
+			case errors.Is(err, errSessionStorage):
+				stage, failureCode = "session", "session_storage_unavailable"
+			}
+			slog.WarnContext(r.Context(), "external login failed", "stage", stage)
+			finish(false)
+		}
 		if l.admitRenewable != nil {
 			renewable, ok := l.provider.(authn.RenewableProvider)
 			if !ok {
@@ -165,18 +185,12 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			login, err := renewable.CompleteGrant(r.Context(), values)
 			if err != nil {
-				finish(false)
+				reject("provider", err)
 				return
 			}
 			err = l.admitRenewable(r.Context(), w, login, r)
 			if err != nil {
-				if errors.Is(err, errSessionCapacity) {
-					failureCode = "session_capacity_reached"
-				}
-				if errors.Is(err, errSessionStorage) {
-					failureCode = "session_storage_unavailable"
-				}
-				finish(false)
+				reject("admission", err)
 				return
 			}
 			finish(true)
@@ -184,11 +198,11 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		identity, err := l.provider.Complete(r.Context(), values)
 		if err != nil || identity.Provider == "" || identity.Authority == "" || identity.Subject == "" {
-			finish(false)
+			reject("provider", err)
 			return
 		}
 		if err := l.admit(r.Context(), w, identity); err != nil {
-			finish(false)
+			reject("admission", err)
 			return
 		}
 		finish(true)

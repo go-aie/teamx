@@ -707,6 +707,14 @@ func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing
 	if sessionFor(t, s, alice).renewal.Grant.Subject == sessionFor(t, s, bob).renewal.Grant.Subject {
 		t.Fatal("browser grants mixed")
 	}
+	// An existing owner's login must still verify a fresh grant, even when
+	// the Hub can no longer supply a bootstrap key.
+	unavailable := &oauthModelGatewayFixture{fail: true}
+	s.configureOAuthModelDefaults(provider, unavailable)
+	again, owner, _ := codeLogin(t, s, "alice")
+	if owner != subject || p.exchanges.Load() != 3 || sessionFor(t, s, again).renewal.Grant.Subject != "alice" || unavailable.calls.Load() != 0 {
+		t.Fatal("repeat login skipped identity verification or required the Hub again")
+	}
 }
 
 func TestAccessSessionRenewalEarlyFailureKeepsLeaseAndBoundsRetries(t *testing.T) {

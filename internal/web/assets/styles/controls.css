@@ -1,4 +1,7 @@
 /* Shared controls own appearance. Feature styles own composition and layout. */
+.model-key-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
+.model-key-heading a { color:var(--accent); font-size:var(--font-small); text-underline-offset:3px; }
+.model-key-heading a:hover { color:var(--accent-hover); text-decoration:underline; }
 .edit-icon { flex:none; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); }
 :is(.primary,.secondary-button,.text-button,.back-button) {
   display:inline-flex;

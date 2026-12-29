@@ -89,7 +89,7 @@ func TestOpenCSGGatewayResumesExistingSetupAndKeepsOwnersIsolated(t *testing.T) 
 	}
 	codeLogin(t, s, "alice")
 	after, _ := os.ReadFile(path)
-	if string(before) != string(after) || gateway.calls.Load() != 3 {
+	if string(before) != string(after) || gateway.calls.Load() != 2 {
 		t.Fatal("repeat login replaced customized models or fetched an unexpected key")
 	}
 	if err := s.closeWithTimeout(); err != nil {
@@ -109,8 +109,9 @@ func TestOpenCSGGatewayResumesExistingSetupAndKeepsOwnersIsolated(t *testing.T) 
 		t.Fatal(err)
 	}
 	s = hostedFixtureWithProvider(t, home, c, p)
+	s.configureOAuthModelDefaults(p, gateway)
 	_, restored, restoredSpace := codeLogin(t, s, "alice")
-	if restored != alice || restoredSpace != space {
+	if restored != alice || restoredSpace != space || gateway.calls.Load() != 2 {
 		t.Fatal("restart changed the upgraded OIDC user")
 	}
 	if key, _, err := s.access.users.gatewayKey(alice.UserID); err != nil || key != "gk_quota-for-alice" {
@@ -123,7 +124,7 @@ func TestOpenCSGGatewayResumesExistingSetupAndKeepsOwnersIsolated(t *testing.T) 
 }
 
 func TestOpenCSGGatewayChecksAdmissionBeforeFetchingQuota(t *testing.T) {
-	for _, variant := range []string{"denied", "disabled", "missing-key"} {
+	for _, variant := range []string{"denied", "disabled", "missing-key", "invalid-saved-key"} {
 		t.Run(variant, func(t *testing.T) {
 			c := externalAuthConfig{Provider: "opencsg", Issuer: "https://opencsg.example", ClientID: "teamx-client", AllowedSubjects: []string{"alice"}, HubOrigin: "https://hub.example"}
 			p := oauthModelProviderFixture{}
@@ -131,19 +132,26 @@ func TestOpenCSGGatewayChecksAdmissionBeforeFetchingQuota(t *testing.T) {
 			if _, ok := s.access.login.provider.(modelBootstrapLogin); !ok {
 				t.Fatal("explicit Hub configuration did not enable OAuth model bootstrap")
 			}
-			gateway := &oauthModelGatewayFixture{fail: variant == "missing-key"}
+			gateway := &oauthModelGatewayFixture{fail: true}
 			s.configureOAuthModelDefaults(p, gateway)
 			account := "alice"
 			if variant == "denied" {
 				account = "bob"
 			}
-			if variant == "disabled" {
+			if variant == "disabled" || variant == "invalid-saved-key" {
 				id, _ := p.Complete(t.Context(), url.Values{"code": {account}})
 				user, err := s.access.users.reserve(id, c)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := s.access.users.setStatus(user.ID, "disabled"); err != nil {
+				if err := s.access.users.saveGatewayKey(user.ID, "gk_alice"); err != nil {
+					t.Fatal(err)
+				}
+				if variant == "disabled" {
+					if _, err := s.access.users.setStatus(user.ID, "disabled"); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(s.access.users.gatewayPath(user.ID), []byte(`{"api_key":"gk_"}`), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -152,17 +160,19 @@ func TestOpenCSGGatewayChecksAdmissionBeforeFetchingQuota(t *testing.T) {
 			callback, _ := url.Parse(jump.Query().Get("redirect_uri"))
 			callback.RawQuery = url.Values{"state": {jump.Query().Get("state")}, "code": {account}}.Encode()
 			result := hostedRequest(s, callback.RequestURI(), nil, start.Result().Cookies()[0], "")
-			if result.Header().Get("Location") != "/access?sso=failed" || len(s.directory.Spaces) != 0 {
+			want := int32(0)
+			location := "/access?sso=failed"
+			if variant == "missing-key" || variant == "invalid-saved-key" {
+				want = 1
+				location = "/access?sso=model_key_unavailable"
+			}
+			if result.Header().Get("Location") != location || len(s.directory.Spaces) != 0 {
 				t.Fatal("failed quota provisioning published a Space or authenticated a fallback")
 			}
 			for _, cookie := range result.Result().Cookies() {
 				if cookie.Name == s.access.cookieName() && cookie.Value != "" {
 					t.Fatal("failed quota provisioning published a session")
 				}
-			}
-			want := int32(0)
-			if variant == "missing-key" {
-				want = 1
 			}
 			if gateway.calls.Load() != want || result.Code != http.StatusSeeOther {
 				t.Fatal("Gateway request ran before admission")

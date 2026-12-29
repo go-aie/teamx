@@ -85,7 +85,7 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatal("bootstrap key is not private", err)
 		}
-		// A later login supplies the key again, without replacing user settings
+		// A later login reuses the saved key without replacing user settings
 		// or revalidating an already configured model catalog.
 		_, _, same := hostedLogin(t, s, account)
 		if same != space || !reflect.DeepEqual(models.catalog().Entries, []modelEntry{entry}) {
@@ -248,7 +248,7 @@ func TestHostedMissingGatewayKeyCannotUseDeploymentQuota(t *testing.T) {
 	s := hostedGatewayFixture(t, t.TempDir(), externalAuthConfig{Provider: "fixture", AllowAllAuthenticated: true}, true)
 	callback, cookie := beginLogin(t, s.access.login)
 	w := callbackLogin(s.access.login, callback, cookie)
-	if w.Header().Get("Location") != "/access?sso=failed" || len(s.directory.Spaces) != 0 {
+	if w.Header().Get("Location") != "/access?sso=model_key_unavailable" || len(s.directory.Spaces) != 0 {
 		t.Fatal("missing user credential provisioned a model or authenticated a fallback")
 	}
 	for _, cookie := range w.Result().Cookies() {

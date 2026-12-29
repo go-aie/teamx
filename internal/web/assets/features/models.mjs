@@ -3,7 +3,7 @@ import { agentName } from "../agent-names.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
-import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible } from "../model-form.mjs";
+import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField } from "../model-form.mjs";
 import { createMemberModelPicker } from "../member-model-picker.mjs";
 
 export function createModels({env, runtime, openSettings, onMemberStatus}) {
@@ -60,12 +60,10 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     $("model-save-actions").hidden=!!defaultReview?.parentElement;
     for (const id of ["model-set-default", "model-delete"]) $(id).disabled=saving || !!entry?.pending_deletion || !!defaultReview?.parentElement || !!lastOperation?.unconfirmed;
   }
+  const setKeyReuse = bindModelKeyField(field, request);
   function keyState() {
     const reuse = editor?.entry && data?.entry_states?.[editor.entry.id]?.credential_configured !== false && !field("replace-key").checked;
-    field("api-key").hidden = !!reuse; field("api-key").required = !reuse;
-    field("key-input").hidden = !!reuse; setModelKeyVisible(field, false);
-    if (reuse) field("api-key").value = "";
-    field("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : "密钥保存在运行 TeamX 的设备上。";
+    setKeyReuse(!!reuse);
   }
   function closeEditor() { clearReview(); field("api-key").value = ""; setModelKeyVisible(field, false); editor = undefined; $("model-edit-form").hidden = true; $("model-list-view").hidden = false; persist(); }
   function returnFromEditor() {

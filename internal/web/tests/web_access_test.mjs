@@ -94,7 +94,14 @@ test("external authentication can replace the provider without changing the logi
 });
 
 
-async function launch(api, saved = new Map(), hash = "") {
+test("OpenCSG distinguishes personal model key failures from admission failures",async()=>{
+  const ui=await launch(async path=>path==="/v1/access/method" ? {status:200,data:{method:"external",provider:"opencsg"}} : {status:401,data:{}},new Map(),"","?sso=model_key_unavailable");
+  assert.equal(ui.el("login-feedback").hidden,false);
+  assert.match(ui.el("login-feedback").textContent,/AI Gateway Key/);
+  assert.doesNotMatch(ui.el("login-feedback").textContent,/未获准/);
+});
+
+async function launch(api, saved = new Map(), hash = "", search = "") {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id, {
     value:"",hidden:false,disabled:false,listeners:{},attributes:{},
     addEventListener(name,fn){(this.listeners[name] ||= []).push(fn);},
@@ -114,7 +121,7 @@ async function launch(api, saved = new Map(), hash = "") {
     installSessionController: options => { controller = createSessionController({...options,setTimer:fn=>timers.push(fn),clearTimer:()=>{}}); controller.start(false); return controller; },
     observeAuthentication:(...args)=>controller?.observe(...args),beforeAuthenticatedRequest:(...args)=>controller?.beforeRequest(...args),...modelForm,randomUUID,URL,crypto:webcrypto, spaceURL:path=>path,spaceStorage:storage=>storage,mountSpacePicker:()=>{},mountSpaceReset:()=>{},
     document,navigator:{onLine:true},
-    location:{origin:"http://fixture",pathname:"/access",hash,replace:path=>navigation.push(path),assign:path=>navigation.push(path)},addEventListener(){},
+    location:{origin:"http://fixture",pathname:"/access",hash,search,replace:path=>navigation.push(path),assign:path=>navigation.push(path)},addEventListener(){},
     sessionStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     setTimeout:fn=>timers.push(fn),
     fetch:async(path,options)=>{
@@ -142,6 +149,27 @@ test("external first use submits only the authenticated choice and waits for rea
   assert.equal(ui.el("api-key").value,"");
   await ui.tick();
   assert.deepEqual(ui.navigation,["/"]);
+});
+
+test("first use offers a key only for OpenCSG login and the OpenCSG gateway",async()=>{
+  const gateway="https://ai.space.opencsg.com/v1";
+  for (const provider of ["opencsg","local","token"]) {
+    const api=async path=>{
+      if(path==="/v1/access/session")return {status:200,data:{operator:"tester"}};
+      if(path==="/v1/access/method")return {status:200,data:{method:provider==="opencsg"?"external":"token",provider}};
+      return {status:200,data:{...initial,model:{...initial.model,base_url:gateway}}};
+    };
+    const ui=await launch(api);
+    assert.equal(ui.el("key-link").hidden,provider!=="opencsg");
+    if(provider!=="opencsg")continue;
+    const address=ui.el("base-url");
+    address.value=gateway+".other";await address.emit("input");
+    assert.equal(ui.el("key-link").hidden,true);
+    const restored=await launch(api,ui.saved);
+    assert.equal(restored.el("key-link").hidden,true);
+    restored.el("base-url").value=gateway+"/";await restored.el("base-url").emit("change");await settle();
+    assert.equal(restored.el("key-link").hidden,false);
+  }
 });
 
 test("accepted first-use validation replaces the form with one summary and follows confirmed stages to the app",async()=>{

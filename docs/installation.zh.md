@@ -206,7 +206,6 @@ provider = "opencsg"
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-opencsg/client-secret"
-hub_origin = "https://hub.opencsg.com"
 allowed_subjects = ["已验证的 OIDC sub"]
 ```
 
@@ -227,6 +226,8 @@ allowed_subjects = ["已验证的 OIDC sub"]
 全新个人部署使用原生执行时，可以选择「接入外部 Agent」。无需先准备设备或在 Server 填写模型和 API Key。进入「＋ → 新建私信 → 管理设备」，[完成配对](#安装-teamx-worker)并授权成员任务，返回后刷新并选中在线设备。仅使用外部 Agent 时，服务不会启动默认助理或加载团队模板。已有内置模型需要修复、数据待迁移或采用多用户部署时，按原设置页提示处理。
 
 **配置内置 Agent** 时，在网页填写协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」；真实验证通过后才保存并初始化个人助理，失败不发布模型。默认协议为 `openai-completions`，高级设置按上游能力填写。
+
+使用 OpenCSG 登录且尚无本人网关 Key 时，保留预填的网关和模型，点击「[获取 OpenCSG API Key](https://opencsg.com/settings/api-keys)」，在新标签页获取本人的 Key，回到 TeamX 填入并验证。验证和聊天会消耗本人额度。
 
 API Key 保存在服务端私有凭据库，不回显，后续无需 export；已有有效模型不在每次启动时联网重验。在默认「个人助理」私信直接发送需求；团队协作可用左侧「＋ → 新建房间」选择模板。
 

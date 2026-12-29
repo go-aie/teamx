@@ -83,6 +83,24 @@ test("member model picker names its default and distinguishes applied, pending a
  assert.equal(ui.el("member-model-status").textContent,"未启动");assert.equal(ui.el("member-model-ok").hidden,true);
 });
 
+test("model settings offer the OpenCSG key link on add and replacement, hiding it on reuse",async()=>{
+ const api=fixture(),gateway="https://ai.space.opencsg.com/v1";
+ api.models.catalog.entries[0].base_url=gateway;
+ api.hook=path=>path==="/v1/access/method"?{method:"external",provider:"opencsg"}:undefined;
+ const ui=await launch(api);await openSettings(ui);
+ const link=ui.el("catalog-key-link"),replace=ui.el("catalog-replace-key");
+ await ui.el("model-list").children[0].children[0].emit("click");
+ assert.equal(link.hidden,true);
+ replace.checked=true;await replace.emit("change");await settle();assert.equal(link.hidden,false);
+ replace.checked=false;await replace.emit("change");assert.equal(link.hidden,true);
+ await ui.el("model-edit-cancel").emit("click");await ui.el("model-new").emit("click");
+ assert.equal(link.hidden,true);
+ ui.el("catalog-base-url").value=gateway;await ui.el("catalog-base-url").emit("input");
+ assert.equal(link.hidden,false);
+ ui.el("catalog-protocol").value="deepseek-messages";await ui.el("catalog-protocol").emit("change");
+ assert.equal(link.hidden,true);
+});
+
 test("model drafts survive reload with original version and compatibility while excluding keys",async()=>{
  const api=fixture(),saved=new Map(),ui=await launch(api,saved);await openSettings(ui);
  await ui.el("model-list").children[0].children[0].emit("click");

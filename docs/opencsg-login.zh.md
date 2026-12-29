@@ -25,7 +25,6 @@ client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-example/home/home/auth/opencsg-client-secret"
 allow_all_authenticated = true
 session_max_age = "168h"
-hub_origin = "https://hub.opencsg.com"
 ```
 
 `client_secret_file` 是运行 TeamX 的机器上的绝对路径。文件只保存 secret 本身，必须是 `0600` 的普通文件，不能是符号链接；由运行服务的账号读取。示例服务账号为 `teamx`。不要把 secret 写入仓库、授权 URL、命令参数、模型环境变量或 Space 设置。源码不会自动读取仓库根目录的 `.env`。
@@ -48,11 +47,19 @@ https://assistant.example.com/v1/access/sso/callback
 
 OpenCSG broker 登录已移除，不接受 `login_origin` 或 `jwt_token`／`jwt` 回调。
 
-配置 `hub_origin` 后，TeamX 在本次登录中核对 IAM access token 的 userinfo 与已验证 ID token 的 `sub` 一致，再通过 Hub 的 OAuth 认证读取该用户个人 namespace 的内置 AI Gateway Key。请求不接受回调中的 namespace 或用户名提示，不使用部署账号的 Key；返回值须属于该用户个人 namespace、应用为 `aigateway` 且处于启用状态。同一次授权码交换的 access token 同时用于本人 Key 初始化与宿主会话；刷新不会重新读取 Key、验证模型或覆盖用户模型选择。本人 Gateway Key 仍保存至独立私有用户凭据目录。
+### 首次配置模型
 
-新空间以及尚未配置模型的现有空间，会使用本人 Key 自动配置并验证默认模型 `deepseek-v4.1-flash-1017`（`https://ai.space.opencsg.com/v1`）。已有模型配置保持不变。模型验证失败时保留普通模型设置页供重试；本人 Key 获取失败时本次登录失败，不回退到环境变量或其他账号的额度。
+示例省略了 `hub_origin`。登录只需完成 IAM 认证并通过本地准入检查，不依赖 Hub 获取 Key。已有模型保持不变。空模型目录会预填 OpenCSG 网关 `https://ai.space.opencsg.com/v1` 和模型 `deepseek-v4.1-flash-1017`。已有本人 AI Gateway Key 的用户仍会自动验证默认模型。
 
-不配置 `hub_origin` 时，登录不获取新的 Gateway Key；尚未保存本人 Key 的用户需手动填写模型和 API Key。已保存的私有凭据仍可使用。已通过 IAM 登录的用户在启用此功能后，需要重新登录一次，以获取本人 Key；Room、模型调用和平台授权不使用 IAM token。
+没有已保存的网关 Key 时，登录后会进入模型配置页。点击 API Key 旁的「[获取 OpenCSG API Key](https://opencsg.com/settings/api-keys)」，在新标签页获取本人的 Key，回到 TeamX 粘贴并点击「验证并开始使用」。验证和聊天消耗本人额度。验证失败可在原页面重试。手动填写的 Key 保存在当前空间的模型凭据库中。
+
+在模型设置中添加模型或选择「更换密钥」时也可使用此链接。仅在使用 OpenCSG 登录、选择默认网关和 `openai-completions` 协议并需要输入 Key 时显示。
+
+### 可选的 Hub 自动获取
+
+仅在确认 Hub 接受该 IAM 应用的 access token 后，才在 `[deployment.authentication]` 下设置 `hub_origin = "https://hub.opencsg.com"`。启用后，用户下次登录时，TeamX 核对 IAM userinfo 与已验证 ID token 的 `sub`，检查本地准入和停用状态，优先复用本人私有目录中格式正确的网关 Key。缺少可用的本地 Key 时，TeamX 使用本次授权的 access token 获取该用户个人 namespace 下启用的 `aigateway` 内置 Key，不接受回调中的 namespace 或用户名提示。获取或保存失败会阻止登录。
+
+重新登录不会检查已保存 Key 的远端状态或同步 Hub 轮换后的 Key。若 Key 已失效，请在模型设置中更新。会话续期不读取模型 Key，也不验证或修改模型。Room、模型调用和平台授权不使用 IAM token。
 
 发行版的 Linux／SRT、多用户组合及生产发布门槛保持原有约束，配置样例不代表已经部署或通过完整验收。
 

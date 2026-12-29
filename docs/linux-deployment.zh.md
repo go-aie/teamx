@@ -110,7 +110,6 @@ provider = "opencsg"
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-opencsg/client-secret"
-hub_origin = "https://hub.opencsg.com"
 allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 # 明确向所有通过所选认证源验证的账号开放时启用：
 # allow_all_authenticated = true
@@ -118,7 +117,9 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 
 域名、端口、OpenCSG IAM 应用和稳定 subject 必须换成实际值，具体要求见 [OpenCSG 登录](opencsg-login.zh.md)。安装前准备服务账号可读的私有 Secret 文件及目录，文件权限为 `0600`；示例放在新 Home 之外以便首次安装读取，此外部凭据需单独备份。subject 来自受保护身份验证，不是昵称。默认仅名单准入；显式开启 `allow_all_authenticated` 后，其他已认证账号也可注册，每人获得独立默认空间。
 
-当前源码的 OpenCSG 多用户部署在登录时取得**该用户本人的默认 AI Gateway API Key**，为空模型目录自动配置 `https://ai.space.opencsg.com/v1`、`deepseek-v4.1-flash-1017`，完成文本与工具调用验证后初始化助理。验证和聊天均使用本人的 Key、消耗本人的额度，不使用部署账号或其他用户的 Key。已有但尚未配置模型的空间也会在下次登录后自动初始化；验证失败可在原模型配置页面重试。用户随后通过原有模型设置自行修改，其他用户的配置不受影响；后续登录不会覆盖已有模型。个人版仍由用户配置第一个模型。此能力需重新构建部署，旧 alpha 包不包含此改动。
+示例省略了 `hub_origin`，OpenCSG 登录不依赖 Hub 获取 Key。尚未配置模型的空间会预填 `https://ai.space.opencsg.com/v1` 和 `deepseek-v4.1-flash-1017`。已有本人网关 Key 时自动验证，否则用户在模型配置页点击「获取 OpenCSG API Key」，将自己的 Key 粘贴回原页面并验证。文本和工具调用验证通过后初始化助理，失败可在原页面重试。验证和聊天消耗本人额度，已有模型不会被后续登录覆盖。
+
+如需启用[可选的 Hub 自动获取](opencsg-login.zh.md#可选的-hub-自动获取)，请先确认 Hub 接受 IAM 应用的 access token。已启用的部署若要改用手动填写，请备份私有配置，移除 `hub_origin` 后重启服务，保留原有用户、空间和凭据目录。
 
 内置默认模型使用文本和图片输入、`context_window = 1048576`、`max_tokens = 32768`、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。这些参数随新用户和新空间的默认模型一同初始化；已有模型通过模型设置管理，服务启动不会自动改写。
 
@@ -167,7 +168,7 @@ sudo systemctl reload caddy
 
 保留公开 Host，代理传递 HTTPS 信息；TeamX 仅信任配置中的代理来源。若 Caddy 在容器里，`127.0.0.1` 指向容器自身，须另外设计容器到宿主 loopback 的受控上游。当前 alpha 的 bridge／socket 转发是该主机专用配置，不应照搬到另一台机器。
 
-OpenCSG 多用户部署统一使用 OpenCSG IAM 独立应用，登记准确回调 `https://assistant.example.com/v1/access/sso/callback`，保留动态 `state` 参数。登录路径为 TeamX → OpenCSG IAM → TeamX；配置 `hub_origin` 后取得本人模型 Key。个人版登录不受此项影响，其他用户管理方式继续通过认证 Provider 扩展。部署配置与身份目录统一使用 `opencsg`，启动时校验 provider／issuer 一致性，不自动改写身份。日常升级沿用原 Home、用户、空间和 Secret 路径。不要把聊天中的旧授权链接或回调 token 当作可复用登录入口。
+OpenCSG 多用户部署统一使用 OpenCSG IAM 独立应用，登记准确回调 `https://assistant.example.com/v1/access/sso/callback`，保留动态 `state` 参数。登录路径为 TeamX → OpenCSG IAM → TeamX；配置 `hub_origin` 后按需取得本人模型 Key。个人版登录不受此项影响，其他用户管理方式继续通过认证 Provider 扩展。部署配置与身份目录统一使用 `opencsg`，启动时校验 provider／issuer 一致性，不自动改写身份。日常升级沿用原 Home、用户、空间和 Secret 路径。不要把聊天中的旧授权链接或回调 token 当作可复用登录入口。
 
 安装后检查：
 

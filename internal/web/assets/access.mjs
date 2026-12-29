@@ -4,7 +4,7 @@ import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
 import { mountSpaceReset } from "./space-reset.mjs";
 import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
-import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible } from "./model-form.mjs";
+import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
 function returnToApp() {
   const hash=location.hash || "";
@@ -68,12 +68,10 @@ function showSetupError(error) {
     target.focus({preventScroll:true}); target.scrollIntoView({block:"center"});
   }
 }
+const setKeyReuse = bindModelKeyField($, request);
 function keyState() {
   const reuse = configuredKey && !$("replace-key").checked;
-  $("api-key").hidden = reuse; $("api-key").required = !reuse;
-  $("key-input").hidden = reuse; setModelKeyVisible($, false);
-  if (reuse) $("api-key").value = "";
-  $("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : "密钥保存在运行 TeamX 的设备上。";
+  setKeyReuse(!!reuse);
 }
 function protocolState() { syncModelProtocol($); }
 function busy(value) {
@@ -166,6 +164,7 @@ async function showSession() {
       if (sso) {
         if (location.search === "?sso=session_capacity_reached") { $("login-feedback").textContent="登录会话容量已满，请退出其他设备的登录后重试，或联系部署管理员。"; $("login-feedback").hidden=false; }
         if (location.search === "?sso=session_storage_unavailable") { $("login-feedback").textContent="暂时无法保存登录，请稍后重试或联系部署管理员。"; $("login-feedback").hidden=false; }
+        if (location.search === "?sso=model_key_unavailable") { $("login-feedback").textContent="无法获取或保存你的 AI Gateway Key，登录未完成。请稍后重试，或联系部署管理员检查 Hub 配置。"; $("login-feedback").hidden=false; }
         if (location.search === "?sso=failed") { $("login-feedback").textContent="登录未完成或当前账号未获准使用，请重试或联系部署管理员。"; $("login-feedback").hidden=false; }
         return;
       }

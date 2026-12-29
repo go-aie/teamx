@@ -46,6 +46,8 @@ type oauthGatewaySource interface {
 	GatewayAPIKey(context.Context, authn.Identity, string) (string, error)
 }
 
+var errGatewayBootstrap = errors.New("personal Gateway key unavailable")
+
 type modelBootstrapLogin struct {
 	authn.Provider
 	complete func(context.Context, url.Values) (authn.Identity, error)
@@ -56,23 +58,32 @@ func (p modelBootstrapLogin) Complete(ctx context.Context, values url.Values) (a
 }
 
 func (s *spaceServer) configureOAuthModelDefaults(provider oauthIdentityProvider, gateway oauthGatewaySource) {
-	// The OAuth token stays on this request's stack. Admission precedes the Key
-	// read; only the owner's Gateway key reaches the ordinary model module.
+	// Admission binds the verified identity to the local owner before any
+	// credential lookup. The Hub is only needed for initial provisioning.
+	bootstrap := func(ctx context.Context, id authn.Identity, token string) error {
+		entry, err := s.access.users.reserve(id, s.access.config.Deployment.Authentication)
+		if err != nil {
+			return err
+		}
+		if saved, _, err := s.access.users.gatewayKey(entry.ID); err == nil && saved != "" {
+			return nil
+		}
+		key, err := gateway.GatewayAPIKey(ctx, id, token)
+		if err != nil {
+			return errGatewayBootstrap
+		}
+		if err := s.access.users.saveGatewayKey(entry.ID, key); err != nil {
+			return errGatewayBootstrap
+		}
+		return nil
+	}
 	if renewable, ok := provider.(authn.RenewableProvider); ok && s.access.renewal != nil {
 		s.access.login.provider = renewableModelBootstrap{RenewableProvider: renewable, complete: func(ctx context.Context, values url.Values) (authn.Login, error) {
 			login, err := renewable.CompleteGrant(ctx, values)
 			if err != nil {
 				return authn.Login{}, err
 			}
-			entry, err := s.access.users.reserve(login.Identity, s.access.config.Deployment.Authentication)
-			if err != nil {
-				return authn.Login{}, err
-			}
-			key, err := gateway.GatewayAPIKey(ctx, login.Identity, login.Grant.AccessToken)
-			if err != nil {
-				return authn.Login{}, err
-			}
-			if err = s.access.users.saveGatewayKey(entry.ID, key); err != nil {
+			if err := bootstrap(ctx, login.Identity, login.Grant.AccessToken); err != nil {
 				return authn.Login{}, err
 			}
 			return login, nil
@@ -84,15 +95,7 @@ func (s *spaceServer) configureOAuthModelDefaults(provider oauthIdentityProvider
 		if err != nil {
 			return authn.Identity{}, err
 		}
-		entry, err := s.access.users.reserve(identity, s.access.config.Deployment.Authentication)
-		if err != nil {
-			return authn.Identity{}, err
-		}
-		key, err := gateway.GatewayAPIKey(ctx, identity, token)
-		if err != nil {
-			return authn.Identity{}, err
-		}
-		if err := s.access.users.saveGatewayKey(entry.ID, key); err != nil {
+		if err := bootstrap(ctx, identity, token); err != nil {
 			return authn.Identity{}, err
 		}
 		return identity, nil
@@ -133,13 +136,20 @@ func (u *hostedUsers) gatewayKey(user string) (string, <-chan struct{}, error) {
 	if err != nil {
 		return "", signal, err
 	}
+	if !validGatewayKey(saved.APIKey) {
+		return "", signal, ErrIdentity
+	}
 	return saved.APIKey, signal, nil
+}
+
+func validGatewayKey(key string) bool {
+	return strings.HasPrefix(key, "gk_") && len(key) > 3 && len(key) <= 64<<10 && !strings.ContainsAny(key, "\x00\r\n")
 }
 
 func (u *hostedUsers) saveGatewayKey(user, key string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.failed || !validOperatorID(user) || !strings.HasPrefix(key, "gk_") || len(key) <= 3 || len(key) > 64<<10 || strings.ContainsAny(key, "\x00\r\n") {
+	if u.failed || !validOperatorID(user) || !validGatewayKey(key) {
 		return ErrIdentity
 	}
 	active := false
