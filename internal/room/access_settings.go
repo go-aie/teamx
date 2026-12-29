@@ -151,7 +151,13 @@ func (a *serverAccess) writeSubjectSession(w http.ResponseWriter, subject userSu
 	if a.authority().users != nil && space == "" {
 		space = a.authority().defaultSpace(subject)
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"operator": subject.UserID, "user_id": subject.UserID, "auth_version": subject.AuthVersion, "space_id": space, "installation_id": a.installationID, "login_enabled": !a.authority().disabled, "deployment_managed": a.authority().users != nil})
+	result := map[string]any{"operator": subject.UserID, "user_id": subject.UserID, "auth_version": subject.AuthVersion, "space_id": space, "installation_id": a.installationID, "login_enabled": !a.authority().disabled, "deployment_managed": a.authority().users != nil}
+	if auth := a.authority(); auth.localAccounts() {
+		if entry, ok := auth.users.user(subject.UserID); ok {
+			result["local_account"] = entry.Identity.Subject
+		}
+	}
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 type accessSettingsView struct {
@@ -330,7 +336,7 @@ func (a *serverAccess) serveSettings(w http.ResponseWriter, r *http.Request) {
 		var err error
 		token, err = readAdminToken(adminTokenPath(a.config))
 		if err != nil {
-			writeAPIError(w, invalidField("token", "请先生成或输入访问令牌。"))
+			writeAPIError(w, invalidField("token", "请先生成或输入访问密码。"))
 			return
 		}
 	}

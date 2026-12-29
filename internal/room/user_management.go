@@ -44,7 +44,7 @@ func (a *serverAccess) serveUserManagement(w http.ResponseWriter, r *http.Reques
 		// Control-plane readiness does not require a logged-in business owner
 		// or a configured model. Never inspect a user's rooms with admin auth.
 		a.users.mu.Lock()
-		requiresRestart := a.users.failed
+		requiresRestart := a.users.failed || a.spaces.writer.checkWriter(true) != nil
 		a.users.mu.Unlock()
 		a.spaces.mu.Lock()
 		closing := a.spaces.closing
@@ -90,7 +90,7 @@ func (a *serverAccess) serveManagedUsers(w http.ResponseWriter, r *http.Request,
 			}
 			entries = append(entries, view)
 		}
-		requiresRestart := a.users.failed
+		requiresRestart := a.users.failed || a.spaces.writer.checkWriter(true) != nil
 		a.users.mu.Unlock()
 		_ = writeJSON(w, map[string]any{"users": entries, "requires_restart": requiresRestart})
 		return
@@ -110,6 +110,17 @@ func (a *serverAccess) serveManagedUsers(w http.ResponseWriter, r *http.Request,
 	defer a.spaces.adminMu.Unlock()
 	if recheck != nil && !recheck() {
 		accessError(w, 401, "unauthorized")
+		return
+	}
+	if input.Action == "delete" {
+		if err := a.spaces.deleteLocal(input); err != nil {
+			if errors.Is(err, ErrLocked) {
+				err = ErrBusy
+			}
+			writeAPIError(w, err)
+			return
+		}
+		_ = writeJSON(w, map[string]string{"deleted": input.UserID})
 		return
 	}
 	if input.Action != "" {

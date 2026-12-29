@@ -38,7 +38,7 @@
 </main>
 <dialog id="receipt" aria-labelledby="issued">
   <h2 id="issued"></h2>
-  <p>令牌仅显示一次。请妥善保存，私下交给该用户。</p>
+  <p>初始密码仅显示一次。请将账号名和初始密码私下交给用户。登录后可在「设置 → 安全」修改密码。</p>
   <div class="token-value">
     <code id="secret"></code>
     <button id="copy" class="icon-button copy-icon-button" type="button"></button>
@@ -47,6 +47,18 @@
     <span id="copy-feedback" role="status"></span>
     <button class="primary" id="done">完成</button>
   </div>
+</dialog>
+<dialog id="delete-dialog" aria-labelledby="delete-title">
+  <form id="delete-form" method="dialog">
+    <h2 id="delete-title">永久删除用户</h2>
+    <p>该账号的所有私有空间、会话、模型和平台凭据都将被清除，无法恢复。</p>
+    <label for="delete-name">请输入账号名 <strong id="delete-target"></strong> 确认删除</label>
+    <input id="delete-name" class="field-control" required autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
+    <div class="actions">
+      <button id="delete-cancel" class="text-button" type="button">取消</button>
+      <button id="delete-submit" class="primary" type="submit" disabled>永久删除</button>
+    </div>
+  </form>
 </dialog>
 </body>
 </html>

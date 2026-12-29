@@ -78,8 +78,8 @@ type externalUser struct {
 	Identity authn.Identity `json:"external_identity"`
 	// The immutable reservation precedes publishing spaces.json. Retry/restart
 	// completes this exact default Space, never mints a second user or Space.
-	DefaultSpace SpaceRecord `json:"default_space"`
-	TokenDigest  string      `json:"token_digest,omitempty"`
+	DefaultSpace     SpaceRecord `json:"default_space"`
+	CredentialDigest string      `json:"token_digest,omitempty"`
 }
 
 type hostedUserSnapshot struct {
@@ -232,15 +232,16 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 		if u.saved.Source != ([2]string{key[0], key[1]}) {
 			return nil, ErrIdentity
 		}
-		if !validOperatorID(entry.ID) || entry.AuthVersion == 0 || entry.Status != "active" && entry.Status != "disabled" || ids[entry.ID] || keys[key] || key[0] == "" || key[1] == "" || key[2] == "" || entry.DefaultSpace.OwnerUserID != entry.ID || !validSpaceID(entry.DefaultSpace.ID) {
+		validStatus := entry.Status == "active" || entry.Status == "disabled" || key[0] == "local" && entry.Status == "deleting"
+		if !validOperatorID(entry.ID) || entry.AuthVersion == 0 || !validStatus || ids[entry.ID] || keys[key] || key[0] == "" || key[1] == "" || key[2] == "" || entry.DefaultSpace.OwnerUserID != entry.ID || !validSpaceID(entry.DefaultSpace.ID) {
 			return nil, ErrIdentity
 		}
 		if key[0] == "local" {
-			if !validAccessToken(entry.TokenDigest) || digests[entry.TokenDigest] || !validLocalName(key[2]) || key[2] != entry.Identity.DisplayName {
+			if (!validAccessToken(entry.CredentialDigest) && passwordSalt(entry.CredentialDigest) == nil) || digests[entry.CredentialDigest] || !validLocalName(key[2]) || key[2] != entry.Identity.DisplayName {
 				return nil, ErrIdentity
 			}
-			digests[entry.TokenDigest] = true
-		} else if entry.TokenDigest != "" {
+			digests[entry.CredentialDigest] = true
+		} else if entry.CredentialDigest != "" {
 			return nil, ErrIdentity
 		}
 		ids[entry.ID], keys[key] = true, true
@@ -333,7 +334,7 @@ func (u *hostedUsers) addLocked(identity authn.Identity, digest string) (externa
 		return externalUser{}, err
 	}
 	home := filepath.Join(u.home, "spaces", space)
-	entry := externalUser{User: User{ID: "owner_" + user, Status: "active", AuthVersion: 1}, Identity: identity, TokenDigest: digest}
+	entry := externalUser{User: User{ID: "owner_" + user, Status: "active", AuthVersion: 1}, Identity: identity, CredentialDigest: digest}
 	entry.DefaultSpace = SpaceRecord{ID: space, OwnerUserID: entry.ID, Name: "默认空间", Status: "active", Version: 1, Roots: spaceRoots{home, filepath.Join(home, "data"), filepath.Join(home, "teams")}}
 	next := u.saved
 	next.Source = [2]string{identity.Provider, identity.Authority}
@@ -373,11 +374,14 @@ func (u *hostedUsers) changeAuthentication(id, status, digest string) (externalU
 		if entry.ID != id {
 			continue
 		}
+		if entry.Status == "deleting" || status == "deleting" && (entry.Status != "disabled" || entry.Identity.Provider != "local") {
+			return externalUser{}, ErrConflict
+		}
 		if digest != "" {
 			if entry.Identity.Provider != "local" {
 				return externalUser{}, ErrIdentity
 			}
-			entry.TokenDigest = digest
+			entry.CredentialDigest = digest
 		} else {
 			if entry.Status == status {
 				return entry, nil

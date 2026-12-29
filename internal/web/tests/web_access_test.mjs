@@ -17,6 +17,7 @@ test("password-manager fields cannot fall back to putting credentials in the URL
   assert.match(html,/<form id="login-form"[^>]*method="post"[^>]*action="\/v1\/access\/login"/);
   assert.match(html,/<input id="token"[^>]*autocomplete="current-password"/);
   const app = await readFile(new URL("../assets/index.html",import.meta.url),"utf8");
+  assert.match(app,/<form id="password-form"[^>]*method="post"[^>]*action="\/v1\/access\/password"/);
   for (const id of ["access-settings-form","access-confirm-form"]) {
     assert.match(app,new RegExp(`<form id="${id}"[^>]*method="post"[^>]*action="/v1/access/settings"`));
   }
@@ -61,12 +62,30 @@ test("local account login enters the authenticated default Space without saving 
   });
   assert.equal(ui.el("login-form").hidden,false);
   assert.equal(ui.el("sso-login-form").hidden,true);
+  assert.equal(ui.el("login-username").readOnly,false);
+  assert.equal(ui.el("login-name-label").hidden,false);
   ui.el("token").value="user-token";
   await ui.el("login-form").emit("submit");
   assert.deepEqual(writes,[{token:"user-token"}]);
   assert.equal(ui.el("token").value,"");
   assert.equal(ui.saved.size,0);
   assert.deepEqual(ui.navigation,["/"]);
+});
+
+test("named local login submits the password only with its account and clears the form secret",async()=>{
+  const writes=[];
+  const ui=await launch(async(path,body)=>{
+    if(path==="/v1/access/method")return {status:200,data:{provider:"local"}};
+    if(path==="/v1/access/login")writes.push(body);
+    return {status:401,data:{}};
+  });
+  ui.el("login-username").value="alice";
+  ui.el("token").value="fixture password";
+  await ui.el("login-form").emit("submit");
+  assert.deepEqual(writes,[{name:"alice",password:"fixture password"}]);
+  assert.equal(ui.el("token").value,"");
+  assert.match(ui.el("login-feedback").textContent,/账号名或密码/);
+  assert.equal(ui.saved.size,0);
 });
 
 test("OpenCSG starts a same-origin POST then navigates outside the form CSP",async()=>{

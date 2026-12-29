@@ -5,10 +5,10 @@ import {createAccessSettings} from "../assets/features/access-settings.mjs";
 
 const html = await readFile(new URL("../assets/index.html",import.meta.url),"utf8");
 const passwordPolicy = JSON.parse(await readFile(new URL("../../room/access_password_policy.json",import.meta.url),"utf8"));
-async function launch(api) {
+async function launch(api,localAccount="") {
   const fields=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,{value:"",checked:false,hidden:false,type:"password",open:false,dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=value;},listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},async emit(name){await this.listeners[name]?.({preventDefault(){}});},focus(){},select(){},showModal(){this.open=true;},close(){this.open=false;this.listeners.close?.();}}]));
   const events={},writes=[],copied=[],navigation=[],timers=new Map();
-  const ui=createAccessSettings({env:{setTimeout:(fn)=>{timers.set(fn,fn);return fn;},clearTimeout:id=>timers.delete(id),document:{activeElement:fields.get("access-settings-save")},request:async(path,body)=>{if(body)writes.push({path,body:structuredClone(body)});return api(path,body);},window:{navigator:{clipboard:{writeText:async value=>copied.push(value)}},location:{assign:path=>navigation.push(path)},addEventListener:(name,fn)=>events[name]=fn}},runtime:{$:id=>fields.get(id),state:{operator:"owner"}}});
+  const ui=createAccessSettings({env:{setTimeout:(fn)=>{timers.set(fn,fn);return fn;},clearTimeout:id=>timers.delete(id),document:{activeElement:fields.get("access-settings-save")},request:async(path,body)=>{if(body)writes.push({path,body:structuredClone(body)});return api(path,body);},window:{navigator:{clipboard:{writeText:async value=>copied.push(value)}},location:{assign:path=>navigation.push(path),replace:path=>navigation.push(path)},addEventListener:(name,fn)=>events[name]=fn}},runtime:{$:id=>fields.get(id),state:{operator:"owner",localAccount}}});
   ui.mount();await ui.load();
   return {ui,el:id=>fields.get(id),events,writes,copied,navigation};
 }
@@ -93,7 +93,7 @@ test("failed proof stays inside confirmation and a corrected proof applies the o
   await view.el("access-settings-form").emit("submit");
   view.el("access-current-token").value="wrong";await view.el("access-confirm-form").emit("submit");
   assert.equal(view.writes[0].body.current_token,"wrong");assert.equal(view.writes[0].body.login_enabled,false);
-  assert.match(view.el("access-confirm-feedback").textContent,/当前令牌不正确/);
+  assert.match(view.el("access-confirm-feedback").textContent,/当前密码不正确/);
   assert.equal(view.el("access-confirm-dialog").open,true);assert.equal(view.el("access-current-token").value,"");
   view.el("access-current-token").value="correct-current-token";await view.el("access-confirm-form").emit("submit");
   assert.equal(view.el("access-confirm-dialog").open,false);assert.equal(view.el("access-current-token").value,"");
@@ -107,7 +107,7 @@ test("replacing a token prepares a candidate with the session and verifies once 
   assert.equal(view.writes.length,1);assert.equal(view.writes[0].body.current_token,undefined);
   assert.equal(view.el("access-token-summary").hidden,true);assert.equal(view.el("access-new-token").value,candidate);
   await view.el("access-settings-form").emit("submit");
-  assert.equal(view.writes.length,1);assert.equal(view.el("access-confirm-title").textContent,"更换访问令牌");
+  assert.equal(view.writes.length,1);assert.equal(view.el("access-confirm-title").textContent,"修改密码");
   await view.el("access-confirm-dialog").emit("cancel");
   assert.equal(view.el("access-confirm-dialog").open,false);assert.equal(view.el("access-new-token").value,candidate);
   await view.el("access-settings-form").emit("submit");
@@ -253,4 +253,33 @@ test("an in-flight confirmation cannot submit twice and pagehide clears both cre
   assert.equal(view.el("access-current-token").value,"");assert.equal(view.el("access-new-token").value,"");
   release({...initial,version:2});await first;
   assert.equal(view.el("access-settings-feedback").textContent,"");
+});
+
+test("local password form keeps deployment settings private and clears credentials on exit", async()=>{
+  const calls=[];
+  const view=await launch(async(path,body)=>{
+    calls.push(path);
+    if (body?.current_password==="incorrect") throw Object.assign(new Error(),{code:"incorrect_password"});
+    return {changed:true};
+  },"alice");
+  assert.deepEqual(calls,[]);
+  const {el}=view;
+  assert.equal(el("login-account-name").textContent,"alice");
+  assert.equal(el("password-username").value,"alice");
+  assert.equal(el("access-settings-form").hidden,true);
+  assert.equal(el("access-settings-footer").hidden,true);
+  el("password-current").value="incorrect";
+  el("password-new").value="New Night Garden!";
+  await el("password-form").emit("submit");
+  assert.deepEqual(calls,[]);
+  el("password-repeat").value=el("password-new").value;
+  await el("password-form").emit("submit");
+  assert.equal(el("password-current").value,"");
+  assert.match(el("password-feedback").textContent,/当前密码不正确/);
+  el("password-current").value="initial";
+  await el("password-form").emit("submit");
+  assert.deepEqual(calls,["/v1/access/password","/v1/access/password"]);
+  assert.deepEqual(view.writes.at(-1).body,{user_id:"owner",current_password:"initial",new_password:"New Night Garden!"});
+  assert.deepEqual(view.navigation,["/access"]);
+  for(const id of ["password-current","password-new","password-repeat"]) assert.equal(el(id).value,"");
 });

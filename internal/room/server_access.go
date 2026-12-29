@@ -65,6 +65,7 @@ func requestWorkspaceRoot(r *http.Request, info ServiceInfo, caller Caller) stri
 type serverAccess struct {
 	users                 *hostedUsers
 	login                 *externalLogin
+	localLoginMu          sync.Mutex
 	revoked               atomic.Bool   // fences an archived runtime without mutating its immutable identity
 	control               *serverAccess // shared human authentication; execution credentials remain Space private
 	spaces                *spaceServer
@@ -532,12 +533,13 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 				accessError(w, 403, "invalid_origin")
 				return
 			}
-			hash, ok := readLoginToken(w, r)
-			if !ok {
+			if auth.localAccounts() {
+				auth.loginLocal(w, r)
 				return
 			}
-			if auth.localAccounts() {
-				auth.loginLocal(w, r, hash)
+
+			hash, ok := readLoginToken(w, r)
+			if !ok {
 				return
 			}
 			a.mu.Lock()
@@ -703,6 +705,14 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			auth.mu.Lock()
 			a.writeSubjectSession(w, subject)
 			auth.mu.Unlock()
+			return
+		}
+		if r.URL.Path == "/v1/access/password" {
+			if !auth.localAccounts() || binding != nil || r.Method != http.MethodPost || auth.spaces == nil {
+				accessError(w, 403, "forbidden")
+				return
+			}
+			auth.changeLocalPassword(w, r, subject)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/access/settings") && binding == nil {

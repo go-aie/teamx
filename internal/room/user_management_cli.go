@@ -49,15 +49,15 @@ func readAccessConfig(explicit string) (startupConfig, error) {
 
 func runUserManagement(args []string, stdout, stderr io.Writer) error {
 	action := "list"
-	if len(args) > 0 && (args[0] == "list" || args[0] == "disable" || args[0] == "enable" || args[0] == "create" || args[0] == "reset") {
+	if len(args) > 0 && (args[0] == "list" || args[0] == "disable" || args[0] == "enable" || args[0] == "create" || args[0] == "reset" || args[0] == "delete") {
 		action = args[0]
 		args = args[1:]
 	}
 	flags := flag.NewFlagSet("access users", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: teamx access users <list | disable --user ID | enable --user ID | create --name NAME | reset --user ID> [--config FILE]")
-		fmt.Fprintln(stderr, "仅内置账号支持 create 和 reset。新令牌只显示一次，请妥善保存。")
+		fmt.Fprintln(stderr, "Usage: teamx access users <list | disable --user ID | enable --user ID | create --name NAME | reset --user ID | delete --user ID --name NAME> [--config FILE]")
+		fmt.Fprintln(stderr, "仅内置账号支持 create、reset 和 delete。初始密码只显示一次。删除需用账号名确认，永久清除已停用用户及其空间。")
 		flags.PrintDefaults()
 	}
 	path := accessConfigFlag(flags)
@@ -69,7 +69,7 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	}
-	if flags.NArg() != 0 || action != "create" && *name != "" {
+	if flags.NArg() != 0 || action != "create" && action != "delete" && *name != "" {
 		return ErrRequest
 	}
 	var input userManagementInput
@@ -89,6 +89,11 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 		}
 		input.UserID = *user
 		switch action {
+		case "delete":
+			if !validLocalName(*name) {
+				return errors.New("delete requires --name NAME to confirm the disabled account")
+			}
+			input.Action, input.Name = action, *name
 		case "reset":
 			input.Action = action
 		case "enable":
@@ -104,9 +109,9 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 	if c.Deployment.Mode != "multi-user" {
 		return errors.New("user management requires a multi-user deployment")
 	}
-	issuing := input.Action != ""
-	if issuing && !c.Deployment.Authentication.local() {
-		return errors.New("create and reset require local authentication")
+	issuing := action == "create" || action == "reset"
+	if input.Action != "" && !c.Deployment.Authentication.local() {
+		return errors.New("create, reset and delete require local authentication")
 	}
 	method := http.MethodGet
 	var body io.Reader
@@ -119,6 +124,9 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 	var deliveryError error
 	if issuing {
 		deliveryError = uncertain
+	}
+	if action == "delete" {
+		deliveryError = errors.New("deletion not confirmed. Check access users list and service state. If deleting, retry with the same ID and name")
 	}
 	status, data, err := localManagementRequest(c, method, "/v1/deployment/users", body, deliveryError)
 	if err != nil {
@@ -140,6 +148,19 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 		var credential localCredential
 		if status != http.StatusOK || json.Unmarshal(data, &credential) != nil || !validAccessToken(credential.Token) || !validOperatorID(credential.ID) || action == "create" && credential.Name != *name || action == "reset" && credential.ID != *user {
 			return uncertain
+		}
+	}
+	if action == "delete" {
+		if status == http.StatusConflict {
+			var failure apiError
+			if json.Unmarshal(data, &failure) == nil && failure.Code == "busy" {
+				return errors.New("account still in use. Check space locks and outstanding work before retrying deletion")
+			}
+			return errors.New("check access users list for the disabled account ID and matching name")
+		}
+		var result struct{ Deleted string }
+		if status != 200 || json.Unmarshal(data, &result) != nil || result.Deleted != *user {
+			return deliveryError
 		}
 	}
 	if status != 200 {

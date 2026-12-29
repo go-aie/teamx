@@ -14,7 +14,7 @@ import (
 )
 
 // The immutable account name is also the administrator's create retry key.
-// Only the random token authenticates. All subsequent changes address UserID.
+// All subsequent changes address UserID.
 var localName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 func validLocalName(name string) bool { return localName.MatchString(name) }
@@ -44,16 +44,42 @@ func (u *hostedUsers) createLocal(name, digest string) (externalUser, error) {
 	return u.addLocked(authn.Identity{Provider: source[0], Authority: source[1], Subject: name, DisplayName: name}, digest)
 }
 
-func (u *hostedUsers) authenticateLocal(hash [32]byte) (externalUser, error) {
+func (u *hostedUsers) authenticateLocal(input localLogin) (externalUser, error) {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if u.failed {
+		u.mu.Unlock()
 		return externalUser{}, ErrCommitUnknown
 	}
-	digest := localDigest(hash)
+	var candidate externalUser
+	token := localDigest(tokenDigest(input.Token))
 	for _, entry := range u.saved.Users {
-		if entry.Identity.Provider == "local" && subtle.ConstantTimeCompare([]byte(digest), []byte(entry.TokenDigest)) == 1 && entry.Status == "active" {
+		if entry.Identity.Provider != "local" || entry.Status != "active" {
+			continue
+		}
+		if input.Name != "" {
+			if entry.Identity.Subject == input.Name {
+				candidate = entry
+				break
+			}
+		} else if input.Token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(entry.CredentialDigest)) == 1 {
+			u.mu.Unlock()
 			return entry, nil
+		}
+	}
+	u.mu.Unlock()
+	if input.Name != "" {
+		// Do the same work for unknown, disabled and initial-password accounts.
+		salt := passwordSalt(candidate.CredentialDigest)
+		initial := salt == nil
+		if initial {
+			salt = make([]byte, 16)
+		}
+		digest := passwordDigest(input.Password, salt)
+		if initial {
+			digest = localDigest(tokenDigest(input.Password))
+		}
+		if subtle.ConstantTimeCompare([]byte(digest), []byte(candidate.CredentialDigest)) == 1 {
+			return candidate, nil
 		}
 	}
 	return externalUser{}, ErrIdentity
@@ -63,22 +89,20 @@ func (a *serverAccess) localAccounts() bool {
 	return a.users != nil && a.config.Deployment.Authentication.local()
 }
 
-func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request, hash [32]byte) {
-	a.mu.Lock()
-	if a.now().Before(a.retryAfter) {
-		a.mu.Unlock()
-		accessError(w, 429, "login_rate_limited")
+func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request) {
+	var input localLogin
+	if !readLocalInput(w, r, &input) {
 		return
 	}
-	entry, err := a.users.authenticateLocal(hash)
-	if errors.Is(err, ErrIdentity) {
-		a.failedLogin(a.now())
-		a.mu.Unlock()
-		accessError(w, 401, "unauthorized")
+	if input.Token != "" && (input.Name != "" || input.Password != "") {
+		accessError(w, 400, "invalid_request")
 		return
 	}
-	a.mu.Unlock()
-	if err != nil || a.spaces == nil {
+	entry, ok := a.verifyLocal(w, r, input, false)
+	if !ok {
+		return
+	}
+	if a.spaces == nil {
 		accessError(w, 503, "login_unavailable")
 		return
 	}
@@ -92,7 +116,7 @@ func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request, hash [
 		accessError(w, 403, "login_unavailable")
 		return
 	}
-	err = s.publishDefaultSpaceLocked(entry)
+	err := s.publishDefaultSpaceLocked(entry)
 	s.mu.Unlock()
 	if err != nil {
 		writeAPIError(w, err)
@@ -169,17 +193,7 @@ func (s *spaceServer) issueLocalCredential(ctx context.Context, input userManage
 	case input.Action == "create" && input.UserID == "" && input.Status == "":
 		entry, err = s.access.users.createLocal(input.Name, digest)
 	case input.Action == "reset" && validOperatorID(input.UserID) && input.Name == "" && input.Status == "":
-		entry, err = s.access.users.changeAuthentication(input.UserID, "", digest)
-		if err == nil || errors.Is(err, ErrCommitUnknown) {
-			s.fenceUser(input.UserID)
-		}
-		if err == nil && entry.Status == "active" {
-			ctx, cancel := context.WithTimeout(ctx, serviceShutdownTimeout)
-			defer cancel()
-			if err := s.restartUserSpaces(ctx, entry.ID); err != nil {
-				return localCredential{}, errCredentialSettlement
-			}
-		}
+		entry, err = s.replaceLocalCredential(ctx, input.UserID, digest)
 	default:
 		return localCredential{}, ErrRequest
 	}
@@ -187,4 +201,20 @@ func (s *spaceServer) issueLocalCredential(ctx context.Context, input userManage
 		return localCredential{}, err
 	}
 	return localCredential{User: entry.User, Name: entry.Identity.Subject, Token: token}, nil
+}
+
+// Caller holds adminMu for both administrator resets and self-service changes.
+func (s *spaceServer) replaceLocalCredential(ctx context.Context, id, digest string) (externalUser, error) {
+	entry, err := s.access.users.changeAuthentication(id, "", digest)
+	if err == nil || errors.Is(err, ErrCommitUnknown) {
+		s.fenceUser(id)
+	}
+	if err == nil && entry.Status == "active" {
+		ctx, cancel := context.WithTimeout(ctx, serviceShutdownTimeout)
+		defer cancel()
+		if err := s.restartUserSpaces(ctx, entry.ID); err != nil {
+			return entry, errCredentialSettlement
+		}
+	}
+	return entry, err
 }

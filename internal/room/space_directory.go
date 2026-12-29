@@ -210,13 +210,15 @@ func (s *spaceServer) create(input spaceChangeInput, subjects ...userSubject) (S
 	if len(subjects) > 0 {
 		subject = subjects[0]
 	}
-	if s.access.authorizeSubject(subject) != nil {
-		return SpaceRecord{}, ErrIdentity
-	}
 	if !validSpaceID(input.RequestID) || input.ExpectedVersion != 0 {
 		return SpaceRecord{}, ErrRequest
 	}
 	s.mu.Lock()
+	// Check under the directory lock so a concurrent disable sees every new Space.
+	if s.access.authorizeSubject(subject) != nil {
+		s.mu.Unlock()
+		return SpaceRecord{}, ErrIdentity
+	}
 	if s.closing {
 		s.mu.Unlock()
 		return SpaceRecord{}, ErrClosing

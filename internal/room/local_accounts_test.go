@@ -292,10 +292,13 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, input := range []userManagementInput{{Action: "create", Name: "bob"}, {Action: "reset", UserID: subject.UserID}} {
+				for _, input := range []userManagementInput{{Action: "create", Name: "bob"}, {Action: "reset", UserID: subject.UserID}, {Action: "delete", UserID: subject.UserID, Name: "alice"}} {
 					if hostedRequest(s, "/v1/deployment/users", input, nil, admin).Code != 403 {
 						t.Fatal("external account accepted local command")
 					}
+				}
+				if hostedRequest(s, "/v1/access/password", struct{}{}, cookie, "").Code != 403 {
+					t.Fatal("external user allowed to change local password")
 				}
 				if hostedRequest(s, "/v1/access/login", map[string]string{"token": admin}, cookie, "").Code != 403 {
 					t.Fatal("token login accepted by external deployment")
@@ -348,4 +351,161 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 		}
 	}
 	accessLogin(t, h, admin)
+}
+
+func TestLocalPasswordChangeAndRecovery(t *testing.T) {
+	home := t.TempDir()
+	s, admin := localAccountServer(t, home)
+	alice := issueAccount(t, s, admin, userManagementInput{Action: "create", Name: "alice"})
+	bob := issueAccount(t, s, admin, userManagementInput{Action: "create", Name: "bob"})
+	cookie, space := loginAccount(t, s, alice)
+	other, _ := loginAccount(t, s, bob)
+	login := func(name, pw string) *httptest.ResponseRecorder {
+		return hostedRequest(s, "/v1/access/login", localLogin{Name: name, Password: pw}, nil, "")
+	}
+	if w := login("alice", alice.Token); w.Code != 200 || !strings.Contains(w.Body.String(), `"local_account":"alice"`) {
+		t.Fatal("initial password login", w.Code)
+	}
+	const password = "New Night Garden!"
+	change := func(cookie *http.Cookie, id, current, next string) *httptest.ResponseRecorder {
+		return hostedRequest(s, "/v1/access/password", map[string]string{"user_id": id, "current_password": current, "new_password": next}, cookie, "")
+	}
+	if change(cookie, bob.ID, bob.Token, password).Code != 403 || change(cookie, alice.ID, bob.Token, password).Code != 403 || change(cookie, alice.ID, alice.Token, "abc").Code != 400 {
+		t.Fatal("invalid password change accepted")
+	}
+	// The browser may navigate away as soon as its revoked event stream
+	// closes. A cancelled POST must not strand the old runtime in stopped.
+	before := waitSpaceState(t, s, space, "setup_required")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	original := s.access.users.writer.ops.rename
+	s.access.users.writer.ops.rename = func(from, to string) error {
+		err := original(from, to)
+		cancel()
+		return err
+	}
+	body, _ := json.Marshal(map[string]string{"user_id": alice.ID, "current_password": alice.Token, "new_password": password})
+	req := httptest.NewRequestWithContext(ctx, "POST", s.access.public+"/v1/access/password", bytes.NewReader(body))
+	req.AddCookie(cookie)
+	req.Header.Set("Origin", s.access.public)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	s.access.users.writer.ops.rename = original
+	if ctx.Err() == nil || w.Code != 200 || strings.Contains(w.Body.String(), password) || waitSpaceState(t, s, space, "setup_required") == before {
+		t.Fatal("change did not complete after navigation", w.Code)
+	}
+	if hostedRequest(s, "/v1/access/session", nil, cookie, "").Code != 401 || hostedRequest(s, "/v1/access/session", nil, other, "").Code != 200 || hostedRequest(s, "/v1/access/login", map[string]string{"token": alice.Token}, nil, "").Code != 401 || login("bob", password).Code != 401 {
+		t.Fatal("wrong session or credential retained")
+	}
+	if w := change(other, bob.ID, bob.Token, password); w.Code != 200 {
+		t.Fatal("second password change", w.Code)
+	}
+	a, _ := s.access.users.user(alice.ID)
+	b, _ := s.access.users.user(bob.ID)
+	saved, err := os.ReadFile(filepath.Join(home, "users.json"))
+	if err != nil || bytes.Contains(saved, []byte(password)) || bytes.Contains(saved, []byte(localDigest(tokenDigest(password)))) || passwordSalt(a.CredentialDigest) == nil || a.CredentialDigest == b.CredentialDigest {
+		t.Fatal("password storage")
+	}
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s, admin = localAccountServer(t, home)
+	for _, user := range []localCredential{alice, bob} {
+		w := login(user.Name, password)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), user.ID) || user.ID == alice.ID && !strings.Contains(w.Body.String(), space) {
+			t.Fatal("wrong account after restart", w.Code)
+		}
+	}
+	reset := issueAccount(t, s, admin, userManagementInput{Action: "reset", UserID: alice.ID})
+	if login("alice", password).Code != 401 || login("alice", reset.Token).Code != 200 || hostedRequest(s, "/v1/access/login", map[string]string{"token": password}, nil, "").Code != 401 {
+		t.Fatal("password reset")
+	}
+}
+
+func TestLocalAccountDeletionIsolationAndRecovery(t *testing.T) {
+	home := t.TempDir()
+	s, admin := localAccountServer(t, home)
+	webToken := initWebAdmin(t, s, admin)
+	web := loginWebAdmin(t, s, webToken)
+	alice := issueAccount(t, s, admin, userManagementInput{Action: "create", Name: "alice"})
+	bob := issueAccount(t, s, admin, userManagementInput{Action: "create", Name: "bob"})
+	other, bobSpace := loginAccount(t, s, bob)
+	cookie, id := loginAccount(t, s, alice)
+	second, _ := newOpaqueID()
+	if w := hostedRequest(s, "/v1/spaces", spaceChangeInput{RequestID: second, Name: "work"}, cookie, ""); w.Code != 202 {
+		t.Fatal(w.Code)
+	}
+	for _, space := range []string{id, second, bobSpace} {
+		waitSpaceState(t, s, space, "setup_required")
+	}
+	change := func(input userManagementInput) int { return hostedRequest(s, "/admin/users", input, web, "").Code }
+	remove := userManagementInput{Action: "delete", Name: "alice", UserID: alice.ID}
+	if change(remove) != 409 || change(userManagementInput{UserID: alice.ID, Status: "disabled"}) != 200 {
+		t.Fatal("disable required")
+	}
+	if change(userManagementInput{Action: "delete", Name: "bob", UserID: alice.ID}) != 409 {
+		t.Fatal("wrong confirmation accepted")
+	}
+	root := filepath.Join(home, "spaces", id)
+	marker := filepath.Join(home, "spaces", bobSpace, "keep")
+	mustWriteResetFile(t, marker, "keep")
+	if err := os.Symlink(marker, filepath.Join(root, "other")); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteResetFile(t, filepath.Join(root, "platform-cli", "lark", "credential"), "private")
+	mustWriteResetFile(t, s.access.users.gatewayPath(alice.ID), "private")
+	mustWriteResetFile(t, filepath.Join(home, "space-reset", second, "old"), "private")
+	if err := s.claims.reserveComputer(id, "test-instance"); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := lockDirectory(filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change(remove) != 409 {
+		t.Fatal("live lock ignored")
+	}
+	if err := unlockDirectory(lock); err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := s.access.users.user(alice.ID); current.Status != "disabled" {
+		t.Fatal("destructive preflight")
+	}
+	original := s.writer.ops.rename
+	s.writer.ops.rename = func(from, to string) error {
+		if filepath.Base(to) == "spaces.json" {
+			return errors.New("interrupted deletion")
+		}
+		return original(from, to)
+	}
+	if change(remove) == 200 {
+		t.Fatal("failed publication reported success")
+	}
+	s.writer.ops.rename = original
+	if current, _ := s.access.users.user(alice.ID); current.Status != "deleting" || change(userManagementInput{UserID: alice.ID, Status: "active"}) == 200 || change(userManagementInput{Action: "reset", UserID: alice.ID}) == 200 {
+		t.Fatal("unfinished deletion reopened", current.Status)
+	}
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s, admin = localAccountServer(t, home)
+	web = loginWebAdmin(t, s, webToken)
+	if status := change(remove); status != 200 {
+		t.Fatal("delete retry", status)
+	}
+	for _, path := range []string{root, filepath.Join(home, "spaces", second), filepath.Join(home, "space-reset", second), filepath.Dir(s.access.users.gatewayPath(alice.ID))} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("left private data", path)
+		}
+	}
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "keep" || hostedRequest(s, "/v1/access/session", nil, other, "").Code != 200 || len(s.directory.Spaces) != 1 || len(s.claims.saved.Computers) != 0 {
+		t.Fatal("unexpected scope")
+	}
+	recreated := issueAccount(t, s, admin, userManagementInput{Action: "create", Name: "alice"})
+	if recreated.ID == alice.ID || change(remove) == 200 || hostedRequest(s, "/v1/access/login", map[string]string{"token": alice.Token}, nil, "").Code != 401 {
+		t.Fatal("stale identity reused")
+	}
+	if _, space := loginAccount(t, s, recreated); space == id {
+		t.Fatal("old space reused")
+	}
 }

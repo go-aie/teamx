@@ -100,7 +100,7 @@ func writeServiceInstallResult(r serviceRegistration, status map[string]any, std
 			if r.Platform == "linux" {
 				command = "sudo -u " + serviceShellQuote(r.User) + " " + command
 			}
-			fmt.Fprintf(stderr, "\nTeamX 已安装并启动。请按需选择一种方式管理用户，妥善保存仅显示一次的令牌。\n  本机创建用户    %s access users create --name alice\n  初始化 Web 管理  %s access web-admin init\n管理员登录 %s/admin，普通用户登录 %s 后在本人空间配置模型。\n", command, command, serviceBrowserURL(c), serviceBrowserURL(c))
+			fmt.Fprintf(stderr, "\nTeamX 已安装并启动。请选择一种方式管理用户。初始密码和 Web 管理员令牌只显示一次，请妥善保存。\n  本机创建用户    %s access users create --name alice\n  初始化 Web 管理  %s access web-admin init\n管理员登录 %s/admin，普通用户登录 %s 后在本人空间配置模型。\n", command, command, serviceBrowserURL(c), serviceBrowserURL(c))
 			return writeJSON(stdout, status)
 		}
 		fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 使用部署配置的账号登录；管理令牌仅用于服务机器上的部署管理。\n3. 在本人空间按页面提示配置模型。\n", serviceBrowserURL(c))
@@ -110,7 +110,7 @@ func writeServiceInstallResult(r serviceRegistration, status map[string]any, std
 	if r.Platform == "linux" {
 		tokenCommand = "sudo " + tokenCommand
 	}
-	fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 执行以下命令，将输出的管理令牌填入网页登录框：\n   %s\n3. 登录后按页面提示配置模型或接入外部 Agent。\n", serviceBrowserURL(c), tokenCommand)
+	fmt.Fprintf(stderr, "\nTeamX 已安装并启动。\n\n1. 打开：%s\n2. 执行以下命令，将输出的访问密码填入网页登录框：\n   %s\n3. 登录后按页面提示配置模型或接入外部 Agent。\n", serviceBrowserURL(c), tokenCommand)
 	if r.Platform == "linux" {
 		fmt.Fprintln(stderr, "远程机器可通过 SSH 隧道访问上述地址。")
 	}

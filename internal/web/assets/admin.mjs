@@ -10,13 +10,14 @@ copy.append(createCopyIcon(document));
 
 function showCopyState(copied, message = "") {
   copy.dataset.copied = String(copied);
-  copy.title = copied ? "已复制" : "复制令牌";
-  copy.setAttribute("aria-label", copied ? "令牌已复制" : "复制令牌");
+  copy.title = copied ? "已复制" : "复制初始密码";
+  copy.setAttribute("aria-label", copied ? "初始密码已复制" : "复制初始密码");
   copyFeedback.textContent = message;
 }
 
 function showLogin() {
   receipt.close();
+  byId("delete-dialog").close();
   secret.textContent = "";
   users.replaceChildren();
   byId("create").reset();
@@ -44,8 +45,8 @@ function userRow(user, locked) {
   const name = document.createElement("strong"), status = document.createElement("span"), detail = document.createElement("small");
   name.textContent = user.name;
   status.className = active ? "status" : "status disabled";
-  status.textContent = active ? "已启用" : "已停用";
-  detail.textContent = user.id + " · 认证版本 " + user.auth_version;
+  status.textContent = active ? "已启用" : user.status === "deleting" ? "待完成删除" : "已停用";
+  detail.textContent = user.id + " · 认证版本\u00a0" + user.auth_version;
   account.append(name, status, detail);
   const actions = document.createElement("div");
   actions.className = "actions";
@@ -55,17 +56,40 @@ function userRow(user, locked) {
     button.className = style;
     button.disabled = locked;
     button.onclick = () => {
+      if (input.action === "delete") {
+        confirmDeletion(user);
+        return;
+      }
       if (confirm(label + "（" + user.name + "）？\n" + warning)) {
         run("users", {user_id: user.id, ...input});
       }
     };
     actions.append(button);
   }
-  action("重置令牌", "旧令牌和会话将失效，运行中的空间将重启。停用状态保持不变。", {action: "reset"}, "secondary-button");
-  if (active) action("停用", "将撤销登录并归档该用户的空间。", {status: "disabled"}, "text-button danger-button");
-  else action("恢复", "允许该用户重新登录。已归档空间需由用户自行恢复。", {status: "active"}, "text-button");
+  if (user.status !== "deleting") {
+    action("重置密码", "旧密码和会话将失效，运行中的空间将重启。停用状态保持不变。", {action: "reset"}, "secondary-button");
+    if (active) action("停用", "将撤销登录并归档该用户的空间。", {status: "disabled"}, "text-button danger-button");
+    else action("恢复", "允许该用户重新登录。已归档空间需由用户自行恢复。", {status: "active"}, "text-button");
+  }
+  if (!active) action(user.status === "deleting" ? "继续删除" : "删除", "", {action:"delete"}, "text-button danger-button");
   row.append(account, actions);
   return row;
+}
+
+function confirmDeletion(user) {
+  const dialog = byId("delete-dialog"), name = byId("delete-name"), submit = byId("delete-submit");
+  byId("delete-target").textContent = user.name;
+  name.value = "";
+  submit.disabled = true;
+  name.oninput = () => { submit.disabled = name.value !== user.name; };
+  byId("delete-form").onsubmit = event => {
+    event.preventDefault();
+    if (name.value !== user.name) return;
+    dialog.close();
+    run("users", {action:"delete", user_id:user.id, name:user.name});
+  };
+  byId("delete-cancel").onclick = () => dialog.close();
+  dialog.showModal();
 }
 
 function render({users: entries, requires_restart: locked}) {
@@ -84,11 +108,16 @@ function message(error, path, input) {
   if (path === "logout") return "未能确认退出结果，请刷新页面核对。";
   if (path === "login") return "暂时无法登录，请检查服务状态。";
   if (!input) return "无法读取用户列表，请刷新重试。";
-  if (error.code === "credential_changed_settlement_pending") return "令牌已更换，旧任务尚未结清。请先核对服务状态，结清后再重置令牌。";
-  if (error.status === 409 && input.action === "create") return "账号名已存在，请刷新列表核对。若令牌遗失，请重置令牌。";
+  if (input.action === "delete") {
+    if (error.code === "busy") return "空间仍在使用或任务尚未结束。请核对服务状态，结清后再删除。";
+    if (error.status === 409) return "账号或停用状态已变化，请刷新列表核对。";
+    return "未确认删除完成。请刷新列表核对状态，若显示待完成删除，请检查服务后继续删除。";
+  }
+  if (error.code === "credential_changed_settlement_pending") return "密码已更换，旧任务尚未结清。请先核对服务状态，结清后再重置密码。";
+  if (error.status === 409 && input.action === "create") return "账号名已存在，请刷新列表核对。若初始密码遗失，请重置密码。";
   if (error.code === "busy") return "停用尚未结清，请检查服务状态并在部署机上重试停用。";
   if (error.status === 400) return "请求未通过校验，请核对账号信息。";
-  return "操作结果未确认，请先刷新核对账号状态和认证版本。" + (input.action ? "若令牌遗失，请明确重置。" : "");
+  return "操作结果未确认，请先刷新核对账号状态和认证版本。" + (input.action ? "若初始密码遗失，请明确重置。" : "");
 }
 
 // Never replay a mutation if its response or the following list refresh is lost.
@@ -103,10 +132,14 @@ async function run(path, input) {
     if (input) {
       const result = await request(path, input);
       if (path === "logout") return showLogin();
-      if (input.action) {
+      if (input.action === "delete") {
+        if (result?.deleted !== input.user_id) throw new Error();
+        feedback.dataset.state = "success";
+        feedback.textContent = "已永久删除账号 " + input.name + "。";
+      } else if (input.action) {
         if (!result?.token || (input.user_id ? result.id !== input.user_id : result.name !== input.name)) throw new Error();
         byId("create").reset();
-        byId("issued").textContent = result.name + " 的登录令牌";
+        byId("issued").textContent = result.name + " 的初始密码";
         secret.textContent = result.token;
         showCopyState(false);
         receipt.showModal();
@@ -149,7 +182,7 @@ copy.onclick = async () => {
   } catch {
     if (!receipt.open || secret.textContent !== token) return;
     window.getSelection()?.selectAllChildren(secret);
-    showCopyState(false, "请手动复制选中的令牌。");
+    showCopyState(false, "请手动复制选中的初始密码。");
   }
 };
 window.addEventListener("pagehide", () => {

@@ -27,7 +27,7 @@ curl -fsSL https://github.com/go-aie/teamx/releases/latest/download/install.sh |
 
 此地址随包含安装脚本的正式 Release 发布；尚无对应 Release 时，使用下文的离线安装或开发快照。不要把开发分支源码当作已经发布的版本。
 
-脚本自动识别系统和原生架构，下载并校验对应 standard 归档，准备独立数据目录，注册并启动系统服务，同时建立稳定的 `teamx` 命令入口。**无需再执行 `init`、`start` 或 `teamx service install`。** 安装完成后按输出打开网页、读取本机管理 token 并登录，再选择内置或外部 Agent。
+脚本自动识别系统和原生架构，下载并校验对应 standard 归档，准备独立数据目录，注册并启动系统服务，同时建立稳定的 `teamx` 命令入口。**无需再执行 `init`、`start` 或 `teamx service install`。** 安装完成后按输出打开网页、读取本机访问密码并登录，再选择内置或外部 Agent。
 
 macOS 使用已登录的普通用户，不在命令前加 sudo；Linux 需要 systemd，脚本按需通过 sudo 获取安装权限，创建或复用专用 `teamx` 普通账号。关闭终端或浏览器不会停止服务。macOS 用户注销、电脑休眠或关机期间不保证执行。
 
@@ -209,7 +209,7 @@ client_secret_file = "/srv/teamx-opencsg/client-secret"
 allowed_subjects = ["已验证的 OIDC sub"]
 ```
 
-新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。部署者可在本机初始化独立的 [Web 管理员](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#web-用户管理)，通过 `/admin` 管理用户。用户使用各自的令牌登录，自行配置模型。
+新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。部署者可在本机初始化独立的 [Web 管理员](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#web-用户管理)，通过 `/admin` 管理用户。用户使用账号名和初始密码登录，自行配置模型，在「设置 → 安全」修改密码。
 
 若要向所有已认证的 OpenCSG 账号开放，可在此节增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
 
@@ -219,9 +219,9 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 ### 登录并选择 Agent
 
-打开安装输出的 Server 地址，默认 `http://127.0.0.1:8088`。多用户部署按所选方式使用 OpenCSG 登录或输入分配给本人的登录令牌，部署管理令牌仅供本机管理。
+打开安装输出的 Server 地址，默认 `http://127.0.0.1:8088`。多用户部署按所选方式使用 OpenCSG 登录或输入内置账号名和密码（原有令牌仍可用于首次改密），部署管理令牌仅供本机管理。
 
-个人部署的管理 token 文件路径由安装输出提示，默认是私有 home 的 `auth/admin-token`；在部署机读取该文件，将内容填入网页登录框。Linux 文件属于专用服务账号，读取时需要 sudo。
+个人版的访问密码保存在安装输出指定的文件中，默认为私有 home 下的 `auth/admin-token`。在部署机读取该文件，将内容填入网页登录框。Linux 文件属于专用服务账号，读取时需要 sudo。
 
 全新个人部署使用原生执行时，可以选择「接入外部 Agent」。无需先准备设备或在 Server 填写模型和 API Key。进入「＋ → 新建私信 → 管理设备」，[完成配对](#安装-teamx-worker)并授权成员任务，返回后刷新并选中在线设备。仅使用外部 Agent 时，服务不会启动默认助理或加载团队模板。已有内置模型需要修复、数据待迁移或采用多用户部署时，按原设置页提示处理。
 
@@ -251,9 +251,9 @@ Linux 远程初次配置可使用 SSH 隧道：`ssh -L 8088:127.0.0.1:8088 HOST`
 
 HTTPS 代理可参考包内 `share/teamx/service/Caddyfile.example`。配置 `server.public_base_url` 和明确的 `server.trusted_proxies` IP，保留规范 Host，向 loopback 转发单值 `X-Forwarded-Proto: https`。不支持子路径、别名 origin 或转发 Host。证书续期、防火墙和代理由部署者管理，安装命令不修改它们。
 
-个人版可在安全设置更换令牌，或自定义至少 12 个字符的访问密码；常见密码和明显连续、重复组合会被拒绝。请复制保存。更改 token 会撤销浏览器会话，重启 Server 也需重新登录。常驻安装始终要求登录。
+个人版可在「设置 → 安全」点击「修改密码」，选择「随机生成」或自定义至少 12 个字符的访问密码。常见密码和明显连续、重复的组合会被拒绝。请妥善保存新密码。修改密码后，所有浏览器都需要重新登录。重启 Server 后也需重新登录。常驻安装始终要求登录。
 
-token 不放 URL 或浏览器持久存储；浏览器只保留 HttpOnly 会话 Cookie。个人版人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机以服务账号执行 `teamx access init` 修复，保持原所有者 ID。已有损坏文件需先处理，命令不覆盖它。安装版默认从当前命令的安装登记定位配置，独立二进制请显式指定 `--config <home>/config.toml`。各类访问管理命令见 `teamx access --help`。
+TeamX 不将访问密码写入 URL 或浏览器持久存储，浏览器只保留 HttpOnly 会话 Cookie。个人版访问密码也是本机管理令牌。人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机以服务账号执行 `teamx access init` 修复，保持原所有者 ID。已有损坏文件需先处理，命令不覆盖它。安装版默认从当前命令的安装登记定位配置，独立二进制请显式指定 `--config <home>/config.toml`。各类访问管理命令见 `teamx access --help`。
 
 ### 模型与平台的后续设置
 

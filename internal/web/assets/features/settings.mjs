@@ -16,7 +16,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
   const workers = createWorkerSettings({env,runtime,formatDate});
   const settingsTabs = ["general", "models", "platforms", "workers", "computer", "security"];
-  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="security" && tab!=="computer");
+  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="computer" && (tab!=="security" || state.localAccount));
   const systemTime = createSystemTime();
 
   const timeInputs = new Map(["onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
@@ -120,7 +120,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     $("computer-settings").hidden = settingsTab !== "computer";
     $("settings-tab-models").hidden = !state.managed;
     $("settings-tab-platforms").hidden = !state.managed;
-    $("settings-tab-security").hidden = !!state.deploymentManaged;
+    $("settings-tab-security").hidden = !availableSettingsTabs().includes("security");
     $("settings-tab-computer").hidden = !!state.deploymentManaged;
     $("settings-navigation").setAttribute("aria-orientation", compactViewport(window) ? "horizontal" : "vertical");
     const closeLabel = compactViewport(window) ? "返回" : "关闭设置";

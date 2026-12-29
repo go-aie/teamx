@@ -14,7 +14,7 @@ let runtimeEpoch = "";
 let version = 0, requestID, polling = false, configuredKey = false, active = true;
 let setupRead = 0, submitting = false;
 let operator, draftKey, draftReady=false, loginEnabled=true;
-let lastSetupError;
+let lastSetupError, localAccount = false;
 const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
 const advancedFields = new Set(["input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
 let storage; try { storage=spaceStorage(sessionStorage); } catch {}
@@ -34,7 +34,7 @@ async function request(path, data) {
   const response = await fetch(spaceURL(path), {method: data ? "POST" : "GET", cache: "no-store", credentials: "same-origin", headers: data ? {"Content-Type":"application/json", "Accept":"application/json"} : {"Accept":"application/json"}, body: data ? JSON.stringify(data) : undefined});
   const result = await response.json();
   observeAuthentication(response.status, result, path);
-  if (!response.ok) {const error = new Error(temporaryAuthentication(result.code || result.error) ? authenticationMessage : response.status === 401 ? "访问令牌无效或登录已到期，请重新输入。" : response.status === 429 ? "尝试过于频繁，请稍后重试。" : result.message || "请求未完成，请稍后重试。"); error.status = response.status; error.field = result.field; error.code = result.code; throw error; }
+  if (!response.ok) {const error = new Error(temporaryAuthentication(result.code || result.error) ? authenticationMessage : response.status === 401 ? "访问密码不正确或登录已过期，请重新输入。" : response.status === 429 ? "尝试过于频繁，请稍后重试。" : result.message || "请求未完成，请稍后重试。"); error.status = response.status; error.field = result.field; error.code = result.code; throw error; }
   return result;
 }
 function feedback(message, kind = "status") {
@@ -160,6 +160,24 @@ async function showSession() {
       const method=await request("/v1/access/method");
       if (generation !== setupRead) return;
       const sso=method.method === "external";
+      if (method.provider === "local" && !localAccount) {
+        localAccount = true;
+        $("login-name-label").hidden = false;
+        const username = $("login-username");
+        username.className = "field-control";
+        username.readOnly = false;
+        username.value = username.defaultValue = "";
+        username.placeholder = "输入账号名";
+        username.autocapitalize = "none";
+        username.spellcheck = false;
+        username.maxLength = 64;
+        username.removeAttribute("tabindex");
+        username.removeAttribute("aria-hidden");
+        $("login-password-label").textContent = "密码";
+        $("token").placeholder = "输入或粘贴密码";
+        $("token-help").textContent = "使用初始密码或原有令牌时，账号名可留空。";
+        showPassword(false);
+      }
       $("sso-login-form").hidden=!sso; $("login-form").hidden=sso;
       $("sso-login-submit").textContent=method.provider === "opencsg" ? "使用 OpenCSG 登录" : "使用账号登录";
       if (sso) {
@@ -172,7 +190,7 @@ async function showSession() {
     } catch { /* Retain the existing token flow on older personal servers. */ }
     if (generation !== setupRead) return;
     $("sso-login-form").hidden=true; $("login-form").hidden=false;
-    if (entering || !document.activeElement || document.activeElement === document.body) $("token").focus({preventScroll:true});
+    if (entering || !document.activeElement || document.activeElement === document.body) $(localAccount ? "login-username" : "token").focus({preventScroll:true});
     return;
   }
   $("login").hidden = true; $("logout").hidden = !loginEnabled;
@@ -243,21 +261,14 @@ $("replace-key").addEventListener("change", keyState);
 $("retry-migration").addEventListener("click", async()=>{ $("retry-migration").disabled=true;try{await request("/v1/models/migration/retry",{caller:{kind:"human",id:operator}});feedback("迁移正在继续，完成后可刷新进入对话。");}catch(error){feedback(error.message);}finally{$("retry-migration").disabled=false;} });
 $("protocol").addEventListener("change", protocolState);
 $("model-id").addEventListener("input", protocolState);
-function hideToken() {
-  $("token").type = "password";
-  $("toggle-token").setAttribute("aria-pressed", "false");
-  $("toggle-token").setAttribute("aria-label", "显示访问令牌");
-  $("toggle-token").title = "显示访问令牌";
+function showPassword(visible) {
+  $("token").type = visible ? "text" : "password";
+  const button = $("toggle-token");
+  button.title = visible ? "隐藏密码" : "显示密码";
+  button.setAttribute("aria-pressed", String(visible));
+  button.setAttribute("aria-label", button.title);
 }
-$("toggle-token").addEventListener("click", () => {
-  if ($("token").type === "text") hideToken();
-  else {
-    $("token").type = "text";
-    $("toggle-token").setAttribute("aria-pressed", "true");
-    $("toggle-token").setAttribute("aria-label", "隐藏访问令牌");
-    $("toggle-token").title = "隐藏访问令牌";
-  }
-});
+$("toggle-token").addEventListener("click", () => showPassword($("token").type === "password"));
 $("token").addEventListener("input", () => {
   $("token").removeAttribute("aria-invalid"); $("login-feedback").hidden = true;
 });
@@ -281,8 +292,10 @@ $("login-form").addEventListener("submit", async event => {
   $("login-form").setAttribute("aria-busy", "true");
   $("login-feedback").hidden = true; $("token").removeAttribute("aria-invalid");
   try {
-    const token = $("token").value.trim(); $("token").value = ""; hideToken();
-    const session = await request("/v1/access/login", {token});
+    const name = localAccount && $("login-username").value.trim();
+    const password = $("token").value;
+    $("token").value = ""; showPassword(false);
+    const session = await request("/v1/access/login", name ? {name, password} : {token:password.trim()});
     // Local accounts can start in another user's old URL. Enter through the
     // authenticated default route, which also handles a still-starting Space.
     if (session.deployment_managed) { location.replace("/"); return; }
@@ -292,6 +305,7 @@ $("login-form").addEventListener("submit", async event => {
     else {
       $("login-feedback").textContent = error.status ? error.message : "暂时无法连接，请稍后重试。";
       $("login-feedback").hidden = false;
+      if (error.status === 401 && localAccount) $("login-feedback").textContent = "账号名或密码不正确。自定义密码登录时请填写账号名。";
       if (error.status === 401) $("token").setAttribute("aria-invalid", "true");
       $("token").focus();
     }
@@ -343,7 +357,7 @@ $("model-form").addEventListener("submit", async event => {
   } finally { data.api_key = ""; submitting=false; $("check-setup-operation").disabled=false; }
 });
 $("logout").addEventListener("click", async () => {$("api-key").value = ""; try {await request("/v1/access/logout", {}); location.replace(spaceURL("/access"));} catch(error) {feedback(error.message);} });
-addEventListener("pagehide", () => {saveDraft();active = false; $("api-key").value = ""; setModelKeyVisible($, false); $("token").value = ""; hideToken();});
+addEventListener("pagehide", () => {saveDraft();active = false; $("api-key").value = ""; setModelKeyVisible($, false); $("token").value = ""; showPassword(false);});
 function resume() { if (!document.hidden && navigator.onLine !== false) {active=true;void showSession().catch(error=>feedback(error.message));} }
 addEventListener("pageshow",resume); addEventListener("online",resume);
 addEventListener("offline",()=>{ if (requestID) showSetupProgress("unknown"); });

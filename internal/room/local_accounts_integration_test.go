@@ -100,4 +100,21 @@ func TestLocalAccountsCLIAndIndependentModels(t *testing.T) {
 	if hostedRequest(s, "/v1/access/session", nil, owners[1].cookie, "").Code != 200 {
 		t.Fatal("reset affected another account")
 	}
+	// A never-opened account still owns a reserved name, but no published Space.
+	unused := cli("create", "--name", "unused")
+	manage := func(args ...string) error {
+		return runUserManagement(append(args, "--config", path), io.Discard, io.Discard)
+	}
+	if err := manage("disable", "--user", unused.ID); err != nil {
+		t.Fatal(err)
+	}
+	if manage("delete", "--user", unused.ID) == nil {
+		t.Fatal("missing name confirmation")
+	}
+	if err := manage("delete", "--user", unused.ID, "--name", unused.Name); err != nil {
+		t.Fatal(err)
+	}
+	if next := cli("create", "--name", unused.Name); next.ID == unused.ID {
+		t.Fatal("deleted account identity reused")
+	}
 }

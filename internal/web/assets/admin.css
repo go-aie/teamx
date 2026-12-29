@@ -12,7 +12,7 @@ h1,h2 { margin:0; font-size:24px; letter-spacing:-.4px; }
 li { border-top:1px solid var(--line); padding:16px 0; }
 li:last-child { border-bottom:1px solid var(--line); }
 .account { flex:1; min-width:0; overflow-wrap:anywhere; }
-.account small { display:block; margin-top:5px; color:var(--muted); font-size:12px; }
+.account small { display:block; word-break:keep-all; margin-top:5px; color:var(--muted); font-size:12px; }
 .status { color:var(--accent); margin-left:12px; font-size:13px; white-space:nowrap; }
 .status.disabled,#restart { color:var(--danger); }
 .actions { gap:6px; justify-content:flex-end; }
@@ -32,3 +32,7 @@ dialog p { margin:8px 0 16px; font-size:14px; text-wrap:balance; }
   li .actions { margin-top:8px; }
   #name { font-size:16px; }
 }
+#delete-form label { font-size:14px; overflow-wrap:anywhere; }
+#delete-name { display:block; width:100%; margin:8px 0 20px; }
+#delete-submit { background:var(--danger); }
+li .actions { flex-wrap:wrap; }

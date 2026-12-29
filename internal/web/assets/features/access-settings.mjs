@@ -13,7 +13,7 @@ export function createAccessSettings({env, runtime}) {
 
   function showToken(show) {
     $("access-new-token").type = show ? "text" : "password";
-    const label = show ? "隐藏令牌" : "显示令牌";
+    const label = show ? "隐藏密码" : "显示密码";
     $("access-token-toggle").setAttribute("aria-pressed", String(show));
     $("access-token-toggle").setAttribute("aria-label", label);
     $("access-token-toggle").title = label;
@@ -23,8 +23,8 @@ export function createAccessSettings({env, runtime}) {
     if (copyTimer !== null) clearTimeout(copyTimer);
     copyTimer = null;
     $("access-token-copy").dataset.copied = "false";
-    $("access-token-copy").setAttribute("aria-label", "复制令牌");
-    $("access-token-copy").title = "复制令牌";
+    $("access-token-copy").setAttribute("aria-label", "复制密码");
+    $("access-token-copy").title = "复制密码";
   }
 
   const modes = ["local", "lan", "proxy"];
@@ -61,7 +61,7 @@ export function createAccessSettings({env, runtime}) {
     $("access-settings-form").hidden = !current?.writable;
     $("access-login-enabled").disabled = busy() || current?.login_required || mode !== "local" || current?.remote_active;
     for (const candidate of modes) $("access-mode-" + candidate).disabled = busy();
-    $("access-login-hint").textContent = current?.login_required ? "后台服务需要登录验证。" : mode !== "local" ? "此访问方式需要登录验证。" : current?.remote_active ? "切换为仅本机并重启后，才能关闭登录验证。" : "打开 TeamX 时需要输入令牌。";
+    $("access-login-hint").textContent = current?.login_required ? "后台服务需要登录验证。" : mode !== "local" ? "此访问方式需要登录验证。" : current?.remote_active ? "切换为仅本机并重启后，才能关闭登录验证。" : "打开 TeamX 时需要输入访问密码。";
     $("access-connection-fields").hidden = mode === "local";
     $("access-lan-fields").hidden = mode !== "lan";
     $("access-proxy-fields").hidden = mode !== "proxy";
@@ -102,7 +102,55 @@ export function createAccessSettings({env, runtime}) {
     runtime.navigationChanged?.();
   }
 
+  function clearPasswords() {
+    for (const id of ["password-current", "password-new", "password-repeat"]) $(id).value = "";
+  }
+
+  async function changePassword(event) {
+    event.preventDefault();
+    if (busy() || !state.localAccount) return;
+    const result = $("password-feedback");
+    result.dataset.state = "error";
+    if ($("password-new").value !== $("password-repeat").value) {
+      result.textContent = "两次输入的新密码不一致。";
+      $("password-repeat").focus();
+      return;
+    }
+    const version = generation;
+    saving = true;
+    $("password-save").disabled = true;
+    result.dataset.state = "pending";
+    result.textContent = "正在修改密码…";
+    try {
+      await request("/v1/access/password", {user_id:state.operator, current_password:$("password-current").value, new_password:$("password-new").value});
+      clearPasswords();
+      window.location.replace("/access");
+    } catch (error) {
+      if (version !== generation) return;
+      $("password-current").value = "";
+      result.dataset.state = "error";
+      if (error.code === "credential_changed_settlement_pending") {
+        clearPasswords();
+        result.textContent = "密码已修改，旧任务尚未结束。请联系管理员核对服务状态，再用新密码登录。";
+      } else if (error.code === "incorrect_password") {
+        result.textContent = "当前密码不正确，请重新输入。";
+        $("password-current").focus();
+      } else if (error.code === "password_unchanged") result.textContent = "新密码不能与当前密码相同。";
+      else if (error.status === 429) result.textContent = "尝试过于频繁，请一分钟后再试。";
+      else if (error.status === 400) result.textContent = error.message;
+      else {
+        clearPasswords();
+        result.textContent = "无法确认修改结果，请重新登录核对。";
+      }
+    } finally {
+      saving = false;
+      $("password-save").disabled = false;
+    }
+  }
+
   function clear() {
+    clearPasswords();
+    $("password-feedback").textContent = "";
     generation++;
     closeConfirmation(false);
     editingToken = false;
@@ -123,6 +171,16 @@ export function createAccessSettings({env, runtime}) {
 
   async function load() {
     clear(); const version = generation;
+    const local = !!state.localAccount;
+    $("password-form").hidden = !local;
+    $("access-settings-footer").hidden = local;
+    $("access-settings-title").textContent = local ? "账号与安全" : "访问与安全";
+    if (local) {
+      $("access-settings-form").hidden = true;
+      $("login-account-name").textContent = state.localAccount;
+      $("password-username").value = state.localAccount;
+      return;
+    }
     $("access-restart").hidden = true;
     try {
       const data = await request("/v1/access/settings");
@@ -149,16 +207,16 @@ export function createAccessSettings({env, runtime}) {
       const result = await request("/v1/access/settings/generate", {caller:{kind:"human",id:state.operator}});
       if (version !== generation) return;
       $("access-new-token").value = result.token;
-      feedback("已生成新令牌，请复制后保存。");
+      feedback("已生成新密码，请复制后保存。");
     } catch(error) { if(version === generation) feedback(error.message); }
     finally { saving = false; render(); }
   }
 
   function confirmSave(body) {
     const closing = !body.login_enabled, replacing = !!body.token;
-    $("access-confirm-title").textContent = closing ? "关闭登录验证" : replacing ? "更换访问令牌" : "保存访问设置";
-    $("access-confirm-message").textContent = closing ? "关闭后，本机打开 TeamX 将无需登录。请输入当前令牌确认。" : replacing ? "更换后，所有浏览器需重新登录。请输入当前令牌确认。" : "请输入当前令牌，确认本次访问设置更改。";
-    $("access-confirm-submit").textContent = closing ? "确认关闭" : replacing ? "确认更换" : "确认保存";
+    $("access-confirm-title").textContent = closing ? "关闭登录验证" : replacing ? "修改密码" : "保存访问设置";
+    $("access-confirm-message").textContent = closing ? "关闭后，本机打开 TeamX 将无需登录。请输入当前密码确认。" : replacing ? "修改后，所有浏览器需重新登录。请输入当前密码确认。" : "请输入当前密码，确认本次访问设置更改。";
+    $("access-confirm-submit").textContent = closing ? "确认关闭" : replacing ? "确认修改" : "确认保存";
     $("access-confirm-feedback").textContent = "";
     pending = {body, opener:document?.activeElement};
     render(); $("access-confirm-dialog").showModal(); $("access-current-token").focus();
@@ -184,7 +242,7 @@ export function createAccessSettings({env, runtime}) {
       $("user-menu-divider").hidden = !data.login_enabled;
     } catch(error) {
       if(version !== generation) return;
-      const message = error.code === "current_token_required" ? "当前令牌不正确，请重新输入。" : error.code === "conflict" ? "设置已更改，请关闭后重新打开核对。" : error.message;
+      const message = error.code === "current_token_required" ? "当前密码不正确，请重新输入。" : error.code === "conflict" ? "设置已更改，请关闭后重新打开核对。" : error.message;
       if (pending) $("access-confirm-feedback").textContent = message;
       else feedback(message);
     } finally {
@@ -198,6 +256,7 @@ export function createAccessSettings({env, runtime}) {
   }
 
   function mount() {
+    $("password-form").addEventListener("submit", changePassword);
     $("access-login-enabled").addEventListener("change", () => {
       if (selectedMode() === "local") localLoginEnabled = $("access-login-enabled").checked;
       feedback(""); render();
@@ -221,17 +280,17 @@ export function createAccessSettings({env, runtime}) {
       const token = $("access-new-token").value, version = generation;
       resetCopied();
       try {
-        if (!token) { feedback("请先生成或填写新令牌。"); return; }
+        if (!token) { feedback("请先生成或填写新密码。"); return; }
         await window.navigator.clipboard.writeText(token);
         if (version !== generation || token !== $("access-new-token").value) return;
         $("access-token-copy").dataset.copied = "true";
-        $("access-token-copy").setAttribute("aria-label", "令牌已复制");
+        $("access-token-copy").setAttribute("aria-label", "密码已复制");
         $("access-token-copy").title = "已复制";
         copyTimer = setTimeout(resetCopied, 1500);
-        feedback("令牌已复制。");
+        feedback("密码已复制。");
       } catch {
         if (version !== generation || token !== $("access-new-token").value) return;
-        showToken(true); $("access-new-token").focus(); $("access-new-token").select?.(); feedback("请手动复制选中的令牌。");
+        showToken(true); $("access-new-token").focus(); $("access-new-token").select?.(); feedback("请手动复制选中的密码。");
       }
     });
     $("access-restart-copy").addEventListener("click", async () => {
@@ -265,7 +324,7 @@ export function createAccessSettings({env, runtime}) {
     $("access-confirm-form").addEventListener("submit", async event => {
       event.preventDefault(); if(saving || !pending) return;
       const token = $("access-current-token").value;
-      if (!token) { $("access-confirm-feedback").textContent = "请输入当前令牌。"; $("access-current-token").focus(); return; }
+      if (!token) { $("access-confirm-feedback").textContent = "请输入当前密码。"; $("access-current-token").focus(); return; }
       pending.body.current_token = token;
       $("access-current-token").value = "";
       await save(pending.body);

@@ -25,12 +25,13 @@ Web 管理员（仅内置账号）
 
 用户管理（多用户部署）
   access users list                查看账号、ID、状态和认证版本。
-  access users create --name NAME  创建内置账号并发放登录令牌。
-  access users reset --user ID     更换内置账号登录令牌，撤销旧会话。
+  access users create --name NAME  创建内置账号并发放初始密码。
+  access users reset --user ID     重置内置账号密码，撤销旧会话。
   access users disable --user ID   停用用户并归档其空间。
   access users enable --user ID    结清后恢复用户登录权限。
+  access users delete --user ID --name NAME  确认并永久删除已停用的内置账号和全部私有空间。
 ` + applications + `
-除 access init 外，请在服务运行时以服务账号执行。新令牌只显示一次，请妥善保存。
+除 access init 外，请在服务运行时以服务账号执行。初始密码和 Web 管理员令牌只显示一次，请妥善保存。
 默认使用当前 teamx 命令对应的已安装服务。可用 --config FILE 显式指定 config.toml。
 示例  teamx access users list --config /path/to/config.toml
 `

@@ -117,7 +117,7 @@ func TestServiceHelpAndInstallResultGuideBrowserSetup(t *testing.T) {
 	if err := writeServiceInstallResult(serviceRegistration{Home: home, Platform: runtime.GOOS}, map[string]any{"authenticated": true}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"TeamX 已安装并启动。", "1. 打开：http://127.0.0.1:8091", filepath.Join(home, "auth/custom-token"), "管理令牌填入网页登录框", "3. 登录后按页面提示配置模型", "cat '"} {
+	for _, text := range []string{"TeamX 已安装并启动。", "1. 打开：http://127.0.0.1:8091", filepath.Join(home, "auth/custom-token"), "访问密码填入网页登录框", "3. 登录后按页面提示配置模型", "cat '"} {
 		if !strings.Contains(stderr.String(), text) {
 			t.Fatalf("missing %q in install result: %s", text, stderr.String())
 		}
