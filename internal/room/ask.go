@@ -3,24 +3,31 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-aie/teamx/internal/persistence"
 )
 
-// A card is live exactly while its originating tool call is waiting. Neither
-// the question nor its answer is appended to the Room input stream.
+// Only pending cards accept answers. Results belong to the original user's
+// timeline, never to the Room input stream.
 type askView struct {
 	MemberIdentity
 	askQuestion
-	OperationID  string    `json:"operation_id"`
-	SourceSeq    uint64    `json:"source_seq"`
-	SourceAuthor Author    `json:"source_author"`
-	CreatedAt    time.Time `json:"created_at"`
-	Purpose      string    `json:"purpose,omitempty"`
+	OperationID  string     `json:"operation_id"`
+	SourceSeq    uint64     `json:"source_seq"`
+	SourceAuthor Author     `json:"source_author"`
+	CreatedAt    time.Time  `json:"created_at"`
+	Purpose      string     `json:"purpose,omitempty"`
+	Result       *askResult `json:"result,omitempty"`
 }
 
 type askAnswer struct {
@@ -45,6 +52,49 @@ type pendingAsk struct {
 type askRegistry struct {
 	mu      sync.Mutex
 	pending map[string]*pendingAsk
+	results []askView
+	path    string
+	writer  *persistence.Writer
+}
+
+// Keep the private timeline bounded independently of the number of questions
+// per message. A display failure must not undo a credential save or repeat it.
+const (
+	askResultsFile     = "ask-results.json"
+	maxAskResults      = 128
+	maxAskResultsBytes = 8 << 20
+)
+
+func (a *askRegistry) init(dir string) {
+	a.path = filepath.Join(dir, askResultsFile)
+	var results []askView
+	err := readSnapshot(a.path, &results, maxAskResultsBytes)
+	if (err != nil && !errors.Is(err, os.ErrNotExist)) || len(results) > maxAskResults {
+		slog.Warn("ask results unavailable")
+		return
+	}
+	a.writer = persistence.NewWriter(persistence.DefaultOperations())
+	a.results = results
+}
+
+func (a *askRegistry) finish(v askView, result askResult) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.pending, v.OperationID)
+	// Keep only the question and the validated tool result. Never snapshot
+	// the submitted askAnswer, which may contain a secret.
+	v.askQuestion = askQuestion{Kind: v.Kind, Question: v.Question}
+	v.Purpose = ""
+	v.Result = &result
+	if len(a.results) == maxAskResults {
+		a.results = slices.Delete(a.results, 0, 1)
+	}
+	a.results = append(a.results, v)
+	if a.writer != nil {
+		if err := a.writer.Save(a.path, a.results, maxAskResultsBytes); err != nil {
+			slog.Warn("could not persist ask results", "operation_id", v.OperationID)
+		}
+	}
 }
 
 // Match the original membership and an already read human message. A refresh
@@ -60,8 +110,16 @@ func askSource(room RoomSnapshot, id MemberIdentity, operator string, seq uint64
 			break
 		}
 	}
-	for i := len(room.Messages) - 1; i >= 0; i-- {
-		m := room.Messages[i]
+	messages := room.Messages
+	if seq != 0 {
+		if seq <= room.ClearedThrough || seq-room.ClearedThrough > uint64(len(messages)) {
+			return RoomMessage{}, false
+		}
+		end := seq - room.ClearedThrough
+		messages = messages[end-1 : end]
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
 		if m.Seq <= through && m.Seq > room.ClearedThrough && (seq == 0 || seq == m.Seq) && m.ordinary() && m.Source == nil && m.Author.Kind == "human" && m.Author.ID == operator && room.deliverable(m, id) {
 			return m, true
 		}
@@ -73,13 +131,21 @@ func (a *askRegistry) views(room RoomSnapshot, operator string) []askView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var views []askView
-	for _, p := range a.pending {
-		v := p.view
-		if v.SourceAuthor.ID == operator {
-			if _, ok := askSource(room, v.MemberIdentity, operator, v.SourceSeq); ok {
-				views = append(views, v)
-			}
+	include := func(v askView) {
+		if v.SourceAuthor.ID != operator || v.SourceSeq == 0 {
+			return
 		}
+		if source, ok := askSource(room, v.MemberIdentity, operator, v.SourceSeq); ok && source.Author == v.SourceAuthor {
+			views = append(views, v)
+		}
+	}
+	for _, v := range a.results {
+		if v.Result != nil {
+			include(v)
+		}
+	}
+	for _, p := range a.pending {
+		include(p.view)
 	}
 	return views
 }
@@ -174,9 +240,7 @@ func (s *service) waitForAsk(parent context.Context, input *inputMCPBinding, v a
 	}
 	result := p.result
 	p.mu.Unlock()
-	s.asks.mu.Lock()
-	delete(s.asks.pending, v.OperationID)
-	s.asks.mu.Unlock()
+	s.asks.finish(v, result)
 	s.invalidate("interactions", v.MemberIdentity)
 	return result, nil
 }

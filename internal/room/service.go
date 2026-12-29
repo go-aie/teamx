@@ -423,6 +423,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		return nil, err
 	}
 	if s.unifiedInputs {
+		s.asks.init(store.dir)
 		if shared, err := s.store.sharedInputs(false); err != nil {
 			return nil, err
 		} else if shared != nil {

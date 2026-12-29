@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -100,11 +102,14 @@ func TestAskBoundTurnAndPrivateCredential(t *testing.T) {
 		t.Helper()
 		for {
 			views := s.asks.views(snapshot, humanCaller.ID)
-			if len(views) == 1 {
-				if len(s.asks.views(snapshot, "other")) != 0 || views[0].SourceSeq != 1 {
+			for _, v := range views {
+				if v.Result != nil {
+					continue
+				}
+				if len(s.asks.views(snapshot, "other")) != 0 || v.SourceSeq != 1 {
 					t.Fatal("wrong recipient")
 				}
-				return askAnswer{ServiceInfo: s.info, Caller: humanCaller, OperationID: views[0].OperationID}
+				return askAnswer{ServiceInfo: s.info, Caller: humanCaller, OperationID: v.OperationID}
 			}
 			select {
 			case early := <-out:
@@ -129,6 +134,13 @@ func TestAskBoundTurnAndPrivateCredential(t *testing.T) {
 		t.Fatal("wrong caller")
 	}
 	a.Caller = humanCaller
+	a.Secret = "unconfirmed-fixture"
+	if answer(a) != http.StatusConflict || <-out != `{"status":"unknown"}` {
+		t.Fatal("unconfirmed credential write reported as successful")
+	}
+	out = run("--credential", "TEST_KEY")
+	a = wait(out)
+	a.Secret = "fixture-only"
 	if status := answer(a); status != 200 {
 		t.Fatal(status)
 	}
@@ -153,6 +165,12 @@ func TestAskBoundTurnAndPrivateCredential(t *testing.T) {
 	if answer(a) != 200 || <-out != `{"status":"cancelled"}` {
 		t.Fatal("cancelled choice returned an answer")
 	}
+	out = run("Topics?", "--options", "one,two,three", "--multiple")
+	pick := wait(out)
+	pick.Choices = []string{"one", "three"}
+	if answer(pick) != 200 || <-out != `{"status":"answered","value":["one","three"]}` {
+		t.Fatal("multiple choices lost")
+	}
 	out = run("Frequency?", "--options", "daily,weekly")
 	next := wait(out)
 	if next.OperationID == a.OperationID || answer(a) == 200 {
@@ -160,12 +178,45 @@ func TestAskBoundTurnAndPrivateCredential(t *testing.T) {
 	}
 	cancel()
 	<-out
+	want := []string{
+		`{"status":"unknown"}`,
+		`{"status":"configured"}`,
+		`{"status":"answered","value":false}`,
+		`{"status":"cancelled"}`,
+		`{"status":"answered","value":["one","three"]}`,
+		`{"status":"expired"}`,
+	}
 	deadline := time.Now().Add(time.Second)
-	for len(s.asks.views(snapshot, humanCaller.ID)) != 0 {
+	for {
+		views := s.asks.views(snapshot, humanCaller.ID)
+		if len(views) == len(want) && views[len(views)-1].Result != nil {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("card survived cancellation")
+			t.Fatal("card was not settled after cancellation")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.store.dir, askResultsFile))
+	if err != nil || bytes.Contains(raw, []byte("fixture-only")) || bytes.Contains(raw, []byte("unconfirmed-fixture")) || bytes.Contains(raw, []byte("TEST_KEY")) {
+		t.Fatal("credential receipt missing or retained private inputs", err)
+	}
+	var restored askRegistry
+	restored.init(s.store.dir)
+	views := restored.views(snapshot, humanCaller.ID)
+	if len(views) != len(want) || views[0].Question != "Test credential" || views[4].OperationID != pick.OperationID || views[5].OperationID != next.OperationID {
+		t.Fatal("missing or misattributed receipts")
+	}
+	for i, expected := range want {
+		got, err := json.Marshal(views[i].Result)
+		if err != nil || string(got) != expected || len(views[i].Options) != 0 {
+			t.Fatalf("receipt %d: %s, %v", i, got, err)
+		}
+	}
+	cleared := snapshot
+	cleared.ClearedThrough, cleared.Messages = snapshot.LatestSeq, nil
+	if len(restored.views(snapshot, "other")) != 0 || len(restored.views(cleared, humanCaller.ID)) != 0 {
+		t.Fatal("receipt visible outside the original private timeline")
 	}
 	after, err := s.store.LoadRoom()
 	if err != nil || after.LatestSeq != snapshot.LatestSeq {

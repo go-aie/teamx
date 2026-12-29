@@ -52,11 +52,23 @@ func TestAskExpiryClosesCardWithoutAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := new(service)
 		input := &inputMCPBinding{ctx: context.Background(), inputSession: &inputSession{}}
-		v := askView{OperationID: "ask.expiring", askQuestion: askQuestion{Kind: "confirm", Question: "Proceed?"}}
+		room := historyRoom(2, "Continue")
+		room.ClearedThrough, room.Messages = 1, room.Messages[1:]
+		room.Members[0].ReadThrough = 2
+		id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: "A", MembershipID: "generation-A"}
+		v := askView{MemberIdentity: id, SourceSeq: 2, SourceAuthor: humanCaller.Author, OperationID: "ask.expiring", askQuestion: askQuestion{Kind: "confirm", Question: "Proceed?"}}
 		start := time.Now()
 		result, err := s.waitForAsk(t.Context(), input, v)
 		if err != nil || result.Status != "expired" || result.Value != nil || time.Since(start) != 5*time.Minute || len(s.asks.pending) != 0 {
 			t.Fatal(result, err, time.Since(start), len(s.asks.pending))
+		}
+		views := s.asks.views(room, humanCaller.ID)
+		if len(views) != 1 || views[0].Result == nil || views[0].Result.Status != "expired" {
+			t.Fatal("expired question disappeared")
+		}
+		room.Members[0].MembershipID = "replacement"
+		if len(s.asks.views(room, humanCaller.ID)) != 0 {
+			t.Fatal("receipt transferred to a different membership")
 		}
 	})
 }

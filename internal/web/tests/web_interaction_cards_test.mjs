@@ -244,4 +244,41 @@ test('a member credential goes only to the answer endpoint and is cleared on hid
   assert.equal(input.value,"");
   assert.equal(sent[1].body.cancel,true);
   assert.equal("secret" in sent[1].body,false);
+  // A terminal snapshot can arrive even when the submit response was lost.
+  input.value="unsent";
+  op.result={status:"configured"};
+  await cards.refreshPlatformInteractions();
+  assert.equal(input.value,"");
+  assert.equal(host.querySelectorAll("input,button").length,0);
+  assert.equal(host.querySelectorAll("span")[0].textContent,"Test Key");
+  assert.match(host.querySelectorAll("strong")[0].textContent,/已保存/);
+  assert.equal(sent.length,2);
+});
+
+test('reopened asks show the original questions and distinguish answers, cancellation and uncertainty',async()=>{
+  const ui=await launch(fixture()),hosts=new Map();
+  const cases=[
+    ["confirm","answered",true,"已确认"],
+    ["confirm","answered",false,"已拒绝"],
+    ["single","answered","每周","已选择「每周」"],
+    ["multiple","answered",["采购","新品"],"已选择「采购」、「新品」"],
+    ["single","cancelled",undefined,"已取消"],
+    ["confirm","expired",undefined,"已过期"],
+    ["credential","unknown",undefined,"提交结果未确认"]
+  ];
+  const asks=cases.map(([kind,status,value],i)=>({...operation("ask."+i,""),kind,question:"问题"+i,result:{status,value}}));
+  const state={managed:true,operator:"tester",info:{room_id:"R",room_instance:"one",service_epoch:"runtime"}};
+  const env={document:ui.document,request:async()=>({interactions:[],asks})};
+  const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages(entries){
+    for(const entry of entries)hosts.set(entry.id,ui.document.createElement("div"));
+    return hosts;
+  }};
+  const cards=createPlatformInteractions({env,runtime:{state,notice(){}},conversationUI,cardFactories:()=>[]});
+  await cards.refreshPlatformInteractions();
+  for(const [i,op] of asks.entries()){
+    const host=hosts.get(op.operation_id);
+    assert.equal(host.querySelectorAll("input,button").length,0);
+    assert.equal(host.querySelectorAll("span")[0].textContent,op.question);
+    assert.ok(host.querySelectorAll("strong")[0].textContent.includes(cases[i][3]));
+  }
 });

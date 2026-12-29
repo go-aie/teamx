@@ -6,6 +6,10 @@
 .ask-card .field-control { width:100%; box-sizing:border-box; }
 .ask-card .workspace-check { cursor:pointer; min-height:28px; }
 .ask-card .platform-selection-fields:empty, .ask-card .interaction-feedback:empty { display:none; }
+.ask-result { display:flex; flex-wrap:wrap; gap:2px 12px; align-items:baseline; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; text-spacing-trim:space-all; }
+.ask-result strong { text-wrap:balance; font-weight:var(--weight-medium); color:var(--muted); }
+.ask-result:is([data-status="configured"],[data-status="answered"]) strong { color:var(--accent); }
+.ask-result[data-status="unknown"] strong { color:var(--warning); }
 .task-plan-feedback { margin:0; padding-top:8px; border-top:1px solid var(--divider); color:var(--muted); font-size:var(--font-small); line-height:1.6; }
 .task-set-card h3 { display:flex; justify-content:space-between; gap:12px; margin:0; font-size:var(--font-body); }
 .task-set-card small { flex:none; font-weight:normal; color:var(--muted); font-size:var(--font-small); }

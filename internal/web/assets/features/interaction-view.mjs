@@ -2,7 +2,7 @@ import {selectedLegacySelectionProvider} from "../platform-contributions.mjs";
 // A small page projection; business fields and durable records stay unchanged.
 export function interactionView(op) {
   if(op.operation_id?.startsWith("ask."))return {
-    id:op.operation_id,operationType:"ask",provider:"",kind:"question",agentID:op.agent_id,
+    id:op.operation_id,operationType:"ask",provider:"",kind:op.result?"result":"question",agentID:op.agent_id,
     membershipID:op.membership_id,sourceSeq:op.source_seq,sourceAuthor:op.source_author,createdAt:op.created_at,data:op
   };
  if(['final_authorization','native_approval','operator_reconcile'].includes(op.kind)&&op.progress)return {id:op.operation_id,operationType:'collaboration',sourceAttached:true,companionSeq:op.companion_seq,provider:'',kind:op.kind,agentID:op.source_member?.agent_id,membershipID:op.source_member?.membership_id,sourceSeq:op.display_seq || op.source_seq,noticeSeq:op.notice_seq || op.source_seq,replyToSeq:op.reply_to_seq || op.source_seq,sourceAuthor:op.source_author,createdAt:op.created_at,message:'',data:op};

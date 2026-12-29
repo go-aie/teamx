@@ -1,3 +1,25 @@
+// A settled operation has no editor, including when reopened from history.
+export function createAskResult(document,op) {
+  const element=document.createElement("div"),question=document.createElement("span"),answer=document.createElement("strong");
+  element.className="ask-result";
+  element.setAttribute("role","status");
+  question.textContent=op.question;
+  const {status,value}=op.result;
+  let text;
+  if(status==="cancelled")text="已取消";
+  else if(status==="expired")text="已过期";
+  else if(op.kind==="credential") {
+    if(status==="configured")text="✓ 已保存";
+  } else if(status==="answered") {
+    if(op.kind==="confirm")text=value?"✓ 已确认":"已拒绝";
+    else text="✓ 已选择"+(Array.isArray(value)?value:[value]).map(choice=>"「"+choice+"」").join("、");
+  }
+  element.dataset.status=text?status:"unknown";
+  answer.textContent=text || "提交结果未确认";
+  element.append(question,answer);
+  return {element,update(){},dispose(){element.remove();}};
+}
+
 // The password control only exists for a backend-described credential.
 // Keep its value out of interaction state, retries and conversation drafts.
 export function createAskCard({env,scope,actions},op) {

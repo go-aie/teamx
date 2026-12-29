@@ -1,4 +1,4 @@
-import {createAskCard} from "./interaction-cards/ask.mjs";
+import {createAskCard,createAskResult} from "./interaction-cards/ask.mjs";
 import {relatedRooms,sameRoom} from "./collaboration-related.mjs";
 import {createTaskSetCard,createTaskPlanFeedback} from "./interaction-cards/task-set.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
@@ -39,6 +39,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     for(const card of platformInteractionState.views.values())card.dispose();
     platformInteractionState.views.clear();factories.clear();
     factories.set(key("","ask","question"),op=>createAskCard({env,scope,actions},op));
+    factories.set(key("","ask","result"),op=>createAskResult(document,op));
     factories.set(key("","task-set","feedback"),()=>createTaskPlanFeedback(document));
     factories.set(key("","task-set","draft"),op=>createTaskSetCard({
       document,scope,openPlan,revealStartup,openRoom:actions.openCollaboration,canEnter:room=>roomsUI.canStartSelection(room),

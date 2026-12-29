@@ -131,7 +131,7 @@ func openStoreWithCatalog(dir, roomID string, upgrade *inputUpgradeOptions, cata
 		// Orphaned private state is evidence of an existing Room, not a new
 		// directory that may silently be initialized with an empty history.
 		err = nil
-		for _, name := range []string{"agents", "inboxes", "shared-inboxes", "human-read.json", "room-input", "attachments", inputUpgradeDirectory, inputUpgradeJournal} {
+		for _, name := range []string{"agents", "inboxes", "shared-inboxes", "human-read.json", askResultsFile, "room-input", "attachments", inputUpgradeDirectory, inputUpgradeJournal} {
 			if _, statErr := os.Stat(filepath.Join(s.dir, name)); !errors.Is(statErr, os.ErrNotExist) {
 				err = fmt.Errorf("%w: missing room.json with existing or inaccessible %s", ErrInvalid, name)
 				break
