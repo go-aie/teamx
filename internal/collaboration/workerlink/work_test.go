@@ -43,7 +43,7 @@ func TestMemberReadOfferPreservesTextHandshake(t *testing.T) {
 
 func TestGroupSendRequiresSelectedRuntimeOffers(t *testing.T) {
 	job := Job{Member: "member", Tools: MemberSendTools}
-	report := &Report{Agent: "codex", Version: "0.179.0"}
+	report := &Report{Agent: "codex", Version: "test", Capabilities: MemberCapabilities{PrivateNotifications: true}}
 	for _, q := range []MemberOffer{{MemberRead: true}, {MemberSend: true}, {MemberRead: true, MemberSend: true}} {
 		if q.AllowsInput(report, job) != (q.MemberRead && q.MemberSend) {
 			t.Fatal("send negotiation", q)
@@ -61,8 +61,8 @@ func TestGroupSendRequiresSelectedRuntimeOffers(t *testing.T) {
 		}
 		*flag = true
 	}
-	if q.AllowsInput(&Report{Agent: "codex", Version: "0.180.0"}, combined) {
-		t.Fatal("unverified runtime")
+	if q.AllowsInput(&Report{Agent: "codex", Version: report.Version}, combined) {
+		t.Fatal("connection granted notification actions to an unverified runtime")
 	}
 	job.Backend, job.Runtime = Claude, "writer"
 	claude := &Report{Agent: Claude, Version: "2.1.132"}
@@ -83,6 +83,33 @@ func TestGroupSendRequiresSelectedRuntimeOffers(t *testing.T) {
 	combined.Backend, combined.Runtime = Claude, job.Runtime
 	if q.AllowsInput(claude, combined) {
 		t.Fatal("manual send granted notification actions")
+	}
+}
+
+func TestMemberCapabilitiesByRuntime(t *testing.T) {
+	offer := MemberOffer{MemberInbox: true, MemberSelection: true, SelectionRecovery: true, MemberRead: true, MemberSend: true, NotificationSend: true, CodexRecovery: true, RunningInput: true, WorkRecovery: true, Materials: true}
+	r := Report{Agent: "codex", Version: "0.179.0", Model: "model", Effort: "low", Images: true}
+	for _, caps := range []MemberCapabilities{
+		{}, {PageRecovery: true}, {RunningInput: true}, {PrivateNotifications: true}, {Materials: true},
+	} {
+		r.Capabilities = caps
+		c := offer.MemberInput(&r)
+		if !c.Inbox || !c.ManualSend || c.Transfer != caps.PageRecovery || c.BoundResume != caps.PageRecovery ||
+			c.WorkRecovery != caps.PageRecovery || c.RunningInput != caps.RunningInput ||
+			c.PrivateNotifications != caps.PrivateNotifications || c.NotificationSend != caps.PrivateNotifications ||
+			c.Materials != caps.Materials || c.Images != caps.Materials || c.CanTransfer(true, false) {
+			t.Fatalf("reported %+v, negotiated %+v", caps, c)
+		}
+	}
+}
+
+func TestReportNegotiation(t *testing.T) {
+	r := Report{Agent: "codex", Version: "test", Images: true, Capabilities: MemberCapabilities{PageRecovery: true, Materials: true, UnifiedDM: true}}
+	for _, state := range []State{{}, {Materials: true}, {MemberCapabilities: true}, {MemberCapabilities: true, Materials: true}, {MemberCapabilities: true, Materials: true, UnifiedDM: true}} {
+		raw, err := json.Marshal(r.forServer(state))
+		if err != nil || bytes.Contains(raw, []byte(`"UnifiedDM"`)) != state.UnifiedDM || bytes.Contains(raw, []byte(`"Capabilities"`)) != state.MemberCapabilities || bytes.Contains(raw, []byte(`"Images"`)) != state.Materials {
+			t.Fatal(state, string(raw), err)
+		}
 	}
 }
 
@@ -200,7 +227,8 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 	c.CodexRecovery = true
 	j.RunningInput = false
 	j.Recovery = &MemberRecovery{Operation: rand.Text(), Request: Digest("previous"), Generation: "prior", Work: rand.Text(), Call: rand.Text(), ContextDigest: Fingerprint("new"), OriginalBody: Fingerprint("old"), OriginalRole: Fingerprint("role")}
-	if !c.Hello.ExecutionScope().AllowsJob(j) || !c.AllowsInput(&Report{Agent: "codex", Version: "0.179.0"}, j) {
+	checked := &Report{Agent: "codex", Version: "test", Capabilities: MemberCapabilities{PageRecovery: true}}
+	if !c.Hello.ExecutionScope().AllowsJob(j) || !c.AllowsInput(checked, j) {
 		t.Fatal("unsupported fixture")
 	}
 	turn.Request = Digest(j)
@@ -209,7 +237,6 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 		t.Fatal("unsupported transfer did not settle")
 	}
 	j.Recovery.Released, j.Recovery.PreviousFailure = true, WorkInterrupted
-	checked := &Report{Agent: "codex", Version: "0.179.0"}
 	if !c.Hello.ExecutionScope().AllowsJob(j) || c.AllowsInput(checked, j) {
 		t.Fatal("transfer or running input granted interrupted work")
 	}
@@ -225,12 +252,13 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 		job := j
 		job.Recovery = nil
 		job.Tools, job.Model, job.Effort = MemberMaterials, "gpt-6.3-astra", "high"
-		r := Report{Agent: "codex", Version: "0.180.0", Model: job.Model, Effort: job.Effort}
+		r := Report{Agent: "codex", Version: "test", Capabilities: MemberCapabilities{Materials: true}, Model: job.Model, Effort: job.Effort}
 		offer := MemberOffer{WorkRecovery: true, Materials: true}
 		if !c.Hello.ExecutionScope().AllowsJob(job) || !offer.AllowsInput(&r, job) || c.AllowsInput(&r, job) || offer.AllowsInput(checked, job) {
 			t.Fatal("materials require explicit support from the selected runtime and connection")
 		}
-		other := Report{Agent: "codex", Version: r.Version, Model: "another-model", Effort: "low"}
+		other := r
+		other.Model, other.Effort = "another-model", "low"
 		if caps := offer.MemberInput(&other); !caps.Materials || caps.Images {
 			t.Fatal("text files must not require vision", caps)
 		}
@@ -238,10 +266,35 @@ func TestWorkerRejectsUnsupportedMemberInput(t *testing.T) {
 		if !offer.MemberInput(&other).Images {
 			t.Fatal("lost checked image support")
 		}
-		other.Version = "0.179.0"
+		other.Capabilities.Materials = false
 		if caps := offer.MemberInput(&other); caps.Materials || caps.Images {
 			t.Fatal("unverified protocol accepted", caps)
 		}
+		job.Tools, job.RunningInput, job.Work = UnifiedDMTools, true, "work"
+		offer.MemberInbox, offer.RunningInput = true, true
+		r.Capabilities.RunningInput, r.Capabilities.PageRecovery = true, true
+		if offer.AllowsInput(&r, job) {
+			t.Fatal("old registrations implied unified input")
+		}
+		r.Capabilities.UnifiedDM = true
+		if !offer.AllowsInput(&r, job) || !c.Hello.ExecutionScope().AllowsJob(job) {
+			t.Fatal("unified registration missing")
+		}
+		job.Tools = MemberMaterials
+		if offer.AllowsInput(&r, job) || c.Hello.ExecutionScope().AllowsJob(job) {
+			t.Fatal("retrofit an existing attachment thread")
+		}
+		job.Tools, job.RunningInput, job.Work = UnifiedDMTools, false, ""
+		job.Inbox, job.Selection = new("{}"), AdvanceRoom
+		offer.MemberSelection, offer.SelectionRecovery = true, true
+		if offer.AllowsInput(&r, job) {
+			t.Fatal("subscription protocol inferred from materials")
+		}
+		r.Capabilities.PrivateNotifications = true
+		if !offer.AllowsInput(&r, job) || !c.Hello.ExecutionScope().AllowsJob(job) {
+			t.Fatal("missing unified selection")
+		}
+		job.Inbox, job.Selection, job.Tools = nil, "", MemberMaterials
 		job.Model = "gpt-6.1-sol"
 		if offer.AllowsInput(&r, job) {
 			t.Fatal("changed model accepted")
@@ -522,58 +575,75 @@ func TestReconcileLostReceipt(t *testing.T) {
 	})
 }
 
-func TestRuntimeListOnLegacyServer(t *testing.T) {
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	received := false
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var q struct {
-			Session, Revision string
-			Hello             *Hello
-			Report            *struct{ Agent, Version, Model, Failure string }
-		}
-		dec := json.NewDecoder(r.Body)
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&q); err != nil {
-			t.Error(err)
-			w.WriteHeader(400)
-			return
-		}
-		switch r.URL.Path {
-		case Prefix + "connect":
-			if r.Header.Get(RuntimeHeader) != RuntimeProtocol || r.Header.Get(MemberReadHeader) != "" {
-				t.Error("missing independent offer")
+func TestRuntimeReportsOnLegacyServer(t *testing.T) {
+	for _, mode := range []string{"named", "default"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			named := mode == "named"
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var q struct {
+					Session, Revision string
+					Hello             *Hello
+					Report            *struct{ Agent, Version, Model, Failure string }
+				}
+				dec := json.NewDecoder(r.Body)
+				dec.DisallowUnknownFields()
+				if err := dec.Decode(&q); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				switch r.URL.Path {
+				case Prefix + "connect":
+					if r.Header.Get(RuntimeHeader) != RuntimeProtocol || r.Header.Get(MemberReadHeader) != "" {
+						t.Error("missing independent offer")
+					}
+				case Prefix + "report":
+					if q.Report == nil || named != (q.Report.Failure != "") || !named && q.Report.Version != "test" {
+						t.Error("unexpected legacy report", q.Report)
+					}
+				case Prefix + "wait":
+					stop()
+				}
+				json.NewEncoder(w).Encode(State{Revision: "legacy", Recorded: q.Report != nil})
+			}))
+			defer ts.Close()
+			incompatible := false
+			c := Connector{Client: ts.Client(), Origin: ts.URL, Session: rand.Text(), OnIncompatible: func() { incompatible = true }}
+			if named {
+				c.Runtimes = map[string]Runtime{"work": {}}
+			} else {
+				c.Probe = func(context.Context, State) Report {
+					return Report{Agent: "codex", Version: "test", Images: true, Capabilities: MemberCapabilities{Materials: true}}
+				}
 			}
-		case Prefix + "report":
-			if q.Report == nil || q.Report.Failure == "" {
-				t.Error("legacy dispatch enabled")
+			if err := c.Run(ctx); !errors.Is(err, context.Canceled) || incompatible != named {
+				t.Fatal(err, incompatible)
 			}
-		case Prefix + "wait":
-			stop()
-		}
-		json.NewEncoder(w).Encode(State{Revision: "legacy", Recorded: q.Report != nil})
-	}))
-	defer ts.Close()
-	c := Connector{Client: ts.Client(), Origin: ts.URL, Session: rand.Text(), Runtimes: map[string]Runtime{"work": {}}, OnIncompatible: func() { received = true }}
-	if err := c.Run(ctx); !errors.Is(err, context.Canceled) || !received {
-		t.Fatal(err, received)
+		})
 	}
 }
 
 func TestRuntimeProbesAreIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		login := make(chan struct{})
-		good := Report{Agent: "codex", Version: "test", Model: "test", Effort: "low"}
+		good := Report{Agent: "codex", Version: "test", Model: "test", Effort: "low", Images: true, Capabilities: MemberCapabilities{Materials: true}}
 		instances := map[string]Runtime{
-			"work":   {Probe: func(context.Context) Report { return good }},
-			"writer": {Backend: Claude, Probe: func(context.Context) Report { t.Error("Claude probe without server support"); return Report{} }},
-			"other": {Probe: func(context.Context) Report {
+			"work": {Probe: func(_ context.Context, s State) Report {
+				if !s.ModelPreferences || !s.Materials || !s.MemberCapabilities {
+					t.Error("named probe lost server capabilities")
+				}
+				return good
+			}},
+			"writer": {Backend: Claude, Probe: func(context.Context, State) Report { t.Error("Claude probe without server support"); return Report{} }},
+			"other": {Probe: func(context.Context, State) Report {
 				<-login
 				return Report{Agent: "codex", Failure: "login"}
 			}},
 		}
 		var p runtimeProbes
-		p.refresh(t.Context(), instances, State{})
+		p.refresh(t.Context(), instances, State{ModelPreferences: true, Materials: true, MemberCapabilities: true})
 		synctest.Wait()
 		p.refresh(t.Context(), instances, State{Recorded: true})
 		if len(p.reports) != 2 || p.reports["work"] != good || p.reports["other"].Failure != "checking" {

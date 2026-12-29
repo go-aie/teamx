@@ -334,6 +334,33 @@ func TestRoomMemberNativeTools(t *testing.T) {
 	}
 }
 
+func TestUnifiedDMRegistration(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := CheckedRuntime{binary: binary}
+	tool := func(context.Context, string, string, string) (string, error) { return "", errProof }
+	f := runtime.UnifiedDMFactory("request", tool, nil).(factory)
+	w := worker{factory: f}
+	direct, _, err := w.appServerSettings(t.Context(), t.TempDir())
+	if err != nil || !strings.Contains(direct, inboxNamespace) {
+		t.Fatal("missing direct namespace", err)
+	}
+	w.inbox = true
+	active, _, err := w.appServerSettings(t.Context(), t.TempDir())
+	if err != nil || direct != active {
+		t.Fatal("changed registration during active read", err)
+	}
+	for _, defs := range [][]membertools.Definition{membertools.RoomTextV1(), membertools.RoomMaterialsV1()} {
+		old := runtime.RoomMemberFactory("request", defs, tool, nil).(factory)
+		saved := state{RoomTools: true, ToolDigest: old.toolDigest()}
+		if old.checkDelivery(saved) != nil || f.checkDelivery(saved) == nil {
+			t.Fatal("changed legacy tool binding")
+		}
+	}
+}
+
 func TestMemberToolCallbacks(t *testing.T) {
 	// The native thread retains its registration on resume. Neither the request
 	// nor a global list of known tools may select the activity title.

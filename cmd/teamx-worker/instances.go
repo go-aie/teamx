@@ -201,7 +201,8 @@ func configureInstances(c *link.Connector, instances []instance, root string, di
 			if err == nil {
 				checked.Store(&runtime)
 				report.Version = runtime.Version()
-				report.Images = state.Materials && runtime.SupportsImages()
+				report.Capabilities = codexCapabilities(report.Version)
+				report.Images = runtime.SupportsImages()
 				if !quiet {
 					fmt.Println(instancePrefix(a.ID) + preferenceSummary(prefs))
 				}
@@ -214,7 +215,17 @@ func configureInstances(c *link.Connector, instances []instance, root string, di
 			c.Execute, c.Probe, c.NeedsProbe = execute, probe, needs
 			continue
 		}
-		c.Runtimes[a.ID] = link.Runtime{Execute: execute, NeedsProbe: needs, Probe: func(ctx context.Context) link.Report { return probe(ctx, link.State{ModelPreferences: true}) }}
+		c.Runtimes[a.ID] = link.Runtime{Execute: execute, NeedsProbe: needs, Probe: probe}
+	}
+}
+
+func codexCapabilities(version string) link.MemberCapabilities {
+	return link.MemberCapabilities{
+		PageRecovery:         codex.SupportsPageRecovery(version),
+		RunningInput:         codex.SupportsRunningInput(version),
+		PrivateNotifications: codex.SupportsPrivateNotifications(version),
+		Materials:            codex.SupportsRoomMaterials(version),
+		UnifiedDM:            codex.SupportsUnifiedDM(version),
 	}
 }
 
@@ -257,7 +268,7 @@ func (a instance) checkClaude(ctx context.Context, full bool) (claude.Runtime, e
 func (a instance) claudeRuntime(root string, display progress, scope link.Scope, quiet bool) link.Runtime {
 	var current atomic.Pointer[claude.Runtime]
 	var changed func() bool
-	probe := func(ctx context.Context) link.Report {
+	probe := func(ctx context.Context, _ link.State) link.Report {
 		report := link.Report{Agent: link.Claude}
 		if a.Paused {
 			report.Failure = "paused"

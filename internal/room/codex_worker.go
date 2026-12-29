@@ -80,7 +80,7 @@ func boundCLI(l agent.Launch, syncDelivery func(*collaborationExecutionRequest) 
 // there is no input attempt to settle and the original message stays unread.
 func (s *inputSession) workerPage() *agent.RoomPage {
 	q := inputstream.StreamReadRequest{Stream: roomStreamRef(s.storage.id)}
-	if s.roomHistoryOnly && s.service.store.attachmentStorage().limits.Materials {
+	if s.roomHistoryOnly && s.service.store.attachmentStorage().limits.Materials && (s.roomDirectory == nil || s.roomAttachments) {
 		q.Limit = 1
 	}
 	return s.workerStreamPage(rand.Text(), q, 0)
@@ -142,7 +142,7 @@ func (s *inputSession) readWorkerStream(ctx context.Context, call string, q inpu
 			if len(entry.Attachments) == 0 {
 				continue
 			}
-			if !s.roomHistoryOnly || !s.service.store.attachmentStorage().limits.Materials || len(entry.Attachments) != 1 || len(page.roomEntries) != 1 || entry.Author.Kind != "human" {
+			if roomBytes != 0 || !s.roomHistoryOnly || !s.service.store.attachmentStorage().limits.Materials || len(entry.Attachments) != 1 || len(page.roomEntries) != 1 || entry.Author.Kind != "human" {
 				return nil, &inputSourceUnavailable{Reason: "This member requires text-only Room input"}
 			}
 			if entry.Attachments[0].Kind == "file" {

@@ -274,7 +274,8 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		supplied = policy
 	}
 	runtime := s.backend.runtimeBinding()
-	roomText := runtime.tools == toolsRoomMaterials || runtime.tools == toolsRoomText || runtime.tools == toolsRoomRead || runtime.tools == toolsRoomSend
+	ordinary := runtime.tools == toolsRoomText || runtime.tools == toolsUnifiedDM
+	roomText := runtime.tools == toolsRoomMaterials || ordinary || runtime.tools == toolsRoomRead || runtime.tools == toolsRoomSend
 	if roomText {
 		supplied = policy.Effective
 	}
@@ -328,7 +329,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 			s.input.executionContext = ctx
 			s.input.roomHistoryOnly = roomText
 			remote := s.backend.profile.remote
-			if (runtime.tools == toolsRoomText || runtime.tools == toolsRoomSend) && svc.isDirect && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+			if (ordinary || runtime.tools == toolsRoomSend) && svc.isDirect && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
 				s.input.private, err = remote.privateAccess()
 				if err != nil {
 					return nil, dshFailure(err)
@@ -360,7 +361,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 				return nil, dshFailure(e)
 			}
 		}
-		if s.input.roomHistoryOnly && (runtime.tools == toolsRoomText || s.input.private != nil) && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
+		if s.input.roomHistoryOnly && (ordinary || s.input.private != nil) && s.backend.managedAssignment == "" && svc.collaborationRun == nil {
 			d, ok := directoryValue.(inputstream.Directory)
 			if !ok || d.Stop != "" {
 				return nil, dshFailure(inputstream.ErrCapacity)

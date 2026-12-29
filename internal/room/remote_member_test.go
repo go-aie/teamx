@@ -116,7 +116,8 @@ func newRemoteWithTools(t *testing.T, provider, runtime string, limit uint64, se
 	}
 	expected.MemberReads = reads
 	expected.MemberSends = sends
-	expected.MemberMaterials = !reads && p.Status().ForRuntime(runtime).MemberInput().Materials
+	expected.UnifiedDM = !reads && p.Status().ForRuntime(runtime).MemberInput().UnifiedDM
+	expected.MemberMaterials = expected.UnifiedDM
 	if config.Members[0].ModelSelection != nil || member.Runner != expected {
 		t.Fatal("wrong frozen member")
 	}
@@ -465,7 +466,9 @@ func TestRemoteMemberRoomPageSelection(t *testing.T) {
 func TestRemoteMemberConversation(t *testing.T) {
 	var d remoteDM
 	var reconnect func()
-	next := link.Report{Agent: "codex", Version: "0.179.0", Model: "gpt-6.1-terra", Effort: "high", ModelFromFile: true, EffortFromFile: true}
+	next := codexTextReport()
+	next.Model, next.Effort = "gpt-6.1-terra", "high"
+	next.ModelFromFile, next.EffortFromFile = true, true
 	paged := make(chan struct{}, 1)
 	confirmed := make(chan agent.ClosedPage, 1)
 	closed := make(chan agent.ClosedPage, 1)
@@ -787,7 +790,7 @@ func connectMixedMember(t *testing.T, ts *httptest.Server, p *server.Proxy, key 
 	t.Helper()
 	reports := map[string]link.Report{
 		"writer":  {Agent: link.Claude, Version: "test", Model: "text"},
-		"current": {Agent: "codex", Version: "0.179.0", Model: codex.Model, Effort: codex.DefaultEffort},
+		"current": codexMaterialReport(),
 		"older":   {Agent: "codex", Version: "0.178.0", Model: codex.Model, Effort: codex.DefaultEffort},
 	}
 	t.Cleanup(connectInventoryExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, link.Report{}, reports))
@@ -1730,11 +1733,11 @@ func runRemoteMemberRunningInput(t *testing.T, scenario string, serve func(http.
 // operation journal, owner, publication target and restart checkpoints.
 func TestRemoteMemberWorkContinuation(t *testing.T) {
 	for _, mode := range []string{"before", "after", "restart-before", "restart-after", "missing", "after-missing", "published", "published-missing", "published-isolated", "restart-isolated", "withdraw", "wrong-call", "wrong-body", "unknown", "update-before-grant", "pause", "stop", "revoke"} {
-		t.Run(mode, func(t *testing.T) { testRemoteMemberWork(t, mode) })
+		t.Run(mode, func(t *testing.T) { testRemoteMemberWork(t, mode, nil) })
 	}
 }
 
-func testRemoteMemberWork(t *testing.T, mode string) {
+func testRemoteMemberWork(t *testing.T, mode string, post func(remoteDM, string)) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	published, missing := strings.HasPrefix(mode, "published"), strings.HasSuffix(mode, "missing")
@@ -1780,8 +1783,11 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 			if page == nil || !strings.Contains(page.Body, question) {
 				return zero, ErrIdentity
 			}
-			proof = link.WorkExit{Work: j.Work, Call: j.Call, Body: link.Fingerprint(page.Body)}
-			event(link.Event{Kind: "proof", Call: j.Call, Body: page.Body})
+			proof = link.WorkExit{Work: j.Work, Call: j.Call, Body: link.Fingerprint(page.ReceiptBody())}
+			event(link.Event{Kind: "proof", Call: j.Call, Body: page.ReceiptBody()})
+			if j.Tools == link.UnifiedDMTools {
+				event(link.Event{Kind: "authorize", Call: j.Call})
+			}
 			if published {
 				// Drop the acknowledgement at the Worker boundary. Recovery
 				// must find this operation at the actual publication target.
@@ -1908,7 +1914,11 @@ func testRemoteMemberWork(t *testing.T, mode string) {
 		t.Cleanup(ts.Close)
 		connectMixedMember(t, ts, p, key, scope, execute)
 	})
-	d.post(t, question)
+	if post != nil {
+		post(d, question)
+	} else {
+		d.post(t, question)
+	}
 	select {
 	case <-ready:
 	case <-ctx.Done():

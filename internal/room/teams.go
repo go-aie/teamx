@@ -385,6 +385,7 @@ func (m *roomManager) prepareRoomConfiguration(selection roomSelection, defaultN
 			configured.Runner.Host = runner.Host
 			if selection.IsDirect {
 				e.Selection.MemberMaterials = runner.MemberMaterials
+				e.Selection.UnifiedDM = runner.UnifiedDM
 				configured.Runner = runner
 				configured.Instructions = remoteAssistantRole
 			}
@@ -414,7 +415,10 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
-	if s.MemberMaterials && (s.MemberDevice == "" || s.MemberReads || s.MemberChoice.Backend != "") {
+	if s.MemberMaterials && s.MemberTextOnly || s.UnifiedDM && !s.MemberMaterials {
+		return false
+	}
+	if (s.MemberMaterials || s.MemberTextOnly) && (s.MemberDevice == "" || s.MemberReads || s.MemberChoice.Backend != "") {
 		return false
 	}
 	if !s.MemberChoice.memberValid() || s.MemberDevice == "" && s.MemberChoice != (remoteChoice{}) {
@@ -472,6 +476,7 @@ func (s roomSelection) runner(c managedRoomConfig, i int, agentID, host string) 
 	if s.MemberDevice != "" {
 		r := memberRunner(s.MemberDevice, host).withChoice(s.MemberChoice)
 		r.MemberMaterials = s.MemberMaterials
+		r.UnifiedDM = s.UnifiedDM
 		r.MemberReads = s.MemberReads
 		r.MemberSends = s.MemberSends
 		return r

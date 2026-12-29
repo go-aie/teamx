@@ -19,6 +19,9 @@ import (
 )
 
 func roomMemberFactory(v *codex.CheckedRuntime, t deviceTurn, request string) agent.Factory {
+	if t.tools == link.UnifiedDMTools {
+		return v.UnifiedDMFactory(request, t.memberTool, t.updates)
+	}
 	return v.RoomMemberFactory(request, t.definitions(), t.memberTool, t.updates)
 }
 

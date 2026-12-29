@@ -16,6 +16,7 @@ type inputSession struct {
 	private           *privateInboxAccess
 	privateReplyTo    uint64 // New human input supersedes the old reply target during mixed recovery.
 	roomDirectory     *inputstream.Directory
+	roomAttachments   bool   // Unread in the original Room snapshot.
 	roomThrough       uint64 // Frozen upper bound for successive native pages.
 	resumeRoomThrough uint64 // Unfinished observation from a prior execution of this work.
 	roomHistoryOnly   bool

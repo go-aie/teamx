@@ -134,6 +134,8 @@ type roomSelection struct {
 	Group        *roomGroupSelection `json:"group,omitempty"`
 	// Frozen by the server at initial creation, never selected by the client.
 	MemberMaterials bool   `json:"member_materials,omitempty"`
+	UnifiedDM       bool   `json:"unified_dm,omitempty"`
+	MemberTextOnly  bool   `json:"member_text_only,omitempty"` // Retained only for idempotent retries of old creates.
 	MemberSends     bool   `json:"member_sends,omitempty"`
 	MemberReads     bool   `json:"member_reads,omitempty"`
 	MemberDevice    string `json:"member_device,omitempty"`
@@ -697,6 +699,7 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		}
 		// Keep the original tool set on a repeated create, even after a Worker upgrade.
 		selection.MemberMaterials = e.Selection.MemberMaterials
+		selection.UnifiedDM = e.Selection.UnifiedDM
 		if !e.creationSelection().equal(selection) {
 			return roomSummary{}, ErrConflict
 		}
@@ -710,6 +713,9 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		break
 	}
 	if at == -1 {
+		if selection.MemberTextOnly {
+			return roomSummary{}, invalidField("member_text_only", "创建选项已更新，请刷新后重新创建私信。")
+		}
 		if len(m.index.Rooms) >= maxRooms {
 			return roomSummary{}, ErrCapacity
 		}
@@ -1116,7 +1122,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	if req.RoomIdentity != (RoomIdentity{}) || req.Group != nil || req.MemberMaterials {
+	if req.RoomIdentity != (RoomIdentity{}) || req.Group != nil || req.MemberMaterials || req.UnifiedDM {
 		writeAPIError(w, ErrRequest)
 		return
 	}

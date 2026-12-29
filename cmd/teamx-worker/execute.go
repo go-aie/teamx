@@ -504,7 +504,7 @@ func deviceExecutor(root string, display progress, scope link.Scope, selectRunti
 
 func (t deviceTurn) memberPage(j link.Job, call string, directory *string, selection string) *agent.RoomPage {
 	page := &agent.RoomPage{Call: call}
-	if j.Tools == link.MemberMaterials && j.Recovery == nil {
+	if j.AllowsMaterials() && !j.CodexPageRecovery() {
 		page.Authorize = func(ctx context.Context) error {
 			_, err := t.call(ctx, link.Event{Kind: "authorize", Call: call})
 			return err
@@ -522,7 +522,7 @@ func (t deviceTurn) memberPage(j link.Job, call string, directory *string, selec
 		if err != nil {
 			return agent.PageContent{}, err
 		}
-		if v.Page == nil || v.Page.PNG != "" && (j.Tools != link.MemberMaterials || j.Recovery != nil) || j.Recovery != nil && call == j.Call && (v.Page.More || link.Fingerprint(v.Page.Body) != j.Recovery.ContextDigest) {
+		if v.Page == nil || v.Page.PNG != "" && (!j.AllowsMaterials() || j.Recovery != nil) || j.Recovery != nil && call == j.Call && (v.Page.More || link.Fingerprint(v.Page.Body) != j.Recovery.ContextDigest) {
 			return agent.PageContent{}, link.ErrProtocol
 		}
 		return *v.Page, nil

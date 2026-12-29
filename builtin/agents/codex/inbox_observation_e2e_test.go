@@ -22,17 +22,17 @@ import (
 	"github.com/go-aie/teamx/internal/persistence"
 )
 
-// Probe the pinned CLI's actual model requests with a local Responses endpoint.
+// Probe the selected CLI's actual model requests with a local Responses endpoint.
 // No account, external model or business tool. In particular, a positive test
 // for the long read reproduces a counterexample, not a successful delivery.
 func TestCodexInboxObservation(t *testing.T) {
-	binary, _ := inboxProbeBinary(t)
+	binary, id := inboxProbeBinary(t)
 	for _, mode := range []string{
 		"short", "plain", "long", "multi", "long-small", "long-large", "long-compact", "multi-large", "inject",
 		"before", "cancel", "turn-end", "nested", "adapter-short-write", "inject-cancel",
 	} {
 		t.Run(mode, func(t *testing.T) {
-			observeInboxRequest(t, binary, mode)
+			observeInboxRequest(t, binary, id.Version, mode)
 		})
 	}
 }
@@ -41,16 +41,18 @@ func inboxProbeBinary(t *testing.T) (string, runtimeID) {
 	t.Helper()
 	binary := os.Getenv("TEAMX_D2B_CODEX")
 	if binary == "" {
-		t.Skip("requires Codex " + RunningInputVersion)
+		t.Skip("requires TEAMX_D2B_CODEX")
 	}
 	binary, err := filepath.EvalSymlinks(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, err := inspect(t.Context(), binary)
-	if err != nil || id.Version != RunningInputVersion {
-		t.Fatal("unexpected Codex version", id.Version, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	// Probe candidate CLIs before admitting them to the member protocol.
+	t.Log("Codex", id.Version)
 	return binary, id
 }
 
@@ -98,7 +100,7 @@ func checkMiddleOmission(t *testing.T, actual, body, marker string, half int) {
 	t.Logf("kept_each_end=%d gap=%q", half, gap)
 }
 
-func observeInboxRequest(t *testing.T, binary, mode string) {
+func observeInboxRequest(t *testing.T, binary, version, mode string) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	inject := mode == "inject" || mode == "inject-cancel"
@@ -162,7 +164,7 @@ func observeInboxRequest(t *testing.T, binary, mode string) {
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	w := worker{writer: persistence.NewWriter(persistence.DefaultOperations()), dir: root, inbox: true, factory: factory{binary: binary}, v: state{Workspace: t.TempDir(), Version: RunningInputVersion, Call: rand.Text()}}
+	w := worker{writer: persistence.NewWriter(persistence.DefaultOperations()), dir: root, inbox: true, factory: factory{binary: binary}, v: state{Workspace: t.TempDir(), Version: version, Call: rand.Text()}}
 	settings, _, err := w.appServerSettings(ctx, home)
 	if err != nil {
 		t.Fatal(err)

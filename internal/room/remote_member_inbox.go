@@ -29,7 +29,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 		if canReceiveNotifications(v) {
 			return true
 		}
-		if v.Runner.MemberMaterials || !m.supportsRemoteText(id, source, platformID) ||
+		if v.Runner.MemberMaterials && !v.Runner.UnifiedDM || !m.supportsRemoteText(id, source, platformID) ||
 			!v.Runner.validRemoteMember(true, id.AgentID) || v.Runner.MemberReads && !v.Runner.MemberSends {
 			return false
 		}
@@ -43,7 +43,7 @@ func (m *roomManager) privateRecipient(id MemberIdentity, source notification.So
 }
 
 func (f *remoteFactory) canSelect() bool {
-	if f.proxy == nil || f.memberReads && !f.memberSends {
+	if f.proxy == nil || f.materials && !f.unifiedDM || f.memberReads && !f.memberSends {
 		return false
 	}
 	st := f.status()
@@ -123,7 +123,21 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 	if t.memberSends && !caps.NotificationSend || mixed && !caps.Selection {
 		return link.ErrAuthorization
 	}
-	if saved != nil && saved.More {
+	// An attachment cannot cross the text-only Inbox callback. Drain the
+	// frozen Room snapshot in order, offering notifications only on its last page.
+	if t.unifiedDM && s.roomAttachments {
+		page, err := s.peekRoom(ctx, &s.roomThrough, 1)
+		if err != nil {
+			return err
+		}
+		if len(page.Messages) != 1 {
+			return ErrIdentity
+		}
+		if page.ScannedThrough < page.SnapshotSeq {
+			return nil
+		}
+	}
+	if saved != nil && saved.More && (!t.unifiedDM || saved.Inbox) {
 		// A multi-page read retains its original transport and upper bound.
 		if !saved.Inbox {
 			return nil
@@ -135,12 +149,16 @@ func (t *remoteTurn) prepareMemberInput(ctx context.Context, job *link.Job, save
 		if !caps.Inbox {
 			return nil
 		}
-		mode, err := s.roomSelection(ctx)
-		if err != nil {
-			return err
-		}
-		if mode == link.AdvanceRoom && (t.memberSends || t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
-			mode = link.RequiredRoom
+		mode := link.AdvanceRoom
+		if !t.unifiedDM || !s.roomAttachments {
+			var err error
+			mode, err = s.roomSelection(ctx)
+			if err != nil {
+				return err
+			}
+			if mode == link.AdvanceRoom && (t.memberSends || t.preferAdvance == nil || !t.preferAdvance(*s.roomDirectory)) {
+				mode = link.RequiredRoom
+			}
 		}
 		if s.service.isDirect && s.private == nil && saved == nil && onlyRoomPending(*s.roomDirectory) && s.inputWorkID() != "" {
 			job.RunningInput, t.runningInput = caps.RunningInput, caps.RunningInput
@@ -368,6 +386,9 @@ func (t *remoteTurn) resumeSelection(ctx context.Context, job *link.Job, p *memb
 	}
 	if w.CurrentExecution != s.execution || w.Origin.Execution.Generation != job.Binding.Generation || !p.matchesSelection(w, s.private) {
 		return ErrIdentity
+	}
+	if err := t.checkDirectReceipt(p, w); err != nil {
+		return err
 	}
 	job.Call = p.Call
 	job.Recovery = p.recovery(job.Binding.Generation, link.ErrMemberWorkPending.Error(), p.Body)

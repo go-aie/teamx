@@ -45,6 +45,7 @@ func (s *inputSession) addRoomCatalog(c *inputstream.Catalog) error {
 		if s.roomHistoryOnly && m.Seq > s.startSeq || m.Seq <= member.ReadThrough || !state.deliverable(m, id) {
 			continue
 		}
+		s.roomAttachments = s.roomAttachments || len(m.Attachments) != 0
 		records = append(records, inputstream.StoredRecord{Location: inputstream.Location{Partition: roomPartitionRef(id.RoomIdentity), Seq: m.Seq}, ReceivedAt: m.CreatedAt})
 		human = human || m.Author.Kind == "human" && m.ordinary()
 		directed = directed || m.Type == "directed"

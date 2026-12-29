@@ -25,7 +25,7 @@ func ValidRuntime(id string) bool { return runtimeName.MatchString(id) }
 
 type Runtime struct {
 	Backend    string
-	Probe      func(context.Context) Report
+	Probe      func(context.Context, State) Report
 	NeedsProbe func() bool
 	Execute    Executor
 }
@@ -81,7 +81,7 @@ func (p *runtimeProbes) refresh(ctx context.Context, runtimes map[string]Runtime
 		}
 		p.reports[id] = Report{Agent: backend, Failure: "checking"}
 		p.dirty = true
-		p.wg.Go(func() { ch <- r.Probe(ctx) })
+		p.wg.Go(func() { ch <- r.Probe(ctx, s) })
 	}
 	return p.dirty || !s.Recorded
 }

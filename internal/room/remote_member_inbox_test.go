@@ -40,6 +40,7 @@ type selectionSample struct {
 	question, code, other       string
 	advance, reverse, ambiguous bool
 	readNotice                  bool
+	withImage, queuedFile       bool
 	collect                     func(*testing.T, remoteDM, []MemberState) lark.State
 	labels                      []string
 }
@@ -98,7 +99,14 @@ func (s selectionSample) start(t *testing.T, d remoteDM) (time.Time, PostReceipt
 		checkPrivateDelivery(t, d, state)
 	} else if s.question != "" {
 		start = time.Now()
-		posted = d.post(t, s.question)
+		if s.queuedFile {
+			d.postMaterial(t, "first.txt", []byte("first-file-content"), "first page")
+		}
+		if s.withImage {
+			posted = d.postMaterial(t, "input.png", attachmentTestPNG(t, false), s.question)
+		} else {
+			posted = d.post(t, s.question)
+		}
 	}
 	if !wake {
 		control("enable")
@@ -265,8 +273,12 @@ func (s selectionSample) verify(t *testing.T, d remoteDM, wantPending int) {
 		pages++
 	}
 	turn := uint64(1)
+	if s.queuedFile {
+		turn++
+	}
+	originTurn := turn
 	if s.fault != "" {
-		turn = 2
+		turn++
 		pages = 0
 		if s.fault == "room" || s.fault == "cross" || s.fault == "cancel" {
 			pages = 1
@@ -302,7 +314,7 @@ func (s selectionSample) verify(t *testing.T, d remoteDM, wantPending int) {
 	p.store.mu.Unlock()
 	// Closure releases the continuation pages. The coordinator above
 	// retains the per-page receipts for the very same execution.
-	if err != nil || work.WorkID == "" || work.WorkID != st.Agent.Turn.WorkID || work.Closure == nil || work.CurrentExecution != snap.Execution || work.Closure.Execution != snap.Execution || work.Origin.Execution.Turn != 1 || (work.Origin.Execution.Generation != snap.Execution.Generation) != s.fresh || len(work.Pages) != 0 {
+	if err != nil || work.WorkID == "" || work.WorkID != st.Agent.Turn.WorkID || work.Closure == nil || work.CurrentExecution != snap.Execution || work.Closure.Execution != snap.Execution || work.Origin.Execution.Turn != originTurn || (work.Origin.Execution.Generation != snap.Execution.Generation) != s.fresh || len(work.Pages) != 0 {
 		t.Fatal("private selection did not close one work", err, len(work.Pages))
 	}
 	if st.Active || st.WorkContinuation != nil || st.Agent.TurnNumber != turn || st.Agent.Turn.Status != "completed" || d.proxy.Status().Capacity != 1 {
@@ -311,30 +323,43 @@ func (s selectionSample) verify(t *testing.T, d remoteDM, wantPending int) {
 }
 
 func TestRemoteMemberPrivateSelection(t *testing.T) {
-	for _, mode := range []string{"active", "advance", "decline", "ambiguous", "notification", "notice-read"} {
+	for _, mode := range []string{"active", "advance", "image", "image-decline", "image-resume", "decline", "ambiguous", "notification", "notice-read"} {
 		t.Run(mode, func(t *testing.T) {
 			sample := selectionSample{question: privateQuestion, code: rand.Text()[:8], other: rand.Text()[:8], advance: mode == "advance", reverse: mode == "advance", ambiguous: mode == "ambiguous"}
+			if strings.HasPrefix(mode, "image") {
+				sample.withImage = true
+				sample.queuedFile = mode != "image-resume"
+				if mode == "image-resume" {
+					sample.fault = "target"
+				}
+			}
 			switch mode {
-			case "decline":
+			case "decline", "image-decline":
 				sample.question = "不要读取任何通知。"
 			case "notification", "notice-read":
 				sample.question = ""
 				sample.readNotice = mode == "notice-read"
 			}
-			d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+			d := newRemoteInstance(t, false, "current", func(p *server.Proxy, key string, scope link.Scope) {
 				ts := httptest.NewTLSServer(p)
 				t.Cleanup(ts.Close)
-				t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, sample.execute(t)))
+				connectMixedMember(t, ts, p, key, scope, sample.execute(t))
 			})
 			start, q := sample.start(t, d)
-			if mode == "active" || mode == "advance" {
+			if mode == "image-resume" {
+				sample.recover(t, &d, func() {}, q)
+				return
+			}
+			if mode == "active" || mode == "advance" || mode == "image" {
 				d.check(t, start, q, sample.code, 14*time.Second)
 				sample.verify(t, d, 1)
 				return
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
-			st := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool { return !v.Active && v.Agent != nil && v.Agent.TurnNumber > 0 })
+			st := waitMember(t, ctx, d.svc.target(d.id.MembershipID), d.id, func(v MemberStatus) bool {
+				return !v.Active && v.Agent != nil && (v.Error != "" || v.Agent.TurnNumber > 0 && (!sample.queuedFile || v.Agent.TurnNumber == 2))
+			})
 			if st.Error != "" {
 				t.Fatal(st.Error)
 			}
@@ -360,7 +385,28 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 	return func(ctx context.Context, j link.Job, send link.Send) (agent.TurnResult, error) {
 		var zero agent.TurnResult
 		fail := func(reason string) (agent.TurnResult, error) { t.Error(reason); return zero, ErrIdentity }
-		if j.Inbox == nil || strings.Contains(*j.Inbox, s.other) || strings.Contains(*j.Inbox, s.code) || j.Tools != "" {
+		if s.queuedFile && !j.Resume {
+			if j.Tools != link.UnifiedDMTools || j.Selection != "" || j.Inbox != nil || j.RunningInput {
+				return fail("selection before required page")
+			}
+			r, err := send(ctx, link.Event{Kind: "page", Call: j.Call})
+			if err != nil || r.Page == nil || !r.Page.More || !strings.Contains(r.Page.Body, "first-file-content") {
+				return fail("missing first attachment")
+			}
+			proof, err := send(ctx, link.Event{Kind: "proof", Call: j.Call, Body: r.Page.ReceiptBody()})
+			if err != nil || proof.Failure != "" || proof.Next != nil {
+				return fail("premature selection")
+			}
+			if r, err := send(ctx, link.Event{Kind: "authorize", Call: j.Call}); err == nil && r.Failure == "" {
+				return fail("work released with unread Room pages")
+			}
+			return agent.TurnResult{StopReason: "end_turn"}, nil
+		}
+		wantTools := ""
+		if j.Runtime == "current" {
+			wantTools = link.UnifiedDMTools
+		}
+		if j.Inbox == nil || strings.Contains(*j.Inbox, s.other) || strings.Contains(*j.Inbox, s.code) || j.Tools != wantTools {
 			return fail("invalid discovery")
 		}
 		if s.question == "" {
@@ -464,7 +510,7 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 				return fail("Room prerequisite")
 			}
 			var r link.Reply
-			if s.advance {
+			if s.advance || s.withImage {
 				if j.Selection != link.AdvanceRoom {
 					return fail("missing advance")
 				}
@@ -472,15 +518,15 @@ func (s selectionSample) execute(t *testing.T) link.Executor {
 			} else {
 				r = choose(dir.Streams[0].Ref)
 			}
-			if r.Page == nil || !strings.Contains(r.Page.Body, s.question) {
+			if r.Page == nil || r.Page.More || (r.Page.PNG != "") != s.withImage || !strings.Contains(r.Page.Body, s.question) {
 				return fail("Room page " + r.Failure)
 			}
-			proof := invoke("proof", "", r.Page.Body)
+			proof := invoke("proof", "", r.Page.ReceiptBody())
 			if proof.Next == nil || json.Unmarshal([]byte(proof.Next.Directory), &dir) != nil {
 				return fail("proof " + proof.Failure)
 			}
 			if s.fault == "room" || s.fault == "disable" {
-				prior <- delivered{j, call, r.Page.Body}
+				prior <- delivered{j, call, r.Page.ReceiptBody()}
 				return zero, link.ErrMemberWorkPending
 			}
 			call = proof.Next.Call

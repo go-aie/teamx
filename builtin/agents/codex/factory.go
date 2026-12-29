@@ -55,6 +55,7 @@ type factory struct {
 	updates               agent.CheckRoomUpdate
 	authorize             func(context.Context) error
 	inject, reuse, images bool
+	unifiedDM             bool
 	request               string // Optional digest for a minimal member exit receipt.
 	send                  func(context.Context, string, string) (string, error)
 	measure               func(string, time.Duration)
@@ -160,6 +161,10 @@ func (factory) CheckReset(dir string) error {
 func (f factory) toolDigest() string {
 	if f.tool == nil || slices.Equal(f.tools, membertools.RoomTextV1()) {
 		return ""
+	}
+	if f.unifiedDM {
+		raw, _ := json.Marshal([]any{f.tools, inboxTools()})
+		return hashText(string(raw))
 	}
 	raw, _ := json.Marshal(f.tools)
 	return hashText(string(raw))
@@ -394,7 +399,7 @@ func (w *worker) appServerSettings(ctx context.Context, home string) (string, []
 	if w.tool != nil || w.inbox {
 		settings = strings.Replace(settings, "[features]", "[features]\nshell_tool=false\nunified_exec=false\nimage_generation=false\nview_image=false", 1)
 	}
-	if w.inbox || w.updates != nil {
+	if w.unifiedDM || w.inbox || w.updates != nil {
 		settings += "\n[features.code_mode]\nenabled=true\ndirect_only_tool_namespaces=[\"" + inboxNamespace + "\"]\n"
 	}
 	env := appServerEnv(ctx, w.dir, home)
@@ -577,7 +582,7 @@ func (w *worker) attach(s *server, profile string) (thread, error) {
 		// Dynamic tools can only be registered at thread creation. A later
 		// batch may need a read even when the first request was injected.
 		// Only receiveInbox installs the callback, never a work turn.
-		if w.inbox || w.inject && w.reuse && slices.Equal(w.tools, membertools.RoomTextV1()) {
+		if w.unifiedDM || w.inbox || w.inject && w.reuse && slices.Equal(w.tools, membertools.RoomTextV1()) {
 			tools = append(tools, inboxTools())
 		}
 		s.memberTitles = titles
@@ -687,9 +692,6 @@ func (w *worker) SupportsImages() bool {
 	return w.inject && w.tool != nil && w.images && w.v.Model == w.choice.Model && slices.Equal(w.tools, membertools.RoomMaterialsV1())
 }
 
-func SupportsRoomMaterials(version string) bool {
-	return version == "0.180.0"
-}
 func (w *worker) Close(ctx context.Context) error {
 	if w.owner == nil {
 		return nil

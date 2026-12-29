@@ -851,7 +851,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 	}
 	c.Session = rand.Text()
 	s, code := connect(true)
-	if !s.ClaudeMembers || report(s, map[string]link.Report{"writer": {Agent: link.Claude, Version: "test", Model: "text", Effort: "low"}}) != 400 {
+	if !s.MemberCapabilities || !s.ClaudeMembers || report(s, map[string]link.Report{"writer": {Agent: link.Claude, Version: "test", Model: "text", Effort: "low"}}) != 400 {
 		t.Fatal("invalid Claude negotiation")
 	}
 	if code != 200 || !s.RuntimeList || report(s, list) != 200 || p.Status().Capacity != 2 {
@@ -1012,7 +1012,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 	if !h.ExecutionScope().AllowsJob(codex) {
 		t.Fatal("ordinary Codex job rejected")
 	}
-	// One connection, two Codex versions and a Claude member. Restrict
+	// One connection, two Codex instances and a Claude member. Restrict
 	// each operation independently even when all headers are present.
 	offer := link.MemberOffer{MemberInbox: true, MemberSelection: true, SelectionRecovery: true, RunningInput: true}
 	syncOffer := func() {
@@ -1023,7 +1023,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 		}
 	}
 	newer := r
-	newer.Version = "0.179.0"
+	newer.Capabilities = link.MemberCapabilities{PageRecovery: true, RunningInput: true, PrivateNotifications: true}
 	list["a"] = newer
 	syncOffer()
 	reject() // Selection recovery alone cannot transfer even on Claude.
@@ -1055,7 +1055,7 @@ func TestRuntimeReconciliation(t *testing.T) {
 	}
 	codex.Runtime = "b"
 	if !h.ExecutionScope().AllowsJob(codex) || p.offers(codex) {
-		t.Fatal("older runtime inherited running input")
+		t.Fatal("unverified runtime inherited running input")
 	}
 	fresh.Inbox, fresh.Selection = nil, ""
 	fresh.Recovery.PreviousFailure = ""

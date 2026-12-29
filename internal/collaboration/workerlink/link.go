@@ -106,10 +106,18 @@ func (h Hello) ValidLimit() bool {
 	return h.MaxWorkers == 1 || h.Scope.Execution && h.MaxWorkers > 1 && h.MaxWorkers <= MaxWorkers
 }
 
+// MemberCapabilities describes one checked runtime. A missing report field
+// conveys no support, even if another instance has the same CLI version.
+type MemberCapabilities struct {
+	UnifiedDM                                                   bool `json:",omitempty"`
+	PageRecovery, RunningInput, PrivateNotifications, Materials bool
+}
+
 type Report struct {
-	Images                         bool `json:",omitempty"`
-	ModelOverride                  bool `json:",omitempty"`
-	EffortOverride                 bool `json:",omitempty"`
+	Capabilities                   MemberCapabilities `json:",omitzero"`
+	Images                         bool               `json:",omitempty"`
+	ModelOverride                  bool               `json:",omitempty"`
+	EffortOverride                 bool               `json:",omitempty"`
 	Agent, Version, Model, Failure string
 	// Effort is present only after the server has advertised model selection.
 	Effort         string `json:",omitempty"`
@@ -140,6 +148,7 @@ const NotificationSendHeader = "X-TeamX-Notification-Send"
 const ClaudeSendHeader = "X-TeamX-Claude-Send"
 const MemberSendHeader = "X-TeamX-Member-Send"
 const MaterialsHeader = "X-TeamX-Room-Materials"
+const UnifiedDMTools = "room-materials/v2"
 const MemberMaterials = "room-materials/v1"
 const MemberReadHeader = "X-TeamX-Member-Read"
 
@@ -171,15 +180,17 @@ type Turn struct {
 	Reconcile      bool
 }
 type State struct {
-	// Older servers strictly decode Report. Only send image capability when negotiated.
-	Materials        bool   `json:",omitempty"`
-	ClaudeMembers    bool   `json:",omitempty"`
-	RuntimeList      bool   `json:",omitempty"`
-	ModelPreferences bool   `json:",omitempty"`
-	Turns            []Turn `json:",omitempty"`
-	Revision         string
-	Recorded         bool
-	CanRecheck       bool `json:",omitempty"`
+	// Older servers strictly decode Report. Only send fields they acknowledge.
+	UnifiedDM          bool   `json:",omitempty"`
+	MemberCapabilities bool   `json:",omitempty"`
+	Materials          bool   `json:",omitempty"`
+	ClaudeMembers      bool   `json:",omitempty"`
+	RuntimeList        bool   `json:",omitempty"`
+	ModelPreferences   bool   `json:",omitempty"`
+	Turns              []Turn `json:",omitempty"`
+	Revision           string
+	Recorded           bool
+	CanRecheck         bool `json:",omitempty"`
 }
 
 func Fingerprint(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
@@ -368,6 +379,16 @@ func (c *Connector) probe(ctx context.Context, state State) (Report, error) {
 	}
 }
 
+// Keep the original report for local claim checks, including on older servers.
+func (r Report) forServer(s State) Report {
+	if !s.MemberCapabilities {
+		r.Capabilities = MemberCapabilities{}
+	}
+	r.Capabilities.UnifiedDM = s.UnifiedDM && r.Capabilities.UnifiedDM
+	r.Images = s.Materials && r.Images
+	return r
+}
+
 func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) error {
 	delay := time.Second
 	deadline := time.Now().Add(3 * time.Minute)
@@ -403,7 +424,11 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 				}
 				if probes.refresh(ctx, c.Runtimes, s) {
 					rev := s.Revision
-					s, err = c.call(ctx, "report", Request{Revision: rev, Runtimes: probes.reports})
+					reports := make(map[string]Report, len(probes.reports))
+					for id, report := range probes.reports {
+						reports[id] = report.forServer(s)
+					}
+					s, err = c.call(ctx, "report", Request{Revision: rev, Runtimes: reports})
 					if err == nil {
 						if s.Revision != rev {
 							continue
@@ -429,7 +454,8 @@ func (c *Connector) reconcile(ctx context.Context, notifications changeWaiter) e
 					}
 					receipt = Request{Revision: s.Revision, Report: &report}
 				}
-				s, err = c.call(ctx, "report", receipt)
+				report := receipt.Report.forServer(s)
+				s, err = c.call(ctx, "report", Request{Revision: receipt.Revision, Report: &report})
 				if err == nil && s.Revision != receipt.Revision {
 					continue
 				}

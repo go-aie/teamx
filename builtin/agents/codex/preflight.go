@@ -16,6 +16,20 @@ import (
 
 const PreflightPhaseTimeout = 35 * time.Second
 
+// Only enable native protocols verified against the CLI and its rollout
+// format. WorkerLink negotiates each operation separately per instance.
+func supportsMemberText(version string) bool {
+	return version == "0.179.0" || version == "0.180.0"
+}
+
+func SupportsPrivateNotifications(version string) bool { return supportsMemberText(version) }
+
+func SupportsUnifiedDM(version string) bool { return version == "0.180.0" }
+
+func SupportsRoomMaterials(version string) bool {
+	return version == "0.180.0"
+}
+
 // Preflight checks both permission profiles without sending a model turn.
 func Preflight(ctx context.Context, binary, auth string) (CheckedRuntime, error) {
 	return checkRuntime(ctx, binary, auth, false, DefaultSelection())
@@ -184,6 +198,14 @@ var ErrMemberChannel = membertools.ErrChannel
 func (r CheckedRuntime) RoomMemberFactory(request string, tools []membertools.Definition, tool MemberTool, updates agent.CheckRoomUpdate) agent.Factory {
 	f := r.MemberFactory(nil).(factory)
 	f.request, f.tools, f.tool, f.updates = request, slices.Clone(tools), tool, updates
+	return f
+}
+
+// UnifiedDMFactory fixes registration for this thread, independently of
+// whether the current page uses direct delivery, selection or an update.
+func (r CheckedRuntime) UnifiedDMFactory(request string, tool MemberTool, updates agent.CheckRoomUpdate) agent.Factory {
+	f := r.RoomMemberFactory(request, membertools.RoomMaterialsV1(), tool, updates).(factory)
+	f.unifiedDM = true
 	return f
 }
 

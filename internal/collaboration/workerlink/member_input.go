@@ -1,14 +1,12 @@
 package workerlink
 
-import "github.com/go-aie/teamx/builtin/agents/codex"
-
 // Pin the verified wire capability independently of future CLI upgrades.
 const claudeMemberVersion = "2.1.132"
 
 // MemberInput is the intersection of the current connection's protocols
 // and one checked runtime. It grants no access to a member or a prior exit.
 type MemberInput struct {
-	Materials, Images                                  bool
+	Materials, Images, UnifiedDM                       bool
 	WorkRecovery                                       bool
 	Inbox, Selection, SelectionRecovery                bool
 	Transfer, BoundResume, RunningInput                bool
@@ -34,15 +32,18 @@ func (q MemberOffer) MemberInput(r *Report) MemberInput {
 		c.selectionTransfer = c.Transfer
 		c.PrivateNotifications = r.Version == claudeMemberVersion
 	case "codex":
-		// One protocol covers both the bound reproof and replacement.
-		// A mixed selection still requires the original Codex thread.
-		c.Materials = q.Materials && q.WorkRecovery && r.Model != "" && r.Effort != "" && codex.SupportsRoomMaterials(r.Version)
+		caps := r.Capabilities
+		c.Materials = q.Materials && q.WorkRecovery && r.Model != "" && r.Effort != "" && caps.Materials
 		c.Images = c.Materials && r.Images
-		c.Transfer = q.MemberInbox && q.CodexRecovery && codex.SupportsPageRecovery(r.Version)
-		c.BoundResume = c.Transfer
-		c.PrivateNotifications = r.Version == "0.179.0"
-		c.WorkRecovery = q.WorkRecovery && q.MemberInbox && codex.SupportsPageRecovery(r.Version)
-		c.RunningInput = q.MemberInbox && q.RunningInput && codex.SupportsRunningInput(r.Version)
+		c.UnifiedDM = c.Materials && q.MemberInbox && caps.PageRecovery && caps.UnifiedDM
+		if q.MemberInbox {
+			// A mixed selection still requires the original Codex thread.
+			c.Transfer = q.CodexRecovery && caps.PageRecovery
+			c.BoundResume = c.Transfer
+			c.WorkRecovery = q.WorkRecovery && caps.PageRecovery
+			c.RunningInput = q.RunningInput && caps.RunningInput
+			c.PrivateNotifications = caps.PrivateNotifications
+		}
 	default:
 		return MemberInput{}
 	}
@@ -74,7 +75,14 @@ func (q MemberOffer) AllowsInput(r *Report, j Job) bool {
 	if j.Tools == MemberMaterials {
 		return c.Materials && j.Model == r.Model && j.Effort == r.Effort && j.Inbox == nil && !j.RunningInput && j.Selection == "" && (j.Recovery == nil || j.Resume)
 	}
-	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection || j.Tools != "" && !q.MemberRead {
+	if j.Tools == UnifiedDMTools {
+		if !c.UnifiedDM || j.Model != r.Model || j.Effort != r.Effort || j.Selection != "" && !c.PrivateNotifications {
+			return false
+		}
+	} else if j.Tools != "" && !q.MemberRead {
+		return false
+	}
+	if j.RunningInput && !c.RunningInput || j.Inbox != nil && !c.Inbox || j.Selection != "" && !c.Selection {
 		return false
 	}
 	if j.Tools == MemberSendTools && !c.ManualSend || j.Tools == NotificationSendTools && !c.NotificationSend {

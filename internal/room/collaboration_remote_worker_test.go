@@ -412,16 +412,36 @@ func connectControlled(t *testing.T, ts *httptest.Server, p *server.Proxy, key s
 	t.Helper()
 	return connectControlledExecutor(t, ts, p, key, rand.Text(), scope, limit, func(context.Context, link.Job, link.Send) (agent.TurnResult, error) { return agent.TurnResult{}, nil })
 }
+
+func codexTextReport() link.Report {
+	return link.Report{
+		Agent: "codex", Version: "0.179.0", Model: codex.Model,
+		Capabilities: link.MemberCapabilities{PageRecovery: true, RunningInput: true, PrivateNotifications: true},
+	}
+}
+
+func codexMaterialReport() link.Report {
+	r := codexTextReport()
+	r.Version, r.Effort = "0.180.0", codex.DefaultEffort
+	r.Capabilities.Materials, r.Capabilities.UnifiedDM, r.Images = true, true, true
+	return r
+}
+
 func connectControlledExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor) func() {
 	t.Helper()
-	return connectReportedExecutor(t, ts, p, key, session, scope, limit, execute, link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model})
+	return connectReportedExecutor(t, ts, p, key, session, scope, limit, execute, codexTextReport())
 }
 func connectNamed(t *testing.T, ts *httptest.Server, p *server.Proxy, key string, scope link.Scope, limit int, execute link.Executor, names ...string) func() {
 	t.Helper()
-	return connectReportedExecutor(t, ts, p, key, rand.Text(), scope, limit, execute, link.Report{Agent: "codex", Version: "0.179.0", Model: codex.Model, Effort: codex.DefaultEffort}, names...)
+	report := codexTextReport()
+	report.Effort = codex.DefaultEffort
+	return connectReportedExecutor(t, ts, p, key, rand.Text(), scope, limit, execute, report, names...)
 }
 func connectReportedExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy, key, session string, scope link.Scope, limit int, execute link.Executor, report link.Report, names ...string) func() {
 	t.Helper()
+	if !scope.Members && !scope.PerCollaboration {
+		report.Capabilities = link.MemberCapabilities{}
+	}
 	var reports map[string]link.Report
 	if names != nil {
 		reports = make(map[string]link.Report, len(names))
@@ -450,7 +470,7 @@ func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy
 	if reports != nil {
 		c.Runtimes = map[string]link.Runtime{}
 		for name, report := range reports {
-			c.Runtimes[name] = link.Runtime{Backend: report.Agent, Probe: func(context.Context) link.Report { return report }, Execute: execute}
+			c.Runtimes[name] = link.Runtime{Backend: report.Agent, Probe: func(context.Context, link.State) link.Report { return report }, Execute: execute}
 		}
 	}
 	done := make(chan struct{})

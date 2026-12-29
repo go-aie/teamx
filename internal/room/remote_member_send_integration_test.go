@@ -358,7 +358,9 @@ func runNotificationSend(t *testing.T, scenario string) {
 	d := newRemoteWithTools(t, "lark", "", 0, true, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute))
+		report := codexMaterialReport()
+		report.Model, report.Effort = "gpt-6.1-sol", "low"
+		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report))
 	})
 	question := ""
 	if scenario == "resume" {

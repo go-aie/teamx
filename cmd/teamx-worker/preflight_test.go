@@ -16,6 +16,19 @@ import (
 	"github.com/go-aie/teamx/internal/collaboration/workerlink"
 )
 
+func TestCodexMemberCapabilities(t *testing.T) {
+	text := workerlink.MemberCapabilities{PageRecovery: true, RunningInput: true, PrivateNotifications: true}
+	materials := text
+	materials.Materials, materials.UnifiedDM = true, true
+	for version, want := range map[string]workerlink.MemberCapabilities{
+		"0.179.0": text, "0.180.0": materials, "0.180.0-beta": {}, "0.181.0": {}, "": {},
+	} {
+		if got := codexCapabilities(version); got != want {
+			t.Errorf("Codex %q: got %+v, want %+v", version, got, want)
+		}
+	}
+}
+
 func TestConnectPreferences(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	home := t.TempDir()

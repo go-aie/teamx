@@ -14,6 +14,17 @@ import (
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
+var errMaterialTransfer = errors.New("附件工作只能在原设备的原会话续办，请保留原会话和附件。")
+
+func hasMemberFiles(messages []agentRoomMessage) bool {
+	for _, m := range messages {
+		if len(m.Attachments) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 const (
 	memberPNGBytes  = 256 << 10
 	memberTextBytes = 8 << 10
@@ -24,7 +35,7 @@ func (m *roomManager) memberMaterialsAvailable() bool {
 }
 
 func (f remoteFactory) materialsReady(st server.Status) bool {
-	return f.manager != nil && f.manager.memberMaterialsAvailable() && memberDeviceIssue(st) == "" && st.MemberInput().Materials && reportedChoice(st) == f.choice
+	return f.manager != nil && f.manager.memberMaterialsAvailable() && memberDeviceIssue(st) == "" && st.MemberInput().Materials && (!f.unifiedDM || st.MemberInput().UnifiedDM) && reportedChoice(st) == f.choice
 }
 
 func (f remoteFactory) acceptsMaterial(image bool) bool {
@@ -119,6 +130,32 @@ func (s *service) confirmedMaterial(id MemberIdentity, page inputPageContent, re
 type memberFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+}
+
+// The last proof in a selection may belong to a notification. Recheck
+// the original directly delivered Room page against its own native digest.
+func (t *remoteTurn) checkDirectReceipt(p *memberCheckpoint, w workContinuation) error {
+	if !t.unifiedDM || len(w.Pages) == 0 {
+		return nil
+	}
+	first := w.Pages[0]
+	if first.Kind != "room" || first.Segment != nil || first.Through != first.Snapshot.Through || len(first.Locations) != 1 {
+		return nil
+	}
+	digest := p.Body
+	if len(w.Pages) > 1 {
+		digest = p.FirstBody
+	}
+	if digest == "" {
+		return ErrIdentity
+	}
+	s := t.input().service
+	room, err := s.store.LoadRoom()
+	if err != nil {
+		return err
+	}
+	_, err = s.confirmedRoomMessages(room, w.MemberIdentity, first, true, digest)
+	return err
 }
 
 func (t *remoteTurn) samePublishedFile(p agentRoomMessage, file *memberFile) bool {

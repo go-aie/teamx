@@ -70,6 +70,7 @@ type RoomMessage struct {
 type RunnerConfig struct {
 	Runtime         string `json:"runtime,omitempty"`
 	MemberMaterials bool   `json:"member_materials,omitempty"`
+	UnifiedDM       bool   `json:"unified_dm,omitempty"`
 	MemberSends     bool   `json:"member_sends,omitempty"`
 	MemberReads     bool   `json:"member_reads,omitempty"`
 	Device          string `json:"device,omitempty"`
@@ -81,7 +82,7 @@ type RunnerConfig struct {
 // Standalone membership changes cannot introduce a device binding. Remote
 // profiles require the frozen room type and the exact member ID.
 func (r RunnerConfig) valid() bool {
-	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberMaterials && !r.MemberReads && !r.MemberSends && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
+	return r.Runtime == "" && r.Device == "" && r.Host == "" && !r.MemberMaterials && !r.UnifiedDM && !r.MemberReads && !r.MemberSends && (r.Kind == "dsh" || r.Kind == "codex") && validText(r.Profile)
 }
 
 func (r RunnerConfig) usesRoomPage() bool { return r.Kind == "codex" || r.Device != "" }
@@ -97,6 +98,9 @@ func (r RunnerConfig) validRemoteMember(direct bool, agentID string) bool {
 		}
 		if r.Kind == "codex" && !r.MemberReads {
 			expected.MemberMaterials = r.MemberMaterials
+			if r.MemberMaterials {
+				expected.UnifiedDM = r.UnifiedDM
+			}
 		}
 		expected.MemberReads = r.MemberReads
 		if r.MemberReads {

@@ -646,7 +646,11 @@ func (p *Proxy) handleAt(ctx context.Context, origin, id, action string, q worke
 		default:
 			return result, 404
 		}
-		result = workerlink.State{Materials: p.offer.Materials, ClaudeMembers: p.runtimeList && s.Hello.ExecutionScope().Members, RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck()}
+		members := s.Hello.ExecutionScope().Members
+		result = workerlink.State{
+			MemberCapabilities: members, UnifiedDM: members && p.offer.Materials, Materials: p.offer.Materials, ClaudeMembers: p.runtimeList && members,
+			RuntimeList: p.runtimeList, ModelPreferences: true, Revision: s.Revision, Recorded: s.recorded(), CanRecheck: s.canRecheck(),
+		}
 		for id, t := range s.Turns {
 			if t.Done {
 				continue

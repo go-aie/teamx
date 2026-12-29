@@ -89,11 +89,12 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Runtime != "" && (!ValidRuntime(j.Runtime) || s.Member != "" || j.Member == "" && j.Assignment == "") {
 		return false
 	}
+	unified := j.Tools == UnifiedDMTools && j.Backend == ""
 	materials := j.Tools == MemberMaterials && j.Backend == "" && j.Inbox == nil && j.Selection == "" && !j.RunningInput
-	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" && !materials || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
+	if j.Work != "" && (len(j.Work) > 128 || !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != "" && !unified && !materials || j.Previous != nil || j.Selection != "" || j.Recovery != nil) {
 		return false
 	}
-	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend == Claude && j.Work == "" || j.Tools != "" || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
+	if j.RunningInput && (!s.Members || j.Member == "" || !j.BriefActivity || j.Backend == Claude && j.Work == "" || j.Tools != "" && !unified || j.Recovery != nil || j.Previous != nil || j.Selection != "" || j.Inbox != nil && *j.Inbox == "") {
 		return false
 	}
 	if j.SelectionRecovery() {
@@ -107,7 +108,7 @@ func (s Scope) AllowsJob(j Job) bool {
 		return false
 	}
 	if j.Inbox != nil {
-		if !s.Members || j.Member == "" || j.Tools != "" && j.Tools != NotificationSendTools || !j.BriefActivity || len(*j.Inbox) > 32<<10 {
+		if !s.Members || j.Member == "" || j.Tools != "" && !unified && j.Tools != NotificationSendTools || !j.BriefActivity || len(*j.Inbox) > 32<<10 {
 			return false
 		}
 		if *j.Inbox == "" {
@@ -121,10 +122,10 @@ func (s Scope) AllowsJob(j Job) bool {
 	if j.Tools != "" {
 		manual := j.Tools == MemberSendTools
 		notification := j.Tools == NotificationSendTools && j.Backend == ""
-		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && !manual && !notification && !materials {
+		if !s.Members || j.Member == "" || !j.BriefActivity || j.Tools != MemberReadTools && !manual && !notification && !materials && !unified {
 			return false
 		}
-		if j.Recovery != nil && !(materials && j.Resume) && !(notification && j.SelectionRecovery() && j.Resume) {
+		if j.Recovery != nil && !unified && !(materials && j.Resume) && !(notification && j.SelectionRecovery() && j.Resume) {
 			return false
 		}
 	}
@@ -213,6 +214,10 @@ const (
 // A fresh Call is issued only after the previous page has settled.
 type InboxStep struct {
 	Call, Directory, Selection string
+}
+
+func (j Job) AllowsMaterials() bool {
+	return j.Tools == MemberMaterials || j.Tools == UnifiedDMTools
 }
 
 func (j Job) CodexPageRecovery() bool {
@@ -544,14 +549,15 @@ func (e Event) ValidForJob(tools string, inbox, selection, running bool) bool {
 	if e.Kind != "activity" && e.Kind != "finish" && Digest(e.Result) != Digest(agent.TurnResult{}) {
 		return false
 	}
+	ordinary := tools == "" || tools == MemberTools || tools == UnifiedDMTools
 	if e.Kind == "input_update" {
-		return running && (tools == "" || tools == MemberTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
+		return running && ordinary && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
 	}
 	if e.Kind == "inbox_done" || e.Kind == "inbox_page" {
-		return selection && inbox && (tools == "" || tools == MemberTools || tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
+		return selection && inbox && (ordinary || tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && e.Input == ""
 	}
 	if e.Kind == "inbox_read" || e.Kind == "inbox_list" || e.Kind == "inbox_authorize" {
-		return (inbox || running && e.Kind == "inbox_read") && (tools == "" || tools == MemberTools || inbox && tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
+		return (inbox || running && e.Kind == "inbox_read") && (ordinary || inbox && tools == NotificationSendTools) && len(e.Args) == 0 && e.Body == "" && len(e.Call) == 26 && len(e.Input) <= 128<<10 && (e.Input == "") == (e.Kind == "inbox_authorize")
 	}
 	if inbox && e.Kind == "page" {
 		return false

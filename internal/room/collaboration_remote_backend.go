@@ -29,18 +29,18 @@ var (
 )
 
 type remoteFactory struct {
-	preferAdvance      func(inputstream.Directory) bool
-	choice             remoteChoice
-	materials          bool
-	memberReads        bool
-	memberSends        bool
-	member             MemberIdentity
-	manager            *roomManager
-	input              func() *inputSession
-	access             *serverAccess
-	proxy              *remoteWorker
-	device, host, repo string
-	worker             func(MemberIdentity) *collaboration.Runner
+	preferAdvance        func(inputstream.Directory) bool
+	choice               remoteChoice
+	materials, unifiedDM bool
+	memberReads          bool
+	memberSends          bool
+	member               MemberIdentity
+	manager              *roomManager
+	input                func() *inputSession
+	access               *serverAccess
+	proxy                *remoteWorker
+	device, host, repo   string
+	worker               func(MemberIdentity) *collaboration.Runner
 }
 type remoteSession struct {
 	Isolated bool `json:",omitempty"`
@@ -70,6 +70,9 @@ func (m *roomManager) remoteFactoryFor(x *managedCollaboration, id string) *remo
 	return &remoteFactory{choice: x.DeviceChoices[id], access: m.config.access, proxy: m.workers.get(device), device: device, host: x.deviceHosts()[id], repo: x.Request.remoteRepository()}
 }
 func (f remoteFactory) memberToolSet() string {
+	if f.unifiedDM {
+		return link.UnifiedDMTools
+	}
 	if f.materials {
 		return link.MemberMaterials
 	}
@@ -114,7 +117,7 @@ func (f remoteFactory) InspectRuntime(ctx context.Context, _ agent.Launch) (agen
 // Only the legacy Codex wire encoding fixes Inbox registrations at thread
 // creation. Never infer registration on an existing thread from a new report.
 func (v remoteSession) legacyCodexThread() bool {
-	return v.Started && v.Choice.Backend == "" && !v.CodexInbox
+	return v.Started && v.Choice.Backend == "" && !v.CodexInbox && v.Tools != link.UnifiedDMTools
 }
 
 func (v *remoteSession) threadInput(caps link.MemberInput) link.MemberInput {
@@ -161,19 +164,21 @@ func readRemote(dir string) (remoteSession, error) {
 		return v, ErrIdentity
 	}
 	if v.Member != "" {
-		text := v.Tools == link.MemberTools
-		if v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" ||
-			!text && v.Tools != link.MemberMaterials && v.Tools != link.MemberReadTools && v.Tools != link.MemberSendTools {
+		unified := v.Tools == link.UnifiedDMTools
+		ordinary := v.Tools == link.MemberTools || unified
+		if unified && v.Choice.Backend != "" || v.Assignment != "" || v.Member != link.MemberOwner(v.Binding) || v.Host == "" ||
+			!ordinary && v.Tools != link.MemberMaterials && v.Tools != link.MemberReadTools && v.Tools != link.MemberSendTools {
 			return v, ErrIdentity
 		}
 		if p := v.Page; p != nil {
 			notices := v.jobTools() == link.NotificationSendTools
-			if !p.valid() || p.Inbox && !text && !notices {
+			if !p.valid() || p.Inbox && !ordinary && !notices ||
+				p.FirstBody != "" && !unified || unified && p.AfterWork && p.FirstBody == "" {
 				return v, ErrIdentity
 			}
 			if p.PendingOperation != "" {
 				// A sending thread may only resume the original Inbox selection.
-				resumable := v.Tools == link.MemberMaterials && !p.Selecting || text && (!v.legacyCodexThread() || p.Selecting) || notices && p.Selecting && p.Inbox
+				resumable := v.Tools == link.MemberMaterials && !p.Selecting || ordinary && (!v.legacyCodexThread() || p.Selecting) || notices && p.Selecting && p.Inbox
 				if !resumable || v.Operation != "" || !v.Started || v.Publication != nil {
 					return v, ErrIdentity
 				}
@@ -209,7 +214,9 @@ func (m *roomManager) reconcileClosedWorker(opts SessionOptions, generation stri
 	if (v.Member != "") != (runner.Device != "") {
 		return ErrIdentity
 	}
-	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host || runner.MemberMaterials != (v.Tools == link.MemberMaterials) || runner.MemberReads != (v.Tools != link.MemberTools && v.Tools != link.MemberMaterials) || runner.MemberSends != (v.Tools == link.MemberSendTools)) {
+	if v.Member != "" && (runner.Kind != v.Choice.runnerKind() || runner.Runtime != v.Choice.Runtime || runner.Device != v.Device || runner.Host != v.Host ||
+		runner.UnifiedDM != (v.Tools == link.UnifiedDMTools) || runner.MemberMaterials != (v.Tools == link.MemberMaterials || v.Tools == link.UnifiedDMTools) ||
+		runner.MemberReads != (v.Tools == link.MemberReadTools || v.Tools == link.MemberSendTools) || runner.MemberSends != (v.Tools == link.MemberSendTools)) {
 		return ErrIdentity
 	}
 	if v.Member == "" && v.Operation != "" {
@@ -841,7 +848,15 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 				t.page = nil
 				return v, link.ErrAuthorization
 			}
-			t.state.Page = &memberCheckpoint{AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.ReceiptBody()), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
+			var firstBody string
+			if prior := t.state.Page; t.unifiedDM && prior != nil && prior.Work == t.input().inputWorkID() &&
+				(additional || t.selection == link.OptionalInput && prior.Selecting) {
+				firstBody = prior.FirstBody
+				if firstBody == "" {
+					firstBody = prior.Body
+				}
+			}
+			t.state.Page = &memberCheckpoint{FirstBody: firstBody, AfterWork: additional, Selecting: t.selection != "", Inbox: e.Kind == "inbox_read", Call: e.Call, Body: link.Fingerprint(content.ReceiptBody()), More: content.More, Through: t.input().roomThrough, Work: t.input().inputWorkID()}
 			if t.trackWork && !content.More {
 				t.state.Page.Interrupted = &memberInterruption{Operation: t.state.Operation, Request: t.state.Request, Turn: t.input().execution.Turn}
 			}
@@ -865,6 +880,12 @@ func (t *remoteTurn) handle(ctx context.Context, e link.Event) (v link.Reply, er
 		if err == nil && t.state.Member != "" {
 			t.state.Page.Confirmed = true
 			err = t.save()
+		}
+		if err == nil && t.unifiedDM && t.more && t.selection == "" && t.input().private != nil {
+			// This execution must end without offering optional streams. Leave
+			// them unread for the last Room page, not a stalled notification retry.
+			s := t.input()
+			err = s.mutateInput(ctx, func(r *inputstream.Repository) error { return r.FinishSelection(s.execution) })
 		}
 		if err == nil && t.selection != "" {
 			directory, err := t.input().pendingDirectory(ctx)

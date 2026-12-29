@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -70,19 +71,20 @@ func (d remoteDM) checkDownload(t *testing.T, name, want string) {
 
 func newMaterialDM(t *testing.T, images bool, execute link.Executor) remoteDM {
 	t.Helper()
-	report := link.Report{Agent: "codex", Version: "0.180.0", Model: "gpt-6.1-sol", Effort: "low", Images: images}
+	report := codexMaterialReport()
+	report.Model, report.Effort, report.Images = "gpt-6.1-sol", "low", images
 	if images {
 		report.Model = "gpt-6.3-astra"
 	}
-	return newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
+	return newRemoteInstance(t, false, "files", func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
-		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report))
+		t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report, "files"))
 	})
 }
 
 func TestRemoteMemberMaterialEnrollment(t *testing.T) {
-	var upgrade func()
+	var reconnect func(bool)
 	d := newRemoteDM(t, func(p *server.Proxy, key string, scope link.Scope) {
 		ts := httptest.NewTLSServer(p)
 		t.Cleanup(ts.Close)
@@ -91,15 +93,36 @@ func TestRemoteMemberMaterialEnrollment(t *testing.T) {
 		}
 		stop := connectControlledExecutor(t, ts, p, key, rand.Text(), scope, 1, execute)
 		t.Cleanup(stop)
-		upgrade = func() {
+		reconnect = func(unified bool) {
 			stop()
-			report := link.Report{Agent: "codex", Version: "0.180.0", Model: "gpt-6.1-sol", Effort: "low", Images: true}
-			t.Cleanup(connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report))
+			report := codexMaterialReport()
+			report.Capabilities.UnifiedDM = unified
+			stop = connectReportedExecutor(t, ts, p, key, rand.Text(), scope, 1, execute, report)
+			t.Cleanup(stop)
 		}
 	})
-	upgrade()
+	// An old explicit text choice was persisted even though its Runner
+	// is identical to the ordinary text-only device binding.
+	legacy := directSelection(rand.Text())
+	legacy.MemberDevice, legacy.MemberChoice = d.proxy.Status().Device, reportedChoice(d.proxy.Status())
+	history, err := d.m.createPreparedRoom(legacy, func(sel roomSelection) (roomIndexEntry, error) {
+		e, err := d.m.prepare(sel)
+		e.Selection.MemberTextOnly = true
+		return e, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconnect(true)
 	d.reopenRecovery(t)
+	legacy.MemberTextOnly = true
+	if retry, err := d.m.create(legacy); err != nil || retry.RoomIdentity != history.RoomIdentity {
+		t.Fatal("historical text create retry", err)
+	}
 	status := d.proxy.Status()
+	if caps := status.MemberInput(); !caps.Materials || !caps.Images || !caps.RunningInput || !caps.CanTransfer(false, true) || !caps.NotificationSend {
+		t.Fatal("reconnected device lost member protocols", caps)
+	}
 	sel := directSelection("remote-dm")
 	sel.MemberDevice, sel.MemberChoice = status.Device, reportedChoice(status)
 	again, err := d.m.create(sel)
@@ -112,8 +135,45 @@ func TestRemoteMemberMaterialEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, room := readManagedRoom(t, d.m, fresh)
-	if !room.materialDM() {
+	if !room.materialDM() || !room.Members[0].Runner.UnifiedDM {
 		t.Fatal("new private conversation did not negotiate attachments")
+	}
+	f := d.m.remoteMemberFactory(room.Members[0].Runner, notificationMemberIdentity(room.RoomIdentity, room.Members[0]), sel.MemberChoice)
+	if !f.ready() {
+		t.Fatal("unified conversation not ready")
+	}
+	reconnect(false)
+	if f.ready() || f.acceptsMaterial(false) {
+		t.Fatal("downgraded worker accepted a unified thread")
+	}
+	if again, err := d.m.create(sel); err != nil || again.RoomIdentity != fresh.RoomIdentity {
+		t.Fatal("downgrade changed create retry", err)
+	}
+	old := *f
+	old.unifiedDM = false
+	if !old.ready() || old.memberToolSet() != link.MemberMaterials || old.canSelect() {
+		t.Fatal("legacy material registration changed")
+	}
+	text := sel
+	text.CreateID = rand.Text()
+	fallback, err := d.m.create(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, saved := readManagedRoom(t, d.m, fallback); saved.materialDM() || saved.Members[0].Runner.UnifiedDM {
+		t.Fatal("old Worker negotiated a new attachment thread")
+	}
+	sel.MemberTextOnly = true
+	if _, err := d.m.create(sel); !errors.Is(err, ErrConflict) {
+		t.Fatal("creation retry changed the requested tool set", err)
+	}
+	sel.CreateID = rand.Text()
+	if _, err := d.m.create(sel); err == nil {
+		t.Fatal("obsolete preference created a new room")
+	}
+	sel.MemberReads = true
+	if validSelection(sel) {
+		t.Fatal("accepted platform tools in text-only selection")
 	}
 }
 
@@ -124,7 +184,7 @@ func TestRemoteMemberMaterials(t *testing.T) {
 		fail := func(a ...any) (agent.TurnResult, error) { t.Error(a...); return agent.TurnResult{}, ErrRequest }
 		reply, e := send(ctx, link.Event{Kind: "page", Call: j.Call})
 		p := reply.Page
-		if e != nil || p == nil || j.Tools != link.MemberMaterials || j.Work == "" || j.Inbox != nil {
+		if e != nil || p == nil || j.Tools != link.UnifiedDMTools || j.Work == "" || j.Inbox != nil {
 			return fail("material page", e, reply.Failure, j.Tools, j.Work)
 		}
 		bad := p.Body
@@ -196,11 +256,32 @@ func TestRemoteMemberMaterialReproof(t *testing.T) {
 	defer cancel()
 	pending := waitRemoteWorkPending(t, ctx, d)
 	room, err := d.svc.store.LoadRoom()
-	if err != nil || room.Members[0].ReadThrough != sent.Seq || d.svc.checkMemberTransfer(d.id, room.Members[0].Runner, pending.CurrentGeneration, false, false) == nil {
-		t.Fatal("expected confirmed input bound to original session", err)
+	if err != nil || room.Members[0].ReadThrough != sent.Seq {
+		t.Fatal("expected confirmed input", err)
+	}
+	if err := d.svc.checkMemberTransfer(d.id, room.Members[0].Runner, pending.CurrentGeneration, false, false); !errors.Is(err, errMaterialTransfer) {
+		t.Fatal("expected attachment bound to original session", err)
 	}
 	resumeRemoteWork(t, d, 10*time.Second)
 	d.check(t, time.Now(), sent, "done", 10*time.Second)
+}
+
+func TestRemoteMemberMaterialCorrection(t *testing.T) {
+	for _, kind := range []string{"png", "txt"} {
+		t.Run(kind, func(t *testing.T) {
+			data := []byte("original document")
+			if kind == "png" {
+				data = attachmentTestPNG(t, false)
+			}
+			for _, mode := range []string{"before", "after", "restart-after", "wrong-call", "wrong-body"} {
+				t.Run(mode, func(t *testing.T) {
+					testRemoteMemberWork(t, mode, func(d remoteDM, question string) {
+						d.postMaterial(t, "source."+kind, data, question)
+					})
+				})
+			}
+		})
+	}
 }
 
 func TestRemoteMemberMaterialContinuation(t *testing.T) {

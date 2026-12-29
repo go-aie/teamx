@@ -37,14 +37,14 @@ func (v remoteSession) interruptedRecovery() *link.MemberRecovery {
 // does not prove exit. Only a manual transfer may use an isolated page.
 func (v remoteSession) isolatedPage(st server.Status) bool {
 	p := v.Page
-	return v.isolated(st) && v.Started && v.Tools == link.MemberTools && p != nil && p.Confirmed &&
+	return v.isolated(st) && v.Started && (v.Tools == link.MemberTools || v.Tools == link.UnifiedDMTools) && p != nil && p.Confirmed &&
 		p.Interrupted != nil && !p.Interrupted.Missing && p.Interrupted.Operation == v.Operation && p.Interrupted.Request == v.Request
 }
 
 func (v remoteSession) matchesInterruptedExit(st server.Status) bool {
 	p := v.Page
 	caps := st.MemberInput()
-	supported := v.Tools == link.MemberTools && caps.WorkRecovery || v.Tools == link.MemberMaterials && caps.Materials
+	supported := v.Tools == link.UnifiedDMTools && caps.UnifiedDM && caps.WorkRecovery || v.Tools == link.MemberTools && caps.WorkRecovery || v.Tools == link.MemberMaterials && caps.Materials
 	return p != nil && p.Interrupted != nil && v.Started && supported &&
 		(v.Operation == "" || v.Operation == p.Interrupted.Operation && v.Request == p.Interrupted.Request) &&
 		v.matchesMemberDevice(st) &&
@@ -150,7 +150,7 @@ func (t *remoteTurn) settleInterrupted(ctx context.Context) error {
 
 // Check before preparing the next execution, while the original coordinator
 // and its saved result still exist. Recheck at transfer and dispatch.
-func (s *service) checkInterruptedWork(ctx context.Context, dir string, v remoteSession, view *workContinuationView) error {
+func (s *service) checkInterruptedWork(ctx context.Context, dir string, v remoteSession, view *workContinuationView, transfer bool) error {
 	id := v.Binding.MemberIdentity
 	x := v.Page.Interrupted
 	if view.Execution.Turn != x.lastTurn() {
@@ -190,7 +190,7 @@ func (s *service) checkInterruptedWork(ctx context.Context, dir string, v remote
 	if err != nil {
 		return err
 	}
-	_, _, err = s.interruptedRequest(v.Page, w)
+	_, _, err = s.interruptedRequest(v.Page, w, transfer)
 	return err
 }
 
@@ -219,7 +219,7 @@ func (t *remoteTurn) prepareInterruptedWork(ctx context.Context, job *link.Job, 
 		return link.ErrAuthorization
 	}
 	if !s.service.isDirect || s.private != nil || t.page != nil || !p.Confirmed || old.Binding != b || old.Member != job.Member ||
-		old.Choice != t.state.Choice || old.Instructions != link.Fingerprint(role) {
+		old.Tools != t.state.Tools || old.Choice != t.state.Choice || old.Instructions != link.Fingerprint(role) {
 		return link.ErrAuthorization
 	}
 	store := s.storage.store
@@ -241,7 +241,7 @@ func (t *remoteTurn) prepareInterruptedWork(ctx context.Context, job *link.Job, 
 	if work == nil || work.NewHuman || work.Request == "" {
 		return errHistoryAccess
 	}
-	body, request, err := s.service.interruptedRequest(p, w)
+	body, request, err := s.service.interruptedRequest(p, w, !job.Resume)
 	if err != nil {
 		return err
 	}
@@ -267,7 +267,7 @@ type memberWorkRequest struct {
 
 // Rebuild every delivered page in order from the protected Work locations.
 // Only Room publications by this member during this Work are role-visible.
-func (s *service) interruptedRequest(p *memberCheckpoint, w workContinuation) (string, *memberWorkRequest, error) {
+func (s *service) interruptedRequest(p *memberCheckpoint, w workContinuation, transfer bool) (string, *memberWorkRequest, error) {
 	room, err := s.store.LoadRoom()
 	if err != nil {
 		return "", nil, err
@@ -286,7 +286,11 @@ func (s *service) interruptedRequest(p *memberCheckpoint, w workContinuation) (s
 			i > 0 && page.From != w.Pages[i-1].Through {
 			return "", nil, ErrIdentity
 		}
-		messages, err := s.confirmedRoomMessages(room, id, page, page.ID == last.ID, p.Body)
+		digest := p.Body
+		if i == 0 && p.AfterWork {
+			digest = p.FirstBody
+		}
+		messages, err := s.confirmedRoomMessages(room, id, page, page.ID == last.ID, digest)
 		if err != nil {
 			return "", nil, err
 		}
@@ -305,6 +309,9 @@ func (s *service) interruptedRequest(p *memberCheckpoint, w workContinuation) (s
 		} else if m.Seq > p.Through && room.deliverable(m, id) {
 			return "", nil, errors.New("new input requires reconciliation before continuing the saved request")
 		}
+	}
+	if transfer && (hasMemberFiles(request.Requests) || hasMemberFiles(request.Published)) {
+		return "", nil, errMaterialTransfer
 	}
 	data, err := json.Marshal(request)
 	if len(data) > 128<<10 {

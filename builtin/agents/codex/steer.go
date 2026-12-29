@@ -10,11 +10,7 @@ import (
 	"github.com/go-aie/teamx/agent"
 )
 
-// RunningInputVersion is the app-server protocol and rollout format
-// verified for a restricted receive following turn/steer.
-const RunningInputVersion = "0.179.0"
-
-func SupportsRunningInput(version string) bool { return version == RunningInputVersion }
+func SupportsRunningInput(version string) bool { return supportsMemberText(version) }
 
 // Exactly one attempt on this work turn. Use the normal packet loop for
 // the reply: a synchronous RPC would swallow interleaved turn/completed

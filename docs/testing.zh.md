@@ -755,7 +755,7 @@ for mode in d6a-claude-page d6a-claude d6a-codex-page d6a-codex; do
 done
 ```
 
-**接收证明与更正恢复（D2b～D2d）** [更正对照](../internal/room/input_receipt_correction_integration_test.go)覆盖回执丢失、Room 已提交但协调器未结清、WorkerLink 丢回包以及清空旧页缓存后的两种续办路径。先检查 DSH 同文异调用不能补证、混合设备的换代声明不能给 Codex 单页接手授权。DSH 需要[锁定的探针依赖和 Node](../scripts/agent_running_input_probe/README.zh.md)。两项 CLI 对照使用隔离目录和本地固定响应，无需模型账号。分别指定 Codex 0.179.0 和 Claude Code 2.1.132。
+**接收证明与更正恢复（D2b～D2d）** [更正对照](../internal/room/input_receipt_correction_integration_test.go)覆盖回执丢失、Room 已提交但协调器未结清、WorkerLink 丢回包以及清空旧页缓存后的两种续办路径。先检查 DSH 同文异调用不能补证、混合设备的换代声明不能给 Codex 单页接手授权。DSH 需要[锁定的探针依赖和 Node](../scripts/agent_running_input_probe/README.zh.md)。两项 CLI 对照使用隔离目录和本地固定响应，无需模型账号。Codex 可指定待评估的原生程序，Claude Code 指定 2.1.132。
 
 ```sh
 go test -race -count=1 -v ./internal/room ./internal/collaboration/workerlink/server -run '^Test(InputReceiptRecoveryFromSettledHistory|RoomConfirmationReopensSamePageProof|RuntimeReconciliation)$'
@@ -800,7 +800,7 @@ go test -race -tags=integration -count=3 -v -parallel=2 ./internal/room -run '^T
 go test ./internal/architecture
 ```
 
-**Codex 工作中收到更正（D6b）** 受控测试核对当前线程及原生工作回合、结束竞争、断线、追加页与工作权限。真实对照在上述 D4a 隔离子 shell 内运行，需 Codex 0.179.0 和有效的 ChatGPT 登录。沿用 D6a 的历史查询触发点。D6a 组移除新能力声明，要求两次 TeamX 执行。D6b 组要求同一次执行的两个不同 Call 分别证明原页与追加页，追加页必须由 `inbox_read` 读取，最终只发布一次 NEW。对照时固定模型和推理档位，保留所有失败和未触发样本。
+**Codex 工作中收到更正（D6b）** 受控测试核对当前线程及原生工作回合、结束竞争、断线、追加页与工作权限。真实对照在上述 D4a 隔离子 shell 内运行，需指定获准的 Codex 版本（原验收为 0.179.0）和有效的 ChatGPT 登录。沿用 D6a 的历史查询触发点。D6a 组移除新能力声明，要求两次 TeamX 执行。D6b 组要求同一次执行的两个不同 Call 分别证明原页与追加页，追加页必须由 `inbox_read` 读取，最终只发布一次 NEW。对照时固定模型和推理档位，保留所有失败和未触发样本。
 
 ```sh
 go test -race -count=1 ./builtin/agents/codex ./internal/collaboration/workerlink/... ./cmd/teamx-worker
@@ -971,13 +971,13 @@ TEAMX_REMOTE_MEMBER_REAL=claude-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/priva
 TEAMX_REMOTE_MEMBER_REAL=codex-lark-send TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
 ```
 
-**通知触发办理**还需用户授权下文的双群采集、模型接收和本地留存。使用同一账号和 Codex 0.179.0，第一群必须与发送文件逐项对应。只运行这一条独立任务。先核对两轮采集、目标群选读、另一群未读和草稿原消息，再沿用上面的确认、单次派发与重开核对。未决或失败时保留样本，不自动重跑。
+**通知触发办理**还需用户授权下文的双群采集、模型接收和本地留存。使用同一账号和获准的 Codex 版本（原验收为 0.179.0），第一群必须与发送文件逐项对应。只运行这一条独立任务。先核对两轮采集、目标群选读、另一群未读和草稿原消息，再沿用上面的确认、单次派发与重开核对。未决或失败时保留样本，不自动重跑。
 
 ```sh
 TEAMX_REMOTE_MEMBER_REAL=codex-lark-notification-send TEAMX_LARK_NOTIFICATIONS_INPUT=/absolute/private/codex.json TEAMX_LARK_GROUP_INPUT=/absolute/private/group.json go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberManagedReal$' -timeout=8m
 ```
 
-**[远程成员飞书群通知](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。每端按顺序运行混合选读、仅通知、确认 Room 后重启、确认群消息后重启、禁用订阅。首个失败后停止该端。新会话接手未开放。测试只在隔离 Manager 中指定成员与连接，使用正式来源判断。复验时固定已授权的 CLI 版本，核对 `TEAMX_CODEX_BINARY` 实际指向 Codex 0.179.0，Claude Code 使用 2.1.132。
+**[远程成员飞书群通知](../internal/room/remote_member_lark_real_test.go)**　沿用 D4a 的隔离子 shell 与 D4b 的私有证据目录。下面三种验收分别使用本地 CLI 与受控设备、本地 CLI 与真实模型、真实飞书与真实模型。只运行本次授权的后端，`claude` 和 `codex` 分开运行。真实模式不会回退到本地样本或 DSH 的历史配置。每端按顺序运行混合选读、仅通知、确认 Room 后重启、确认群消息后重启、禁用订阅。首个失败后停止该端。新会话接手未开放。测试只在隔离 Manager 中指定成员与连接，使用正式来源判断。复验时固定已授权的 CLI 版本，核对 `TEAMX_CODEX_BINARY` 实际指向该版本（原验收为 0.179.0），Claude Code 使用 2.1.132。
 
 ```sh
 go test -tags=e2e -count=1 -v ./internal/room -run '^TestRemoteMemberLarkScope$'
@@ -1002,11 +1002,62 @@ TEAMX_REMOTE_MEMBER_REAL=lark-notifications-claude TEAMX_LARK_NOTIFICATIONS_INPU
 
 成本采样独立运行 `TEAMX_WORK_COST=1 go test -tags=integration ./internal/room -run '^TestWorkContinuation(Normal|Shared)PathCost$' -count=1`。区分原子替换次数与磁盘同步次数。该测量不含模型网络和 Session 启动。
 
+### Codex 版本兼容性
+
+先用下节的 `TestMemberPageSamples` 取一次样，保留 `TEAMX_PAGE_SAMPLES`。分别把 `TEAMX_D2B_CODEX` 指向基线和候选版本的原生程序，运行以下命令。固定响应探针从实际安装读取版本，允许先检查尚未准入的 CLI。核对版本日志、运行中追加、重开请求及已知丢失对照。后两条命令分别检查适配器的版本准入、实例报告与连接协议协商，以及受控 Room 行为。测试不使用真实账号或模型。
+
+```sh
+go test -tags=e2e -count=1 -v ./builtin/agents/codex -run '^TestCodex(InboxObservation|MemberPages)$'
+go test -count=1 ./internal/collaboration/workerlink/... ./cmd/teamx-worker
+go test -tags=integration -count=1 ./internal/room -run '^TestRemoteMember(Material.*|ProofContinuation|WorkContinuation|RunningInput|PrivateSelection|PrivateRecovery|NotificationSend|Conversation|V1PendingSession)$'
+```
+
+2026-12-29 在 macOS arm64 上对照 0.179.0 和 0.180.0。每版收件箱 15 项、实际 Room 页重放 10 项通过，包括预期复现截断的用例。另用临时测试和合成账号在收到确认后丢弃应答，分别核对直接交付与主动读取原线程复用、换代、通知原线程续读和草稿回调，每版各 5 项通过。两版都未在本轮调用真实模型或向飞书发送消息。平台授权与派发由本地 CLI 夹具独立验证。升级前结清旧工作，保持附件单独准入，不能据此推断原生线程可跨安装迁移。
+
+实例协商回归覆盖同版本不同能力、旧报告缺少能力字段和旧 Server 严格解码。受控 Room 另验默认实例升级后旧私信保持原工具集，命名实例可接收 PNG、收发 TXT，缺少图片能力的实例仍可续办 TXT。新版本须先做原生复验，再更新适配器和 Worker 的预期矩阵。沿用已有协议时，Server 无需维护 CLI 版本表。
+
+#### Codex 普通私信统一试验
+
+2026-12-29，macOS arm64，Codex CLI 0.180.0。下表记录正式接入前的隔离候选。当前能力见[Codex 成员与协作 Worker](agent-runtime.zh.md#codex-成员与协作-worker)。原生试验使用合成账号、回环固定响应和本机工具回调。Room 试验使用受控 WorkerLink 执行器，保留真实调度、回执、持久化和恢复检查。两部分分别验证，未跑正式装配下的统一私信、真实模型、飞书收发或跨机部署。
+
+| 核对项 | 结果与复验要点 |
+| --- | --- |
+| 交替输入 | 从文本和 PNG 分别起步，同线程交付另一种输入、内联 TXT、工作中追加的文字更正、合成通知和后续文本。逐项核对原生请求正文、图片、调用标识及接收次数。丢失文本或 PNG 确认应答时，重证原页，无重复读取。另验追加确认中断后原线程续办和纯文本换代，共 4 组通过。 |
+| 注册与授权 | 原附件工具集未注册直接读取工具。只补注册时，两页图片后放弃选读通知触发了[工具声明校验](../builtin/agents/codex/inbox.go)。从建线程起固定直接读取的命名空间后，选读、放弃选读各两轮通过。保留工作阶段拒绝读取的校验。TXT 发送仅验到本机回调，未外发。 |
+| 多页与历史 | 同一步连续安排两次直接交付会在首条确认后被拒绝。用已有分页机制，首条带 `More`，第二条确认后才放行，撤权时未发起工作请求。原线程的后续请求仍含历史 PNG，新线程只收到重建的文本。不能靠重放文字恢复附件。 |
+| 追加后中断 | 受控执行器在首条文本、PNG 或 TXT 后追加一条纯文本更正。只保留末页摘要时，两种附件的首条核对均失败。候选分别核对首条和追加页后，三种输入各通过确认前中断、确认后中断、重启、错误调用标识和错误正文摘要五项，共 15 项。 |
+
+**正式接入后的本机复验（2026-12-29）。** 工作树基于 `8a4963d5`，本机记录和临时探针在 `.local/codex-dm-mF3BeWVM/`。以下各层使用不同的替身，结果分开判读。
+
+- **Room 与受控执行器。** 运行下方用例，核对旧创建请求重试、Worker 回退、原件变化、撤权、首条与追加页回执、原线程续选、纯文本换代和未知发布结果。文本、PNG 和 TXT 后追加更正分别复验上述五种中断或错证场景。多页附件和两条通知同时待处理时，首次复验在第二页遇到 `input_page_pending`（`queue.log`、`trace.log`）。首轮未提供选读，停滞检查却重试通知。现在非末页确认后仅结束本次选择，保留通知未读，末页再选读（`queue2.log`）。另用隔离探针在 PNG 确认后更改原件，续办暂停且已读位置、待办均保留。在已发布 TXT 的恢复记录中换入另一附件 ID 时，判为发布结果未知，恢复原 ID 后结清并核对下载内容（`retained.log`）。
+- **原生适配器。** 真实 CLI 0.180.0、合成账号、本地固定响应。分别从文本和图片起步，复验交替输入、追加确认中断、纯文本换代（`native.log`）。原附件工具集重开线程时仍按原注册取页（`legacy.log`）。工具可见性核对实际请求中的 `additional_tools` 以及 TXT 发送、工作阶段拒绝读取的回调（`callback.log`）。早期探针误查顶层字段和沿用无图片断言的失败保存在 `verified-thread.log`、`thread.log`。
+- **Room、Worker 和 CLI 回环。** 使用测试 Room 和 WorkerLink 服务端，构建实际 `teamx-worker`，通过 Go overlay 将 Codex 服务地址指向本机固定响应。四组通过，覆盖同一私信依次发送文本、PNG、TXT 并下载核对回复文件，收到 PNG 后工作中追加更正，以及 TXT、PNG 与两条合成群通知同时到达时选读一条或全不读。末两组分别剩余一条和两条未读。见 `wire.log`、`wire_update.log`、`wire_queue_yes.log`、`wire_queue_no.log`。
+
+```sh
+go test -tags=integration -count=1 ./internal/room -run '^TestRemoteMember(Material|PrivateSelection|PrivateRecovery|ProofContinuation|WorkContinuation|RunningInput|V1Pending)'
+```
+
+本次定向集成、相关竞态检查、架构测试、Web 测试和受影响包的 `go vet` 通过。全仓 `go test ./...` 未通过。`internal/app/collaboration` 和 `internal/room` 均达到默认 10 分钟上限，另有 `TestCollaborationExecutionStopWaitsForSessionAndRenews` 在 Scion 仓库校验时报 `repository_read_failed`。该用例和超时时被打断的 `TestCodeSubmissionDeliveryWorkspaceConflict`、`TestPrivateRemoteCollaboration` 单独复跑均通过。保留 `core.log`、`collaboration_cut.log` 和 `room_cut.log`，整包结果仍未确认。
+
+固定响应只验证指定调用的交付、授权和恢复，无法证明模型会主动选择这些调用。
+
+#### Codex 统一私信真实模型验收
+
+2026-12-29，基于 `19da2ad5` 工作树，macOS arm64，Codex CLI 0.180.0，`gpt-6.3-astra / high`。原生 Codex 与 TeamX 分别识别同一张合成 PNG，均一次答对只出现在像素中的六位数字。TeamX 使用隔离 Room、同机 WorkerLink、实际 `teamx-worker` 和真实模型。Go overlay 只扩展[验收夹具](../internal/room/remote_member_real_test.go)，生产逻辑和模型地址保持原样。每组独立建会，自动协商 `room-materials/v2`。
+
+| 场景 | 结果 | TeamX 执行 / 原生回合 | 原生累计 token（输入 / 其中缓存 / 输出） |
+| --- | --- | --- | --- |
+| 文本、PNG、TXT、请求交付文件 | 同一线程依次答对文本编号、图片数字、TXT 文件名与首尾字段，下载的 `result.txt` 与项目编号逐字节一致，无额外换行。四条消息各确认和发送一次 | 4 / 4 | 76,257 / 65,309 / 143 |
+| 处理图片时追加更正 | 用户要求先核查历史。模型调用 `history_list` 后，夹具在返回查询结果前提交更正。模型用 `inbox_read` 读取一次，首条和更正分别确认，同一工作仅发布更正后的「待核」和正确数字 | 1 / 3 | 52,141 / 43,094 / 189 |
+| 图片与两条合成群通知 | 图片先确认。模型只选读「发布验证群」，准确回复图片数字和该群代号。「值班验证群」仍未读，其代号未出现在原生记录中 | 1 / 3 | 43,573 / 34,570 / 181 |
+
+三组均首轮通过，六次执行全部结清，设备名额归还。WorkerLink 未观察到被拒绝的工具调用、重复取页或重复发布。每组仅一次，追加更正使用受控时机，不能据此推断稳定性、任意时点都能本轮追加或相对旧版的成本变化。未连接真实飞书，未验证跨机或日常部署。本机原生对照、验收代码和日志保存在 `.local/dm-real-CXiiT8XR/`，其中 `native.log` 与 `live.log` 分别记录原生和 TeamX 结果。复跑会消耗模型额度。
+
 ### 普通成员长页正文
 
 验证长页中间的撤回能否进入模型请求。使用真实进程、合成凭据和本机固定响应，无需模型账号。**用例通过也可能表示成功复现正文丢失。** 检查各行的页长、正文匹配、撤回、确认和重开结果，另查 SKIP。没有测试模型能否理解和执行。
 
-[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器取普通和尖括号单条私信、五条私信、群聊五条及中英文混合二十条、运行中追加的实际编码页。群聊分别让撤回落在第一页和第二页。控制字符超长单条首读应分三段，前两段确认后游标保持不变，末段确认后能按序还原原文。远程运行中追加只允许一页，仍应在交接前失败并保留未读。随后用 [Codex 0.179.0](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 在独立目录逐页重放。核对原生证明、工作请求和关停后重开原代次的结果。Room 取样和原生重放各自确认，未覆盖完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取，预期仍会丢失撤回。
+[Room 取样](../internal/room/member_pages_e2e_test.go)通过受控 WorkerLink 执行器取普通和尖括号单条私信、五条私信、群聊五条及中英文混合二十条、运行中追加的实际编码页。群聊分别让撤回落在第一页和第二页。控制字符超长单条首读应分三段，前两段确认后游标保持不变，末段确认后能按序还原原文。远程运行中追加只允许一页，仍应在交接前失败并保留未读。随后用 [所选 Codex](../builtin/agents/codex/member_pages_e2e_test.go) 和 [Claude Code 2.1.132](../builtin/agents/claude/member_pages_e2e_test.go) 在独立目录逐页重放。核对原生证明、工作请求和关停后重开原代次的结果。Room 取样和原生重放各自确认，未覆盖完整设备链路。仅 `forced-read` 把直接交付的五条私信原页强制改走主动读取，预期仍会丢失撤回。
 
 ```sh
 (
