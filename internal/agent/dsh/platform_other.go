@@ -14,3 +14,5 @@ func lockDirectory(string) (*os.File, error) {
 }
 func ownProcess(*exec.Cmd)                {}
 func signalPID(int, syscall.Signal) error { return errors.New("unsupported platform") }
+
+func openCredentialSocket() (*credentialPipe, []*os.File, error) { return nil, nil, ErrUnavailable }

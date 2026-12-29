@@ -133,3 +133,35 @@ func TestCredentialChannelOnlyFillsApprovedReference(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchKeyFollowsOnlyItsMembership(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "generation")
+	if err := saveSearchKey(state, "original"); err != nil {
+		t.Fatal(err)
+	}
+	rotated := filepath.Join(dir, "rotated")
+	if err := saveSearchKey(rotated, "replacement"); err == nil {
+		t.Fatal("overwrote existing key")
+	}
+	if got, err := readSearchKey(rotated); err != nil || got != "original" {
+		t.Fatal("lost key on rotation", err)
+	}
+	other := filepath.Join(t.TempDir(), "generation")
+	if got, err := readSearchKey(other); err != nil || got != "" {
+		t.Fatal("credential crossed membership", err)
+	}
+	path := filepath.Join(dir, searchKeyFile)
+	if err := os.Symlink(path, filepath.Join(filepath.Dir(other), searchKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSearchKey(other); err == nil {
+		t.Fatal("followed linked key")
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSearchKey(state); err == nil {
+		t.Fatal("accepted non-private key")
+	}
+}

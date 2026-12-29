@@ -197,13 +197,15 @@ func (f *Factory) Identify(r agent.ExecutionRequest) (agent.ExecutionIdentity, e
 		// Bind the grant to the verified service CLI role across upgrades.
 		// Reconstruct the previous policy only by removing that one grant.
 		material := struct {
-			Binding       agent.ExecutionBinding
-			Policy        policy
-			ServiceCLI    bool   `json:",omitempty"`
-			WebSupervisor string `json:",omitempty"`
+			Binding        agent.ExecutionBinding
+			Policy         policy
+			ServiceCLI     bool   `json:",omitempty"`
+			WebSupervisor  string `json:",omitempty"`
+			CredentialHost string `json:",omitempty"`
 		}{Binding: r.Binding, Policy: effective}
 		if effective.web {
-			material.WebSupervisor = digest([]byte(networkSupervisor))
+			material.WebSupervisor = digest([]byte(effective.supervisor()))
+			material.CredentialHost = effective.credentialHost
 		}
 		if f.serviceCLI != "" && !r.Binding.Probe {
 			reads := material.Policy.Filesystem.AllowRead
@@ -260,9 +262,8 @@ func (f *Factory) Start(ctx context.Context, r agent.ExecutionRequest, failed fu
 		return nil, err
 	}
 	p, err := f.native.Start(ctx, command, failed)
-	for _, file := range command.Files {
-		_ = file.Close()
-	}
+	// launch owns the config, the caller owns any additional channel.
+	_ = command.Files[0].Close()
 	if p == nil {
 		release()
 		return nil, err

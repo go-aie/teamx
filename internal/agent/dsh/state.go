@@ -267,12 +267,13 @@ func checkResumeConfig(opts *Options, ref reference) error {
 	if err != nil {
 		return err
 	}
-	files := map[string][]byte{"AGENTS.md": []byte(opts.Instructions), "cordis.patch.yml": append(patch, '\n')}
+	files := map[string][]byte{filepath.Join("home", "AGENTS.md"): []byte(opts.Instructions), filepath.Join("home", "cordis.patch.yml"): append(patch, '\n')}
 	if opts.credentialBridge {
-		files["credential_bridge.mjs"] = credentialPlugin
+		name, body := credentialModule(*opts)
+		files[name] = body
 	}
 	for name, expected := range files {
-		f, err := os.Open(filepath.Join(dir, "home", name))
+		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
 			return fmt.Errorf("%w: missing backend configuration", ErrRecoveryUnsupported)
 		}
@@ -382,11 +383,6 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 		}
 	}
 	opts.credentialBridge = supportsCredentials(*opts)
-	if opts.credentialBridge {
-		if err := os.WriteFile(filepath.Join(dir, "home", "credential_bridge.mjs"), credentialPlugin, 0600); err != nil {
-			return nil, ref, err
-		}
-	}
 	if err := os.WriteFile(filepath.Join(dir, "home", "AGENTS.md"), []byte(opts.Instructions), 0600); err != nil {
 		return nil, ref, err
 	}
@@ -402,6 +398,12 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 			}
 		}
 		if err := os.WriteFile(filepath.Join(dir, "input_bridge.mjs"), inputBridgePlugin, 0600); err != nil {
+			return nil, ref, err
+		}
+	}
+	if opts.credentialBridge {
+		name, body := credentialModule(*opts)
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
 			return nil, ref, err
 		}
 	}
@@ -427,10 +429,14 @@ func profile(opts Options) []map[string]any {
 		}
 	}
 	if opts.credentialBridge {
-		patches = append(patches,
-			map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(opts.StateDir), "member-credentials.yaml")}},
-			map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(opts.StateDir, "home", "credential_bridge.mjs")}}},
-		)
+		name, _ := credentialModule(opts)
+		if sandboxCredentials(opts) {
+			// A workspace .env must not redirect the member's search key.
+			patches = append(patches, map[string]any{"id": "web-search-deepseek", "config": map[string]any{"baseURL": "https://" + searchHost + "/anthropic/v1"}})
+		} else {
+			patches = append(patches, map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(opts.StateDir), "member-credentials.yaml")}})
+		}
+		patches = append(patches, map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(opts.StateDir, name)}}})
 	}
 	if opts.InputBridge {
 		patches = append(patches,

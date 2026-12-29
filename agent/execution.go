@@ -13,6 +13,8 @@ type ExecutionBinding struct {
 	MemberIdentity
 	Generation string
 	Probe      bool
+	// Direct is a host admission fact. Only granted capabilities affect the policy identity.
+	Direct bool `json:"-"`
 }
 
 // ExecutionIdentity deliberately separates implementation bytes from the
@@ -36,6 +38,7 @@ type ExecutionRequest struct {
 	Args, Environment               []string
 	Binding                         ExecutionBinding
 	Files                           []*os.File
+	CredentialHost                  string   // dedicated duplex channel for an already permitted HTTPS host
 	EnvironmentKeys                 []string // exact credential variable names authorized for this acquisition
 	Endpoints                       []string // exact model and authenticated callback URLs, without headers
 	Supervised                      bool     // seal steady supervisor/bridge processes at Ready

@@ -125,6 +125,12 @@ func TestRunningInputRequiresVerifiedInstalledEntry(t *testing.T) {
 	}
 }
 
+type credentialExecution struct{ alternateExecution }
+
+func (*credentialExecution) SupportsCredentialChannel(host string) bool {
+	return host == "api.deepseek.com"
+}
+
 func TestRunningInputPackagedLauncher(t *testing.T) {
 	root := t.TempDir()
 	entry := filepath.Join(root, "runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
@@ -168,6 +174,18 @@ func TestRunningInputPackagedLauncher(t *testing.T) {
 	opts.Execution = &alternateExecution{}
 	if supportsCredentials(opts) {
 		t.Fatal("unexpected file descriptors on alternate execution")
+	}
+	opts.Execution = &credentialExecution{}
+	if supportsCredentials(opts) {
+		t.Fatal("sandbox group received private channel")
+	}
+	opts.ExecutionBinding.Direct = true
+	if !supportsCredentials(opts) {
+		t.Fatal("private sandbox channel unavailable")
+	}
+	opts.ExecutionBinding.Probe = true
+	if supportsCredentials(opts) {
+		t.Fatal("probe received private channel")
 	}
 	if err := os.WriteFile(binary, append(launcher, []byte("\n# modified\n")...), 0700); err != nil {
 		t.Fatal(err)

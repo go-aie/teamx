@@ -168,7 +168,9 @@ allowed_domains = ["docs.example.com", "api.deepseek.com"]
 
 只有 `allowlist` 可以填写 `allowed_domains`。额外访问经 SRT 代理，限域名的 TCP 80、443 端口。直接 IP、回环、内网地址和宿主网卡地址不在额外授权内。客户端需要支持代理。策略不限制 HTTP 方法或路径，不能用来授予只读权限。
 
-模型和 TeamX 回调仍需单独登记 `--srt-endpoint`。模型探测、平台命令和仓库命令不继承额外授权。开放域名可以让 DSH 的 `web_fetch` 读取相应网页，`web_search` 仍需可用的搜索服务和凭据。SRT 暂不支持私信凭据卡片。
+模型和 TeamX 回调仍需单独登记 `--srt-endpoint`。模型探测、平台命令和仓库命令不继承额外授权。开放域名可以让 DSH 的 `web_fetch` 读取相应网页，`web_search` 仍需可用的搜索服务和凭据。
+
+使用 DSH [私信凭据卡片](conversations.zh.md#为-dsh-联网搜索配置凭据)配置搜索时，对话模型需使用独立的 `OPENAI_API_KEY`，网络策略需为 `public`，或在 `allowlist` 中明确列出 `api.deepseek.com`。填写卡片不会扩大网络权限。升级前未启用凭据卡的会话需轮换后才能使用。
 
 **修改策略前先安排会话切换。** 服务重启后读取新配置。有效授权发生变化时，旧会话无法按新策略直接恢复。需要保留私有上下文时请维持原配置，否则可在结清原任务后[显式轮换会话](agent-runtime.zh.md#正常恢复与显式轮换)。轮换不迁移私有上下文。无需修改安装登记或 SRT 描述文件。
 

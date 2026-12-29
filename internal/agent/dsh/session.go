@@ -140,7 +140,11 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	}
 	req := executionRequest(opts, append(append([]string(nil), opts.BinaryArgs...), "--profile", "acp"))
 	if opts.credentialBridge {
-		s.credentials, req.Files, err = openCredentialPipe()
+		if req.CredentialHost != "" {
+			s.credentials, req.Files, err = openCredentialSocket()
+		} else {
+			s.credentials, req.Files, err = openCredentialPipe()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -177,6 +181,16 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	}
 	if init.ProtocolVersion != 1 || len(init.AuthMethods) != 0 {
 		return nil, errors.New("unsupported ACP version or authentication requirement")
+	}
+	if req.CredentialHost != "" {
+		stage = "member credential setup"
+		value, err := readSearchKey(opts.StateDir)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.exchangeCredential(handshakeCtx, value); err != nil {
+			return nil, err
+		}
 	}
 	s.supportsImage = init.AgentCapabilities.PromptCapabilities.Image
 	if len(opts.MCPServers) > 0 && !init.AgentCapabilities.MCPCapabilities.HTTP {

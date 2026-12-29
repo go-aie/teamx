@@ -30,3 +30,25 @@ func lockDirectory(dir string) (*os.File, error) {
 
 func ownProcess(cmd *exec.Cmd)                       { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
 func signalPID(pid int, signal syscall.Signal) error { return syscall.Kill(pid, signal) }
+
+// An unnamed socket cannot be reopened as a pipe through a descendant's
+// filesystem. Only the DSH parent owns the child end after sandbox startup.
+func openCredentialSocket() (*credentialPipe, []*os.File, error) {
+	syscall.ForkLock.RLock()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(pair[0])
+		syscall.CloseOnExec(pair[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := syscall.SetNonblock(pair[0], true); err != nil {
+		syscall.Close(pair[0])
+		syscall.Close(pair[1])
+		return nil, nil, err
+	}
+	host := os.NewFile(uintptr(pair[0]), "credential-host")
+	return &credentialPipe{send: host, receive: host}, []*os.File{os.NewFile(uintptr(pair[1]), "credential-child")}, nil
+}

@@ -32,13 +32,14 @@ func (p filesystemPolicy) MarshalJSON() ([]byte, error) {
 }
 
 type policy struct {
-	web        bool
-	routes     []endpointRoute
-	Network    networkPolicy    `json:"network"`
-	Filesystem filesystemPolicy `json:"filesystem"`
-	BwrapPath  string           `json:"bwrapPath"`
-	SocatPath  string           `json:"socatPath"`
-	Ripgrep    struct {
+	web            bool
+	credentialHost string
+	routes         []endpointRoute
+	Network        networkPolicy    `json:"network"`
+	Filesystem     filesystemPolicy `json:"filesystem"`
+	BwrapPath      string           `json:"bwrapPath"`
+	SocatPath      string           `json:"socatPath"`
+	Ripgrep        struct {
 		Command string `json:"command"`
 	} `json:"ripgrep"`
 	EnableWeakerNestedSandbox    bool `json:"enableWeakerNestedSandbox"`
@@ -238,6 +239,12 @@ func (f *Factory) policy(r agent.ExecutionRequest) (policy, error) {
 	if !b.Probe && !versionOnly {
 		f.network.apply(&p)
 	}
+	if r.CredentialHost != "" {
+		if !b.Direct || !p.web || !f.SupportsCredentialChannel(r.CredentialHost) || credentialSupervisor == networkSupervisor {
+			return p, errors.New("SRT credential channel unavailable")
+		}
+		p.credentialHost = r.CredentialHost
+	}
 	p.Network.AllowedDomains = sortedUnique(p.Network.AllowedDomains)
 	for _, path := range []string{workspace, filepath.Join(state, "home"), filepath.Join(state, "agents"), filepath.Join(state, "tmp")} {
 		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, path)
@@ -265,6 +272,10 @@ func (f *Factory) launch(r agent.ExecutionRequest, check bool, supervisorTemp ..
 		if err := os.MkdirAll(filepath.Join(r.StateDir, "tmp"), 0700); err != nil {
 			return r, err
 		}
+	}
+	if (p.credentialHost == "" && len(r.Files) != 0) ||
+		(p.credentialHost != "" && (len(r.Files) != 1 || r.Files[0] == nil)) {
+		return r, errors.New("unexpected SRT control channels")
 	}
 	config := struct {
 		Runtime string
@@ -320,10 +331,7 @@ func (f *Factory) launch(r agent.ExecutionRequest, check bool, supervisorTemp ..
 	if len(supervisorTemp) > 0 {
 		env = append(env, "TMPDIR="+supervisorTemp[0])
 	}
-	script := supervisor
-	if p.web {
-		script = networkSupervisor
-	}
+	script := p.supervisor()
 	return agent.ExecutionRequest{BinaryPath: f.config.Node.Path, Args: []string{"--input-type=module", "-e", script},
-		Environment: env, Workspace: r.Workspace, StateDir: r.StateDir, Binding: r.Binding, Files: []*os.File{file}, Supervised: !check, RelayExecutables: []string{f.config.Socat.Path}}, nil
+		Environment: env, Workspace: r.Workspace, StateDir: r.StateDir, Binding: r.Binding, Files: append([]*os.File{file}, r.Files...), Supervised: !check, RelayExecutables: []string{f.config.Socat.Path}}, nil
 }
