@@ -113,8 +113,8 @@ func TestSpacesBrowserSwitchAndTabs(t *testing.T) {
  await createSpace();
  await page.getByRole('dialog',{name:'新建空间',exact:true}).waitFor();
  const creation=page.getByRole('dialog',{name:'新建空间',exact:true});
- assert.equal(await creation.locator('.space-hint:not(.space-note)').textContent(),'优先沿用当前空间的默认模型，平台连接需单独配置。');
- assert.equal(await creation.locator('.space-note').textContent(),'飞书仅默认空间可用。');
+ assert.equal(await creation.locator('.space-hint').textContent(),'优先沿用当前空间的默认模型，平台连接需单独配置。');
+ assert.doesNotMatch(await creation.innerText(),/飞书仅默认空间可用/);
  for(const width of [1280,390,320]){
   await viewport(width);
   assert.equal(await creation.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
@@ -171,6 +171,11 @@ func TestSpacesBrowserSwitchAndTabs(t *testing.T) {
  await page.unroute('**/v1/spaces');
  await page.getByRole('button',{name:'核对并继续',exact:true}).click();
  await page.locator('#model-form').waitFor();await spaceControls(page);
+ assert.equal(await page.locator('#access-header #space-trigger').isVisible(),true);
+ assert.equal(await page.locator('.brand:visible, #space-create, #space-settings').count(),0);
+ await page.locator('#space-trigger').press('ArrowDown');
+ assert.equal(await page.locator('#space-menu [data-space-id="'+a+'"]').isVisible(),true);
+ await page.keyboard.press('Escape');
  const b=await page.locator('#space-trigger').getAttribute('data-space-id');assert.notEqual(a,b);
  assert.equal(b,lostRequest.request_id);assert.equal((await record(b)).name,'Work corrected');assert.ok(page.url().includes('/s/'+b+'/'));
  await page.locator('#base-url').fill('https://example.invalid/v1');await page.locator('#model-id').fill('controlled-b');await page.locator('#api-key').fill('synthetic-private-b-key');

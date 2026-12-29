@@ -91,6 +91,7 @@
   transition:border-color var(--motion-fast),box-shadow var(--motion-fast);
 }
 .field-control::placeholder { color:var(--muted); opacity:1; }
+:where(#model-form,#model-edit-form) .field-control::placeholder { color:#707870; }
 .field-control:hover:not(:disabled):not(:read-only),select.field-control:hover:not(:disabled) { border-color:var(--muted); }
 .field-control:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
 .field-control[aria-invalid="true"] { border-color:var(--danger); }
@@ -98,10 +99,12 @@
 input[type="checkbox"],input[type="radio"] { accent-color:var(--accent); }
 select.field-control {
   appearance:none;
+  align-items:center;
   padding-right:36px;
-  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
-  background-position:right 18px center,right 14px center;
-  background-size:4px 4px;
+  background-image:linear-gradient(45deg,transparent 39%,var(--muted) 41% 59%,transparent 61%),
+                   linear-gradient(135deg,transparent 39%,var(--muted) 41% 59%,transparent 61%);
+  background-position:right 19px center,right 13px center;
+  background-size:6px 6px;
   background-repeat:no-repeat;
   text-overflow:ellipsis;
 }

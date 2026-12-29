@@ -55,10 +55,15 @@ test("Space document routes and storage stay fixed across other tabs and locatio
   } finally { globalThis.fetch = previousFetch; if (previous === undefined) delete globalThis.location; else globalThis.location = previous; }
 });
 
-test("Disabled or undeclared Space management stays absent while scoped capabilities initialize", async () => {
+test("Space routing and capabilities initialize even when the picker is unnecessary or unavailable", async () => {
   const source = await readFile(new URL("../assets/space-context.mjs", import.meta.url), "utf8");
   const a = "a".repeat(32), b = "b".repeat(32);
-  for (const management of [false, undefined]) for (const canCreate of [true, false]) {
+  for (const {management, canCreate = true, setup, otherStatus = "active"} of [
+    {management:false}, {management:false,canCreate:false},
+    {management:undefined}, {management:undefined,canCreate:false},
+    {management:true,setup:true,otherStatus:null},
+    {management:true,setup:true,otherStatus:"suspended"},
+  ]) {
     const brand = {href:"/"}, computer = {disabled:false}, requests = [];
     const capabilities = {computer:false,lark:false,gitlab:true,gitlab_application_management:false,space_management:management};
     const context = {
@@ -69,11 +74,13 @@ test("Disabled or undeclared Space management stays absent while scoped capabili
       },
       fetch:async (url, options) => {
         requests.push([url,options.method || "GET"]);
-        return {ok:true,json:async()=>({can_create:canCreate,default_space_id:a,spaces:[{id:a,name:"默认空间",capabilities:{}},{id:b,name:"工作",capabilities}]})};
+        const spaces = [{id:b,name:"工作",status:"active",runtime_state:"setup_required",capabilities}];
+        if (otherStatus) spaces.push({id:a,name:"默认空间",status:otherStatus,runtime_state:"ready"});
+        return {ok:true,json:async()=>({can_create:canCreate,default_space_id:spaces.length === 1 ? b : a,spaces})};
       },
     };
     vm.runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nglobalThis.api = {mountSpacePicker,spaceCapabilities,spaceURL};", context);
-    await context.api.mountSpacePicker();
+    await context.api.mountSpacePicker(setup ? {switchOnlyIn:{}} : undefined);
     assert.deepEqual(requests,[["/v1/spaces","GET"]]);
     assert.deepEqual(context.api.spaceCapabilities(),capabilities);
     assert.equal(context.api.spaceURL("/v1/rooms"),`/s/${b}/v1/rooms`);

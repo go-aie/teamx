@@ -88,7 +88,7 @@ export function spaceAfterArchive(directory, archivedID) {
   }
   return "";
 }
-export async function mountSpacePicker() {
+export async function mountSpacePicker({switchOnlyIn} = {}) {
   if (picker) return;
   let result;
   try { const response = await fetch("/v1/spaces", {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(5000)}); if (!response.ok) return; result = await response.json(); } catch { return; }
@@ -105,6 +105,7 @@ export async function mountSpacePicker() {
     const tab = document.getElementById("settings-tab-computer"); if (tab) { tab.disabled = true; tab.title = "当前会话不支持电脑"; }
   }
   if (capabilities.space_management !== true || result.can_create !== true || picker) return;
+  if (switchOnlyIn && !result.spaces.some(space => space.id !== id && spaceCanEnter(space))) return;
   picker = document.createElement("div"); picker.className = "space-picker";
   // Existing installations may still have the original default name. Keep
   // explicit user renames, while presenting the original default as TeamX.
@@ -134,20 +135,13 @@ export async function mountSpacePicker() {
     }
   }
   renderOptions();
-  const actions = document.createElement("div"); actions.className = "space-menu-actions"; actions.setAttribute("role", "group"); actions.setAttribute("aria-label", "空间操作");
-  function menuAction(key, text, icon) {
-    const action = document.createElement("button"); action.id = key; action.type = "button"; action.className = "space-menu-item";
-    const label = document.createElement("span"); label.textContent = text;
-    action.append(icon, label); action.tabIndex = -1; action.setAttribute("role", "menuitem"); action.setAttribute("aria-haspopup", "dialog"); actions.append(action); return action;
+  menu.append(options); document.body.append(menu);
+  if (switchOnlyIn) switchOnlyIn.prepend(picker);
+  else {
+    const brand = document.querySelector(".room-rail-header .brand");
+    if (brand) { picker.id = brand.id; brand.replaceWith(picker); }
+    else document.querySelector("main")?.append(picker);
   }
-  const button = menuAction("space-settings", "管理空间", createSettingsIcon(document));
-  const create = menuAction("space-create", "新建空间", createPlusIcon(document));
-  const feedback = document.createElement("span"); feedback.className = "space-feedback"; feedback.setAttribute("role", "status");
-  feedback.setAttribute("aria-live", "polite");
-  menu.append(options, actions, feedback); document.body.append(menu);
-  const brand = document.querySelector(".room-rail-header .brand");
-  if (brand) { picker.id = brand.id; brand.replaceWith(picker); }
-  else document.querySelector("main")?.append(picker);
   function updateName() {
     nameLabel.textContent = spaceName(current);
     trigger.title = spaceName(current); trigger.setAttribute("aria-label", `${spaceName(current)} · 切换空间`);
@@ -189,6 +183,19 @@ export async function mountSpacePicker() {
   }, true);
   window.addEventListener("resize", () => { if (menu.matches(":popover-open")) positionMenu(); });
   document.getElementById("toggle-rooms")?.addEventListener("click", () => closeMenu());
+
+  if (switchOnlyIn) return;
+  const actions = document.createElement("div"); actions.className = "space-menu-actions"; actions.setAttribute("role", "group"); actions.setAttribute("aria-label", "空间操作");
+  function menuAction(key, text, icon) {
+    const action = document.createElement("button"); action.id = key; action.type = "button"; action.className = "space-menu-item";
+    const label = document.createElement("span"); label.textContent = text;
+    action.append(icon, label); action.tabIndex = -1; action.setAttribute("role", "menuitem"); action.setAttribute("aria-haspopup", "dialog"); actions.append(action); return action;
+  }
+  const button = menuAction("space-settings", "管理空间", createSettingsIcon(document));
+  const create = menuAction("space-create", "新建空间", createPlusIcon(document));
+  const feedback = document.createElement("span"); feedback.className = "space-feedback"; feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
+  menu.append(actions, feedback);
 
   function makeDialog(heading, key, submitText, withName = true) {
     const dialog = document.createElement("dialog"); dialog.className = "space-dialog"; dialog.setAttribute("aria-labelledby", `${key}-title`);

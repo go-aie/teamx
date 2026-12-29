@@ -142,7 +142,7 @@ async function showSession() {
     if (generation !== setupRead) return;
     if (sessionController?.restore(session)) return;
     operator=session.operator;
-    await mountSpacePicker();
+    await mountSpacePicker({switchOnlyIn:$("access-header")});
     mountSpaceReset();
     loginEnabled=session.login_enabled !== false;
     const nextKey=JSON.stringify(["teamx.setup-draft",session.installation_id || location.origin,operator]);
@@ -154,6 +154,7 @@ async function showSession() {
     if (error.status !== 401 && requestID) { showSetupProgress("unknown"); void poll(); return; }
     document.title = "TeamX · 登录";
     const entering = $("login").hidden || $("login-form").hidden;
+    $("space-menu")?.hidePopover();
     $("login").hidden=false; $("logout").hidden=true; $("model").hidden=true; $("api-key").value="";
     try {
       const method=await request("/v1/access/method");

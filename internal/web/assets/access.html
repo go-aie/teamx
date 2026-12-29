@@ -2,7 +2,10 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TeamX · 登录</title><link rel="icon" type="image/svg+xml" href="/ui/brand-mark.svg"><link rel="stylesheet" href="/ui/access.css"><script type="module" src="/ui/access.mjs"></script><link rel="stylesheet" href="/ui/styles/spaces.css"></head>
 <body><main>
+<header id="access-header">
 <a class="brand" href="/" aria-label="TeamX 首页"><img class="brand-mark" src="/ui/brand-mark.svg" width="48" height="50" alt=""><span>TeamX</span></a>
+<button id="logout" class="text-button" type="button" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 7l5 5-5 5M8 12h11"/></svg>退出登录</button>
+</header>
 <section id="login" aria-label="登录 TeamX">
 <form id="sso-login-form" class="login-form" method="post" action="/v1/access/sso/login" hidden><button id="sso-login-submit" class="primary" type="submit">使用 OpenCSG 登录</button></form>
 <form id="login-form" class="login-form" method="post" action="/v1/access/login" autocomplete="on" hidden>
@@ -24,23 +27,23 @@
   </div>
   <h1 id="setup-title">设置模型</h1>
   <div id="setup-editor">
-  <p class="setup-intro">填写模型服务的连接信息，验证后即可开始对话。</p>
+  <p class="setup-intro">填写连接信息，验证后即可开始对话。</p>
   <button id="reload-model-draft" class="text-button" type="button" hidden>放弃旧草稿，重新填写</button>
   <form id="model-form" autocomplete="off">
     <div class="setup-field">
       <label for="protocol">接口协议</label>
       <select id="protocol" class="field-control" aria-describedby="protocol-help protocol-error"><option value="openai-completions">OpenAI 兼容</option><option value="deepseek-messages">DeepSeek Messages</option></select>
       <p id="protocol-error" class="field-error" hidden></p>
-      <p id="protocol-help" class="field-hint">按服务商文档选择，OpenAI 兼容接口使用默认选项。</p>
+      <p id="protocol-help" class="field-hint"></p>
     </div>
     <div class="setup-field">
       <label for="base-url">接口地址 <span class="label-detail">Base URL</span></label>
-      <input id="base-url" class="field-control" type="url" placeholder="填写服务商提供的 API 地址" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="base-url-error">
+      <input id="base-url" class="field-control" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="base-url-error">
       <p id="base-url-error" class="field-error" hidden></p>
     </div>
     <div class="setup-field">
       <label for="model-id">模型 ID</label>
-      <input id="model-id" class="field-control" placeholder="填写服务商提供的模型标识" required maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="model-id-error">
+      <input id="model-id" class="field-control" placeholder="输入服务商提供的模型 ID" required maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="model-id-error">
       <p id="model-id-error" class="field-error" hidden></p>
     </div>
     <div class="setup-field">
@@ -109,8 +112,5 @@
   </details>
 </section>
 <p id="feedback" role="status" aria-live="polite" tabindex="-1"></p>
-<div class="access-actions">
-  <button id="retry-migration" class="text-button" type="button" hidden>重试迁移</button>
-  <button id="logout" class="text-button" type="button" hidden>退出登录</button>
-</div>
+<button id="retry-migration" class="text-button" type="button" hidden>重试迁移</button>
 </main></body></html>

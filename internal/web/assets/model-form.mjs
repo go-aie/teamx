@@ -44,6 +44,8 @@ export function fillModelParameters($, model = {}) {
 }
 export function syncModelProtocol($) {
   const completions = $("protocol").value === "openai-completions";
+  $("protocol-help").textContent = completions ? "使用 OpenAI 兼容接口时，保留默认选项。" : "请确认接口支持 DeepSeek Messages。";
+  $("base-url").placeholder = completions ? "例如 https://api.example.com/v1" : "留空使用默认地址";
   $("developer-compat").hidden = !completions;
   $("protocol-note").hidden = completions;
   if (!completions) $("developer-role").value = "";
