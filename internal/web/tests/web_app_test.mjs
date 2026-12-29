@@ -763,7 +763,7 @@ test("conversation timestamps remain separate from exceptional runtime and manag
   assert.equal(choice().children[2].children[0].textContent,"房间已创建");
   for(const [state,label] of [
     [{runtime_status:"opening"},"正在打开…"],
-    [{runtime_status:"failed",runtime_error:"backend unavailable"},"运行受阻 · backend unavailable"],
+    [{runtime_status:"failed",runtime_error:"backend unavailable"},"暂时不可用"],
     [{runtime_status:"ready",runtime_error:"",busy:true},"会话操作进行中…"],
     [{busy:false,summary_status:"unavailable"},"会话摘要暂不可用"],
     [{busy:false,status:"creating"},"创建待完成 · 可重试原创建请求"],
@@ -989,7 +989,9 @@ test("duplicate clicks and failed opening preserve the current running room", as
   api.opens.set(activate.open_id, { ...activate, status: "failed", error: "assembly failed" });
   await ui.refresh();
   assert.equal(ui.el("room-name").textContent, "A");
-  assert.match(ui.el("management-notice").textContent, /assembly failed/);
+  assert.equal(ui.el("management-notice").textContent, "暂时无法打开该会话，历史消息已保留。");
+  assert.equal(ui.el("open-details").hidden, false);
+  assert.equal(ui.el("open-error").textContent, "assembly failed");
   assert.equal(api.catalog.rooms.length, 2);
 });
 
@@ -1052,7 +1054,9 @@ test("opening response loss and reload keep the original open_id without replay"
   assert.equal(retried.open_id, original.open_id);
   assert.equal(retried.service_epoch, "restarted-manager");
   assert.equal(reload.el("room-name").textContent, "A");
-  assert.match(reload.el("management-notice").textContent, /interrupted operation/);
+  assert.equal(reload.el("management-notice").textContent, "暂时无法打开该会话，历史消息已保留。");
+  assert.equal(reload.el("open-details").hidden, false);
+  assert.equal(reload.el("open-error").textContent, "interrupted operation");
 });
 
 test("creation selects only a team and an empty team catalog explains configuration", async () => {
@@ -3012,7 +3016,9 @@ test("another room's lifecycle operation and runtime failure leave this tab usab
   api.catalog.rooms[0].runtime_error = "A cleanup incomplete"; delete api.catalog.rooms[0].service;
   await b.refresh();
   assert.equal(b.el("send").disabled, false);
-  assert.match(elementText(b.el("room-list").children.find(row => row.children[0].children[0].textContent === "A").children[0].children[2]), /A cleanup incomplete/);
+  const detail = elementText(b.el("room-list").children.find(row => row.children[0].children[0].textContent === "A").children[0].children[2]);
+  assert.match(detail, /暂时不可用/);
+  assert.doesNotMatch(detail, /A cleanup incomplete/);
 });
 
 test("duplicate open clicks still enter the completed room, and a reload preserves a newer selection", async () => {
@@ -3612,6 +3618,7 @@ for (const [name, reset, exhausted] of [["paused", false, false], ["budget", fal
     const hint = ui.el("agent-enable-hint");
     assert.equal(hint.hidden, !reset && !exhausted);
     assert.equal(hint.textContent.includes("重置会话，清除私有上下文"), reset);
+    assert.equal(hint.textContent.includes("聊天记录和工作文件会保留"), reset);
     assert.equal(hint.textContent.includes("追加 7 回合"), exhausted);
     const button = ui.el("agent-actions").children[0];
     assert.equal(button.textContent, "启用"); assert.equal(button.disabled, false);

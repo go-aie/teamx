@@ -56,7 +56,8 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   }
 
   function conversationVisibilityChanged() {
-    const outside = !state.info || compactViewport(window) && layoutUI.roomsPanelOpen();
+    // Manager-backed history has no Room service to read or confirm receipts.
+    const outside = !state.info || roomsUI.failedDirect() || compactViewport(window) && layoutUI.roomsPanelOpen();
     if (outside) { if (visit) leaveConversation(); return; }
     if (!visit || visit.key !== readingKey()) {
       leaveConversation();
@@ -822,14 +823,14 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   let platformSuggestionKey="";
   function renderEmptyConversation(direct) {
     const availability = roomsUI.conversationAvailability();
-    $("retry-room-open").hidden = !availability?.retry;
+    const retry = $("retry-room-open");
+    retry.hidden = !availability?.retry;
+    retry.textContent = availability?.pending ? "重试确认" : "重新连接";
     const history = roomsUI.failedDirect() && state.messages.size > 0;
-    $("room-recovery").hidden = !availability || !history && !availability.retry;
-    const detail = $("room-recovery-detail");
-    const previousShutdown = availability?.message?.startsWith("previous Room shutdown requires inspection");
-    detail.textContent = history && availability ? previousShutdown
-      ? "上次会话未正常关闭，已保留消息。请重试打开。" : availability.title + " · " + availability.message : "";
-    detail.title = history && previousShutdown ? availability.message : "";
+    $("room-recovery").hidden = !availability || !history && !availability.retry && !availability.details;
+    $("room-recovery-detail").textContent = history && availability
+      ? (availability.message ? availability.title + "，" + availability.message : availability.title) : "";
+    roomsUI.renderOpenDetails("room-recovery", availability?.details);
     const suggestions = $("direct-suggestions");
     const hidden = !!availability || !direct || !state.info || state.messages.size > 0;
     if (suggestions.hidden !== hidden) suggestions.hidden = hidden;

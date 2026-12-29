@@ -869,6 +869,23 @@ textarea::placeholder {
 .notice a {
   text-decoration:underline;
 }
+#room-recovery:not([hidden]) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 12px;
+}
+#room-recovery-detail:empty { display:none; }
+#room-recovery-details { min-width:0; }
+#open-details summary, #room-recovery-details summary { cursor:pointer; }
+#room-recovery-details[open] { flex-basis:100%; }
+#open-error, #room-recovery-error {
+  max-height:20vh;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  user-select:text;
+}
 
 .attachment-strip { position:relative; grid-column:1 / -1; grid-row:2; min-width:0; }
 .attachment-drafts { display:flex; flex-wrap:nowrap; align-items:flex-start; gap:10px; min-width:0; max-height:clamp(200px,40dvh,260px); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; padding:6px; }

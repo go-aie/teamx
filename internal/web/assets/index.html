@@ -40,6 +40,7 @@
         <div id="room-list"></div>
         <section id="management-feedback" class="management-feedback" aria-label="会话操作状态" hidden>
           <div id="management-notice" class="management-notice" role="status" hidden></div>
+          <details id="open-details" class="management-notice" hidden><summary>查看详情</summary><div id="open-error"></div></details>
           <div class="management-actions">
             <button id="retry-management" class="secondary-button button-compact" type="button" hidden>重试</button>
             <button id="dismiss-management" class="text-button button-compact" type="button" hidden>关闭提示</button>
@@ -121,9 +122,13 @@
       <div id="review-notice" class="notice" role="status" hidden></div>
       <div id="human-read-notice" class="notice" role="status" hidden></div>
       <div id="restart-notice" class="notice" role="status" hidden></div>
-      <div id="room-recovery" class="notice" role="status" hidden>
-        <span id="room-recovery-detail"></span>
-        <button id="retry-room-open" type="button" class="secondary-button button-compact" hidden>重试打开</button>
+      <div id="room-recovery" class="notice" hidden>
+        <span id="room-recovery-detail" role="status"></span>
+        <button id="retry-room-open" type="button" class="secondary-button button-compact" hidden>重新连接</button>
+        <details id="room-recovery-details" hidden>
+          <summary>查看详情</summary>
+          <div id="room-recovery-error"></div>
+        </details>
       </div>
       <div id="timeline-wrap" class="timeline-wrap">
         <div id="timeline" class="timeline" tabindex="0" aria-label="消息记录">

@@ -484,7 +484,7 @@ export async function createApp(overrides = {}) {
           await resources.messages.refresh();
           if (!currentView(version)) return;
           syncFailureSince = null; state.connected = false;
-          $("connection").textContent = roomsUI.failedDirect(room) ? "私信运行受阻 · 仅可查看历史" : workspaceUI.workspaceView?.data?.directory_error
+          $("connection").textContent = roomsUI.failedDirect(room) ? "仅可查看历史消息" : workspaceUI.workspaceView?.data?.directory_error
             ? "工作目录不可用 · 可查看历史并修复目录" : "Workspace 设置待完成 · 可查看历史";
           membersUI.activity.close(); $("activity-dialog").close(); membersUI.renderMembers();
           round.viewReady = true;
@@ -502,7 +502,7 @@ export async function createApp(overrides = {}) {
           version = viewVersion;
           $("room-name").textContent = room?.name || "选择或新建会话";
           document.title = `${$("room-name").textContent} · TeamX`;
-          $("connection").textContent = room ? (room.runtime_error ? `运行受阻 · ${room.runtime_error}` : `点击${roomsUI.conversationType(room)}打开`) : "已连接 · 尚未选择会话";
+          $("connection").textContent = room ? (room.runtime_error ? "暂时不可用" : `点击${roomsUI.conversationType(room)}打开`) : "已连接 · 尚未选择会话";
           notice("sync-error", ""); round.viewReady = true; return;
         }
         await syncChat(config);

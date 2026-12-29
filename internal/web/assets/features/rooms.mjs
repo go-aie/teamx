@@ -59,15 +59,25 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const opening = operation?.kind === "open" && roomKey(operation.payload) === roomKey(room);
     const retry = state.catalogConnected && !state.catalog.busy && !state.catalog.write_error && !room.busy &&
       !state.managementSending && (!operation || opening) && room.status === "ready";
-    if (opening) return { title: state.managementError ? "会话打开结果待确认" : "正在恢复会话…",
-      message: state.managementError || "正在打开会话，消息和设置将在就绪后自动显示。", retry };
+    if (opening && state.managementError) return { title: "会话打开结果待确认",
+      message: "请稍后重试。", details: state.managementError, retry, pending: true };
+    if (opening || room.runtime_status === "opening") return { title: "正在恢复会话…", message: "", retry: false };
     const error = openFailure?.key === recoveryKey(room) ? openFailure.error : room.runtime_error;
-    if (error || room.runtime_status === "failed") return { title: "会话恢复失败",
-      message: error || "暂时无法打开会话，请重试。", retry };
+    if (error || room.runtime_status === "failed") return { title: "暂时无法继续对话",
+      message: "历史消息已保留。", details: error, retry };
     if (room.status !== "ready") return { title: "会话暂不可用", message: "会话操作尚未完成，请核对左侧列表。", retry: false };
     if (room.runtime_status === "closed" && recoveryAttempts.has(recoveryKey(room))) return {
-      title: "会话尚未打开", message: "消息和历史已保留，请重试打开会话。", retry };
-    return { title: "正在恢复会话…", message: "消息和设置将在会话就绪后自动显示。", retry: false };
+      title: "会话尚未打开", message: "历史消息已保留。", retry };
+    return { title: "正在恢复会话…", message: "", retry: false };
+  }
+
+  function renderOpenDetails(prefix, error = "") {
+    const details = $(prefix + "-details"), diagnostic = $(prefix + "-error");
+    if (diagnostic.textContent !== error) {
+      details.open = false;
+      diagnostic.textContent = error;
+    }
+    details.hidden = !error;
   }
 
   function recoverSelection() {
@@ -444,6 +454,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if (!catalog.rooms.some(current => current.room_instance === room.room_instance)) forgetRoom(room);
     }
     state.knownRooms = catalog.rooms;
+    if (openFailure && !catalog.rooms.some(room => !room.service && recoveryKey(room) === openFailure.key)) openFailure = null;
     const op = state.management;
     if (!op) return;
     if (op.kind === "delete") {
@@ -473,8 +484,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function finishOpen(op, receipt) {
     if (state.management !== op || receipt.status === "running") return;
-    if (receipt.status === "failed") openFailure = { key: recoveryKey(op.payload), error: receipt.error || "暂时无法打开会话，请重试。" };
-    state.managementError = receipt.status === "failed" ? `打开失败，历史已保留。${receipt.error}` : "";
+    openFailure = receipt.status === "failed" ? { key: recoveryKey(op.payload), error: receipt.error || "暂时无法打开会话，请重试。" } : null;
+    state.managementError = "";
     if (receipt.status === "completed" && receipt.service && op.selectOnComplete !== false && op.selectionVersion === selectionVersion) {
       selectRoom({ ...op.room, ...receipt, service: receipt.service });
     } else if (receipt.status === "failed" && /^directory_/.test(receipt.error || "") && op.selectOnComplete !== false && op.selectionVersion === selectionVersion) {
@@ -564,7 +575,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         row.dataset.defaultAssistant = String(isDefaultAssistant(room));
         const statusText = hasDeletion(room) ? (room.busy || state.managementSending ? "正在删除…" : room.status === "deleting" ? "删除未完成" : "删除结果待确认")
           : room.status === "creating" ? `创建待完成${room.error ? ` · ${room.error}` : " · 可重试原创建请求"}` : room.runtime_status === "opening" ? "正在打开…"
-          : room.runtime_error ? `运行受阻 · ${room.runtime_error}`
+          : room.runtime_error || room.runtime_status === "failed" ? "暂时不可用"
           : room.busy ? "会话操作进行中…"
           : room.summary_status === "unavailable" ? "会话摘要暂不可用" : "";
         updated.className = "room-time";
@@ -641,6 +652,11 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     else if (opening) text = "正在打开会话…";
     else if (operation && !text) text = operation.room && operation.kind === "create"
       ? "会话已创建，点击进入。" : "操作结果尚未确认，请核对列表后重试。";
+    // Keep a failed attempt on another conversation accessible without
+    // repeating the selected conversation's recovery banner in the sidebar.
+    const elsewhere = !operation && !text && openFailure && (!selectedRoom || openFailure.key !== recoveryKey(selectedRoom));
+    renderOpenDetails("open", elsewhere ? openFailure.error : "");
+    if (elsewhere) text = "暂时无法打开该会话，历史消息已保留。";
     if (deleting) text = "";
     notice("management-notice", text);
     $("management-feedback").hidden = deleting || !text && !operation;
@@ -683,11 +699,14 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         // A definitive rejection has no execution to recover. Other failures keep
         // the original ID, including a create interrupted after index publication.
         if (["request", "identity", "conflict", "capacity"].includes(error.code)) {
-          if (op.kind === "open") openFailure = { key: recoveryKey(op.payload), error: error.message };
+          if (op.kind === "open") {
+            openFailure = { key: recoveryKey(op.payload), error: error.message };
+            state.managementError = "";
+          }
           state.management = null; saveManagement();
         }
       }
-      if (op.kind !== "delete") notice("create-error", state.managementError);
+      if (op.kind !== "delete") notice("create-error", state.managementError || openFailure?.error || "");
     } finally {
       state.managementSending = false;
       await refresh(); renderRooms(); conversationUI.composerState(); renderCreateSelection();
@@ -1166,7 +1185,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     acceptCatalog,
     initializeSelection,
     recoverSelection,
-    failedDirect, conversationAvailability,
+    failedDirect, conversationAvailability, renderOpenDetails,
     restoreManagement,
     renderRooms,
     renderConversationFilter,

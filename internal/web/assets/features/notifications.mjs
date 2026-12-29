@@ -260,7 +260,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const loading = $("direct-settings-loading");
     const availability = roomsUI.conversationAvailability();
     loading.hidden = (!availability && !roomsUI.isDirect()) || $("activity-dialog").open || $("notification-detail").open;
-    loading.textContent = availability ? `${availability.title} 请在会话中查看状态。`
+    loading.textContent = availability ? "会话恢复后即可查看设置。"
       : state.recovering ? "正在重新连接，设置就绪后会自动显示。" : "正在读取助理设置…";
     $("member-list-view").dataset.unavailable = String(!!availability);
     $("member-list-view").hidden = $("activity-dialog").open || $("notification-detail").open;

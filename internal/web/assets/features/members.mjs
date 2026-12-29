@@ -609,7 +609,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const effects = [];
     if (reset) effects.push("重置会话，清除私有上下文");
     if (exhausted) effects.push(`追加 ${budget.grant || 16} 回合`);
-    notice("agent-enable-hint", effects.length ? `${member.remote ? "恢复" : "启用"}将${effects.join("，并")}。` : "");
+    const retained = reset ? "聊天记录和工作文件会保留。" : "";
+    notice("agent-enable-hint", effects.length ? `${member.remote ? "恢复" : "启用"}后将${effects.join("，并")}。${retained}` : "");
     notice("agent-error", executionMessage(member));
     $("agent-error").classList.toggle("form-error", !isExecutionPending(member) && !(execution?.inbox_recovery || execution?.input_recovery));
     renderDiagnostics("agent", memberExecutionDiagnostic(member));

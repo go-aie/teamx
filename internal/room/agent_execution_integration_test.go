@@ -179,9 +179,17 @@ func TestManagerReleasesRootAfterSettledExecutionFailure(t *testing.T) {
 	if err := m.shutdown(t.Context()); !errors.Is(err, diagnostic) || !backendCleanupSettled(err) {
 		t.Fatal("lost settled diagnostic", err)
 	}
-	reopened, err := newRoomManager(m.store.dir, 7)
-	if err != nil {
-		t.Fatal("settled manager retained root", err)
+	reopened := restoredTestManager(t, m)
+	reopened.factory = controlledActivationFactory(nil, nil)
+	record := reopened.index.shutdownRecord(room.RoomIdentity)
+	if record.Error != diagnostic.Error() || record.BackendSettled == nil || !*record.BackendSettled {
+		t.Fatal("lost shutdown evidence", record)
 	}
-	reopened.close()
+	if err := reopened.restoreRuntimes(); err != nil {
+		t.Fatal(err)
+	}
+	awaitRecovery(t, reopened)
+	if rt := reopened.runtimes[room.RoomIdentity]; rt.status != "ready" || rt.service == nil || len(reopened.index.Opens) != 1 {
+		t.Fatal("failed to restore the settled Room without another open request", rt)
+	}
 }

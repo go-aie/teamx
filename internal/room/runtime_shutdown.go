@@ -155,6 +155,9 @@ func (m *roomManager) shutdown(ctx context.Context) error {
 		record := roomShutdown{RoomIdentity: owner}
 		if err != nil {
 			record.Error = err.Error()
+			// A disabled Session can report a prompt failure even after all
+			// resources exited. Keep the diagnostic and the independent fact.
+			record.BackendSettled = new(backendCleanupSettled(err))
 		}
 		next.Shutdowns = append(next.Shutdowns, record)
 	}
