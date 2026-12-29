@@ -26,6 +26,7 @@ type turn struct {
 }
 
 type Session struct {
+	credentials    *credentialPipe
 	privateSecrets atomic.Pointer[[]string]
 	opts           Options
 	lock           *os.File
@@ -137,7 +138,17 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 			return nil, fmt.Errorf("%w: installed DSH version changed", ErrRecoveryUnsupported)
 		}
 	}
-	s.process, err = selectedExecution(opts).Start(ctx, executionRequest(opts, append(append([]string(nil), opts.BinaryArgs...), "--profile", "acp")), s.disable)
+	req := executionRequest(opts, append(append([]string(nil), opts.BinaryArgs...), "--profile", "acp"))
+	if opts.credentialBridge {
+		s.credentials, req.Files, err = openCredentialPipe()
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.process, err = selectedExecution(opts).Start(ctx, req, s.disable)
+	for _, f := range req.Files {
+		_ = f.Close()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +295,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		artifact = identity
 		artifact.Version = version
 	}
-	ref = reference{Boot: launchBoot(opts), Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
+	ref = reference{CredentialBridge: opts.credentialBridge, Boot: launchBoot(opts), Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
 	if err := atomicJSON(opts.StateDir, "backend.json", ref); err != nil {
 		return nil, err
 	}
@@ -574,6 +585,9 @@ func (s *Session) startCleanup() {
 		s.mu.Unlock()
 		go func() {
 			<-s.openDone
+			if s.credentials != nil {
+				s.credentials.close()
+			}
 			if active != nil {
 				<-active.done
 			}

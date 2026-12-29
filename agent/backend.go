@@ -133,8 +133,22 @@ type Host interface {
 	Release()
 }
 
+// CredentialProvider exposes only backend-approved references. An empty
+// value checks availability. A nonempty value may fill an unconfigured ref.
+// Implementations must never return a credential in a result or error.
+type CredentialProvider interface {
+	Credential(context.Context, string, string) (CredentialInfo, error)
+}
+
+type CredentialInfo struct {
+	Label      string
+	Purpose    string
+	Configured bool
+}
+
 // TurnCapabilities supplies only the features needed for input preparation.
 type TurnCapabilities struct {
+	Credentials        CredentialProvider
 	Images             bool
 	AddRedactionSecret func(string)
 }
@@ -281,6 +295,7 @@ func (s *Session) Activity() (TurnResult, bool) {
 
 func capabilities(component Component) TurnCapabilities {
 	result := TurnCapabilities{Images: component.SupportsImages()}
+	result.Credentials, _ = component.(CredentialProvider)
 	if private, ok := component.(interface{ AddRedactionSecret(string) }); ok {
 		result.AddRedactionSecret = private.AddRedactionSecret
 	}

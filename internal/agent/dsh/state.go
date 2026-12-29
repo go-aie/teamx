@@ -53,20 +53,21 @@ func launchBoot(opts Options) *hostboot.Identity {
 }
 
 type reference struct {
-	IdleGroup    int                      `json:"idleGroup,omitempty"`
-	Boot         *hostboot.Identity       `json:"localBoot,omitempty"`
-	Execution    *agent.ExecutionIdentity `json:"execution,omitempty"`
-	ScriptSHA256 []string                 `json:"scriptSHA256,omitempty"`
-	Version      int                      `json:"version"`
-	Artifact     Artifact                 `json:"artifact"`
-	BinaryPath   string                   `json:"binaryPath"`
-	BinaryArgs   []string                 `json:"binaryArgs,omitempty"`
-	BinarySHA256 string                   `json:"binarySHA256"`
-	AgentInfo    json.RawMessage          `json:"agentInfo"`
-	Workspace    string                   `json:"workspace"`
-	SessionID    string                   `json:"sessionId"`
-	ConfigSHA256 string                   `json:"configSHA256,omitempty"`
-	Stopped      bool                     `json:"stopped,omitempty"`
+	CredentialBridge bool                     `json:"credentialBridge,omitempty"`
+	IdleGroup        int                      `json:"idleGroup,omitempty"`
+	Boot             *hostboot.Identity       `json:"localBoot,omitempty"`
+	Execution        *agent.ExecutionIdentity `json:"execution,omitempty"`
+	ScriptSHA256     []string                 `json:"scriptSHA256,omitempty"`
+	Version          int                      `json:"version"`
+	Artifact         Artifact                 `json:"artifact"`
+	BinaryPath       string                   `json:"binaryPath"`
+	BinaryArgs       []string                 `json:"binaryArgs,omitempty"`
+	BinarySHA256     string                   `json:"binarySHA256"`
+	AgentInfo        json.RawMessage          `json:"agentInfo"`
+	Workspace        string                   `json:"workspace"`
+	SessionID        string                   `json:"sessionId"`
+	ConfigSHA256     string                   `json:"configSHA256,omitempty"`
+	Stopped          bool                     `json:"stopped,omitempty"`
 }
 
 func runtimeArtifact(info json.RawMessage) (Artifact, error) {
@@ -220,6 +221,10 @@ func CheckResumeConfig(opts Options) error {
 	return checkResumeConfig(&opts, ref)
 }
 func checkResumeConfig(opts *Options, ref reference) error {
+	opts.credentialBridge = ref.CredentialBridge
+	if opts.credentialBridge && !supportsCredentials(*opts) {
+		return ErrRecoveryUnsupported
+	}
 	dir := opts.StateDir
 	if opts.ResumeFrozenInstructions {
 		// Both callers hold the original directory lock. Load only this
@@ -262,7 +267,11 @@ func checkResumeConfig(opts *Options, ref reference) error {
 	if err != nil {
 		return err
 	}
-	for name, expected := range map[string][]byte{"AGENTS.md": []byte(opts.Instructions), "cordis.patch.yml": append(patch, '\n')} {
+	files := map[string][]byte{"AGENTS.md": []byte(opts.Instructions), "cordis.patch.yml": append(patch, '\n')}
+	if opts.credentialBridge {
+		files["credential_bridge.mjs"] = credentialPlugin
+	}
+	for name, expected := range files {
 		f, err := os.Open(filepath.Join(dir, "home", name))
 		if err != nil {
 			return fmt.Errorf("%w: missing backend configuration", ErrRecoveryUnsupported)
@@ -372,6 +381,12 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 			return nil, ref, err
 		}
 	}
+	opts.credentialBridge = supportsCredentials(*opts)
+	if opts.credentialBridge {
+		if err := os.WriteFile(filepath.Join(dir, "home", "credential_bridge.mjs"), credentialPlugin, 0600); err != nil {
+			return nil, ref, err
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "home", "AGENTS.md"), []byte(opts.Instructions), 0600); err != nil {
 		return nil, ref, err
 	}
@@ -410,6 +425,12 @@ func profile(opts Options) []map[string]any {
 		for _, id := range []string{"tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-workflow", "tool-agent-team"} {
 			patches = append(patches, map[string]any{"id": id, "disabled": true})
 		}
+	}
+	if opts.credentialBridge {
+		patches = append(patches,
+			map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(opts.StateDir), "member-credentials.yaml")}},
+			map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(opts.StateDir, "home", "credential_bridge.mjs")}}},
+		)
 	}
 	if opts.InputBridge {
 		patches = append(patches,

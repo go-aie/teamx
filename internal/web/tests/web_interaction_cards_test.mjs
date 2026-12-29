@@ -211,3 +211,37 @@ test("draft revisions survive delayed snapshots and disconnects, but never cross
   read=()=>{throw Object.assign(Error("denied"),{status:403});};await refresh();
   assert.deepEqual(entries,[]);assert.equal(host.children.length,0);
 });
+
+test('a member credential goes only to the answer endpoint and is cleared on hide, submit and cancellation',async()=>{
+  const ui=await launch(fixture()),host=ui.document.createElement("div"),sent=[];
+  const op={...operation("ask.1",""),kind:"credential",question:"Test Key",purpose:"For testing."};
+  const state={managed:true,operator:"tester",info:{room_id:"R",room_instance:"one",service_epoch:"runtime"}};
+  const runtime={state,notice(){},supersede(){},observe:async()=>{}};
+  const env={document:ui.document,window:ui.window,request:async(path,body)=>{
+    if(path==="/v1/platforms/interactions/list")return {interactions:[],asks:[structuredClone(op)]};
+    sent.push({path,body});
+    throw Error("fixture-only");
+  }};
+  const conversationUI={capturePosition(){},restorePosition(){},renderInteractionMessages:()=>new Map([[op.operation_id,host]])};
+  const cards=createPlatformInteractions({env,runtime,conversationUI,cardFactories:()=>[]});
+  await cards.refreshPlatformInteractions();
+  const [input]=host.querySelectorAll("input"),[save,cancel]=host.querySelectorAll("button");
+  assert.equal(input.type,"password");
+  assert.equal(save.disabled,true);
+  input.value="fixture-only";
+  cards.clearSensitive();
+  assert.equal(input.value,"");
+  input.value="fixture-only";
+  await cards.refreshPlatformInteractions();
+  assert.equal(save.disabled,false);
+  await save.emit("click");
+  await settle();
+  assert.equal(input.value,"");
+  assert.deepEqual(sent,[{path:"/v1/ask/answer",body:{...state.info,caller:{kind:"human",id:"tester"},operation_id:op.operation_id,secret:"fixture-only"}}]);
+  assert.equal(host.querySelectorAll("p").some(p=>p.textContent.includes("fixture-only")),false);
+  input.value="another";
+  await cancel.emit("click");
+  assert.equal(input.value,"");
+  assert.equal(sent[1].body.cancel,true);
+  assert.equal("secret" in sent[1].body,false);
+});

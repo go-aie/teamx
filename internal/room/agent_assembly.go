@@ -185,6 +185,7 @@ func componentOptions(l agent.Launch) dsh.Options {
 
 func turnCapabilities(component agent.Component) agent.TurnCapabilities {
 	c := agent.TurnCapabilities{Images: component.SupportsImages()}
+	c.Credentials, _ = component.(agent.CredentialProvider)
 	if private, ok := component.(interface{ AddRedactionSecret(string) }); ok {
 		c.AddRedactionSecret = private.AddRedactionSecret
 	}

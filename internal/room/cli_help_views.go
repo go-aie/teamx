@@ -57,6 +57,7 @@ func rootHelpText(env func(string) string, catalog *platforms.Catalog) string {
 Member business commands:
   send                          Publish a Room message with a stable ID
   inbox                         Formal input; follow the Session's input transport
+  ask                           Request confirmation, choices or a supported credential
   attachment save               Save a published Room file in the current directory
   matters                       Restore and maintain business followups
   actions                       Resolve targets, execute and inspect managed actions
@@ -149,6 +150,8 @@ func localCLIHelp(args []string, env func(string) string, catalog *platforms.Cat
 	}
 	if len(path) <= 2 {
 		switch path[0] {
+		case "ask":
+			return askHelp, op == ""
 		case "attachment":
 			return attachmentCLIHelp, op == "" || op == "save"
 		case "inbox":

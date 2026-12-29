@@ -65,19 +65,23 @@ func (s *service) serveInputCLI(w http.ResponseWriter, r *http.Request) {
 	if !decodeToolRequest(w, r, &req) {
 		return
 	}
-	if !s.unifiedInputs || (s.inboxMode != "cli" && req.Tool != "file") || s.access == nil || req.ServiceInfo != s.info || req.Caller.Kind != "agent" {
+	if !s.unifiedInputs || (s.inboxMode != "cli" && req.Tool != "file" && req.Tool != "ask") || s.access == nil || req.ServiceInfo != s.info || req.Caller.Kind != "agent" {
 		writeAPIError(w, ErrIdentity)
 		return
 	}
 	s.access.mu.Lock()
 	input := s.access.inputBindings[sha256.Sum256([]byte(req.Execution))]
-	if input != nil && req.Tool == "file" {
+	if input != nil && (req.Tool == "file" || req.Tool == "ask") {
 		input.active.Add(1)
 		defer input.active.Done()
 	}
 	s.access.mu.Unlock()
 	if input == nil || input.service != s || agentCallerIdentity(input.storage.id) != req.Caller || input.check(r.Context()) != nil {
 		writeAPIError(w, ErrIdentity)
+		return
+	}
+	if req.Tool == "ask" {
+		s.serveAsk(w, r, input, req.Arguments)
 		return
 	}
 	if req.Tool == "file" {

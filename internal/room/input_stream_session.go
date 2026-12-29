@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/inputstream"
 )
 
@@ -11,6 +12,7 @@ import (
 // Rooms keep their prior entry until the separately authorized upgrade.
 // CLI and MCP share this member service and the same durable coordinator.
 type inputSession struct {
+	credentials       agent.CredentialProvider
 	private           *privateInboxAccess
 	privateReplyTo    uint64 // New human input supersedes the old reply target during mixed recovery.
 	roomDirectory     *inputstream.Directory

@@ -515,6 +515,7 @@ func (s *dshSession) prepareTurn(ctx context.Context, input UnreadChanged, capab
 		}
 	} else if s.input != nil && s.backend.access != nil {
 		s.input.executionContext = ctx
+		s.input.credentials = capabilities.Credentials
 		token, revoke, e := s.backend.access.issueInputBinding(s.input)
 		if e != nil {
 			return nil, dshFailure(e)

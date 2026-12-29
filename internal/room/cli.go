@@ -168,6 +168,9 @@ func runCLIWithCatalog(ctx context.Context, args []string, stdin io.Reader, stdo
 	if command == "collaboration" {
 		return runCollaborationCLI(ctx, args, stdin, stdout, stderr, env)
 	}
+	if command == "ask" {
+		return runAskCLI(ctx, args, stdout, env)
+	}
 	if command == "attachment" {
 		return runAttachmentCLI(ctx, args, stdout, env)
 	}

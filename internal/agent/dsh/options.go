@@ -63,6 +63,7 @@ func CleanupSettled(err error) bool {
 type Artifact = agent.Artifact
 
 type Options struct {
+	credentialBridge bool
 	Execution        agent.ExecutionFactory `json:"-"`
 	ExecutionBinding agent.ExecutionBinding `json:"-"`
 	// InputBridge binds each framework tool invocation to an immutable Room turn.

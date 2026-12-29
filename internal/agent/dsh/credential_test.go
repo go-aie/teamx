@@ -97,3 +97,39 @@ func TestProbeDiagnosticsAreClassifiedAndRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialChannelOnlyFillsApprovedReference(t *testing.T) {
+	pipe, child, err := openCredentialPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.close()
+	for _, f := range child {
+		defer f.Close()
+	}
+	session := Session{credentials: pipe}
+	for _, ref := range []string{"OPENAI_API_KEY", "UNREGISTERED"} {
+		if _, err := session.Credential(t.Context(), ref, "fixture-only"); err == nil {
+			t.Fatal("unapproved credential", ref)
+		}
+	}
+	dec := json.NewDecoder(child[0])
+	for _, tc := range []struct {
+		value, reply       string
+		configured, failed bool
+	}{
+		{"", "0", false, false}, {"fixture-only", "1", true, false}, {"", "1", true, false}, {"", "E", false, true},
+	} {
+		if _, err := child[1].WriteString(tc.reply); err != nil {
+			t.Fatal(err)
+		}
+		info, err := session.Credential(t.Context(), "DEEPSEEK_API_KEY", tc.value)
+		if (err != nil) != tc.failed || info.Configured != tc.configured || strings.Contains(info.Label+info.Purpose, "fixture-only") {
+			t.Fatal("incorrect configuration status")
+		}
+		var got string
+		if err := dec.Decode(&got); err != nil || got != tc.value {
+			t.Fatal("out of order credential request", err)
+		}
+	}
+}

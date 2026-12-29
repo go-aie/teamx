@@ -156,6 +156,19 @@ func TestRunningInputPackagedLauncher(t *testing.T) {
 	if got := RunningInputEntry(opts); got != physicalEntry {
 		t.Fatalf("packaged launcher not recognized: %q", got)
 	}
+	opts.ExecutionBinding.MembershipID = "member"
+	opts.Model.APIKeyEnv = "DEEPSEEK_API_KEY"
+	if supportsCredentials(opts) {
+		t.Fatal("allowed a search credential to replace model authentication")
+	}
+	opts.Model.APIKeyEnv = "OPENAI_API_KEY"
+	if !supportsCredentials(opts) {
+		t.Fatal("independent model reference should allow credential requests")
+	}
+	opts.Execution = &alternateExecution{}
+	if supportsCredentials(opts) {
+		t.Fatal("unexpected file descriptors on alternate execution")
+	}
 	if err := os.WriteFile(binary, append(launcher, []byte("\n# modified\n")...), 0700); err != nil {
 		t.Fatal(err)
 	}

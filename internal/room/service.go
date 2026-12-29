@@ -133,6 +133,7 @@ type apiError struct {
 }
 
 type service struct {
+	asks                     askRegistry
 	isTaskRepository         func(string) bool
 	planCopies               planCopies
 	browserTurns             sync.Map // MemberIdentity -> *browserTurn, only during local browser execution
@@ -1002,6 +1003,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/attachments/") {
 		s.serveRoomAttachments(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/ask/answer" {
+		s.serveAskAnswer(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/inputs" {

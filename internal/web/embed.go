@@ -59,6 +59,7 @@ import "embed"
 //go:embed assets/features/gmail-settings.mjs
 //go:embed assets/features/human-read.mjs
 //go:embed assets/features/inbox.mjs
+//go:embed assets/features/interaction-cards/ask.mjs
 //go:embed assets/features/interaction-cards/collaboration-operation.mjs
 //go:embed assets/features/interaction-cards/collaboration-startup.mjs
 //go:embed assets/features/interaction-cards/connection.mjs

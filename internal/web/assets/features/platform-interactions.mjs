@@ -1,3 +1,4 @@
+import {createAskCard} from "./interaction-cards/ask.mjs";
 import {relatedRooms,sameRoom} from "./collaboration-related.mjs";
 import {createTaskSetCard,createTaskPlanFeedback} from "./interaction-cards/task-set.mjs";
 import {createCollaborationOperationCard} from "./interaction-cards/collaboration-operation.mjs";
@@ -37,6 +38,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
     platformInteractionState.generation++;platformInteractionState.busy.clear();
     for(const card of platformInteractionState.views.values())card.dispose();
     platformInteractionState.views.clear();factories.clear();
+    factories.set(key("","ask","question"),op=>createAskCard({env,scope,actions},op));
     factories.set(key("","task-set","feedback"),()=>createTaskPlanFeedback(document));
     factories.set(key("","task-set","draft"),op=>createTaskSetCard({
       document,scope,openPlan,revealStartup,openRoom:actions.openCollaboration,canEnter:room=>roomsUI.canStartSelection(room),
@@ -234,7 +236,7 @@ export function createPlatformInteractions({env,runtime,conversationUI,settingsU
       if(!valid())return;
       // Do not let a list read begun before cancellation replace its newer receipt.
       const previous=new Map(s.operations.map(op=>[op.operation_id,op]));
-      const receipts=[...data.interactions,...(data.selections || []),...(data.collaborations||[]),...(data.collaboration_operations||[])];
+      const receipts=[...data.interactions,...(data.asks||[]),...(data.selections || []),...(data.collaborations||[]),...(data.collaboration_operations||[])];
       s.operations=receipts.map(op=>{
         const old=previous.get(op.operation_id);
         return old?.version>op.version ? old : op;

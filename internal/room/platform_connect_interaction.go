@@ -250,12 +250,13 @@ func (m *roomManager) servePlatformConnectInteraction(w http.ResponseWriter, r *
 			return
 		}
 		_ = json.NewEncoder(w).Encode(struct {
+			Asks           []askView                        `json:"asks,omitempty"`
 			TaskSets       []taskSetInteraction             `json:"task_sets"`
 			Operations     []collaborationOperationView     `json:"collaboration_operations"`
 			Interactions   []platformConnectInteractionView `json:"interactions"`
 			Selections     []platformSelectionView          `json:"selections"`
 			Collaborations []collaborationStartup           `json:"collaborations"`
-		}{m.taskSetInteractionsLocked(snapshot, req.Caller.ID, drafts, startups), operations, views, selectionViews, startups})
+		}{svc.asks.views(snapshot, req.Caller.ID), m.taskSetInteractionsLocked(snapshot, req.Caller.ID, drafts, startups), operations, views, selectionViews, startups})
 		return
 	}
 	if (action != "login" && action != "cancel" && action != "authorize" && action != "configure" && action != "native-application" && action != "native-authorize" && action != "native-stop") || req.Version == 0 {
