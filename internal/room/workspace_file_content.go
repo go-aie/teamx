@@ -26,7 +26,7 @@ func workspaceFileLimits() map[string]any {
 		"image_bytes": workspaceFileImageBytes, "image_pixels": workspaceFileImagePixels,
 		"auto_images": workspaceFileAutoImages, "download_bytes": workspaceFileDownloadBytes,
 		"read_concurrency": workspaceFileConcurrency, "download_seconds": int(workspaceFileDownloadTimeout / time.Second),
-		"preview_kinds": []string{"markdown", "text", "image"}, "download": true,
+		"preview_kinds": []string{"markdown", "text", "html", "image"}, "download": true,
 	}
 }
 
@@ -83,8 +83,13 @@ func workspaceImage(ctx context.Context, b []byte) (string, image.Config, error)
 	return mimeType, config, ctx.Err()
 }
 
+func workspaceHTMLFile(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	return ext == ".html" || ext == ".htm"
+}
+
 func workspaceDownloadOnly(p string) bool {
-	return slices.Contains([]string{".svg", ".html", ".htm", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".gz", ".tar"}, strings.ToLower(path.Ext(p)))
+	return slices.Contains([]string{".svg", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".gz", ".tar"}, strings.ToLower(path.Ext(p)))
 }
 
 func (f *workspaceFileRoot) preview(ctx context.Context, p string) (workspaceFilePreview, error) {
@@ -104,9 +109,10 @@ func (f *workspaceFileRoot) preview(ctx context.Context, p string) (workspaceFil
 	result.MIME = http.DetectContentType(header[:n])
 	imageType := strings.HasPrefix(result.MIME, "image/")
 	ext := strings.ToLower(path.Ext(p))
+	htmlFile := workspaceHTMLFile(p)
 	imageExtension := slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp"}, ext)
 	switch {
-	case workspaceDownloadOnly(p):
+	case workspaceDownloadOnly(p), htmlFile && imageType:
 	case imageType || imageExtension:
 		b, readErr := readWorkspaceFile(ctx, file, info, workspaceFileImageBytes)
 		if readErr != nil {
@@ -127,15 +133,17 @@ func (f *workspaceFileRoot) preview(ctx context.Context, p string) (workspaceFil
 		}
 	case info.Size() > workspaceFileTextBytes:
 		result.Reason = "file_too_large"
-	case result.MIME == "text/html; charset=utf-8":
+	case !htmlFile && result.MIME == "text/html; charset=utf-8":
 	default:
 		b, err := readWorkspaceFile(ctx, file, info, workspaceFileTextBytes)
 		if err != nil {
 			return result, err
 		}
-		if utf8.Valid(b) && !bytes.ContainsRune(b, 0) {
+		if utf8.Valid(b) && !bytes.ContainsRune(b, 0) && (!htmlFile || workspaceHTMLMarkup(b)) {
 			result.PreviewKind, result.Reason, result.Text = "text", "", string(b)
-			if ext == ".md" || ext == ".markdown" {
+			if htmlFile {
+				result.PreviewKind = "html"
+			} else if ext == ".md" || ext == ".markdown" {
 				result.PreviewKind = "markdown"
 			}
 		}
@@ -162,7 +170,7 @@ func (f *workspaceFileRoot) content(ctx context.Context, p string, download bool
 	if info.Size() > workspaceFileDownloadBytes {
 		err = fileError("file_too_large")
 	} else if !download {
-		if workspaceDownloadOnly(p) {
+		if workspaceDownloadOnly(p) || workspaceHTMLFile(p) {
 			err = fileError("file_not_allowed")
 		} else {
 			content.data, err = readWorkspaceFile(ctx, file, info, workspaceFileImageBytes)

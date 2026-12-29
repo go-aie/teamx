@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestWorkspaceFileContentHTTPAdmissionAndHeaders(t *testing.T) {
 	member := saved.Members[0]
 	dir, _ := filepath.EvalSymlinks(filepath.Join(m.roomDir(room.RoomID), member.Workspace))
 	name := "中文\" file.html"
-	data := []byte("<script>throw new Error('never execute')</script>")
+	data := []byte(`<!doctype html><style>p{color:red}</style><p>简报</p><script>throw new Error('never execute')</script>`)
 	writeFileFixture(t, filepath.Join(dir, name), data)
 	writeFileFixture(t, filepath.Join(dir, "image.png"), attachmentTestPNG(t, false))
 	rootID := workspaceRootID(room.RoomIdentity, member.MembershipID, dir)
@@ -191,8 +192,31 @@ func TestWorkspaceFileContentHTTPAdmissionAndHeaders(t *testing.T) {
 	if got := get(200); !bytes.Equal(got, data) {
 		t.Fatal(string(got))
 	}
-	// Prepare a handle, then change the current binding before delivery.
 	q.Del("download")
+	// The frame gets a static rendition of the exact source read by the panel.
+	meta := managerHTTP(m, "/v1/workspace/files/preview?"+q.Encode(), nil)
+	var document workspaceFilePreview
+	if err := json.Unmarshal(meta.Body.Bytes(), &document); err != nil || document.PreviewKind != "html" || document.Text != string(data) || document.ContentURL == "" {
+		t.Fatal(meta.Code, meta.Body.String(), err)
+	}
+	frame := func() *httptest.ResponseRecorder { return managerHTTP(m, document.ContentURL, nil) }
+	rendered := frame()
+	if rendered.Code != 200 || rendered.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		!strings.Contains(rendered.Body.String(), "<p>简报</p>") || strings.Contains(rendered.Body.String(), "never execute") {
+		t.Fatal(rendered.Code, rendered.Header(), rendered.Body.String())
+	}
+	policy := strings.Split(rendered.Header().Get("Content-Security-Policy"), "; ")
+	for _, directive := range []string{"sandbox", "default-src 'none'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'"} {
+		if !slices.Contains(policy, directive) {
+			t.Fatal("missing HTML isolation", directive, policy)
+		}
+	}
+	writeFileFixture(t, filepath.Join(dir, name), bytes.ReplaceAll(data, []byte("简报"), []byte("新版")))
+	if r := frame(); r.Code != 409 || strings.Contains(r.Body.String(), "新版") {
+		t.Fatal("stale HTML URL", r.Code, r.Body.String())
+	}
+	writeFileFixture(t, filepath.Join(dir, name), data)
+	// Prepare a handle, then change the current binding before delivery.
 	q.Set("path", "image.png")
 	req := fixtureHumanRequest(httptest.NewRequest("GET", endpoint(), nil), humanCaller.ID)
 	snapshot, err := m.workspaceFilesSnapshot(req)
@@ -252,6 +276,9 @@ func TestWorkspaceFileContentHTTPAdmissionAndHeaders(t *testing.T) {
 	onAdmit = nil
 	if got := get(404); !strings.Contains(string(got), "reference_unavailable") {
 		t.Fatal(string(got))
+	}
+	if r := frame(); r.Code != 404 || !strings.Contains(r.Body.String(), "reference_unavailable") {
+		t.Fatal("HTML outlived the original message", r.Code, r.Body.String())
 	}
 	if err := m.admitWorkspaceFile(req, source, root, "image.png", content.info); !errors.Is(err, fileError("reference_unavailable")) {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ package room
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -45,9 +46,19 @@ func TestWorkspaceResourcesBrowser(t *testing.T) {
 			writeFileFixture(t, filepath.Join(dir, "docs/说明.md"), []byte(doc))
 			writeFileFixture(t, filepath.Join(dir, "docs/guide.md"), []byte("# 使用指南\n\n[返回文档](说明.md#本页末尾)\n\n## 使用\n\n文档锚点目标。\n\n![插图](../images/图%20片.png)"))
 			writeFileFixture(t, filepath.Join(dir, "images/图 片.png"), attachmentTestPNG(t, false))
-			writeFileFixture(t, filepath.Join(dir, "docs/仅下载.html"), []byte("<script>window.workspaceScriptRan=true</script>"))
+			brief := `<!doctype html><html lang="zh"><head>
+<style>body{margin:24px;background:url(/blocked-background)} h1{color:#136248} @media(max-width:420px){body{margin:8px}}</style>
+<meta http-equiv="refresh" content="0;url=/blocked-redirect">
+<link rel="stylesheet" href="https://invalid.example/style.css"></head>
+<body onload="document.title='executed'"><h1>行业简报</h1>
+<table><tr><td style="font-weight:700">本周数据</td></tr></table>
+<img alt="内嵌图片" src="data:image/png;base64,` + base64.StdEncoding.EncodeToString(attachmentTestPNG(t, false)) + `">
+<img src="https://invalid.example/image.png"><img src="relative.png">
+<a href="/blocked-link">详情</a><form action="/blocked-form"><button>提交</button></form>
+<script>window.workspaceScriptRan=true</script></body></html>`
+			writeFileFixture(t, filepath.Join(dir, "docs/简报.html"), []byte(brief))
 			rootID := workspaceRootID(room.RoomIdentity, member.MembershipID, dir)
-			state.Messages = []RoomMessage{{Seq: 1, ClientMessageID: "resources", Author: Author{"agent", member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: rootID, Text: "[资源文档](docs/说明.md)", CreatedAt: time.Now().UTC()}}
+			state.Messages = []RoomMessage{{Seq: 1, ClientMessageID: "resources", Author: Author{"agent", member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: rootID, Text: "[资源文档](docs/说明.md) · [查看简报](docs/简报.html)", CreatedAt: time.Now().UTC()}}
 			state.LatestSeq = 1
 			state.Revision++
 			store, err := OpenStore(m.roomDir(room.RoomID), room.RoomID)

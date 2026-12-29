@@ -86,10 +86,12 @@ clone 失败会保留目标旁的 `.clone-pending` 标记，即使原生 CLI 已
 | --- | --- |
 | `/v1/workspace/files/sources` | 返回成员目录来源、可用性、`root_id`、共用目录展示键和能力上限 |
 | `/v1/workspace/files` | `membership_id + root_id + path`，可带 `show_hidden=true`；返回相对路径、目录优先的条目与 `truncated` |
-| `/v1/workspace/files/preview` | `membership_id + root_id + path`，或互斥的 `message_seq + path`；返回来源、能力上限、当前元数据、`preview_kind` 与有界文本或受控图片 `content_url` |
+| `/v1/workspace/files/preview` | `membership_id + root_id + path`，或互斥的 `message_seq + path`；返回来源、能力上限、当前元数据和 `preview_kind`。文本返回 `text`，图片返回 `content_url`，HTML 同时返回源码和静态预览地址 |
 | `/v1/workspace/files/content` | 同一互斥来源选择器与 `path`；默认仅交付验证后的 PNG／JPEG／WebP，`download=true` 流式下载普通文件 |
 
 `path` 必填，根目录用空字符串表示，不接受绝对路径、越界路径、控制字符或反斜杠。标准查询解码只执行一次。目录最多扫描 5,000 项、返回 1,000 项，JSON 最多约 256 KiB；文本最多 1 MiB，全局最多 4 个并发文件读取，等待可取消，请求预算 10 秒。能力由 `sources`／`preview` 的 `limits` 返回；图片、文档相对资源和下载沿用同一来源校验。下载的总预算为 30 秒。
+
+HTML 的 `content_url` 指向带 `html_sha256` 的 `/preview`。该请求重新校验来源和读取权限，并用摘要核对源码版本。内容变化时返回 409，需刷新预览。服务端移除脚本和跳转入口。静态响应使用独立的沙箱和内容安全策略，允许内嵌 CSS 和 `data:` 图片，阻止加载外部资源。源码见 [HTML 预览](../../internal/room/workspace_file_html.go)。
 
 `root_id` 是 `wr1_` 加 SHA-256：确定性输入为版本、RoomID、RoomInstance、membership 和规范绝对目录，不包含整体配置版本。它只用于识别来源变化，不授予权限。服务重启和同目录内容变化不改变指纹；当前成员退出、目录变化或 Room 不可用后拒绝旧来源，不回退到其他成员或服务 cwd。
 

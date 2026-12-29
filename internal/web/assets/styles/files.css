@@ -53,6 +53,8 @@ button.files-crumb:hover { color:var(--accent); background:var(--surface-hover);
 .files-list-heading { display:grid; grid-template-columns:minmax(0,1fr) 64px; align-items:center; flex:none; margin:0 16px; padding:6px 10px 6px 38px; border-bottom:1px solid var(--line); color:var(--muted); font-size:11px; }
 .files-body { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:4px 16px 20px; scrollbar-gutter:stable; }
 .files-body[aria-busy="true"] { opacity:.65; }
+.files-body:has(> .files-html) { padding:0; scrollbar-gutter:auto; }
+.files-html { display:block; width:100%; height:100%; border:0; background:white; }
 .files-count { flex:none; margin:0; padding:7px 20px; border-top:1px solid var(--line); background:var(--surface-subtle); font-size:11px; }
 .files-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--font-mono,monospace); font-size:13px; line-height:1.7; tab-size:4; }
 .files-markdown { user-select:text; overflow-wrap:anywhere; }

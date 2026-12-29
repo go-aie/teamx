@@ -193,6 +193,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-count").textContent = filter ? `${visible.length} / ${listing.entries.length} 项${listing.truncated ? "（列表不完整）" : ""}` : `${folders} 个文件夹 · ${visible.length-folders} 个文件${listing.truncated ? "（列表不完整）" : ""}`;
     if (!visible.length) { const empty = document.createElement("p"); empty.className = "files-empty"; empty.textContent = filter ? listing.truncated ? "已返回的条目中没有匹配项，可输入相对路径定位。" : "当前目录没有匹配项，试试其他名称。" : "此目录没有可展示的文件。"; body.append(empty); }
   }
+  const hasSourceMode = () => ["markdown","html"].includes(preview?.preview_kind);
   function render() {
     $("files-page").hidden = !opened;
     if (!opened) return;
@@ -211,9 +212,11 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-count").hidden = !!preview || !listing;
     $("files-sort").value = sortOrder;
     $("files-sort-mobile").value = sortOrder;
-    const markdown = preview?.preview_kind === "markdown";
-    $("files-view-mode").hidden = !markdown;
-    $("files-source-toggle").hidden = !markdown;
+    const html = preview?.preview_kind === "html";
+    $("files-view-mode").hidden = !hasSourceMode();
+    $("files-source-toggle").hidden = !hasSourceMode();
+    $("files-preview-mode").textContent = html ? "静态预览" : "预览";
+    $("files-preview-mode").title = html ? "仅显示内嵌样式和图片，不运行脚本或加载外部资源" : "";
     let target;
     if (source && preview?.download_available) {
       const q = query(preview.path); q.set("download","true");
@@ -231,7 +234,15 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     const body = $("files-body"), position = {top:body.scrollTop,left:body.scrollLeft}; body.replaceChildren();
     body.setAttribute("aria-busy",String(loading)); body.setAttribute("aria-label",preview ? `文件预览：${preview.name}` : "目录内容");
     if (preview) {
-      if (["text","markdown"].includes(preview.preview_kind)) {
+      if (html && !sourceMode) {
+        const frame = document.createElement("iframe");
+        frame.className = "files-html";
+        frame.title = `静态预览：${preview.name}`;
+        frame.setAttribute("sandbox","");
+        frame.referrerPolicy = "no-referrer";
+        frame.src = spaceURL(preview.content_url);
+        body.append(frame);
+      } else if (hasSourceMode() || preview.preview_kind === "text") {
         body.append(documentContent(document,{text:preview.text,path:preview.path,sourceMode:sourceMode || preview.preview_kind === "text",
           follow,bindImage:(button,index)=>bindImage(button,index < (limits?.auto_images || 0))}));
       } else if (preview.preview_kind === "image") {
@@ -531,7 +542,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     }
   }
   const controls = documentControls($("files-preview-mode"),$("files-source-toggle"),$("files-download"),value => {
-    if (!loading && preview?.preview_kind === "markdown" && sourceMode !== value) {
+    if (!loading && hasSourceMode() && sourceMode !== value) {
       begin(); sourceMode = value; error = ""; render();
     }
   });

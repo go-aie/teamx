@@ -17,7 +17,7 @@ const fs=require('node:fs');
   });
   await page.goto(endpoint);await page.waitForFunction(()=>!document.querySelector('#message-input').disabled);
   await page.locator(`[data-room-key*='${fixture.room.room_instance}'] .room-choice`).click();
-  const link=page.locator('#message-1 button.workspace-file-link');await link.waitFor();
+  const link=page.locator('#message-1 button.workspace-file-link').filter({hasText:'资源文档'});await link.waitFor();
   await page.locator('#message-input').fill('资源阅读草稿');
   const openMessage=async()=>{await link.click();await page.locator('#files-body h1').filter({hasText:'相对资源预览'}).waitFor();};
   const waitImage=async()=>{try{await page.waitForFunction(()=>[...document.querySelectorAll('#files-body img')].some(img=>img.complete&&img.naturalWidth>0));}catch(error){console.error(JSON.stringify({text:await page.locator('#files-body').textContent(),error:await page.locator('#files-error').textContent(),requests:requests.filter(url=>url.includes('/v1/workspace/files')),errors}));throw error;}};
@@ -61,10 +61,41 @@ const fs=require('node:fs');
   await page.locator('#files-close').click();assert.equal(await page.evaluate(()=>workspaceBlobs.size),0);
   // Direct browsing shares resources and type rules, but uses the direct selector.
   await directOpen('images/图 片.png');await waitImage();assert.equal(await page.locator('#files-source-toggle').isVisible(),false);
-  await page.locator('#files-close').click();await directOpen('docs/仅下载.html');
-  await page.locator('#files-body').filter({hasText:'不支持预览'}).waitFor();assert.equal(await page.locator('#files-body script, #files-body iframe').count(),0);
-  const htmlDownload=page.waitForEvent('download');await page.locator('#files-download').click();assert.equal((await htmlDownload).suggestedFilename(),'仅下载.html');
   await page.locator('#files-close').click();
+  // Chromium reports CSS loads rejected by CSP as request events even
+  // though they never reach the network.
+  const backgrounds=[];
+  page.on('request',request=>{if(request.url().endsWith('/blocked-background'))backgrounds.push(request);});
+  await directOpen('docs/简报.html');
+  const frame=page.locator('#files-body iframe'),brief=frame.contentFrame(),heading=brief.locator('h1');
+  await heading.waitFor();
+  assert.equal(await frame.getAttribute('sandbox'),'');
+  assert.equal(await frame.evaluate(el=>el.contentDocument===null),true);
+  assert.equal(await heading.innerText(),'行业简报');
+  assert.equal(await heading.evaluate(el=>getComputedStyle(el).color),'rgb(19, 98, 72)');
+  assert.equal(await brief.locator('td').evaluate(el=>getComputedStyle(el).fontWeight),'700');
+  assert.ok(await brief.locator('img[alt]').evaluate(async el=>{await el.decode();return el.naturalWidth>0;}));
+  assert.equal(await brief.locator('script, [onload], [href], [action], button, meta[http-equiv]').count(),0);
+  assert.equal(await heading.evaluate(()=>window.workspaceScriptRan),undefined);
+  assert.equal(await page.locator('#files-body h1').count(),0);
+  const panel=await frame.boundingBox();assert.ok(panel.height>600);
+  await page.locator('#files-expand').click();
+  await page.waitForFunction(width=>document.querySelector('#files-body iframe').clientWidth>width,panel.width);
+  await page.locator('#files-source-toggle').click();
+  assert.equal(await frame.count(),0);
+  const source=await page.locator('#files-body pre').textContent();assert.match(source,/<script>window.workspaceScriptRan/);
+  await page.locator('#files-preview-mode').click();await heading.waitFor();
+  const htmlDownload=page.waitForEvent('download');await page.locator('#files-download').click();const file=await htmlDownload;
+  assert.equal(file.suggestedFilename(),'简报.html');assert.equal(fs.readFileSync(await file.path(),'utf8'),source);
+  await page.locator('#files-close').click();
+  await page.setViewportSize({width:390,height:850});
+  await page.locator('#message-1 button.workspace-file-link').filter({hasText:'查看简报'}).click();await heading.waitFor();
+  assert.equal(await brief.locator('body').evaluate(el=>getComputedStyle(el).marginLeft),'8px');
+  const htmlURL=new URL(await frame.getAttribute('src'),endpoint);
+  assert.equal(htmlURL.searchParams.get('message_seq'),'1');assert.equal(htmlURL.searchParams.has('membership_id'),false);
+  assert.ok(requests.every(url=>!/(invalid\.example|blocked-(redirect|link|form)|relative\.png)/.test(url)));
+  assert.ok(backgrounds.length>0 && backgrounds.every(request=>request.failure()?.errorText==='csp'));
+  await page.locator('#files-back').click();assert.equal(await frame.count(),0);
   for(const width of [1000,390]){
    await page.setViewportSize({width,height:850});await openMessage();await waitImage();
    await page.locator('#files-body button.workspace-file-link').filter({hasText:'文档导航'}).click();await page.locator('#files-body h1').filter({hasText:'使用指南'}).waitFor();await waitImage();
@@ -110,6 +141,7 @@ const fs=require('node:fs');
   await page.locator('#message-input').fill('资源阅读草稿');
   await link.click();await page.locator('#files-error').filter({hasText:'来源已变化'}).waitFor();
   assert.equal((await page.request.get(imageURL)).status(),409);
+  assert.equal((await page.request.get(htmlURL.href)).status(),409);
   await page.locator('#files-close').click();await switchDirectory(false);
   // Directory application replaces the runtime epoch. Reopen the page after
   // the operation settles so this next action uses the new service identity.
@@ -123,6 +155,6 @@ const fs=require('node:fs');
   assert.equal(await page.evaluate(()=>workspaceBlobs.size),0);assert.equal(await page.locator('#files-body img').count(),0);
   const old=await page.request.get(imageURL);assert.equal(old.status(),404);assert.equal((await old.json()).code,'reference_unavailable');
   assert.equal(await page.locator('#message-input').inputValue(),'资源阅读草稿');assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({case:fixture.name,status:'passed',browser:browser.version(),realHTTP:true,controlledExecution:true,messageFixture:"persisted Agent source",realModel:false,sizes:[1600,1000,390],images:true,documentNavigation:true,anchors:true,automaticImageBudget:20,explicitImage:true,downloads:true,blobCleanup:true,lateContent:true,sourceChange:true,messageClear:true,remoteImageRequests:0}));
+  console.log(JSON.stringify({case:fixture.name,status:'passed',browser:browser.version(),realHTTP:true,controlledExecution:true,messageFixture:"persisted Agent source",realModel:false,sizes:[1600,1000,390],images:true,staticHTML:true,documentNavigation:true,anchors:true,automaticImageBudget:20,explicitImage:true,downloads:true,blobCleanup:true,lateContent:true,sourceChange:true,messageClear:true,remoteImageRequests:0}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -44,6 +44,15 @@ func TestWorkspaceFilePreviewAndPathBoundaries(t *testing.T) {
 	for name, body := range map[string][]byte{"docs/中文 空格.md": []byte("# Hello\n\n|a|b|\n|-|-|\n|1|2|"), "note.txt": []byte("hello"), ".hidden": []byte("hidden"), "invalid.txt": {0xff}, "nul.txt": {'a', 0, 'b'}, "fake.html": []byte("# Download only"), "image.svg": []byte("<svg/>"), "big.md": bytes.Repeat([]byte("x"), workspaceFileTextBytes+1), ".teamx/auth/token": []byte("SECRET"), ".git/config": []byte("SECRET")} {
 		writeFileFixture(t, filepath.Join(dir, name), body)
 	}
+	fragment := []byte("\xef\xbb\xbf<!-- report --><section>本周简报</section>")
+	writeFileFixture(t, filepath.Join(dir, "report.HTM"), fragment)
+	if p, err := f.preview(t.Context(), "report.HTM"); err != nil || p.PreviewKind != "html" || p.Text != string(fragment) {
+		t.Fatal(p, err)
+	}
+	writeFileFixture(t, filepath.Join(dir, "report.html"), append(fragment, bytes.Repeat([]byte(" "), workspaceFileTextBytes)...))
+	if p, err := f.preview(t.Context(), "report.html"); err != nil || p.Reason != "file_too_large" || p.Text != "" || !p.DownloadAvailable {
+		t.Fatal(p.Reason, err)
+	}
 	if err := os.Symlink("docs/中文 空格.md", filepath.Join(dir, "inside")); err != nil {
 		t.Fatal(err)
 	}

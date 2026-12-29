@@ -192,7 +192,7 @@ func (s workspaceFileSnapshot) source(member managedMember) (workspaceFileSource
 func validWorkspaceFileQuery(q url.Values, sources bool) bool {
 	allowed := map[string]bool{"room_id": true, "room_instance": true, "service_epoch": true, "caller_id": true}
 	if !sources {
-		for _, k := range []string{"membership_id", "root_id", "message_seq", "path", "show_hidden", "download"} {
+		for _, k := range []string{"membership_id", "root_id", "message_seq", "path", "show_hidden", "download", "html_sha256"} {
 			allowed[k] = true
 		}
 	}
@@ -209,6 +209,12 @@ func validWorkspaceFileQuery(q url.Values, sources bool) bool {
 	if !sources {
 		if len(q["path"]) != 1 || !validWorkspaceFilePath(q.Get("path")) {
 			return false
+		}
+		if q.Has("html_sha256") {
+			digest := q.Get("html_sha256")
+			if !workspaceHTMLFile(q.Get("path")) || digest == "" || !validContentDigest(digest) {
+				return false
+			}
 		}
 		if q.Has("message_seq") {
 			seq, err := strconv.ParseUint(q.Get("message_seq"), 10, 64)
@@ -240,7 +246,9 @@ func (m *roomManager) serveWorkspaceFiles(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, ErrRequest)
 		return
 	}
-	if q.Has("message_seq") && r.URL.Path == "/v1/workspace/files" || q.Has("download") && r.URL.Path != "/v1/workspace/files/content" {
+	if q.Has("message_seq") && r.URL.Path == "/v1/workspace/files" ||
+		q.Has("download") && r.URL.Path != "/v1/workspace/files/content" ||
+		q.Has("html_sha256") && r.URL.Path != "/v1/workspace/files/preview" {
 		writeAPIError(w, ErrRequest)
 		return
 	}
@@ -272,6 +280,7 @@ func (m *roomManager) serveWorkspaceFiles(w http.ResponseWriter, r *http.Request
 		*workspaceFilePreview
 	}
 	var content *workspaceFileContent
+	var staticHTML []byte
 	result := response{Limits: workspaceFileLimits(), ServiceInfo: ServiceInfo{RoomIdentity: snapshot.id, ServiceEpoch: q.Get("service_epoch")}}
 	if sources {
 		result.Sources = []workspaceFileSource{}
@@ -354,7 +363,21 @@ func (m *roomManager) serveWorkspaceFiles(w http.ResponseWriter, r *http.Request
 				return
 			}
 			result.Path = preview.Path
-			if preview.PreviewKind == "image" {
+			if q.Has("html_sha256") {
+				// The frame and the source toggle must refer to the same bytes.
+				if preview.PreviewKind != "html" || workspaceHTMLVersion(preview.Text) != q.Get("html_sha256") {
+					http.Error(w, "文件已变化，请刷新预览。", http.StatusConflict)
+					return
+				}
+				staticHTML, err = workspaceStaticHTML(preview.Text)
+				if err != nil {
+					http.Error(w, "无法生成静态预览，请查看源码或下载文件。", http.StatusUnprocessableEntity)
+					return
+				}
+			} else if preview.PreviewKind == "html" {
+				q.Set("html_sha256", workspaceHTMLVersion(preview.Text))
+				preview.ContentURL = "/v1/workspace/files/preview?" + q.Encode()
+			} else if preview.PreviewKind == "image" {
 				preview.ContentURL = "/v1/workspace/files/content?" + q.Encode()
 			}
 			result.workspaceFilePreview = &preview
@@ -370,6 +393,10 @@ func (m *roomManager) serveWorkspaceFiles(w http.ResponseWriter, r *http.Request
 	}
 	if ctx.Err() != nil {
 		writeWorkspaceFileError(w, fileError("workspace_source_unavailable"))
+		return
+	}
+	if staticHTML != nil {
+		serveWorkspaceHTML(w, staticHTML)
 		return
 	}
 	if content != nil {
