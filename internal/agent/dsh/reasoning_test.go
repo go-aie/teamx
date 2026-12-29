@@ -141,12 +141,12 @@ func TestUnconfiguredReasoningPreservesLegacyRecoveryDigest(t *testing.T) {
 	if configDigest(opts) != hex.EncodeToString(hash[:]) {
 		t.Fatal("unset reasoning changed original session fingerprint")
 	}
-	// This is also the exact pre-compaction profile accepted on resume.
+	// Unset reasoning must not add provider-specific options to the model.
 	data, err := json.Marshal(baseProfile(opts))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const expectedProfile = `[{"config":{"model":"deepseek-v4-flash","provider":"teamx"},"id":"acp"},{"config":{"policy":"ask"},"id":"approval"},{"config":{"mode":"workspace-write"},"id":"sandbox-policy"},{"disabled":true,"id":"llm-deepseek"},{"config":{"providers":{"teamx":{"api":"openai-completions","apiKeyEnv":"FIXTURE_KEY","baseURL":"https://example.invalid/v1","models":[{"contextWindow":65536,"id":"deepseek-v4-flash","maxTokens":4096}],"retryPolicy":{"backoff":{"initialDelayMs":5000,"jitterRatio":0.2,"maxDelayMs":60000},"maxRetries":5,"mode":"normal"}}}},"id":"llm-pi-ai"}]`
+	const expectedProfile = `[{"config":{"model":"deepseek-v4-flash","provider":"teamx"},"id":"acp"},{"config":{"policy":"ask"},"id":"approval"},{"config":{"mode":"workspace-write"},"id":"sandbox-policy"},{"disabled":true,"id":"llm-deepseek"},{"config":{"providers":{"teamx":{"api":"openai-completions","apiKeyEnv":"FIXTURE_KEY","baseURL":"https://example.invalid/v1","models":[{"contextWindow":1000000,"id":"deepseek-v4-flash","maxTokens":32768}],"retryPolicy":{"backoff":{"initialDelayMs":5000,"jitterRatio":0.2,"maxDelayMs":60000},"maxRetries":5,"mode":"normal"}}}},"id":"llm-pi-ai"}]`
 	if string(data) != expectedProfile {
 		t.Fatal("unexpected default session profile", string(data))
 	}

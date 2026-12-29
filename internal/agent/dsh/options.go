@@ -197,13 +197,24 @@ func (m ModelConfig) deepseek() bool {
 	return m.Protocol == "deepseek-messages" || strings.HasPrefix(strings.ToLower(m.ModelID), "deepseek-")
 }
 
+// OpenAI-compatible model presets and omitted fields use the same limits.
+const (
+	DefaultContextWindow = 1_000_000
+	DefaultMaxTokens     = 32_768
+)
+
 func (m ModelConfig) tokenLimits() (contextWindow, maxTokens int) {
 	contextWindow, maxTokens = m.ContextWindow, m.MaxTokens
 	if contextWindow == 0 {
-		contextWindow = 65536
+		contextWindow = DefaultContextWindow
 	}
 	if maxTokens == 0 {
-		maxTokens = 4096
+		maxTokens = DefaultMaxTokens
+		// Keep previously valid small windows usable when the new output
+		// allowance would leave no room for input and compaction.
+		if compactionHeadroom(contextWindow, maxTokens) <= 0 {
+			maxTokens = 4096
+		}
 	}
 	return
 }

@@ -19,7 +19,7 @@ const hostedGatewayBaseURL = "https://ai.space.opencsg.com/v1"
 func hostedDefaultModelParameters() ModelParameters {
 	return ModelParameters{
 		Protocol: "openai-completions", BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel,
-		InputModalities: []string{"text", "image"}, ContextWindow: 1048576, MaxTokens: 32768,
+		InputModalities: []string{"text", "image"}, ContextWindow: dsh.DefaultContextWindow, MaxTokens: dsh.DefaultMaxTokens,
 		ReasoningEffort: "off", Compat: dsh.ModelCompat{SupportsDeveloperRole: new(false)},
 	}
 }

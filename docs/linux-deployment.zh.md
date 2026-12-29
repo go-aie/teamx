@@ -121,7 +121,7 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 
 如需启用[可选的 Hub 自动获取](opencsg-login.zh.md#可选的-hub-自动获取)，请先确认 Hub 接受 IAM 应用的 access token。已启用的部署若要改用手动填写，请备份私有配置，移除 `hub_origin` 后重启服务，保留原有用户、空间和凭据目录。
 
-内置默认模型使用文本和图片输入、`context_window = 1048576`、`max_tokens = 32768`、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。这些参数随新用户和新空间的默认模型一同初始化；已有模型通过模型设置管理，服务启动不会自动改写。
+OpenCSG 内置默认模型使用文本和图片输入、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。它和手动配置的 `openai-completions` 模型共用[上下文窗口与输出上限](agent-runtime.zh.md)的默认值，分别为 `context_window = 1000000` 和 `max_tokens = 32768`。已有模型显式填写的值保持不变。若网关限制更低，请在模型设置中填写实际容量。
 
 个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。OpenCSG 用户已有本人网关 Key 时，新建空间自动验证默认模型。内置账号用户自行设置模型。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
 

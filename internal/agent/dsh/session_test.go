@@ -792,7 +792,7 @@ func TestConfigurationValidation(t *testing.T) {
 		func(o *Options) { o.Model.Protocol = "deepseek-messages"; o.Model.ReasoningEffort = "medium" },
 		func(o *Options) { o.Model.ContextWindow = -1 },
 		func(o *Options) { o.Model.MaxTokens = -1 },
-		func(o *Options) { o.Model.MaxTokens = 65537 },
+		func(o *Options) { o.Model.MaxTokens = 1_000_001 },
 		func(o *Options) { o.Model.ContextWindow = 1024 },
 		func(o *Options) { o.Model.Protocol = "deepseek-messages"; o.Model.ContextWindow = 65536 },
 		func(o *Options) { o.Model.APIKeyEnv = "MISSING_TEAMX_CREDENTIAL" },

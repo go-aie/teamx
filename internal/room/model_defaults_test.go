@@ -40,6 +40,9 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 	var mu sync.Mutex
 	probed := map[string]int{}
 	s.assembly.config.modelProbe = func(ctx context.Context, opts dsh.Options) (dsh.ProbeResult, error) {
+		if opts.Model.ContextWindow != 1_000_000 || opts.Model.MaxTokens != 32768 {
+			t.Errorf("unexpected preset token limits: %d/%d", opts.Model.ContextWindow, opts.Model.MaxTokens)
+		}
 		if opts.Credential == nil || !strings.HasPrefix(opts.Credential.Value, "gk_quota-for-") || opts.Model.BaseURL != hostedGatewayBaseURL || opts.Model.ModelID != hostedDefaultModel {
 			t.Error("probe did not bind the owner's quota and default route")
 			return dsh.ProbeResult{}, errors.New("wrong quota")

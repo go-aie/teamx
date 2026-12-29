@@ -285,14 +285,9 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 		if readErr == nil && bytes.Equal(data, expected) {
 			continue
 		}
-		// Only the exact previous profile can acquire a derived compaction
-		// policy. Check every frozen file before writing under the resume lock.
-		if readErr == nil && name == patchName && opts.Model.Protocol == "openai-completions" {
-			old, err := json.MarshalIndent(baseProfile(*opts), "", "  ")
-			if err == nil && bytes.Equal(data, append(old, '\n')) {
-				legacyProfile = true
-				continue
-			}
+		if readErr == nil && name == patchName && matchesLegacyProfile(*opts, data) {
+			legacyProfile = true
+			continue
 		}
 		return fmt.Errorf("%w: materialized backend configuration changed", ErrRecoveryUnsupported)
 	}
@@ -300,6 +295,27 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 		return atomicJSON(filepath.Join(dir, "home"), "cordis.patch.yml", profile(*opts))
 	}
 	return nil
+}
+
+// Reproduce only profiles originally generated for the same saved options.
+// Both generations (with and without compaction) used the old token defaults.
+func matchesLegacyProfile(opts Options, data []byte) bool {
+	if opts.Model.Protocol != "openai-completions" {
+		return false
+	}
+	if opts.Model.ContextWindow == 0 {
+		opts.Model.ContextWindow = 65536
+	}
+	if opts.Model.MaxTokens == 0 {
+		opts.Model.MaxTokens = 4096
+	}
+	for _, build := range []func(Options) []map[string]any{profile, baseProfile} {
+		old, err := json.MarshalIndent(build(opts), "", "  ")
+		if err == nil && bytes.Equal(data, append(old, '\n')) {
+			return true
+		}
+	}
+	return false
 }
 
 func readFrozenInstructions(dir string, limit int) (string, error) {

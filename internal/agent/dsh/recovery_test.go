@@ -197,22 +197,29 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	if err := CheckResume(opts.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	// An older generation has the same model and instructions but no
-	// compaction policy. Only a real resume may refresh the derived budget.
+	// Preflight must leave both generations of the old defaults untouched.
 	home := filepath.Join(opts.StateDir, "home")
 	path := filepath.Join(home, "cordis.patch.yml")
 	current, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicJSON(home, "cordis.patch.yml", baseProfile(s.opts)); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckResumeConfig(opts); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte("compaction-basic")) {
-		t.Fatal("preflight changed the saved profile", err)
+	old := s.opts
+	old.Model.ContextWindow, old.Model.MaxTokens = 65536, 4096
+	for _, saved := range [][]map[string]any{baseProfile(old), profile(old)} {
+		if err := atomicJSON(home, "cordis.patch.yml", saved); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil || bytes.Equal(before, current) {
+			t.Fatal("expected an older profile", err)
+		}
+		if err := CheckResumeConfig(opts); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, before) {
+			t.Fatal("preflight changed the saved profile", err)
+		}
 	}
 	opts.ToolEnv["TEAMX_SERVICE_EPOCH"] = "current"
 	resumed, err := Resume(context.Background(), opts)
@@ -245,7 +252,10 @@ func TestModelCompactionBudget(t *testing.T) {
 		protocol                          string
 		window, output, headroom, summary int
 	}{
-		{"openai-completions", 0, 0, 8192, 4096},
+		{"openai-completions", 0, 0, 65536, 32768},
+		{"openai-completions", 0, 8192, 65536, 8192},
+		{"openai-completions", 32768, 0, 4096, 4096},
+		{"openai-completions", 65536, 0, 8192, 8192},
 		{"openai-completions", 131072, 32768, 16384, 16384},
 		{"openai-completions", 1048576, 32768, 65536, 32768},
 		{"openai-completions", 65536, 60000, 2768, 2768},
@@ -272,7 +282,7 @@ func TestModelCompactionBudget(t *testing.T) {
 
 func TestConfiguredTokenLimitsMaterializedAndRecoveryBound(t *testing.T) {
 	opts := fixtureOptions(t)
-	opts.Model.ContextWindow, opts.Model.MaxTokens = 1048576, 32768
+	opts.Model.ContextWindow, opts.Model.MaxTokens = 1048576, 16384
 	if err := CheckConfig(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +308,7 @@ func TestConfiguredTokenLimitsMaterializedAndRecoveryBound(t *testing.T) {
 			continue
 		}
 		models := patch.Config.Providers["teamx"].Models
-		if len(models) != 1 || models[0].ContextWindow != 1048576 || models[0].MaxTokens != 32768 {
+		if len(models) != 1 || models[0].ContextWindow != 1048576 || models[0].MaxTokens != 16384 {
 			t.Fatal(models)
 		}
 		found = true
@@ -324,6 +334,15 @@ func TestConfiguredTokenLimitsMaterializedAndRecoveryBound(t *testing.T) {
 				t.Fatalf("changed %s accepted: %v", field, err)
 			}
 		})
+	}
+	// Even an otherwise exact old profile cannot replace explicit limits.
+	saved := s.opts
+	saved.Model.ContextWindow, saved.Model.MaxTokens = 65536, 4096
+	if err := atomicJSON(filepath.Join(opts.StateDir, "home"), "cordis.patch.yml", profile(saved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckResumeConfig(opts); !errors.Is(err, ErrRecoveryUnsupported) {
+		t.Fatalf("legacy defaults replaced explicit limits: %v", err)
 	}
 }
 
