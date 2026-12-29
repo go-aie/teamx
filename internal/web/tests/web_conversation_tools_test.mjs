@@ -5,6 +5,7 @@ import { fixture } from "./web_member_platform_fixture.mjs";
 
 const kinds = ["tasks", "files", "calendar", "environment", "settings"];
 const shortcuts = ["conversation-tasks", "conversation-files", "conversation-calendar", "conversation-environment", "conversation-details"];
+const defaults = ["conversation-files", "conversation-details"];
 function toolFixture() {
   const api = fixture(), request = api.request.bind(api);
   api.members.splice(1); api.direct = true; api.operator = "tester";
@@ -24,15 +25,19 @@ const pin = (ui, kind) => ui.el(`conversation-pin-${kind}`).emit("click");
 const menu = ui => ui.el("room-menu-label").emit("click");
 const shown = ui => shortcuts.filter(id => !ui.el(id).hidden);
 
-test("all available conversation tools start pinned and share the existing settings icon", async () => {
+test("files and settings start pinned and share the existing settings icon", async () => {
   const api = toolFixture(), ui = await launch(api);
-  assert.deepEqual(shown(ui), shortcuts);
+  assert.deepEqual(shown(ui), defaults);
   const geometry = id => ui.el(id).children[0].children[0].getAttribute("d");
   assert.equal(geometry("conversation-details"), geometry("open-settings"));
   assert.equal(geometry("conversation-open-details"), geometry("open-settings"));
   await menu(ui);
   const calls = api.calls.length;
   for (const kind of kinds) {
+    if (!["files","settings"].includes(kind)) {
+      await pin(ui, kind);
+      assert.equal(ui.el(`conversation-pin-${kind}`).getAttribute("aria-checked"), "true");
+    }
     await pin(ui, kind);
     assert.equal(ui.el("conversation-menu").hidden, false);
     assert.equal(ui.el(`conversation-pin-${kind}`).getAttribute("aria-checked"), "false");
@@ -47,24 +52,24 @@ test("all available conversation tools start pinned and share the existing setti
 test("pin preferences survive reload, remain scoped to the account and tolerate malformed values", async () => {
   const api = toolFixture(), storage = localStorage();
   const ui = await launch(api, new Map(), {localStorage:storage});
-  await menu(ui); await pin(ui, "files"); await pin(ui, "settings");
+  await menu(ui); await pin(ui, "files"); await pin(ui, "settings"); await pin(ui, "environment");
   const reloaded = await launch(api, new Map(), {localStorage:storage});
-  assert.deepEqual(shown(reloaded), ["conversation-tasks", "conversation-calendar", "conversation-environment"]);
+  assert.deepEqual(shown(reloaded), ["conversation-environment"]);
   api.operator = "another-user"; await reloaded.refresh();
-  assert.deepEqual(shown(reloaded), shortcuts);
+  assert.deepEqual(shown(reloaded), defaults);
   api.operator = "tester"; await reloaded.refresh();
-  assert.deepEqual(shown(reloaded), ["conversation-tasks", "conversation-calendar", "conversation-environment"]);
+  assert.deepEqual(shown(reloaded), ["conversation-environment"]);
   const key = [...storage.values.keys()][0];
   storage.values.set(key, '{"files":"false","calendar":false,"settings":null}');
   await reloaded.window.emit("storage", {key});
-  assert.deepEqual(shown(reloaded), ["conversation-tasks", "conversation-files", "conversation-environment", "conversation-details"]);
+  assert.deepEqual(shown(reloaded), defaults);
   storage.values.set(key, "malformed"); await reloaded.window.emit("storage", {key});
-  assert.deepEqual(shown(reloaded), shortcuts);
+  assert.deepEqual(shown(reloaded), defaults);
 });
 
 test("phone menus open unpinned tools and restore desktop preferences after resizing", async () => {
   const ui = await launch(toolFixture());
-  await menu(ui); await pin(ui, "calendar");
+  await menu(ui); await pin(ui, "environment");
   ui.window.innerWidth = 320; await ui.window.emit("resize");
   assert.deepEqual(shown(ui), []);
   for (const kind of kinds) assert.equal(ui.el(`conversation-pin-${kind}`).hidden, true);
@@ -74,16 +79,17 @@ test("phone menus open unpinned tools and restore desktop preferences after resi
   await ui.el("calendar-close").emit("click");
   assert.equal(ui.document.activeElement, ui.el("room-menu-label"));
   ui.window.innerWidth = 1440; await ui.window.emit("resize");
-  assert.deepEqual(shown(ui), ["conversation-tasks", "conversation-files", "conversation-environment", "conversation-details"]);
+  assert.deepEqual(shown(ui), ["conversation-files","conversation-environment","conversation-details"]);
 });
 
 test("calendar availability never overwrites its pin preference and menus support keyboard navigation", async () => {
   const api = toolFixture(), ui = await launch(api);
+  await pin(ui, "calendar");
   api.direct = false; await ui.refresh();
   assert.equal(ui.el("conversation-tool-calendar").hidden, true);
-  assert.deepEqual(shown(ui), ["conversation-tasks", "conversation-files", "conversation-environment", "conversation-details"]);
+  assert.deepEqual(shown(ui), defaults);
   api.direct = true; await ui.refresh();
-  assert.deepEqual(shown(ui), shortcuts);
+  assert.deepEqual(shown(ui), ["conversation-files","conversation-calendar","conversation-details"]);
   await ui.el("room-menu-label").emit("keydown", {key:"ArrowDown"});
   assert.equal(ui.document.activeElement, ui.el("conversation-open-tasks"));
   await ui.el("conversation-menu").emit("keydown", {key:"ArrowDown"});
@@ -127,6 +133,7 @@ test("legacy task pins merge once and unpinning survives a reload", async () => 
 
 test("tasks follow the selected conversation and keep the same pin across Rooms", async () => {
   const api = toolFixture(), ui = await launch(api);
+  await pin(ui, "files"); // Unrelated preferences must not freeze the task default.
   const shortcut = ui.el("conversation-tasks"), action = ui.el("conversation-open-tasks");
   for (const [direct, collaboration, controls] of [
     [true, undefined, "task-sets"], [false, undefined, "task-sets"],
@@ -134,7 +141,7 @@ test("tasks follow the selected conversation and keep the same pin across Rooms"
   ]) {
     Object.assign(api, {direct, collaboration});
     await ui.refresh();
-    assert.equal(shortcut.hidden, !controls);
+    assert.equal(shortcut.hidden, controls !== "collaboration-page");
     assert.equal(ui.el("conversation-tool-tasks").hidden, !controls);
     if (controls) for (const node of [shortcut, action]) {
       assert.equal(node.getAttribute("aria-controls"), controls);
@@ -150,6 +157,10 @@ test("tasks follow the selected conversation and keep the same pin across Rooms"
   assert.equal(shortcut.hidden, true);
   assert.equal(ui.el("conversation-tool-tasks").hidden, false);
   assert.equal(action.getAttribute("aria-controls"), "task-sets");
+  await pin(ui, "tasks");
+  assert.equal(shortcut.hidden, false);
+  api.collaboration = {}; await ui.refresh();
+  assert.equal(shortcut.hidden, false);
 });
 
 test("collaboration shortcut and menu toggle the panel, and the remembered task view always matches its content", async () => {

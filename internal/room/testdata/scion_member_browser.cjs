@@ -21,6 +21,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
    await card.locator(`.platform-selection-candidates input[value="${input.platform_id}"]`).check();
    await card.getByRole('button',{name:'提交选择',exact:true}).click();await card.locator('.platform-interaction-result summary').waitFor();
   }else{
+   await require('./conversation_details.cjs').toggleConversationDetails(page);
    await page.locator('#agent-tab-platforms').click();
    await page.getByRole('button',{name:'编辑 Scion 的通知设置',exact:true}).click();
    await page.locator('#scion-backfill-locked').waitFor({state:'visible'});

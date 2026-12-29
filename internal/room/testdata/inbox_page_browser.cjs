@@ -19,7 +19,7 @@ const assert=require('node:assert/strict');
  const openRoom=async label=>{
   await page.locator('#room-list .room-choice').filter({hasText:label}).click();
   await page.waitForFunction(label=>document.querySelector('#room-name').textContent===label && !document.querySelector('#message-input').readOnly,label);
-  if(page.viewportSize().width<640 && !await page.locator('#members .member-summary').first().isVisible())await toggleConversationDetails(page);
+  if(await page.locator('#conversation-details').getAttribute('aria-expanded')==='false')await toggleConversationDetails(page);
   await page.locator('#members .member-summary').first().click();await click('agent-tab-inbox');
  };
 

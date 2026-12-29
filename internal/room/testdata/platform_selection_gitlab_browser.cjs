@@ -27,6 +27,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   const openMember=()=>page.locator(`#members .member-summary[data-activity-member="${membership}"]`).click();
   const openPlatform=async()=>{await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-platforms .notification-source').first().click();};
   const attention=page.locator('#notification-attention .member-attention-stars');
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
   await openMember();await openPlatform();await attention.waitFor();assert.equal(await attention.locator('input:checked').inputValue(),'normal');
   const save=page.waitForResponse(r=>r.url().endsWith('/v1/member/input-attention') && r.request().postDataJSON().attention==='high');
   await attention.locator('input[value="high"]').check();assert.equal((await save).status(),200);

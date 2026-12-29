@@ -38,6 +38,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.reload();await card.locator('.platform-interaction-result summary').waitFor();await guidedReplies();assert.match(await card.textContent(),/已选仓库：Owner\/repo/);
   await card.getByText('工作仓库：等待通知配置完成。',{exact:true}).waitFor();
   await page.setViewportSize({width:1440,height:1050});
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-add-toggle').click();
   const option=page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"]`);await option.hover();await option.locator('[data-action="settings"]').click();
   await page.locator('#scion-repository-summary').click();await page.locator('#scion-repository-options input').first().waitFor().catch(async e=>{throw Error(e.message+'; picker='+await page.locator('#scion-repository-status').textContent()+'; errors='+JSON.stringify(errors));});

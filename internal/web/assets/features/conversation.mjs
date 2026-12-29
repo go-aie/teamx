@@ -378,7 +378,18 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     }
   });
 
+  function hasMemberMention(member) {
+    const matches = at => at.kind === "agent" && at.id === member.agent_id && at.membership_id === member.membership_id;
+    if (state.draft?.mentions?.some(matches)) return true;
+    // The member cursor and messages can arrive independently. Inspect only the loaded unread tail.
+    for (let i = messageOrder.length - 1; i >= 0 && messageOrder[i] > member.read_through; i--) {
+      if (state.messages.get(messageOrder[i])?.mentions?.some(matches)) return true;
+    }
+    return false;
+  }
+
   function finishMessages() {
+    membersUI.renderExecutionHint();
     refreshBrowserRetry();
     filesUI?.observeMessages();
     calendarUI?.renderLinks?.();
@@ -1207,6 +1218,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     renderInteractionMessages,
     locateMessage,
     renderMessages,
+    hasMemberMention,
     replaceMessages,
     composerState,
     beginReply,

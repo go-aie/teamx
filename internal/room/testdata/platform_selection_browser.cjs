@@ -13,6 +13,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{mkd
   if(current.is_direct){
    await page.locator('#room-list [data-direct="true"] .room-choice[aria-current="true"]').waitFor();
    assert.equal(catalog.default_assistant.room_instance,room);
+   await require('./conversation_details.cjs').toggleConversationDetails(page);
    assert.equal(await page.locator('#member-list-view').isVisible(),false);
    await page.locator('#agent-tab-platforms').waitFor();
   }

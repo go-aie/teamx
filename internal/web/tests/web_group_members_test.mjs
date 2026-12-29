@@ -60,7 +60,7 @@ test("a Room with no Agents still shows its human, while direct chats open the p
     if (path === "/v1/rooms") result.rooms[0].is_direct = true;
     return result;
   };
-  const dm = await launch(direct); await settle();
+  const dm = await launch(direct); await dm.el("conversation-details").emit("click"); await settle();
   assert.equal(dm.el("room-title-count").hidden, true);
   assert.equal(dm.el("members").children.length, 1);
   assert.equal(dm.el("activity-dialog").open, true);

@@ -55,6 +55,7 @@ try {
     if(width<640)await page.getByRole('button',{name:/Review/}).first().click();
     assert.equal(await page.locator('#members .member-name').nth(1).textContent(),'worker-db52f094');
     if(width>=640){
+      await page.locator('#conversation-details').click();
       await page.locator('#toggle-member-list').click();
       await page.screenshot({path:resolve(output,`${name}-worker-members.png`)});
     }

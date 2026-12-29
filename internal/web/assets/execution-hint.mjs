@@ -13,7 +13,17 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
   const groups = new Map(), inlineRows = new Map();
   const empty = document.createElement("p"); empty.className = "execution-empty"; empty.textContent = "当前没有活动"; list.append(empty);
   let model = [], version, opened = false, stackSignature = "";
-  const titles = {running:"处理中", waiting:"等待执行", recovering:"恢复中", attention:"需要核对"};
+  const titles = {attention:"需要核对", paused:"已暂停", running:"处理中", waiting:"等待执行", recovering:"恢复中"};
+  const markFor = group => group === "attention" ? "alert" : group === "paused" ? "pause" : "wait";
+  function description({group, reason}, compact = false) {
+    if (group === "paused") return compact ? "已暂停，待启用" : "已暂停，启用后处理新消息";
+    if (group === "recovering") return "正在恢复，将自动重试";
+    if (group === "attention") {
+      if (!reason || reason.length > 14) return "需要核对，查看详情";
+      return compact ? reason : reason + "，查看详情";
+    }
+    return titles[group];
+  }
 
   function close(focus = false) {
     opened = false; panel.hidePopover?.(); panel.hidden = true;
@@ -52,11 +62,11 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
       }};
       close();
     }
-    onOpen(row.member, fromList ? toggle : row.button, returnTo);
+    onOpen(row.member, fromList ? toggle : row.button, returnTo, row.tab);
   }
 
   function makeRow(member, fromList) {
-    const row = {member, version:runtime.viewVersion};
+    const row = {member, fromList, version:runtime.viewVersion};
     row.root = document.createElement("div"); row.root.className = "execution-row";
     row.button = document.createElement("button"); row.button.type = "button";
     row.button.className = fromList ? "execution-person" : "execution-member";
@@ -81,23 +91,25 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
   function updateRow(row, item) {
     const {member, group} = item, request = stopRequests.get(member.membership_id);
     row.member = member;
+    row.tab = group === "attention" || group === "paused" ? "profile" : "activity";
     const name = compactAgentName(member, state.members), full = agentName(member);
     renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, roomID:state.info?.room_id, ...avatarOptions()});
     const stopping = member.execution?.stopping || ["requesting", "settling"].includes(request?.phase);
     const moving = group === "running" && !member.execution?.paused && request?.phase !== "error";
-    updateStateIcon(row.icon, {mark:moving ? "run" : group === "attention" ? "alert" : "wait", moving});
+    updateStateIcon(row.icon, {mark:moving ? "run" : markFor(group), moving});
     row.name.textContent = name;
-    row.status.textContent = stopping ? "正在停止…" : "";
-    row.status.hidden = !stopping;
-    row.button.title = `查看 ${full} 的活动`;
-    row.button.setAttribute("aria-label", `查看 ${name} 的活动，${stopping ? "正在停止" : member.remote?.issue || titles[group]}`);
+    row.status.textContent = stopping ? "正在停止…" : row.fromList ? item.reason || "" : "";
+    row.status.hidden = !row.status.textContent;
+    const destination = row.tab === "profile" ? "档案" : "活动";
+    row.button.title = `查看 ${full} 的${destination}` + (item.reason ? `，${item.reason}` : "");
+    row.button.setAttribute("aria-label", `查看 ${name} 的${destination}，${stopping ? "正在停止" : item.reason || description(item)}`);
     row.stop.setAttribute("aria-label", `停止 ${name}`); row.stop.title = `停止 ${full} 当前回合`;
     row.stop.hidden = !member.execution?.active || !member.execution.execution_id;
     row.stop.disabled = !!stopping;
     row.feedback.textContent = request?.phase === "error" ? "停止未确认" : "";
     row.feedback.hidden = !row.feedback.textContent;
     row.feedback.title = request?.error || member.execution?.error || "";
-    row.root.classList.toggle("execution-row-attention", request?.phase === "error");
+    row.root.classList.toggle("execution-row-attention", group === "attention" || request?.phase === "error");
   }
 
   function renderStack(count) {
@@ -137,8 +149,9 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
 
   function layout() {
     const primary = model.filter(item => item.group === model[0]?.group);
-    const issue = model.length === 1 && model[0].member.remote?.issue;
-    const baseline = issue || (primary.length ? titles[primary[0].group] : "当前没有活动");
+    const group = primary[0]?.group;
+    const width = hint.clientWidth || hint.getBoundingClientRect().width;
+    const baseline = model.length === 1 ? description(primary[0], width < 300) : titles[group] || "当前没有活动";
     phase.textContent = baseline;
     phase.insertBefore(phaseIcon, phase.firstChild);
     hint.insertBefore(phase, inline);
@@ -147,14 +160,14 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     stack.hidden = true;
     const counts = [...groups].filter(([,g]) => g.count).map(([key,g]) => `${g.count} ${titles[key]}`);
     // Natural widths, including long custom names, decide when to aggregate.
-    const width = hint.clientWidth || hint.getBoundingClientRect().width;
     const needed = (phase.scrollWidth || 80) + (inline.scrollWidth || primary.length * 160) + (opened ? (toggle.scrollWidth || 24) + 8 : 0) + 16;
-    const summary = model.length > 1 || width > 0 && needed > width;
+    // Keep a single alert directly actionable even on a phone. Truncate the name first.
+    const summary = model.length > 1 || group !== "attention" && group !== "paused" && width > 0 && needed > width;
     inline.hidden = summary;
     toggle.hidden = !(summary || opened);
     stack.hidden = !summary;
     const hasError = model.some(({member}) => stopRequests.get(member.membership_id)?.phase === "error");
-    let main = primary.length && summary && !issue ? `${primary.length} 个${baseline}` : baseline;
+    let main = model.length > 1 ? `${primary.length} 个${baseline}` : baseline;
     if (hasError) main = width < 420 ? "停止未确认" : `${main} · 停止未确认`;
     phase.textContent = main;
     if (summary) toggle.insertBefore(phase, stack.nextSibling);
@@ -167,7 +180,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
       }
     }
     const moving = primary.some(({member,group}) => group === "running" && !member.execution?.paused && stopRequests.get(member.membership_id)?.phase !== "error");
-    updateStateIcon(phaseIcon, {mark:moving ? "run" : hasError ? "alert" : "wait", moving});
+    updateStateIcon(phaseIcon, {mark:moving ? "run" : hasError ? "alert" : markFor(group), moving});
     phase.insertBefore(phaseIcon, phase.firstChild);
     // Grow gradually with the actual chat width, leaving space around the entry.
     const limit = Math.min(6,Math.max(3,3 + Math.floor((width - 360) / 60)));
@@ -183,8 +196,8 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
 
   function render(next) {
     if (version !== runtime.viewVersion || !state.connected) { close(); version = runtime.viewVersion; }
-    model = next;
-    empty.hidden = !!model.length;
+    model = [];
+    empty.hidden = !!next.length;
     const focused = panel.contains(document.activeElement) ? document.activeElement : null;
     for (const [key,title] of Object.entries(titles)) {
       let group = groups.get(key);
@@ -192,7 +205,8 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
         const root = document.createElement("section"), heading = document.createElement("h3"), body = document.createElement("div");
         root.append(heading,body); list.append(root); group = {root,heading,body,rows:new Map(),count:0}; groups.set(key,group);
       }
-      const items = model.filter(item => item.group === key);
+      const items = next.filter(item => item.group === key);
+      model.push(...items);
       group.count = items.length; group.root.hidden = !items.length;
       group.heading.textContent = `${title} · ${items.length}`;
       reconcile(items, group.rows, group.body, true);
@@ -202,7 +216,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     if (focused && !panel.contains(focused)) $("execution-close").focus({preventScroll:true});
     else if (focused?.disabled) focused.parentElement?.children[0]?.focus({preventScroll:true});
     hint.hidden = !model.length && !opened;
-    hint.dataset.phase = model[0]?.group === "attention" ? "stopped" : model[0]?.group || "stopped";
+    hint.dataset.phase = model[0]?.group || "stopped";
     layout();
   }
 

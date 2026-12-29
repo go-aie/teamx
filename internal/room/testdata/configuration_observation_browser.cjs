@@ -38,8 +38,8 @@ const {join} = require('node:path');
     await page.addInitScript(selection => sessionStorage.setItem('teamx.selected-room',JSON.stringify(selection)),{room_id:room.room_id,room_instance:instance});
     await page.goto(endpoint);
     if(viewport === 'mobile')await page.locator('#room-list .room-choice').filter({hasText:room.name}).first().click();
+    await toggleConversationDetails(page);
     if(viewport === 'mobile') {
-      await toggleConversationDetails(page);
       if(await page.locator('#toggle-member-list').getAttribute('aria-expanded') === 'false')await page.locator('#toggle-member-list').click();
     }
     await page.locator('.member-summary').filter({hasText:agent}).first().click();

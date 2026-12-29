@@ -19,7 +19,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('#environment-expand').click();assert.equal(await page.locator('#conversation').evaluate(e=>e.inert),true);
   await page.locator('#environment-expand').click();
   await page.locator('#conversation-files').click();assert.equal(await page.locator('#environment-screen iframe').count(),0);await open(page);
-  if(!fixture.group){await page.locator('#conversation-calendar').click();assert.equal(await page.locator('#environment-screen iframe').count(),0);await open(page);}
+  if(!fixture.group){await require('./conversation_tools.cjs').openCalendar(page);assert.equal(await page.locator('#environment-screen iframe').count(),0);await open(page);}
   await page.locator('#environment-refresh').click();await page.locator('#environment-status').filter({hasText:'已连接'}).waitFor();await pixels(page);
   await page.locator('#environment-control').click();await page.locator('#environment-status').filter({hasText:'可直接输入'}).waitFor();
   const other=await context.newPage();await other.goto(endpoint);await selectRoom(other,fixture.room);await open(other);

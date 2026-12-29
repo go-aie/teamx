@@ -7,7 +7,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   const context=await browser.newContext({viewport:{width:1440,height:1050}}),page=await context.newPage(),errors=[];
   debugPage=page;page.on('response',async response=>{if(!response.url().includes('/v1/platform/notifications?'))return;try{const data=await response.json();observed.push((data.subscriptions||[]).map(v=>({id:v.subscription_id,workspace:v.workspace})));}catch{}});page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000);
   await context.addInitScript(room=>sessionStorage.setItem('teamx.selected-room',JSON.stringify(room)),{room_id:input.room_id,room_instance:input.room_instance});
-  await page.goto(endpoint);if(!await page.locator('#agent-tab-platforms').isVisible())await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-add-toggle').click();
+  await page.goto(endpoint);
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
+  if(!await page.locator('#agent-tab-platforms').isVisible())await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();await page.locator('#member-notification-add-toggle').click();
   const option=page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"]`);await option.hover();await option.locator('[data-action="settings"]').click();
   await page.locator('#scion-repository-summary').click();await page.locator('#scion-repository-options input[value="Owner/repo"]').check();
   await page.locator('#scion-workspace-option').waitFor();assert.equal(await page.locator('#scion-workspace-enabled').isChecked(),true);assert.match(await page.locator('#scion-workspace-help').textContent(),/所有 Agent/);

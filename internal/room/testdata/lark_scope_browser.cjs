@@ -8,6 +8,7 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(process.argv[2]);
+  await toggleConversationDetails(page);
   await page.locator('.member-summary').first().click();
   await page.locator('#agent-tab-platforms').click();
   await page.getByRole('button',{name:'编辑 飞书 的通知设置',exact:true}).click();

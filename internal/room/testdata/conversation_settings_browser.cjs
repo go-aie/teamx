@@ -22,6 +22,7 @@ const path = require('node:path');
       room_id: room.room_id, room_instance: room.room_instance,
     });
     await page.goto(endpoint);
+    await require('./conversation_details.cjs').toggleConversationDetails(page);
     // The acceptance member is added after the fixture team's members.
     await page.locator('.member-summary').filter({ hasText: 'assistant' }).click();
     await page.locator('#agent-tab-platforms').click();

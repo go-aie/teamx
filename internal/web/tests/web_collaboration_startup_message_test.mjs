@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {launch,settle} from './web_app_harness.mjs';
+import {launch,settle,openConversationTool} from './web_app_harness.mjs';
 import {fixture} from './web_member_platform_fixture.mjs';
 import {interactionView} from '../assets/features/interaction-view.mjs';
 
@@ -128,7 +128,7 @@ test('the directory exposes exactly the original Room identities including ended
  const active={...target,room_id:'C2',room_instance:'instance-C2',name:'第二次协作',collaboration:{source,root:ref('139'),control_status:'paused'}};
  const stale={...target,room_id:'C3',room_instance:'instance-C3',collaboration:{source:{...source,room_instance:'previous-R'}}};
  const ui=await launch(api);await ui.select('Review');await settle();
- await ui.el('conversation-tasks').emit('click');await settle();
+ await openConversationTool(ui,'tasks');
  for(const rooms of [[],[active],[active,ended],[ended],JSON.parse(JSON.stringify([active,ended]))]){
   api.navigation.target=rooms.find(r=>r.room_id===target.room_id)||{};
   api.navigation.extraRooms=[stale,...rooms.filter(r=>r.room_id!==target.room_id)];
@@ -146,7 +146,7 @@ test('related collaboration uses the same ready-busy navigation and retains the 
  const api=apiWithStartup();api.navigation.target.collaboration={source:{room_id:'R',room_instance:'instance-R'}};
  const ui=await launch(api);await ui.select('Review');await settle();await ui.draft('来源草稿');
  api.navigation.target.busy=true;await ui.refresh();await settle();
- await ui.el('conversation-tasks').emit('click');await settle();
+ await openConversationTool(ui,'tasks');
  await jump(ui).emit('click');await settle();
  assert.deepEqual(JSON.parse(ui.saved.get('teamx.selected-room')),{room_id:target.room_id,room_instance:target.room_instance});
  assert.equal(ui.el('task-sets').hidden,true);
@@ -161,7 +161,7 @@ test('unpinned direct entry respects the busy fence and opens once selectable',a
  Object.assign(api.navigation.target,{busy:true,service:null,runtime_status:'closed',collaboration:{source:{room_id:'R',room_instance:'instance-R'}}});
  const ui=await launch(api);await ui.select('Review');await settle();
  await ui.el('room-menu-label').emit('click');
- await ui.el('conversation-pin-tasks').emit('click');
+ assert.equal(ui.el('conversation-pin-tasks').getAttribute('aria-checked'),'false');
  assert.equal(ui.el('conversation-tasks').hidden,true);
  await ui.el('conversation-open-tasks').emit('click');
  await settle();
@@ -183,18 +183,18 @@ test('directory reads attention only while open and ignores late responses from 
   return original(path,body,...rest);
  };
  const ui=await launch(api);await ui.select('Review');await settle();
- const trigger=ui.el('conversation-tasks');
+
  assert.equal(reads.length,0);
- await trigger.emit('click');await settle();
+ await openConversationTool(ui,'tasks');
  assert.equal(reads.length,1);assert.equal(reads[0].body.room_instance,target.room_instance);
  assert.equal(JSON.parse(directoryRows(ui)[0].children[0].dataset.directory)[2],target.room_instance);
  await ui.el('task-sets-close').emit('click');
- await trigger.emit('click');await settle();
+ await openConversationTool(ui,'tasks');
  reads[1].resolve({attention:'final_authorization',completed:3,total:4});await settle();
  reads[0].resolve({attention:'answer'});await settle();
  assert.equal(directoryRows(ui)[0].children[0].children[0].textContent,'Scion · 等待你授权');
  await ui.el('task-sets-close').emit('click');
- await trigger.emit('click');await settle();
+ await openConversationTool(ui,'tasks');
  reads[2].resolve({completed:3,total:4});await settle();
  assert.equal(directoryRows(ui)[0].children[0].children[0].textContent,'Scion · 已完成 3/4 项任务');
  api.navigation.extraRooms=[];await ui.refresh();await settle();

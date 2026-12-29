@@ -91,6 +91,7 @@ test("phone conversation navigation retains the composer and restores desktop si
   const api=fixture(),request=api.request.bind(api);
   api.request=async(path,...args)=>{const response=await request(path,...args);if(path==="/v1/rooms")for(const room of response.rooms)room.runtime_status="ready";return response;};
   const ui = await launch(api);
+  await ui.el("conversation-details").emit("click");
   await ui.draft("旋转后继续编辑");
   ui.window.innerWidth = 390; ui.window.innerHeight = 720;
   ui.window.visualViewport = { height:380, offsetTop:0, scale:1 };

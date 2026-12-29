@@ -258,8 +258,15 @@ export function withOnboarding(api) {
   return api;
 }
 
+export async function openConversationTool(ui, kind) {
+  await ui.el("room-menu-label").emit("click");
+  await ui.el(`conversation-open-${kind}`).emit("click");
+  await settle();
+}
+
 export async function openMemberInbox(ui, membershipID = "") {
   if(membershipID && ui.selectedAgent()?.membership_id!==membershipID && ui.el("activity-dialog").open){await ui.el("close-activity").emit("click");await settle();}
+  if(ui.el("member-rail").inert) await openConversationTool(ui, "details");
   if(!ui.el("activity-dialog").open) {
     const row=ui.el("members").children.find(row=>!membershipID || row.querySelector(".member-summary").dataset.activityMember===membershipID) || ui.el("members").children[0];
     assert.ok(row,"member is listed");await row.querySelector(".member-summary").emit("click");await settle();

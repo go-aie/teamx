@@ -19,6 +19,8 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
   try { storage = env.localStorage; } catch { /* Preferences also work in memory. */ }
 
   const inCollaboration = () => !!roomsUI.selectedEntry()?.collaboration;
+  // Only store explicit choices. The task default follows the selected conversation.
+  const isPinned = kind => pinned[kind] ?? (kind === "files" || kind === "settings" || kind === "tasks" && inCollaboration());
   const available = tool => (!roomsUI.remoteConversation?.() || tool.key === "settings") && (tool.key !== "calendar" || roomsUI.isDirect()) &&
     (tool.key !== "tasks" || state.managed && (!inCollaboration() || !roomsUI.isDirect())) &&
     (tool.key !== "environment" || !state.deploymentManaged);
@@ -29,10 +31,10 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     key = next;
     let saved = preferences.get(key);
     try { saved ??= JSON.parse(storage?.getItem(key) || "null"); } catch { /* Ignore malformed preferences. */ }
-    pinned = Object.fromEntries(tools.map(tool => [tool.key, saved?.[tool.key] !== false]));
+    pinned = Object.fromEntries(tools.filter(tool => typeof saved?.[tool.key] === "boolean").map(tool => [tool.key, saved[tool.key]]));
     // Legacy records stored both keys. Dropping collaboration makes unpinning durable.
     if (saved && Object.hasOwn(saved, "collaboration")) {
-      pinned.tasks ||= saved.collaboration !== false;
+      pinned.tasks = saved.tasks !== false || saved.collaboration !== false;
       save();
     } else preferences.set(key, pinned);
   }
@@ -64,7 +66,8 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
         }
       }
       const enabled = available(tool), shortcut = $(tool.shortcut), action = $(tool.action), pin = $(`conversation-pin-${tool.key}`);
-      shortcut.hidden = mobile || !enabled || !pinned[tool.key];
+      const fixed = isPinned(tool.key);
+      shortcut.hidden = mobile || !enabled || !fixed;
       shortcut.disabled = !state.info || tool.key === "tasks" && collaboration && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
       shortcut.setAttribute("aria-label", tool.label); shortcut.title = tool.label;
@@ -72,9 +75,9 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       action.disabled = shortcut.disabled; action.setAttribute("aria-expanded", String(tool.active()));
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
       if(tool.key === "tasks") action.querySelector("span").textContent = tool.label;
-      pin.hidden = mobile; pin.setAttribute("aria-checked", String(pinned[tool.key]));
+      pin.hidden = mobile; pin.setAttribute("aria-checked", String(fixed));
       const pinName = tool.key === "tasks" ? "任务" : tool.label;
-      const label = `${pinned[tool.key] ? "取消固定" : "固定"}${pinName}`;
+      const label = `${fixed ? "取消固定" : "固定"}${pinName}`;
       pin.setAttribute("aria-label", label); pin.title = label;
     }
   }
@@ -89,8 +92,9 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
     if (tool.key !== "tasks" && !sets.canLeave()) return;
     membersUI.clearActivitySourceReturn();
     close();
+    if (opener === $(tool.action)) opener = $("room-menu-label");
     if (tool.key === "tasks") {
-      taskOpener = opener === $(tool.action) ? $("room-menu-label") : opener;
+      taskOpener = opener;
       if (tool.active()) inCollaboration() ? collaborationUI.close() : sets.close();
       else void tool.open();
     }
@@ -114,7 +118,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       $(tool.shortcut).addEventListener("click", () => activate(tool, $(tool.shortcut), true));
       $(tool.action).addEventListener("click", () => activate(tool, $(tool.action)));
       $(`conversation-pin-${tool.key}`).addEventListener("click", () => {
-        load(); pinned = {...pinned, [tool.key]:!pinned[tool.key]}; save();
+        load(); pinned = {...pinned, [tool.key]:!isPinned(tool.key)}; save();
         render();
       });
     }

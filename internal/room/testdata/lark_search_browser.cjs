@@ -8,6 +8,7 @@ const assert=require('node:assert/strict');
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(r.url().endsWith('/v1/platform/lark/chats'))searches.push(r.postDataJSON());});
   await page.goto(process.argv[2]);
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
   await page.getByRole('button',{name:'编辑 飞书 的通知设置',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('lark-private-enabled').checked && !document.getElementById('lark-fields').disabled);

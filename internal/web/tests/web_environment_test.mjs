@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {launch, settle} from "./web_app_harness.mjs";
+import {launch, settle, openConversationTool} from "./web_app_harness.mjs";
 import {fixture} from "./web_member_platform_fixture.mjs";
 
 const environment = (id, label) => ({id:id.repeat(64), label, viewer_url:`/v1/environment/${id.repeat(64)}/viewer`});
@@ -20,7 +20,7 @@ function environmentFixture() {
   };
   return api;
 }
-async function open(ui) { await ui.el("conversation-environment").emit("click"); await settle(); }
+const open = ui => openConversationTool(ui, "environment");
 async function connect(ui, interactive = false) {
   const frame = ui.el("environment-screen").children[0];
   ui.window.location = {origin:"http://teamx.invalid"};

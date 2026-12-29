@@ -8,6 +8,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const waitState=async predicate=>{let state;for(let i=0;i<150;i++){state=await(await page.request.get(endpoint+'/__inbox_state')).json();if(predicate(state))return state;await new Promise(r=>setTimeout(r,100));}throw new Error('State deadline: '+JSON.stringify(state));};
  try{
   await page.goto(endpoint);await page.locator('#room-list .room-choice').first().click();
+  await toggleConversationDetails(page);
   await page.locator(`#members .member-summary[data-activity-member="${membership}"]`).click();
   await page.locator('#agent-error').filter({hasText:'等待恢复 1/3'}).waitFor();
   assert.match(await page.locator('#agent-error').textContent(),/#1–#25.*积压 61/);
@@ -22,9 +23,10 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.locator('#agent-error').filter({hasText:'已停止自动恢复（3/3）'}).waitFor();
   await page.locator('#agent-recovery-actions button').filter({hasText:'继续读取收件箱'}).waitFor();
   await page.locator('#activity-dialog').screenshot({path:path.join(out,'desktop-exhausted.png')});checks.push('three_attempts_stop_with_continue');
+  await page.locator('#close-activity').click();
   await page.setViewportSize({width:390,height:844});
-  await toggleConversationDetails(page);
-  await page.locator(`#members .member-summary[data-activity-member="${membership}"]`).click();
+  await page.locator(`#execution-text [data-activity-member="${membership}"]`).click();
+  await page.locator('#agent-controls').waitFor();
   await page.locator('#activity-dialog').screenshot({path:path.join(out,'mobile-exhausted.png')});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   const button=page.locator('#agent-recovery-actions button').filter({hasText:'继续读取收件箱'});

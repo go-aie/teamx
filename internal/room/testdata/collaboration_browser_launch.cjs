@@ -3,6 +3,9 @@ const assert=require('node:assert/strict');
 async function sourceEntry(page,endpoint,fixture){
  await page.goto(endpoint);
  await page.locator(`[data-room-key*='${fixture.source.room_instance}'] .room-choice`).click();
+ await page.locator('#room-menu-label:not(:disabled)').click();
+ await page.locator('#conversation-pin-tasks[aria-checked="false"]').click();
+ await page.keyboard.press('Escape');
  await page.locator('#conversation-tasks').waitFor({state:'visible'});
  assert.equal(await page.locator('#conversation-tasks').getAttribute('aria-label'),'任务');
  await page.locator('#room-menu-label').click();

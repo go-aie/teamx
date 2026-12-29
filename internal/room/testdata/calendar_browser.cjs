@@ -84,7 +84,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const advanced=async()=>{if(!await page.locator('#calendar-advanced').evaluate(el=>el.open))await page.locator('#calendar-advanced > summary').click();};
  const waitState=label=>page.waitForFunction(label=>document.querySelector('#calendar-detail-content > .calendar-status')?.textContent===label,label);
  try {
-  await page.goto(process.argv[2]);await page.locator('#conversation-calendar').waitFor({state:'visible'});
+  await page.goto(process.argv[2]);await page.locator('#room-menu-label:not(:disabled)').waitFor();
   await verifyConversationTools(page,shot);
   const checkChatHeader=async()=>{
     assert.equal(await page.locator('#room-heading').isVisible(),true);

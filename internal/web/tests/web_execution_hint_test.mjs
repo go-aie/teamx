@@ -60,7 +60,7 @@ test("activity summary groups all phases and returns from exact member activity 
   assert.match(ui.el("execution-toggle").getAttribute("aria-label"),/3 处理中，2 等待执行，1 恢复中/);
   await ui.el("execution-toggle").emit("click");
   assert.equal(ui.el("execution-popover").hidden,false);
-  assert.deepEqual(ui.el("execution-list").children.slice(1).map(g => g.children[0].textContent),["处理中 · 3","等待执行 · 2","恢复中 · 1","需要核对 · 0"]);
+  assert.deepEqual(ui.el("execution-list").children.slice(1).filter(g=>!g.hidden).map(g => g.children[0].textContent),["处理中 · 3","等待执行 · 2","恢复中 · 1"]);
   assert.equal(people(ui).length,6);
   const row = people(ui)[1], button = row.children[0];
   button.focus(); ui.el("execution-list").scrollTop = 64;
@@ -163,4 +163,39 @@ test("avatar capacity follows container resize without changing activity or losi
     assert.equal(people(ui).length,6);
     assert.match(ui.el("execution-phase").textContent,/3.*处理中/);
   }
+});
+
+test("a paused member is visible when addressed by identity, when everyone is paused or when blocked", async () => {
+  const api = fixture(), [a,b] = api.members;
+  Object.assign(a,{read_through:0,unread_count:1,execution:{paused:true}});
+  Object.assign(b,{status:"idle",execution:{paused:false}});
+  const mention = {kind:"agent",id:"a",membership_id:"member-a",start:0,end:2};
+  const message = {seq:1,text:"@a 帮忙看看",mentions:[mention],author:{kind:"human",id:"tester"},created_at:"2026-12-11T01:00:00Z"};
+  api.hook = path => path === "/v1/read" ? {messages:[message],snapshot_seq:1,has_more:false} : undefined;
+  const ui = await launch(api);
+  const phase = () => ui.el("execution-hint").dataset.phase;
+  assert.equal(phase(),"paused");
+  a.read_through=1; a.unread_count=0; await ui.refresh();
+  assert.equal(ui.el("execution-hint").hidden,true);
+  await ui.draft("@a 帮忙看看");
+  assert.equal(phase(),"paused");
+  assert.equal(ui.el("send").disabled,false);
+  a.membership_id = "new-a"; await ui.refresh();
+  assert.equal(ui.el("execution-hint").hidden,true);
+  await ui.draft("");
+  a.unread_count=1; a.read_through=0; await ui.refresh();
+  assert.equal(ui.el("execution-hint").hidden,true);
+  b.status="paused"; b.execution.paused=true; await ui.refresh();
+  assert.match(ui.el("execution-phase").textContent,/2 个已暂停/);
+  b.status="running"; b.execution={active:true,execution_id:2};
+  a.status="budget_exhausted"; await ui.refresh();
+  assert.equal(phase(),"attention");
+  assert.deepEqual(people(ui).map(row=>row.children[0].dataset.activityMember),["new-a","member-b"]);
+  await ui.el("execution-toggle").emit("click");
+  const button = people(ui)[0].children[0];
+  assert.match(button.getAttribute("aria-label"),/档案.*回合预算用尽/);
+  await button.emit("click"); await settle();
+  assert.equal(ui.selectedAgent().membership_id,"new-a");
+  assert.equal(ui.el("agent-tab-profile").getAttribute("aria-selected"),"true");
+  assert.equal(api.calls.some(c=>/^\/v1\/(send|member\/(pause|run|cancel))$/.test(c.path)),false);
 });

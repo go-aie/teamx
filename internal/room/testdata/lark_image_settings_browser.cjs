@@ -23,6 +23,7 @@ const assert=require('node:assert/strict');
    await page.locator('#messages').screenshot({path:`${out}/room-images-${width}.png`});
   }
   await page.setViewportSize({width:1440,height:1000});
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
   await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
   const row=page.locator(`#member-notification-platforms [data-platform-id="${id}"]`);
   await row.getByText('图文范围：本人、指定群',{exact:false}).waitFor();

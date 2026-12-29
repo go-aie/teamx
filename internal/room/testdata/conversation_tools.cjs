@@ -12,7 +12,14 @@ async function verifyConversationTools(page, shot) {
   const ids = ['conversation-files','conversation-calendar','conversation-environment','conversation-details'];
   assert.equal(await page.locator('#conversation-tasks').isVisible(),false);
   assert.deepEqual(await page.locator('[data-conversation-shortcut]').evaluateAll(nodes=>nodes.map(node=>node.id)),ids);
+  assert.deepEqual(await page.locator('[data-conversation-shortcut]:visible').evaluateAll(nodes=>nodes.map(node=>node.id)),['conversation-files','conversation-details']);
+  assert.equal(await page.locator('#conversation-details').getAttribute('aria-expanded'),'false');
+  await page.locator('#room-menu-label').click();
+  for (const kind of ['calendar','environment']) await page.locator('#conversation-pin-'+kind).click();
+  await page.keyboard.press('Escape');
   for (const id of ids) assert.equal(await page.locator('#'+id).isVisible(),true);
+  await page.locator('#conversation-details').click();
+  await page.locator('#agent-controls').waitFor();
   const geometry = await page.locator('[data-conversation-shortcut]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
   for (let i=1;i<geometry.length;i++) assert.ok(geometry[i-1].right<=geometry[i].left);
   assert.equal(await page.locator('#conversation-details').getAttribute('title'),'设置');

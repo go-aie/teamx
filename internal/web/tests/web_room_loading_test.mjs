@@ -44,6 +44,8 @@ for (const direct of [false, true]) {
     await ui.draft("Continue");
     assert.equal(ui.el("send").disabled, false);
     assert.equal(ui.el("direct-settings-loading").hidden, true);
+    assert.equal(ui.el("activity-dialog").open, false);
+    await ui.el("conversation-details").emit("click"); await settle();
     assert.equal(ui.el("activity-dialog").open, direct);
     assert.equal(messageText(ui, 1), "Message S");
     await ui.refresh(); await ui.refresh();
@@ -199,7 +201,8 @@ test("first entry reveals the verified conversation without waiting for auxiliar
   assert.equal(ui.el("workspace").inert, false);
   assert.notEqual(ui.el("workspace").getAttribute("aria-busy"), "true");
   assert.equal(ui.el("room-details").hidden, true);
-  assert.equal(ui.el("activity-dialog").open, true);
+  assert.equal(ui.el("activity-dialog").open, false);
+  assert.equal(ui.el("member-rail").inert, true);
   assert.equal(ui.el("empty").querySelector("h2").textContent, "想先处理什么？");
   assert.equal(ui.el("empty-conversation-icon").hidden,true);
   platforms.resolve({platforms:structuredClone(api.platforms)}); await starting;
@@ -232,6 +235,7 @@ test("a failed initial read keeps the placeholder and supports an explicit read-
 
 test("Room entry subscribes first, reconciles once, and reuses unchanged global resources", async () => {
   const api = roomFixture(), ui = await launch(api);
+  await ui.el("conversation-details").emit("click"); await settle();
   await ui.draft("Draft R"); api.calls.length = 0; api.deferUpdateHello = true;
   const old = ui.sources.at(-1);
   await ui.select("S"); await ui.draft("Draft S");
@@ -251,7 +255,10 @@ test("Room entry subscribes first, reconciles once, and reuses unchanged global 
 test("the direct settings reuse entry configuration while opening the profile", async () => {
   const api = roomFixture(); api.members.splice(1);
   for (const room of api.rooms) room.is_direct = true;
-  const ui = await launch(api); api.calls.length = 0;
+  const ui = await launch(api);
+  assert.equal(count(api, "/v1/tools/bindings"), 0);
+  await ui.el("conversation-details").emit("click"); await settle();
+  api.calls.length = 0;
   await ui.select("S");
   assert.equal(ui.el("activity-dialog").open, true);
   assert.equal(ui.el("member-list-view").hidden,true);

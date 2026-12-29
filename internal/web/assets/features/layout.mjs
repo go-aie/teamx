@@ -52,7 +52,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
 
   const panelsKey = "teamx.room-panels";
 
-  const panels = { rooms: true, members: true, roomWidth: null, memberWidth: null, fileWidth: null, calendarWidth: null, environmentWidth: null, collaborationWidth: null };
+  const panels = { rooms: true, members: false, roomWidth: null, memberWidth: null, fileWidth: null, calendarWidth: null, environmentWidth: null, collaborationWidth: null };
   const auxiliaryWidthKey = () => ({files:"fileWidth", calendar:"calendarWidth", environment:"environmentWidth","task-sets":"collaborationWidth",collaboration:"collaborationWidth"})[auxiliary];
 
   let sidebarResize = null;
@@ -290,7 +290,10 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
       if (directMobileDetails) directMobileRooms = false;
     } else panels.members = fromAuxiliary || !panels.members;
     savePanels(); renderPanels(); membersUI.syncDirectDetail();
-    if (membersPanelOpen()) $(roomsUI.isDirect() ? "close-activity" : "member-list-title").focus();
+    if (membersPanelOpen()) {
+      if (!roomsUI.isDirect()) void runtime.observe("notifications");
+      $(roomsUI.isDirect() ? "close-activity" : "member-list-title").focus();
+    }
     else ($("conversation-details").hidden ? $("room-menu-label") : $("conversation-details")).focus();
   }
 

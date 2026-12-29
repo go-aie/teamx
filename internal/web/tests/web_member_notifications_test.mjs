@@ -161,6 +161,7 @@ for(const removed of [false,true])test(`M4 unfinished onboarding details locate 
 
 test("M4 removed-member diagnostics retain the old target and can pause it",async()=>{
   const api=fixture();api.members.splice(1,1);const ui=await launch(api);
+  await ui.el("conversation-details").emit("click");await settle();
   assert.equal(ui.el("notification-orphans").hidden,false);assert.equal(ui.el("notification-orphan-items").children.length,1);
   await ui.el("notification-orphan-items").children[0].children[0].emit("click");assert.match(ui.el("notification-target-issue").textContent,/原成员已移除/);assert.equal(ui.el("notification-target-issue").hidden,false);
   ui.notificationToggle().checked=false;await ui.notificationToggle().emit("change");

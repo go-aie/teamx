@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { launch, settle } from "./web_app_harness.mjs";
+import { launch, settle, openConversationTool } from "./web_app_harness.mjs";
 import { fixture } from "./web_member_platform_fixture.mjs";
 
 function auxiliaryFixture() {
@@ -19,12 +19,8 @@ function auxiliaryFixture() {
   };
   return api;
 }
-async function files(ui) {
-  await ui.el("room-menu-label").emit("click");
-  await ui.el("conversation-open-files").emit("click");
-  await settle();
-}
-async function calendar(ui) { await ui.el("conversation-calendar").emit("click"); await settle(); }
+const files = ui => openConversationTool(ui, "files");
+const calendar = ui => openConversationTool(ui, "calendar");
 
 test("auxiliary switching preserves calendar dates, file filters and live chat position", async () => {
   const api = auxiliaryFixture(), ui = await launch(api);

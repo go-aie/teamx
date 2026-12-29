@@ -96,6 +96,9 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   assert.equal(ui.el("agent-enable-hint").hidden,true);
   assert.equal(ui.el("agent-actions").children[0].textContent,"暂停");
   assert.equal(ui.el("execution-hint").dataset.phase,"recovering");
+  assert.match(ui.el("execution-phase").textContent,/自动重试/);
+  await ui.el("execution-text").children[0].children[0].emit("click");await settle();
+  assert.equal(ui.el("agent-tab-activity").getAttribute("aria-selected"),"true");
   await ui.el("agent-tab-inbox").emit("click");await settle();
   assert.match(ui.el("inbox-runtime").textContent,/正在恢复/);
   assert.doesNotMatch(ui.el("inbox-runtime").textContent,/DSH|暂停/);
@@ -121,6 +124,8 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   assert.equal(ui.el("agent-model-alert").textContent,"运行异常");
   assert.equal(ui.el("agent-error").textContent,member.execution.notice.message);
   assert.equal(ui.el("activity-status").textContent,"暂时无法恢复");
+  assert.match(ui.el("execution-phase").textContent,/无法自动恢复/);
+  assert.doesNotMatch(ui.el("execution-phase").textContent,/DSH/);
   assert.equal(ui.el("activity-diagnostic-error").textContent,raw);
   assert.equal(ui.el("agent-diagnostic-error").textContent,raw);
   assert.equal(ui.el("agent-diagnostics").hidden,false);
@@ -131,6 +136,7 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   member.execution.notice={code:"model_context_window_exceeded",message:"本轮已发送消息 #9，后续处理因超出模型上下文窗口而中断。请检查模型的上下文窗口设置。"};
   await ui.refresh();await settle();
   assert.equal(ui.el("agent-error").textContent,member.execution.notice.message);
+  assert.match(ui.el("execution-phase").textContent,/上下文限制/);
   assert.equal(ui.el("activity-execution-error").textContent,member.execution.notice.message);
   assert.equal(ui.el("activity-diagnostic-error").textContent,raw);
   delete member.execution.work_continuation;
@@ -138,6 +144,7 @@ test("Session recovery shows progress with pause and keeps internal failures in 
   member.status="idle";member.execution.error="";member.execution.notice=null;
   member.execution.paused=false;member.execution.session_reset_required=false;
   await ui.refresh();await settle();
+  assert.equal(ui.el("execution-hint").hidden,true,"a previous failed turn is not a current alert");
   assert.equal(ui.el("agent-error").hidden,true);
   assert.equal(ui.el("agent-diagnostics").hidden,true);
   assert.equal(ui.el("agent-model-alert").hidden,true);
@@ -639,6 +646,8 @@ test("lost rename response is read back without replay and late completion canno
 test("conversation details toggle collapses the whole panel and retains the choice across reloads", async () => {
   const api = server([makeRoom("A")]), ui = await launch(api);
   const toggle = ui.el("conversation-open-details"), rail = ui.el("member-rail");
+  assert.equal(toggle.attributes["aria-expanded"], "false"); assert.equal(rail.inert, true);
+  await toggle.emit("click"); await settle();
   assert.equal(toggle.attributes["aria-expanded"], "true"); assert.equal(rail.inert, false);
   const calls = api.calls.length;
   await toggle.emit("click");
@@ -1380,6 +1389,7 @@ test("member list and activity details share the right sidebar, with back, colla
     }
   };
   const ui = await launch(api), toggle = ui.el("conversation-open-details"), panel = ui.el("activity-dialog");
+  await toggle.emit("click"); await settle();
   const list = ui.el("member-list-view");
   const reads = () => api.calls.filter(call => call.path === "/v1/member/activity");
   const open = async () => {
@@ -1421,6 +1431,7 @@ test("member list and activity details share the right sidebar, with back, colla
 
 test("shared sidebar drag resizing clamps width, persists it and supports keyboard resizing", async () => {
   const api = server([makeRoom("A")]), ui = await launch(api);
+  await ui.el("conversation-details").emit("click"); await settle();
   const handle = ui.el("member-resizer"), workspace = ui.el("workspace"), rail = ui.el("member-rail");
   rail.clientWidth = 320;
   workspace.style.setProperty("--members-open-width", "320px");
@@ -1466,6 +1477,7 @@ test("shared sidebar drag resizing clamps width, persists it and supports keyboa
 
 test("left sidebar resizing persists, shares the message-space budget, and preserves preferences on narrow windows", async () => {
   const api = server([makeRoom("A")]), ui = await launch(api);
+  await ui.el("conversation-details").emit("click"); await settle();
   const workspace = ui.el("workspace"), handle = ui.el("room-resizer");
   await handle.emit("pointerdown", { button: 0, pointerId: 10, clientX: 240 });
   await handle.emit("pointermove", { pointerId: 11, clientX: 1000 });
@@ -1622,7 +1634,9 @@ test("stop icons isolate members and unconfirmed requests never replay on refres
     }
   };
   const ui = await launch(api);
-  const stop = id => ui.el("execution-text").children.map(row => row.children[1]).find(child => child.dataset.stopMember===`member-${id}`);
+  await ui.el("execution-toggle").emit("click");
+  const stop = id => ui.el("execution-list").children.flatMap(group => group.children[1]?.children || [])
+    .map(row => row.children[1]).find(child => child.dataset.stopMember===`member-${id}`);
   await stop("developer").emit("click");
   assert.match(elementText(ui.el("execution-text")),/停止未确认/);
   assert.equal(stop("reviewer").disabled,false);assert.equal(stop("developer").disabled,false);
@@ -4223,6 +4237,8 @@ test("direct settings open the profile in one step, close to chat and isolate Ro
  assert.equal(ui.el("room-name").textContent,"个人助理");
  assert.equal(ui.el("message-input").placeholder,"发送给 个人助理");
  assert.equal(directRows(ui).length,1);assert.equal(directRows(ui)[0].children.length,1);
+ assert.equal(ui.el("activity-dialog").open,false);
+ await ui.el("conversation-details").emit("click");await settle();
  assert.equal(ui.el("activity-dialog").open,true);assert.equal(ui.el("member-list-view").hidden,true);
  assert.equal(ui.el("room-members-heading").hidden,true);assert.equal(ui.el("members").classList.contains("members-compact"),false);
  assert.equal(ui.el("members").children[0].querySelector(".member-profile").hidden,true);

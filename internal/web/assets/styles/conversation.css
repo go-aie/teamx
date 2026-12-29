@@ -659,7 +659,16 @@
 }
 .execution-stop:disabled { opacity:.45; }
 .execution-feedback { margin-right:6px; }
-.execution-row-attention .execution-feedback { color:var(--warning); }
+.execution-row-attention .execution-feedback,
+.execution-row-attention .execution-person-state,
+.execution-hint[data-phase="attention"] .execution-phase { color:var(--warning); }
+.execution-person .execution-person-state { max-width:60%; overflow-wrap:anywhere; }
+.execution-hint:is([data-phase="attention"],[data-phase="paused"]) :is(.execution-text,.execution-row,.execution-member) {
+  min-width:0;
+  max-width:100%;
+}
+.execution-member .navigation-icon { flex-shrink:0; }
+
 /* Keep the activity buttons clear of messages and the jump-to-latest control. */
 .timeline-wrap.has-activity .timeline { bottom:40px; }
 .timeline-wrap.has-activity .timeline-jumps { bottom:52px; }

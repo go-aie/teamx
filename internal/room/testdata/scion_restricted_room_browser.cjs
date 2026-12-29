@@ -23,6 +23,7 @@ const path = require('node:path');
     await page.goto(endpoint);
     await page.waitForFunction(()=>!document.querySelector('#workspace-trigger').hidden);
     if (stage === 'prepare') {
+      await require('./conversation_details.cjs').toggleConversationDetails(page);
       if (!await page.locator('#agent-tab-platforms').isVisible()) await page.locator('.member-summary').first().click();
       await page.locator('#agent-tab-platforms').click();
       await page.locator('#member-notification-add-toggle').click();

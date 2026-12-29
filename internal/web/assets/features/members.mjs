@@ -6,7 +6,7 @@ import { renderAvatar } from "../avatars.mjs";
 import { createNavigationIcon, createStateIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { beginRead, readState } from "../read-state.mjs";
-import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, memberExecutionFailed as runtimeFailed, memberExecutionMessage, memberExecutionDiagnostic } from "../member-execution.mjs";
+import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, memberExecutionFailed as runtimeFailed, memberAttentionReason, memberExecutionMessage, memberExecutionDiagnostic } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
 export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, env, runtime, notificationsUI, workspaceUI, onboardingUI, inboxUI, roomsUI, layoutUI, policyUI, conversationUI, connectionsUI, settingsUI, userMenuUI, profileUI }) {
@@ -19,10 +19,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   let memberActionMenu = null;
   const executionHint = createExecutionHint({env, runtime, stopRequests, onStop:stopMember,
     avatarOptions:() => ({direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()}),
-    onOpen(member, opener, returnTo) {
+    onOpen(member, opener, returnTo, tab) {
       const restorePanel = layoutUI.captureMemberPanel();
       const source = returnTo && {...returnTo, restore() { restorePanel(); returnTo.restore(); }};
-      return openMemberActivity(member, opener, "activity", {fromConversation:true, returnTo:source});
+      return openMemberActivity(member, opener, tab, {fromConversation:true, returnTo:source});
     }
   });
 
@@ -719,25 +719,23 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
         else stopRequests.delete(id);
       }
     }
-    const running = available ? state.members.filter(member => member.execution?.active || member.status === "running") : [];
-    const waiting = available ? state.members.filter(member => member.status === "waiting" && !member.execution?.active && !member.execution?.paused) : [];
-    const restoring = available ? state.members.filter(recovering) : [];
-    const seen = new Set(), items = [];
-    for (const [group, members] of [["running",running],["waiting",waiting],["recovering",restoring]]) {
-      for (const member of members) if (!seen.has(member.membership_id)) {
-        seen.add(member.membership_id); items.push({group,member});
+    const items = [];
+    const allPaused = state.members.every(m => m.execution?.paused || m.status === "paused");
+    for (const member of available ? state.members : []) {
+      const {execution, status, membership_id:id} = member;
+      if (execution?.active || status === "running") items.push({group:"running", member});
+      else if (recovering(member) || status === "inbox_waiting") items.push({group:"recovering", member});
+      else if (status === "waiting" && !execution?.paused) items.push({group:"waiting", member});
+      else {
+        const reason = memberAttentionReason(member);
+        if (reason || stopRequests.get(id)?.phase === "error") items.push({group:"attention", member, reason});
+        else if ((status === "paused" || execution?.paused) && !isExecutionPending(member) &&
+          (allPaused || conversationUI.hasMemberMention(member))) items.push({group:"paused", member});
       }
-    }
-    if (available) for (const [id,request] of stopRequests) {
-      const member = state.members.find(m => m.membership_id === id);
-      if (member && request.phase === "error" && !seen.has(id)) items.push({group:"attention",member});
-    }
-    if (available) for (const member of state.members) {
-      if (member.remote?.issue && !seen.has(member.membership_id) && !stopRequests.has(member.membership_id)) items.push({group:"attention",member});
     }
     const confirming = available && state.membersReady && state.members.some(m => m.browser_confirming);
     const signature = JSON.stringify([runtime.viewVersion, confirming, state.members.map(m => [m.agent_id,agentName(m)]),
-      items.map(({group,member:m}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping,m.remote?.issue]), [...stopRequests]]);
+      items.map(({group,member:m,reason}) => [group,m.membership_id,m.execution?.execution_id,m.execution?.stopping,m.execution?.paused,reason]), [...stopRequests]]);
     if ($("execution-hint").dataset.signature === signature) return;
     $("execution-hint").dataset.signature = signature;
     const follow = conversationUI.nearBottom();

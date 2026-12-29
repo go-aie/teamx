@@ -25,7 +25,7 @@ test("remote read access shows the saved account after a conflict and sends the 
    api.tools.bindings=body.enabled?[body.binding]:[];
    return structuredClone(api.tools);
  };
- const ui=await launch(api);await settle();
+ const ui=await launch(api);await ui.el("conversation-details").emit("click");await settle();
  const accounts=ui.el("agent-read-accounts"),toggle=()=>accounts.children[0].children[0];
  assert.equal(accounts.children.length,1);
  assert.match(ui.el("agent-read-notice").textContent,/测试电脑.*无法收回/);
@@ -54,7 +54,7 @@ for (const kind of ["codex","claude"]) test(`remote ${kind} group send binds onl
    api.tools.bindings=body.enabled?[body.binding]:[];
    return structuredClone(api.tools);
  };
- const ui=await launch(api);await settle();
+ const ui=await launch(api);await ui.el("conversation-details").emit("click");await settle();
  const accounts=ui.el("agent-read-accounts");
  assert.equal(accounts.children.length,1);
  assert.match(accounts.children[0].children[1].textContent,/公司飞书.*逐次确认发送/);

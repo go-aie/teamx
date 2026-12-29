@@ -45,7 +45,7 @@ const fs=require('node:fs');
    }
    await card.getByRole('heading',{name:'协作已启动',exact:true}).waitFor();
    assert.equal(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
-   const related=page.locator(width<640?'#conversation-open-tasks':'#conversation-tasks'),links=page.locator('#task-sets');
+   const related=page.locator('#conversation-open-tasks'),links=page.locator('#task-sets');
    assert.match(await related.getAttribute('aria-label'),/^任务$/);
    assert.equal(await links.isVisible(),false);
    assert.equal(await page.locator('#timeline #task-sets').count(),0);
@@ -59,17 +59,19 @@ const fs=require('node:fs');
    const loadingBox=await history.boundingBox();assert.equal(loadingBox.width,historyBox.width);assert.equal(loadingBox.height,historyBox.height);
    await history.evaluate(n=>{n.disabled=false;n.textContent='加载更早消息';});
    await shot('history-'+width);await history.evaluate(n=>{n.hidden=true;});
-   if(width<640)await page.locator('#room-menu-label').click();
-   const summary=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/collaboration/attention')&&r.request().postDataJSON()?.room_instance===target.room_instance);
-   if(width<640)await related.tap();
-   else {
+   await page.locator('#room-menu-label').click();
+   if(width>=640){
+    await page.locator('#conversation-menu').evaluate(menu=>Promise.all(menu.getAnimations().map(a=>a.finished)));
     const before=await related.boundingBox();
     await related.hover();
     assert.deepEqual(await related.boundingBox(),before);
-    await related.click();
    }
+   const [summary]=await Promise.all([
+    page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/collaboration/attention')&&r.request().postDataJSON()?.room_instance===target.room_instance),
+    width<640 ? related.tap() : related.click(),
+   ]);
    assert.equal(await links.isVisible(),true);
-   assert.equal((await summary).status(),200);
+   assert.equal(summary.status(),200);
    const rows=links.locator('.task-directory-row');
    assert.equal(await rows.count(),2);
    assert.equal(await rows.last().getAttribute('data-status'),'ended');
@@ -78,7 +80,7 @@ const fs=require('node:fs');
    assert.equal(await links.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
    if(width<640){const title=await links.locator('h2').boundingBox();assert.ok(Math.abs(title.x+title.width/2-width/2)<2);}
    await shot('related-'+width);await page.keyboard.press('Escape');
-   assert.equal(await links.isVisible(),false);assert.equal(await (width<640?page.locator('#room-menu-label'):related).evaluate(n=>document.activeElement===n),true);
+   assert.equal(await links.isVisible(),false);assert.equal(await page.locator('#room-menu-label').evaluate(n=>document.activeElement===n),true);
    const before=writes.length;
    await card.getByRole('button',{name:'进入协作',exact:true}).click();
    try{await page.waitForFunction(instance=>document.querySelector('.room-choice[aria-current="true"]')?.parentElement.dataset.roomKey.includes(instance),target.room_instance);}catch(error){

@@ -171,6 +171,22 @@ try {
     await page.evaluate(()=>window.activityApp.refresh());await toggle.waitFor({state:'visible'});
     assert.equal(await page.locator('#execution-text').isVisible(),false);
     await checkBounds('#execution-toggle');
+    for(const [status,label] of [['paused','已暂停'],['backend_blocked','模型额度不足']]){
+      Object.assign(api.members[0],{status,agent_name:'个人助理',execution:{paused:true,active:false,
+        ...(status==='paused'?{}:{session_reset_required:true,notice:{code:'model_quota_exhausted'}})}});
+      await page.evaluate(()=>window.activityApp.refresh());
+      const button=page.locator('#execution-text .execution-member');
+      await button.waitFor();
+      assert.ok((await button.innerText()).includes(label));
+      await checkBounds('#execution-phase');
+      assert.ok(await button.evaluate(b=>b.scrollWidth<=b.clientWidth+1));
+      await page.locator('#execution-hint').screenshot({path:resolve(output,`${name}-${status}.png`)});
+      await button.click();
+      await page.locator('#agent-controls').waitFor();
+      assert.equal(await page.locator('#agent-tab-profile').getAttribute('aria-selected'),'true');
+      await page.locator('#close-activity').click();
+      await page.locator('#activity-dialog').waitFor({state:'hidden'});
+    }
     assert.equal(api.calls.some(c=>/^\/v1\/(send|member\/(pause|run))$/.test(c.path)),false);
     await context.close();
   }

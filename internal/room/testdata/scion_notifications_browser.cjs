@@ -5,7 +5,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   const context=await browser.newContext({viewport:{width:1440,height:1050}}),page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(20000);
   await context.addInitScript(room=>sessionStorage.setItem('teamx.selected-room',JSON.stringify(room)),{room_id:input.room_id,room_instance:input.room_instance});
-  await page.goto(endpoint);await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
+  await page.goto(endpoint);
+  await require('./conversation_details.cjs').toggleConversationDetails(page);
+  await page.locator('.member-summary').first().click();await page.locator('#agent-tab-platforms').click();
   if(input.mode==='initial'){
    await page.locator('#member-notification-add-toggle').click();
    await page.locator(`#member-notification-add-options [data-platform-id="${input.platform_id}"]`).hover();
