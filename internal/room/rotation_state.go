@@ -131,16 +131,10 @@ func reconcileRotation(store *Store, opts SessionOptions, r *rotationRecord, sta
 		}
 		return nil
 	}
-	if state.Used != r.BaseUsed || (state.SessionGeneration != "" && state.SessionGeneration != r.From && state.SessionGeneration != r.To) || (generation != r.From && generation != r.To) {
-		return fmt.Errorf("%w: rotation reference or count changed", ErrConflict)
-	}
-	if ref.Directory == "" && r.BaseUsed > 0 {
-		return fmt.Errorf("%w: missing old Session reference", ErrConflict)
+	if err := r.checkProgress(ref, generation, *state); err != nil {
+		return err
 	}
 	if r.Phase == "prepared" {
-		if generation != r.From {
-			return fmt.Errorf("%w: prepared rotation already switched", ErrConflict)
-		}
 		if err := b.checkRotationClosed(opts, r.From, false); err != nil {
 			return err
 		}
@@ -149,13 +143,11 @@ func reconcileRotation(store *Store, opts SessionOptions, r *rotationRecord, sta
 			return err
 		}
 	}
-	// A target that has started before completion is a conflict, even if it has
-	// subsequently stopped. Pending references additionally verify no directory.
-	if generation == r.To && !ref.Pending {
-		return fmt.Errorf("%w: incomplete rotation target has execution evidence", ErrConflict)
-	}
-	if state.SessionGeneration == r.To && (state.SessionStartUsed != r.BaseUsed || generation != r.To) {
-		return fmt.Errorf("%w: rotation baseline changed", ErrConflict)
+	// A failed model resolution must be retried with the live catalog and
+	// lifecycle lease. Offline reconciliation has neither and would publish
+	// an unvalidated pending reference over the original managed generation.
+	if generation == r.From && ref.ManagedModel && r.ModelTarget == nil && r.FailedStep == "session_reference" {
+		return errors.New("session rotation requires online model verification")
 	}
 	if _, err := b.switchPreparedSession(opts, r.From, r.To, r.ModelTarget); err != nil {
 		return err
@@ -167,4 +159,27 @@ func reconcileRotation(store *Store, opts SessionOptions, r *rotationRecord, sta
 	}
 	r.Phase, r.Error, r.FailedStep = "completed", "", ""
 	return store.saveRotation(*r)
+}
+
+// Online enable and offline recovery must agree on which side of the
+// reference and scheduling commits can still belong to this rotation.
+func (r rotationRecord) checkProgress(ref sessionReference, generation string, state memberScheduling) error {
+	if state.Used != r.BaseUsed || (state.SessionGeneration != "" && state.SessionGeneration != r.From && state.SessionGeneration != r.To) || (generation != r.From && generation != r.To) {
+		return fmt.Errorf("%w: rotation reference or count changed", ErrConflict)
+	}
+	if ref.Directory == "" && r.BaseUsed > 0 {
+		return fmt.Errorf("%w: missing old Session reference", ErrConflict)
+	}
+	if r.Phase == "prepared" && generation != r.From {
+		return fmt.Errorf("%w: prepared rotation already switched", ErrConflict)
+	}
+	// A target that has started before completion is a conflict, even if it has
+	// subsequently stopped. Pending references additionally verify no directory.
+	if generation == r.To && !ref.Pending {
+		return fmt.Errorf("%w: incomplete rotation target has execution evidence", ErrConflict)
+	}
+	if state.SessionGeneration == r.To && (state.SessionStartUsed != r.BaseUsed || generation != r.To) {
+		return fmt.Errorf("%w: rotation baseline changed", ErrConflict)
+	}
+	return nil
 }

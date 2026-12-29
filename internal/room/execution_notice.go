@@ -70,6 +70,9 @@ func executionNotice(s MemberStatus) *ExecutionNotice {
 		}
 		return &ExecutionNotice{Code: "session_recovering", Message: message}
 	}
+	if r := s.Rotation; r != nil && r.Status == "failed" {
+		return rotationNotice(r)
+	}
 	if pendingInputDelivery(s.Error) {
 		return &ExecutionNotice{Code: "input_delivery_unconfirmed", Message: "上一回合的输入交付尚未核实，已保留输入并暂停续办。请查看诊断详情，单独启用无法补齐交付记录。"}
 	}
@@ -136,4 +139,36 @@ func (m *MemberAgent) awaitingReceiptRecovery(v *workContinuationView) bool {
 		strings.Contains(t.Error, "input result receipt confirmation failed") && m.continuationRotated(v) &&
 		v.State != "blocked" && m.enabled && !m.paused && !m.fault && m.ModelGate == "" && m.BackendBlocked == "" &&
 		m.lastError == "" && (m.inputStatus == nil || m.inputStatus.Blocked == "") && (m.sessionRecovery == nil || !m.sessionRecovery.Blocked)
+}
+
+func rotationNotice(r *SessionRotation) *ExecutionNotice {
+	if r.Status != "failed" {
+		return &ExecutionNotice{Code: "session_rotating", Message: "正在切换会话，请等待当前操作完成。"}
+	}
+	message := "会话轮换未完成。请查看诊断详情，处理原因后点击「启用」续办原轮换。"
+	switch {
+	case r.Reason == "discussion_restart":
+		message = "会话轮换未完成。请核对成员状态后重试原来的「重新开始讨论」操作。"
+	case r.managed:
+		message = "会话切换未完成。请在原模型或运行环境变更中继续处理。"
+	case r.FailedStep == "session_reference":
+		message = "新会话引用切换失败。请查看诊断详情，处理原因后点击「启用」续办原轮换。"
+		if strings.Contains(r.Error, "execution compatibility changed") || strings.Contains(r.Error, "agent installation changed after model validation") {
+			message = "旧会话已关闭，当前运行环境与模型验证记录不兼容。请恢复兼容的安装或重新验证模型，再点击「启用」续办原轮换。"
+		}
+	case r.FailedStep == "old_cleanup" || r.FailedStep == "platform_settlement":
+		message = "会话轮换暂停，旧执行或平台操作尚未确认结清。请核对结果后点击「启用」续办。"
+	case r.FailedStep == "intent_before_prepare" || r.FailedStep == "checkpoint" || r.FailedStep == "collaboration_baseline":
+		message = "会话轮换状态保存失败。请检查存储并恢复服务后再试。"
+	}
+	return &ExecutionNotice{Code: "session_rotation_failed", Message: message}
+}
+
+func rotationDiagnostic(r *SessionRotation) error {
+	notice := rotationNotice(r)
+	cause := ErrBusy
+	if r.Status == "failed" {
+		cause = ErrConflict
+	}
+	return &requestDiagnostic{cause: cause, OperationID: r.OperationID, Reason: notice.Code, Message: notice.Message}
 }

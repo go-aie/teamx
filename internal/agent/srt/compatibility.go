@@ -115,3 +115,42 @@ func ProjectCompatibility(c Config) (agent.ExecutionIdentity, error) {
 	setCompatibility(&id, c, host, paths)
 	return id, nil
 }
+
+// ProjectModelUpgrade reconstructs the old, path-bound identity for a model
+// probe only. The selected release already passed full startup verification.
+// A probe measures bin/dsh separately, so unrelated binaries in bin may change.
+// Session resume still requires the original program tree and bound policy.
+func (f *Factory) ProjectModelUpgrade(launcher agent.RuntimeIdentity, previous Config) (agent.ExecutionIdentity, error) {
+	verified, err := f.runtimeIdentity()
+	if err != nil {
+		return agent.ExecutionIdentity{}, err
+	}
+	if launcher.Execution == nil || *launcher.Execution != verified || verified.PolicySHA256 != "" {
+		return agent.ExecutionIdentity{}, errors.New("model launcher differs from the verified SRT runtime")
+	}
+	if err := checkModelUpgrade(launcher.BinaryPath, f.config, previous); err != nil {
+		return agent.ExecutionIdentity{}, err
+	}
+	return ProjectCompatibility(previous)
+}
+
+func checkModelUpgrade(binary string, current, previous Config) error {
+	release := filepath.Dir(filepath.Dir(current.Runtime.Path))
+	old := filepath.Dir(filepath.Dir(previous.Runtime.Path))
+	if filepath.Base(filepath.Dir(release)) != "releases" || filepath.Dir(old) != filepath.Dir(release) || old == release ||
+		binary != filepath.Join(release, "bin/dsh") || current.SchemaVersion != 2 ||
+		current.Runtime.Path != filepath.Join(release, "runtime/srt") || current.Node.Path != filepath.Join(release, "runtime/node/bin/node") ||
+		len(current.ReadOnly) != 2 || len(previous.ReadOnly) != 2 ||
+		current.ReadOnly[0].Path != filepath.Join(release, "bin") || current.ReadOnly[1].Path != filepath.Join(release, "runtime/dsh") {
+		return errors.New("expected two managed SRT releases")
+	}
+	// Compare the old descriptor with the verified programs at their original
+	// locations. The original bin digest must still reproduce the saved probe.
+	current.Node.Path = filepath.Join(old, "runtime/node/bin/node")
+	current.Runtime.Path = filepath.Join(old, "runtime/srt")
+	current.ReadOnly = []Artifact{
+		{Path: filepath.Join(old, "bin"), SHA256: previous.ReadOnly[0].SHA256},
+		{Path: filepath.Join(old, "runtime/dsh"), SHA256: current.ReadOnly[1].SHA256},
+	}
+	return checkInstalledComposition(previous, current)
+}

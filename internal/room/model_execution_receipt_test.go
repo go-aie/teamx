@@ -63,7 +63,7 @@ func TestModelPreparedReceiptPreservesAuditAndRejectsUnmigrated(t *testing.T) {
 	if err := e.prepareRuntimes(t.Context(), []dshProfile{profile}, nil, agent.ExecutionBinding{}, inspect); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.projectValidation(profile, receipt); err == nil {
+	if _, err := e.projectValidation(profile, entry, receipt); err == nil {
 		t.Fatal("unmigrated receipt admitted")
 	}
 	after, err := os.ReadFile(path)

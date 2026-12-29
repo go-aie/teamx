@@ -178,17 +178,11 @@ func TestModelDeletionEquivalentTargetOnlyReplacesReference(t *testing.T) {
 	equivalent, _ := c.service.snapshot().resolve(modelSelection{Mode: "explicit", EntryID: "B"})
 	equivalent.ModelParameters = before.ModelParameters
 	requireModelComplete(t, modelChange(t, c, modelChangeInput{Kind: "save", Entry: equivalent, APIKey: "key-A"}))
-	oldCatalog := c.service.snapshot()
-	var receipt modelValidation
-	if err := readSnapshot(filepath.Join(filepath.Dir(c.service.credentials.dir), "model-validations", before.executionDigest()+".json"), &receipt, maxPrivateFileBytes); err != nil {
-		t.Fatal(err)
-	}
-	receipt.EntryID, receipt.Revision = before.ID, before.Revision
 	profile, _, err := c.memberProfileLocked(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := newModelSessionSnapshot(oldCatalog, memberModelReference{id, modelSelection{Mode: "explicit", EntryID: "A"}, 2}, "session.json.dsh", profile, receipt)
+	target, err := m.config.models.target(id, modelSelection{Mode: "explicit", EntryID: "A"}, 2, profile)
 	if err != nil {
 		t.Fatal(err)
 	}

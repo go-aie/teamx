@@ -195,6 +195,8 @@ type ExecutionNotice struct {
 }
 
 type SessionRotation struct {
+	recovery       bool
+	managed        bool   // Only the original model or environment operation may continue it.
 	Cancel         bool   `json:"cancel"`
 	Resume         bool   `json:"resume"`
 	Replenish      bool   `json:"replenish"`

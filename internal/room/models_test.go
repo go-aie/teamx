@@ -432,7 +432,8 @@ func TestModelSessionSnapshotBindsCompleteValidatedTarget(t *testing.T) {
 	result, _ := successfulModelProbe(context.Background(), dsh.Options{BinaryPath: "/fixture-dsh"})
 	validation := modelValidation{EntryID: entry.ID, Revision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Result: result}
 	profile := dshProfile{BinaryPath: "/fixture-dsh", Workspace: t.TempDir(), Instructions: "role"}
-	snapshot, err := newModelSessionSnapshot(catalog, ref, "session.json.dsh", profile, validation)
+	execution := &modelExecution{Catalog: catalog, Validations: map[string]modelValidation{entry.ID: validation}, prepared: map[string]preparedModelRuntime{modelProfileKey(profile): {identity: result.Identity}}}
+	snapshot, err := execution.target(id, ref.Selection, ref.Version, profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,12 +442,14 @@ func TestModelSessionSnapshotBindsCompleteValidatedTarget(t *testing.T) {
 	}
 	changed := catalog.clone()
 	changed.Entries[0].Compat.SupportsDeveloperRole = new(false)
-	if _, err := newModelSessionSnapshot(changed, ref, "session.json.dsh", profile, validation); err == nil {
+	execution.Catalog = changed
+	if _, err := execution.target(id, ref.Selection, ref.Version, profile); err == nil {
 		t.Fatal("mismatched execution accepted")
 	}
 	changed = catalog.clone()
 	changed.Entries[0].CredentialRef = "cred-" + strings.Repeat("b", 32)
-	if _, err := newModelSessionSnapshot(changed, ref, "session.json.dsh", profile, validation); err == nil {
+	execution.Catalog = changed
+	if _, err := execution.target(id, ref.Selection, ref.Version, profile); err == nil {
 		t.Fatal("mismatched credential accepted")
 	}
 }

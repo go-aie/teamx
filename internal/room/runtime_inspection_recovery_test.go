@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-aie/teamx/agent"
@@ -319,5 +321,118 @@ func TestOfflineRotationFirstOpenFreezesValidatedModel(t *testing.T) {
 	ref, exists, err = b.reference(opts)
 	if err != nil || !exists || ref.Pending || !ref.ManagedModel {
 		t.Fatal(ref, err)
+	}
+}
+
+func TestEnableContinuesFailedModelRotationAcrossUpgrade(t *testing.T) {
+	var models *modelExecution
+	var backend dshBackend
+	var closed, gates atomic.Int32
+	h, svc, addr, id, opens := automaticHarness(t, 1, func(context.Context) error {
+		closed.Add(1)
+		return nil
+	}, func(b *dshBackend) {
+		room, err := b.store.LoadRoom()
+		if err != nil {
+			t.Fatal(err)
+		}
+		configureValidatedRotation(t, b.store, MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: room.Members[0].AgentID, MembershipID: room.Members[0].MembershipID}, b)
+		models, backend = b.models, *b
+	})
+	svc.beginPlatformMemberChange = func(context.Context, MemberIdentity) (func(), error) {
+		gates.Add(1)
+		return func() {}, nil
+	}
+	key := modelProfileKey(dshProfile{BinaryPath: os.Args[0]})
+	prepared := models.prepared[key]
+	original := cloneModelRuntime(prepared.identity)
+	original.BinaryPath = "/app/releases/old/bin/dsh"
+	original.BinarySHA256 = strings.Repeat("a", 64)
+	original.Execution = &agent.ExecutionIdentity{Kind: "srt", Version: "1", RuntimeSHA256: strings.Repeat("b", 64), CompatibilitySHA256: strings.Repeat("c", 64)}
+	receipt := models.Validations["B"]
+	receipt.Result.Identity = original
+	receipt.ExecutionRuntime = &original
+	models.Validations["B"] = receipt
+	prepared.identity = cloneModelRuntime(original)
+	models.prepared[key] = prepared
+
+	controlMember(t, h, addr, id, "run", UnreadChanged{MemberIdentity: id}, false, false)
+	automaticPost(t, h, addr, id, 1)
+	first := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 1 })
+	if first.Agent.Turn.Status != "completed" {
+		t.Fatal(first.Agent.Turn)
+	}
+	current := cloneModelRuntime(original)
+	current.BinaryPath = "/app/releases/new/bin/dsh"
+	current.Execution.RuntimeSHA256 = strings.Repeat("d", 64)
+	current.Execution.CompatibilitySHA256 = strings.Repeat("e", 64)
+	prepared.identity = current
+	models.mu.Lock()
+	models.prepared[key] = prepared
+	models.mu.Unlock()
+	automaticPost(t, h, addr, id, 2)
+	failed := func(s MemberStatus) bool { return s.Rotation != nil && s.Rotation.Status == "failed" }
+	blocked := waitMember(t, h.ctx, addr, id, failed)
+	r := blocked.Rotation
+	if r.Phase != "old_closed" || r.FailedStep != "session_reference" || !strings.Contains(r.Error, "execution compatibility changed") ||
+		blocked.Notice == nil || !strings.Contains(blocked.Notice.Message, "不兼容") || !strings.Contains(blocked.Notice.Message, "启用") {
+		t.Fatal(r, blocked.Notice)
+	}
+	req := apiRequest{AgentID: id.AgentID, MembershipID: id.MembershipID}
+	if _, err := svc.control(h.ctx, req, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	again := waitMember(t, h.ctx, addr, id, failed)
+	if again.Rotation.OperationID != r.OperationID || again.CurrentGeneration != r.FromGeneration || opens.Load() != 1 {
+		t.Fatal("failed enable changed the original operation", again)
+	}
+	if _, err := svc.control(h.ctx, req, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err := addr.Stop(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addr.Wait(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.recoverMemberRotation(id, *again.Agent); err == nil {
+		t.Fatal("offline recovery bypassed model validation")
+	}
+	// Simulate startup publishing the verified old descriptor for this launcher.
+	prepared.previous = map[string]agent.ExecutionIdentity{original.BinaryPath: *original.Execution}
+	// A valid old execution digest alone cannot authorize another DSH launcher.
+	prepared.identity.BinarySHA256 = strings.Repeat("f", 64)
+	models.prepared[key] = prepared
+	if _, err := models.target(id, modelSelection{Mode: "default"}, 1, dshProfile{BinaryPath: os.Args[0], Workspace: backend.profile.Workspace}); !errors.Is(err, errModelExecutionUnavailable) {
+		t.Fatal("accepted changed launcher", err)
+	}
+	prepared.identity = current
+	models.mu.Lock()
+	models.prepared[key] = prepared
+	models.mu.Unlock()
+	addr, err := h.spawn(&MemberAgent{Options: adapterOptions(h.store, id), Store: h.store, Room: h.addr, Backend: backend,
+		Restored: again.Agent, SessionMaxTurns: 1, RequestRotation: svc.requestMemberRotation, RequestRecovery: svc.requestMemberRecovery})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.setTarget(id.MembershipID, addr)
+	if restored := inspectMember(t, h.ctx, addr, id); !restored.Paused || !failed(restored) || restored.CurrentGeneration != r.FromGeneration {
+		t.Fatal("restart discarded the original failed operation", restored)
+	}
+	if _, err := svc.control(h.ctx, req, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	done := waitMember(t, h.ctx, addr, id, func(s MemberStatus) bool { return !s.Active && s.Agent.TurnNumber == 2 })
+	if done.Rotation.OperationID != r.OperationID || done.CurrentGeneration != r.ToGeneration || done.Rotation.Status != "completed" ||
+		done.SessionRecovery != nil || done.Paused || done.SessionStartUsed != 1 || done.Agent.Turn.Status != "completed" ||
+		closed.Load() != 1 || gates.Load() != 3 || opens.Load() != 2 {
+		t.Fatal(done, done.Rotation, closed.Load(), gates.Load(), opens.Load())
+	}
+	dir := filepath.Dir(adapterOptions(h.store, id).StatePath)
+	for generation, want := range map[string]dsh.RuntimeIdentity{r.FromGeneration: original, r.ToGeneration: current} {
+		snapshot, err := readModelSessionSnapshot(filepath.Join(dir, generation+".model.json"), id, generation)
+		if err != nil || !reflect.DeepEqual(snapshot.Runtime, want) {
+			t.Fatal("wrong frozen runtime", generation, snapshot.Runtime, err)
+		}
 	}
 }

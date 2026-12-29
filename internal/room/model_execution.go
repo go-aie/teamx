@@ -26,6 +26,7 @@ type modelExecution struct {
 
 type preparedModelRuntime struct {
 	identity dsh.RuntimeIdentity
+	previous map[string]agent.ExecutionIdentity
 	err      error
 }
 
@@ -61,36 +62,45 @@ func (e *modelExecution) prepareRuntimes(ctx context.Context, profiles []dshProf
 		if e.prepared == nil {
 			e.prepared = map[string]preparedModelRuntime{}
 		}
-		e.prepared[key] = preparedModelRuntime{cloneModelRuntime(id), err}
+		e.prepared[key] = preparedModelRuntime{identity: cloneModelRuntime(id), err: err}
 		e.mu.Unlock()
 	}
 	return nil
 }
 
-func (e *modelExecution) projectValidation(profile dshProfile, receipt modelValidation) (modelValidation, error) {
+func (e *modelExecution) projectValidation(profile dshProfile, entry modelEntry, receipt modelValidation) (dsh.RuntimeIdentity, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.projectValidationLocked(profile, receipt)
+	return e.projectValidationLocked(profile, entry, receipt)
 }
-func (e *modelExecution) projectValidationLocked(profile dshProfile, receipt modelValidation) (modelValidation, error) {
+
+func (e *modelExecution) projectValidationLocked(profile dshProfile, entry modelEntry, receipt modelValidation) (dsh.RuntimeIdentity, error) {
+	if receipt.EntryID != entry.ID || receipt.Revision != entry.Revision || !modelValidationMatches(entry, receipt) {
+		return dsh.RuntimeIdentity{}, errors.New("model validation does not match the execution target")
+	}
 	expected, err := receipt.executionRuntime()
 	if err != nil {
-		return receipt, errors.Join(errModelExecutionUnavailable, err)
+		return dsh.RuntimeIdentity{}, err
 	}
 	prepared, ok := e.prepared[modelProfileKey(profile)]
 	if !ok {
-		return receipt, errors.Join(errModelExecutionUnavailable, errors.New("model execution runtime has not been prepared for this launcher"))
+		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, errors.New("model execution runtime has not been prepared for this launcher"))
 	}
 	if prepared.err != nil {
-		return receipt, errors.Join(errModelExecutionUnavailable, prepared.err)
+		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, prepared.err)
 	}
-	if err := agent.CheckRuntimeCompatibility(agent.RuntimeIdentity(prepared.identity), agent.RuntimeIdentity(expected)); err != nil {
-		return receipt, errors.Join(errModelExecutionUnavailable, err)
+	actual := agent.RuntimeIdentity(prepared.identity)
+	if previous, ok := prepared.previous[expected.BinaryPath]; ok {
+		// Compare the current launcher bytes, arguments and version against
+		// the probe in its original location. Only the new identity is frozen.
+		actual.BinaryPath, actual.Execution = expected.BinaryPath, &previous
+	}
+	if err := agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(expected)); err != nil {
+		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
 	}
 	current := cloneModelRuntime(prepared.identity)
 	current.Agent = expected.Agent
-	receipt.ExecutionRuntime = &current
-	return receipt, nil
+	return current, nil
 }
 
 func (r *SpaceRuntime) prepareBuiltinModels(ctx context.Context) error {
@@ -108,6 +118,7 @@ func (r *SpaceRuntime) prepareBuiltinModels(ctx context.Context) error {
 	if err := models.prepareRuntimes(ctx, profiles, r.startup.execution, r.startup.executionBinding, inspectSelectedRuntime); err != nil {
 		return err
 	}
+	r.prepareModelUpgrades(models)
 	runtime := *r.startup.Runtime
 	runtime.ManagedModels = true
 	runtime.Model = dsh.ModelConfig{}
@@ -216,29 +227,21 @@ func loadModelExecution(c startupConfig) (*modelExecution, error) {
 func (e *modelExecution) target(id MemberIdentity, selection modelSelection, version uint64, profile dshProfile) (modelSessionSnapshot, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	_, receipt, err := e.resolveLocked(selection, profile)
+	entry, runtime, err := e.resolveLocked(selection, profile)
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
-	return newModelSessionSnapshot(e.Catalog, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, "session.json.dsh", profile, receipt)
+	return newModelSessionSnapshot(e.Catalog.Version, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, profile, entry, runtime)
 }
 
-// Resolve a validated destination without constructing a Session or reading
-// credentials. The caller holds e.mu across the catalog and receipt reads.
-func (e *modelExecution) resolveLocked(selection modelSelection, profile dshProfile) (modelEntry, modelValidation, error) {
+// The caller holds e.mu across the catalog, receipt and prepared runtime reads.
+func (e *modelExecution) resolveLocked(selection modelSelection, profile dshProfile) (modelEntry, dsh.RuntimeIdentity, error) {
 	entry, err := e.Catalog.resolve(selection)
 	if err != nil {
-		return modelEntry{}, modelValidation{}, err
+		return modelEntry{}, dsh.RuntimeIdentity{}, err
 	}
-	receipt := e.Validations[entry.ID]
-	if !modelValidationMatches(entry, receipt) {
-		return modelEntry{}, modelValidation{}, errors.New("model validation does not match the execution target")
-	}
-	receipt, err = e.projectValidationLocked(profile, receipt)
-	if err != nil {
-		return modelEntry{}, modelValidation{}, err
-	}
-	return entry, receipt, nil
+	runtime, err := e.projectValidationLocked(profile, entry, e.Validations[entry.ID])
+	return entry, runtime, err
 }
 
 func (e *modelExecution) catalog() modelCatalog {

@@ -469,14 +469,24 @@ func (m *MemberAgent) Control(ctx actorx.Context, msg ControlMember) (MemberStat
 		if msg.expectedPause != nil && *msg.expectedPause != m.pauseRevision {
 			return m.status(), nil
 		}
-		if m.ModelGate != "" || m.rotationWork != nil || (m.rotationRecord != nil && m.rotationRecord.Phase != "completed") {
-			return MemberStatus{}, ErrBusy
-		}
 		if msg.State.MemberIdentity != m.Options.MemberIdentity {
 			return MemberStatus{}, ErrIdentity
 		}
 		if m.fault {
 			return MemberStatus{}, fmt.Errorf("checkpoint failure requires inspection and service recovery: %s", m.lastError)
+		}
+		if m.rotationRecord != nil && m.rotationRecord.Phase != "completed" {
+			if msg.Action != "enable" {
+				return m.status(), rotationDiagnostic(m.rotation)
+			}
+			err := m.enableRotation(msg)
+			return m.status(), err
+		}
+		if msg.lease != nil && msg.lease.enableOperation != "" {
+			return m.status(), ErrConflict
+		}
+		if m.ModelGate != "" || m.rotationWork != nil {
+			return MemberStatus{}, ErrBusy
 		}
 		if msg.Action == "enable" && m.active {
 			return MemberStatus{}, ErrBusy

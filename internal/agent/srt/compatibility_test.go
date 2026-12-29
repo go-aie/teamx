@@ -3,6 +3,7 @@ package srt
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/go-aie/teamx/agent"
@@ -81,5 +82,63 @@ func TestNode24SupervisorCompatibility(t *testing.T) {
 	c.Node.SHA256 = digest([]byte("other node"))
 	if measure().EquivalentCompatibilitySHA256 != "" {
 		t.Fatal("unreviewed Node accepted")
+	}
+}
+
+func TestModelUpgradeRequiresSameRuntimeAcrossManagedReleases(t *testing.T) {
+	config := func(root string) Config {
+		pin := func(path string) Artifact { return Artifact{root + path, digest([]byte(path))} }
+		return Config{SchemaVersion: 2, Node: pin("/runtime/node/bin/node"), Runtime: pin("/runtime/srt"),
+			Bwrap: Artifact{"/usr/bin/bwrap", digest([]byte("bwrap"))}, Socat: Artifact{"/usr/bin/socat", digest([]byte("socat"))}, Ripgrep: Artifact{"/usr/bin/rg", digest([]byte("rg"))},
+			ReadOnly:      []Artifact{{root + "/bin", digest([]byte(root))}, pin("/runtime/dsh")},
+			HostLibraries: []Artifact{{"/lib/lib.so", digest([]byte(root))}}}
+	}
+	current := config("/app/releases/new")
+	old := config("/app/releases/old")
+	const launcher = "/app/releases/new/bin/dsh"
+	if err := checkModelUpgrade(launcher, current, old); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		f := New(current)
+		if err := f.verified.check(t.Context(), func() (agent.ExecutionIdentity, error) { return ProjectCompatibility(current) }); err != nil {
+			t.Fatal(err)
+		}
+		original, err := ProjectCompatibility(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected, _ := f.runtimeIdentity()
+		actual := agent.RuntimeIdentity{BinaryPath: launcher, Execution: &selected}
+		proof, err := f.ProjectModelUpgrade(actual, old)
+		if err != nil || agent.CheckExecutionCompatibility(&proof, &original) != nil || agent.CheckExecutionCompatibility(&selected, &original) == nil {
+			t.Fatal("model upgrade must preserve strict Session compatibility", err)
+		}
+		selected.PolicySHA256 = digest([]byte("bound Session"))
+		if _, err := f.ProjectModelUpgrade(actual, old); err == nil {
+			t.Fatal("accepted a policy-bound Session as a probe")
+		}
+	}
+	if !reflect.DeepEqual(current, config("/app/releases/new")) || !reflect.DeepEqual(old, config("/app/releases/old")) {
+		t.Fatal("comparison changed the pinned programs")
+	}
+	if checkModelUpgrade("/app/releases/new/bin/teamx", current, old) == nil || checkModelUpgrade(launcher, current, config("/other/releases/old")) == nil {
+		t.Fatal("accepted another binary or service")
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.SchemaVersion = 1 },
+		func(c *Config) { c.Node.SHA256 = c.Runtime.SHA256 },
+		func(c *Config) { c.Runtime.SHA256 = c.Node.SHA256 },
+		func(c *Config) { c.ReadOnly[1].SHA256 = c.Node.SHA256 },
+		func(c *Config) { c.ReadOnly[0].Path += "/custom" },
+		func(c *Config) { c.ReadOnly = append(c.ReadOnly, c.Node) },
+		func(c *Config) { c.Socat.SHA256 = c.Node.SHA256 },
+		func(c *Config) { c.HostLibraries[0].Path += ".other" },
+	} {
+		other := config("/app/releases/old")
+		change(&other)
+		if checkModelUpgrade(launcher, current, other) == nil {
+			t.Fatal("different runtime accepted", other)
+		}
 	}
 }

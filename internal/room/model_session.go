@@ -205,24 +205,13 @@ func (b dshBackend) switchModel(opts SessionOptions, from, to string, target mod
 	return installed, nil
 }
 
-func newModelSessionSnapshot(catalog modelCatalog, ref memberModelReference, generation string, profile dshProfile, validation modelValidation) (modelSessionSnapshot, error) {
+func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, profile dshProfile, entry modelEntry, runtime dsh.RuntimeIdentity) (modelSessionSnapshot, error) {
 	if ref.Version == 0 || validateMemberHeader(formatVersion, ref.MemberIdentity) != nil {
 		return modelSessionSnapshot{}, ErrIdentity
 	}
-	entry, err := catalog.resolve(ref.Selection)
-	if err != nil {
-		return modelSessionSnapshot{}, err
-	}
-	if validation.EntryID != entry.ID || validation.Revision != entry.Revision || validation.CredentialRef != entry.CredentialRef || validation.ExecutionDigest != entry.executionDigest() || !validation.Result.Text || !validation.Result.ToolRoundTrip || !validation.Result.Cleanup {
-		return modelSessionSnapshot{}, errors.New("model validation does not match the execution target")
-	}
-	runtime, err := validation.executionRuntime()
-	if err != nil {
-		return modelSessionSnapshot{}, err
-	}
 	// The receipt verifies the catalog route; the member override is checked
 	// locally and confirmed by ACP when the new generation opens.
-	entry, err = ref.Selection.executionEntry(entry)
+	entry, err := ref.Selection.executionEntry(entry)
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
@@ -234,7 +223,7 @@ func newModelSessionSnapshot(catalog modelCatalog, ref memberModelReference, gen
 	}
 	profile.managedModel = false // execution snapshots must round-trip through JSON
 	profile.Model = entry.materialize()
-	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: generation, Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalog.Version, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: runtime, Profile: profile}
+	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: "session.json.dsh", Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalogVersion, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: runtime, Profile: profile}
 	if err := snapshot.validate(ref.MemberIdentity); err != nil {
 		return modelSessionSnapshot{}, err
 	}

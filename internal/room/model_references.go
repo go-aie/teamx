@@ -108,10 +108,10 @@ func (c *modelController) prepareLocked(ctx context.Context, op *modelChangeOper
 		receiptErr := readSnapshot(filepath.Join(filepath.Dir(c.service.credentials.dir), "model-validations", entry.executionDigest()+".json"), &receipt, maxPrivateFileBytes)
 		receipt.EntryID = entry.ID
 		receipt.Revision = entry.Revision
-		receipt, projectionErr := m.config.models.projectValidation(profile, receipt)
-		target, err := newModelSessionSnapshot(next, memberModelReference{ref.MemberIdentity, selection, version}, "session.json.dsh", profile, receipt)
-		if projectionErr != nil {
-			err = projectionErr
+		runtime, err := m.config.models.projectValidation(profile, entry, receipt)
+		var target modelSessionSnapshot
+		if err == nil {
+			target, err = newModelSessionSnapshot(next.Version, memberModelReference{ref.MemberIdentity, selection, version}, profile, entry, runtime)
 		}
 		if (receiptErr != nil || err != nil) && !changed && receipt.ExecutionRuntime == nil && (receiptErr == nil || errors.Is(receiptErr, os.ErrNotExist)) {
 			// A binding-only change can keep a migrated, normally restorable

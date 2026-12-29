@@ -22,12 +22,13 @@ type rotatingBackend interface {
 // Service admission remains owned across a timed-out HTTP call. Actor callbacks
 // never wait for platform calls, a service mutex, or Session cleanup.
 type rotationLease struct {
-	begin     func(context.Context) error
-	release   func()
-	once      sync.Once
-	gateOnce  sync.Once
-	gateDone  chan struct{}
-	gateError error
+	enableOperation string // Bind an operator retry to the rotation inspected at admission.
+	begin           func(context.Context) error
+	release         func()
+	once            sync.Once
+	gateOnce        sync.Once
+	gateDone        chan struct{}
+	gateError       error
 }
 
 func (l *rotationLease) start(ctx context.Context) {
@@ -82,7 +83,7 @@ func (s *service) rotateSession(ctx context.Context, req apiRequest) (MemberStat
 			case "completed":
 				return status, nil
 			case "failed":
-				return status, fmt.Errorf("rotation failed: %s", status.Rotation.Error)
+				return status, rotationDiagnostic(status.Rotation)
 			}
 		}
 		select {
@@ -99,8 +100,79 @@ func (s *service) rotateSession(ctx context.Context, req apiRequest) (MemberStat
 
 func (m *MemberAgent) rotationStatus(status string) {
 	r := m.rotationRecord
-	m.rotation = &SessionRotation{Cancel: r.Cancel, Resume: r.Resume, Replenish: r.Replenish, Status: status, OperationID: r.OperationID, Reason: r.Reason, FromGeneration: r.From, ToGeneration: r.To, BaseUsed: r.BaseUsed, Phase: r.Phase, Error: r.Error, FailedStep: r.FailedStep, ContextReset: r.Phase == "completed"}
+	m.rotation = &SessionRotation{
+		recovery: r.Recovery, managed: r.ModelTarget != nil || r.PreserveIntent || r.Reason == "discussion_restart",
+		Cancel: r.Cancel, Resume: r.Resume, Replenish: r.Replenish, Status: status,
+		OperationID: r.OperationID, Reason: r.Reason, FromGeneration: r.From, ToGeneration: r.To,
+		BaseUsed: r.BaseUsed, Phase: r.Phase, Error: r.Error, FailedStep: r.FailedStep, ContextReset: r.Phase == "completed",
+	}
 }
+
+// Resume only the operation admitted by the service. A new enable changes the
+// scheduling intent independently of the immutable rotation parameters.
+func (m *MemberAgent) enableRotation(msg ControlMember) error {
+	r := m.rotationRecord
+	if m.rotation.Status != "failed" || m.rotationWork != nil || m.rotation.managed || m.ModelGate != "" || r.FailedStep == "intent_before_prepare" {
+		return rotationDiagnostic(m.rotation)
+	}
+	if msg.lease == nil || msg.lease.enableOperation != r.OperationID || m.active || m.ExecutionFrozen != nil && m.ExecutionFrozen.Load() {
+		return ErrConflict
+	}
+	saved, err := m.Store.loadRotation(m.Options.MemberIdentity)
+	if err != nil {
+		return err
+	}
+	if saved == nil || *saved != *r {
+		return ErrConflict
+	}
+	ref, _, err := m.Backend.(rotatingBackend).reference(m.Options)
+	if err != nil {
+		return err
+	}
+	generation := ref.Directory
+	if generation == "" {
+		generation = initialSessionGeneration(m.Options)
+	}
+	state := memberScheduling{Used: m.turnsUsed, SessionGeneration: m.sessionGeneration, SessionStartUsed: m.sessionStartUsed}
+	if err := r.checkProgress(ref, generation, state); err != nil {
+		return err
+	}
+	if checker, ok := m.Backend.(backendRunCheck); ok {
+		if err := checker.CheckRun(); err != nil {
+			return err
+		}
+	}
+	if err := m.grantContinuation(); err != nil {
+		return err
+	}
+	if err := m.persistScheduling(true, m.turnsUsed); err != nil {
+		return err
+	}
+	m.paused, m.retry = false, true
+	m.RecoveryPending, m.recoveryArmed = false, false
+	if m.latest == nil || msg.State.Revision >= m.latest.Revision {
+		m.latest = &msg.State
+	}
+	m.continueRotation(msg)
+	return nil
+}
+
+func (m *MemberAgent) continueRotation(msg ControlMember) {
+	r := m.rotationRecord
+	if !msg.automatic && r.ModelTarget == nil {
+		m.sessionRecovery, m.recoveryAttempted = nil, false
+		m.rotationNext = time.Time{}
+	}
+	m.rotationEnable = r.Replenish || msg.Action == "enable"
+	m.rotationLease = msg.lease
+	r.Error, r.FailedStep = "", ""
+	m.rotationStatus("waiting")
+	if r.ModelTarget == nil {
+		m.rotationLease.start(m.owner)
+	}
+	m.rotate()
+}
+
 func (m *MemberAgent) prepareRotation(msg ControlMember) error {
 	if m.ModelGate != "" && msg.modelTarget == nil {
 		return ErrBusy
@@ -203,18 +275,7 @@ func (m *MemberAgent) prepareRotation(msg ControlMember) error {
 		if m.turnsUsed != r.BaseUsed || (current != r.From && current != r.To) {
 			return ErrConflict
 		}
-		if !msg.automatic && msg.modelTarget == nil {
-			m.sessionRecovery, m.recoveryAttempted = nil, false
-			m.rotationNext = time.Time{}
-		}
-		m.rotationEnable = r.Replenish
-		m.rotationLease = msg.lease
-		r.Error, r.FailedStep = "", ""
-		m.rotationStatus("waiting")
-		if r.ModelTarget == nil {
-			m.rotationLease.start(m.owner)
-		}
-		m.rotate()
+		m.continueRotation(msg)
 		return nil
 	}
 	if m.fault {
@@ -447,7 +508,8 @@ func (m *MemberAgent) rotate() {
 			if err := m.resumeScheduling(true); err != nil {
 				m.lastError = err.Error()
 			}
-			m.retry = !m.paused
+			// Enabling a failed manual rotation must not replay a completed turn.
+			m.retry = !m.paused && (record.Automatic || record.Replenish || failed != nil && (failed.Status == "failed" || failed.Status == "interrupted"))
 		}
 		m.schedule()
 		return true

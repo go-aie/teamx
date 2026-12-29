@@ -792,23 +792,29 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 			}
 
 			reset := action == "rotate"
-			if action == "enable" {
-				execution, err := s.target(member.MembershipID).Call[MemberStatus](ctx, InspectMember{id})
+			var execution MemberStatus
+			if reset || action == "enable" {
+				execution, err = s.target(member.MembershipID).Call[MemberStatus](ctx, InspectMember{id})
 				if err != nil {
 					return MemberStatus{}, err
+				}
+			}
+			var enableOperation string
+			if action == "enable" {
+				if r := execution.Rotation; r != nil && r.Phase != "completed" {
+					if r.Status != "failed" || r.managed {
+						return execution, rotationDiagnostic(r)
+					}
+					enableOperation, req.recovering = r.OperationID, r.recovery
 				}
 				if execution.Active {
 					return MemberStatus{}, ErrBusy
 				}
-				reset = execution.SessionResetRequired
+				reset = execution.SessionResetRequired || enableOperation != ""
 			}
 			var lease *rotationLease
 			var rotationReplenish bool
 			if reset {
-				execution, err := s.target(member.MembershipID).Call[MemberStatus](ctx, InspectMember{id})
-				if err != nil {
-					return MemberStatus{}, err
-				}
 				if action == "rotate" && req.OperationID != "" && execution.Rotation != nil && execution.Rotation.OperationID == req.OperationID {
 					r := execution.Rotation
 					rotationReplenish = r.Replenish
@@ -849,7 +855,7 @@ func (s *service) control(ctx context.Context, req apiRequest, action string) (M
 					}
 				}
 				var releasePlatform func()
-				lease = &rotationLease{gateDone: make(chan struct{}), release: func() {
+				lease = &rotationLease{enableOperation: enableOperation, gateDone: make(chan struct{}), release: func() {
 					if releasePlatform != nil {
 						releasePlatform()
 					}

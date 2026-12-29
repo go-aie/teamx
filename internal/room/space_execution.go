@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/srt"
 )
 
@@ -31,6 +32,11 @@ func retainedSpaceExecutionConfig(deployment, space startupConfig) (*srt.Config,
 	if err != nil {
 		return nil, err
 	}
+	return retainedExecutionConfig(deployment, current, binary)
+}
+
+func retainedExecutionConfig(deployment startupConfig, current srt.Config, binary string) (*srt.Config, error) {
+	release := filepath.Dir(filepath.Dir(current.Runtime.Path))
 	if pathWithin(release, binary) {
 		return nil, nil
 	}
@@ -64,5 +70,48 @@ func protectSRTDeploymentRoots(config *srt.Config, deployment startupConfig) {
 	config.PrivateRoots = append(config.PrivateRoots, filepath.Dir(deployment.path))
 	if deployment.Server.DataDir != nil {
 		config.PrivateRoots = append(config.PrivateRoots, *deployment.Server.DataDir)
+	}
+}
+
+// Only startup can supply proof for a previous physical launcher. Keep failed
+// comparisons strict and local to the affected model. Never execute a path
+// supplied by a receipt or read deployment files under a catalog lock.
+func (r *SpaceRuntime) prepareModelUpgrades(models *modelExecution) {
+	factory, ok := r.startup.execution.(*srt.Factory)
+	if !ok {
+		return
+	}
+	deployment := r.config.access.authority().config
+	current, err := srt.ReadConfig(deployment.Deployment.Execution.Manifest)
+	if err != nil {
+		return
+	}
+	for key, prepared := range models.prepared {
+		id := prepared.identity
+		if prepared.err != nil || id.Execution == nil || id.Execution.PolicySHA256 != "" || id.BinarySHA256 == "" {
+			continue
+		}
+		for _, receipt := range models.Validations {
+			old := receipt.ExecutionRuntime
+			if old == nil || old.Execution == nil || old.BinaryPath == id.BinaryPath || old.BinarySHA256 != id.BinarySHA256 {
+				continue
+			}
+			if _, ok := prepared.previous[old.BinaryPath]; ok {
+				continue
+			}
+			retained, err := retainedExecutionConfig(deployment, current, old.BinaryPath)
+			if err != nil || retained == nil {
+				continue
+			}
+			proof, err := factory.ProjectModelUpgrade(agent.RuntimeIdentity(id), *retained)
+			if err != nil {
+				continue
+			}
+			if prepared.previous == nil {
+				prepared.previous = make(map[string]agent.ExecutionIdentity)
+			}
+			prepared.previous[old.BinaryPath] = proof
+		}
+		models.prepared[key] = prepared
 	}
 }
