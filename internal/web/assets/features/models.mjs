@@ -350,7 +350,6 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     field("model-id").addEventListener("input",()=>{$("model-entry-name").placeholder=field("model-id").value || "留空使用模型 ID";syncModelProtocol(field);});
     for (const id of ["model-edit-cancel", "model-edit-back"]) $(id).addEventListener("click", returnFromEditor);
     field("replace-key").addEventListener("change",keyState);
-    field("toggle-key").addEventListener("click",() => setModelKeyVisible(field, field("api-key").type !== "text"));
     field("protocol").addEventListener("change",() => syncModelProtocol(field));
     $("model-edit-form").addEventListener("submit",event => {
       event.preventDefault();if (!editor || saving || defaultReview?.parentElement) return;

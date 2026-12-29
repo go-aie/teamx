@@ -105,8 +105,7 @@
 .access-token-actions { display:flex; align-items:center; gap:12px; }
 .access-token-actions button { padding:0; min-height:24px; font-size:var(--font-small); }
 .access-token-input { margin-top:8px; }
-.access-eye-slash,.copy-check { display:none; }
-#access-token-toggle[aria-pressed="true"] .access-eye-slash { display:block; }
+.copy-check { display:none; }
 :is(#access-token-copy,#storage-copy)[data-copied="true"] { color:var(--accent); }
 :is(#access-token-copy,#storage-copy)[data-copied="true"] .copy-symbol { display:none; }
 :is(#access-token-copy,#storage-copy)[data-copied="true"] .copy-check { display:block; }
@@ -186,9 +185,6 @@
 .model-edit-form details p { margin:6px 0 0; color:var(--muted); font-size:var(--font-small); line-height:1.7; }
 .model-edit-form #catalog-key-state { margin:6px 0 0; }
 .model-fields .connection-field > p { margin:6px 0 0; }
-.model-key-input { position:relative; min-width:0; }
-.model-key-input > input { padding-right:58px; }
-.model-key-input > button { position:absolute; top:0; right:0; min-height:var(--control-height); padding:7px 10px; font-size:var(--font-small); }
 .model-edit-form .connection-account-actions { margin-top:20px; }
 #model-impact { margin:16px 0 0; }
 #model-feedback { margin:16px 0 0; }
@@ -315,7 +311,7 @@
   .connection-row { padding:16px 0; gap:8px; }
 }
 
-.computer-symbols { position:absolute; }
+.icon-symbols { position:absolute; }
 .computer-settings { overflow-wrap:anywhere; }
 .computer-settings p { margin:0; line-height:1.65; }
 .computer-settings p:empty { display:none; }

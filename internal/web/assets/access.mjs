@@ -239,7 +239,6 @@ $("check-setup-operation").addEventListener("click",async()=>{
   finally { $("check-setup-operation").disabled = false; }
 });
 $("replace-key").addEventListener("change", keyState);
-$("toggle-key").addEventListener("click", () => setModelKeyVisible($, $("api-key").type !== "text"));
 $("retry-migration").addEventListener("click", async()=>{ $("retry-migration").disabled=true;try{await request("/v1/models/migration/retry",{caller:{kind:"human",id:operator}});feedback("迁移正在继续，完成后可刷新进入对话。");}catch(error){feedback(error.message);}finally{$("retry-migration").disabled=false;} });
 $("protocol").addEventListener("change", protocolState);
 $("model-id").addEventListener("input", protocolState);

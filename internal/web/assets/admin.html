@@ -39,9 +39,12 @@
 <dialog id="receipt" aria-labelledby="issued">
   <h2 id="issued"></h2>
   <p>令牌仅显示一次。请妥善保存，私下交给该用户。</p>
-  <code id="secret"></code>
+  <div class="token-value">
+    <code id="secret"></code>
+    <button id="copy" class="icon-button copy-icon-button" type="button"></button>
+  </div>
   <div class="actions">
-    <button id="copy" class="secondary-button">复制令牌</button>
+    <span id="copy-feedback" role="status"></span>
     <button class="primary" id="done">完成</button>
   </div>
 </dialog>

@@ -105,12 +105,16 @@ test("model drafts survive reload with original version and compatibility while 
  const api=fixture(),saved=new Map(),ui=await launch(api,saved);await openSettings(ui);
  await ui.el("model-list").children[0].children[0].emit("click");
  ui.el("model-entry-name").value="我的模型草稿";await ui.el("model-entry-name").emit("input");
+ const replace=ui.el("catalog-replace-key"),toggle=ui.el("catalog-toggle-key");
+ replace.checked=true;await replace.emit("change");
  ui.el("catalog-api-key").value="private-model-key";
- await ui.el("catalog-toggle-key").emit("click");assert.equal(ui.el("catalog-api-key").type,"text");
+ await toggle.emit("click");assert.equal(ui.el("catalog-api-key").type,"text");
+ assert.equal(toggle.getAttribute("aria-pressed"),"true");assert.equal(toggle.title,"隐藏 API Key");
  ui.el("catalog-developer-role").value="false";await ui.el("catalog-developer-role").emit("change");
  ui.el("catalog-context-window").value="128000";await ui.el("catalog-context-window").emit("input");
  await ui.window.emit("pagehide");assert.equal(ui.el("catalog-api-key").value,"");
  assert.equal(ui.el("catalog-api-key").type,"password");
+ assert.equal(toggle.getAttribute("aria-pressed"),"false");assert.equal(toggle.getAttribute("aria-label"),"显示 API Key");
  assert.doesNotMatch(JSON.stringify([...saved]),/private-model-key/);
  api.models.catalog.version=2;
  const reopened=await launch(api,saved);await openSettings(reopened);

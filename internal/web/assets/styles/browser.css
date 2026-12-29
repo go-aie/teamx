@@ -146,6 +146,7 @@
   .access-fields { margin-top:12px; }
   .access-token-input .field-control { min-height:42px; }
   .access-token-input .access-token-icon { width:44px; height:42px; min-height:42px; margin:0; }
+  .model-key-input .field-action-icon::after { min-width:0; }
   .settings-dialog .settings-picker-field .field-control { padding-right:48px; }
   .settings-picker-toggle { width:44px; }
   .settings-picker-toggle::after { content:""; position:absolute; top:50%; left:50%; width:44px; height:44px; transform:translate(-50%,-50%); }

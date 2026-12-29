@@ -1,12 +1,14 @@
 // Shared by first use and online editing.
 export function setModelKeyVisible($, visible) {
+  const toggle = $("toggle-key");
   $("api-key").type = visible ? "text" : "password";
-  $("toggle-key").textContent = visible ? "隐藏" : "显示";
-  $("toggle-key").setAttribute("aria-label", visible ? "隐藏 API Key" : "显示 API Key");
-  $("toggle-key").setAttribute("aria-pressed", String(visible));
+  toggle.title = visible ? "隐藏 API Key" : "显示 API Key";
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.setAttribute("aria-pressed", String(visible));
 }
 // The login method is deployment-wide. Look it up only when the link could be useful.
 export function bindModelKeyField($, request) {
+  $("toggle-key").addEventListener("click", () => setModelKeyVisible($, $("api-key").type !== "text"));
   let openCSG;
   function updateLink() {
     const gateway = $("base-url").value.trim().replace(/\/$/, "") === "https://ai.space.opencsg.com/v1";

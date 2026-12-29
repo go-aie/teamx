@@ -1,10 +1,19 @@
-import { createRefreshIcon } from "./icons.mjs";
+import { createCopyIcon, createRefreshIcon } from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
 const login = byId("login-form"), directory = byId("directory"), users = byId("users");
 const logout = byId("logout"), refresh = byId("refresh"), receipt = byId("receipt");
 const feedback = byId("feedback"), secret = byId("secret");
+const copy = byId("copy"), copyFeedback = byId("copy-feedback");
 refresh.append(createRefreshIcon(document));
+copy.append(createCopyIcon(document));
+
+function showCopyState(copied, message = "") {
+  copy.dataset.copied = String(copied);
+  copy.title = copied ? "已复制" : "复制令牌";
+  copy.setAttribute("aria-label", copied ? "令牌已复制" : "复制令牌");
+  copyFeedback.textContent = message;
+}
 
 function showLogin() {
   receipt.close();
@@ -99,7 +108,7 @@ async function run(path, input) {
         byId("create").reset();
         byId("issued").textContent = result.name + " 的登录令牌";
         secret.textContent = result.token;
-        byId("copy").textContent = "复制令牌";
+        showCopyState(false);
         receipt.showModal();
       }
       path = "users";
@@ -132,12 +141,15 @@ refresh.onclick = () => run("users");
 logout.onclick = () => run("logout", {});
 byId("done").onclick = () => receipt.close();
 receipt.onclose = () => { secret.textContent = ""; };
-byId("copy").onclick = async event => {
+copy.onclick = async () => {
+  const token = secret.textContent;
   try {
-    await navigator.clipboard.writeText(secret.textContent);
-    event.target.textContent = "已复制";
+    await navigator.clipboard.writeText(token);
+    if (receipt.open && secret.textContent === token) showCopyState(true);
   } catch {
-    event.target.textContent = "请手动复制";
+    if (!receipt.open || secret.textContent !== token) return;
+    window.getSelection()?.selectAllChildren(secret);
+    showCopyState(false, "请手动复制选中的令牌。");
   }
 };
 window.addEventListener("pagehide", () => {
