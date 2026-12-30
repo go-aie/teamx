@@ -52,7 +52,8 @@ func TestDirectConversationAssistantModels(t *testing.T) {
 	requireModelComplete(t, modelChange(t, ctrl, modelChangeInput{Kind: "default", EntryID: "B"}))
 	chooseAssistants(t, m, "stale", 409, *before[0].Source)
 	after := assistantChoices(t, m)
-	if !strings.Contains(after[0].Destination, " · B · ") || !strings.Contains(after[1].Destination, " · A · ") {
+	if after[0].ModelLabel != "默认模型 · B" || after[1].ModelLabel != "A" ||
+		!strings.Contains(after[0].Destination, " · B · ") || !strings.Contains(after[1].Destination, " · A · ") {
 		t.Fatal(after)
 	}
 	group := chooseAssistants(t, m, "stale", 200, *after[0].Source, *after[1].Source)

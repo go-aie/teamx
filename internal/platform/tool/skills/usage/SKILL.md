@@ -124,8 +124,8 @@ appended to this guide. Do not imply a timer, delegation service or unavailable 
 Private conversations have one assistant; ordinary rooms use team members.
 Each has independent messages, member identities, Sessions, Inbox, rules and work
 directories. Shared platform connections do not share member subscriptions or
-rules. A manually created assistant starts paused; the default assistant is
-initialized once with its initial enable intent. Opening or switching a page
+rules. The default assistant is initialized once. A new built-in assistant is
+ready to chat when its private conversation first opens. Opening or switching a page
 creates no user task and does not resume a paused or failed member.
 
 The empty private-conversation suggestions only fill a draft; the human sends it.

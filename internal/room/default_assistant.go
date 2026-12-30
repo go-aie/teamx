@@ -188,8 +188,8 @@ func (m *roomManager) defaultAssistantFailureLocked(code string, cause error) (*
 	return m.index.DefaultAssistant, errors.Join(cause, err)
 }
 
-// Only the default assistant and new remote DMs start enabled. No runtime or
-// backend is opened here; the regular lazy scheduler waits for real input.
+// The default assistant and remote DMs persist their enable intent before
+// publication. Other new DMs acquire it on first open in restoreScheduling.
 func (m *roomManager) initializeAssistantScheduling(e roomIndexEntry) error {
 	if e.CreateID == defaultAssistantCreateID {
 		record := m.index.DefaultAssistant

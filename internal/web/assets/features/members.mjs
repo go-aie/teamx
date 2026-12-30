@@ -407,7 +407,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     layoutMemberPlatforms();
     $("member-notification-source-count").textContent=String(configured.length);
     $("member-notification-empty").hidden=!!configured.length || !loaded && reading.pending || reading.failed || !$("member-notification-add-picker").hidden;
-    $("member-notification-empty").textContent="添加平台，接收通知或使用工具。";
+    $("member-notification-empty").textContent=assistantRoom()
+      ? "私信中的平台授权不会带入房间。点击「＋」为这位助理添加平台。"
+      : "添加平台，接收通知或使用工具。";
     const issues=configured.filter(item=>{
       const view=notificationsUI.notificationView(ws,item,target);
       const availability=v?.cli?.selections?.find(s=>s.agent_id===target.agent_id && s.membership_id===target.membership_id && s.platform_id===item.id);
@@ -589,9 +591,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("agent-name-row").hidden=!state.managed || nameEditing;
     $("agent-name-form").hidden=!state.managed || !nameEditing;
     $("agent-profile-name").hidden = state.managed;
-    $("agent-name-label").textContent=roomsUI.isDirect() ? "私信名称" : "成员名称";
+    const nameLabel=roomsUI.isDirect() ? "助理名称" : "成员名称";
+    $("agent-name-label").textContent=nameLabel;
     $("agent-name-summary").textContent=agentName(member);
-    const editNameLabel=`${agentName(member)}，修改${roomsUI.isDirect() ? "私信" : "成员"}名称`;
+    const editNameLabel=`${agentName(member)}，修改${nameLabel}`;
     $("edit-agent-name").setAttribute("aria-label",editNameLabel);
     $("edit-agent-name").title=editNameLabel;
     $("edit-agent-name").setAttribute("aria-expanded",String(nameEditing));

@@ -1092,19 +1092,6 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.serveRoomDeletion(w, r)
 		return
 	}
-	if !m.mu.TryLock() {
-		writeAPIError(w, ErrBusy)
-		return
-	}
-	defer m.mu.Unlock()
-	if err := m.store.check(false); err != nil {
-		writeAPIError(w, err)
-		return
-	}
-	if m.closing {
-		writeAPIError(w, ErrClosing)
-		return
-	}
 	var req struct {
 		ServiceEpoch string `json:"service_epoch"`
 		Caller       Caller `json:"caller"`
@@ -1130,22 +1117,35 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, ErrIdentity)
 		return
 	}
-	if m.busy {
-		writeAPIError(w, ErrBusy)
-		return
-	}
-	var result roomSummary
-	var err error
-	if req.Assistants != nil {
-		result, err = m.createAssistantRoom(r, req.Caller, req.roomSelection, req.Assistants)
-	} else {
-		result, err = m.createForOperator(r, req.Caller, req.roomSelection)
-	}
+	result, err := m.createConversation(r, req.Caller, req.roomSelection, req.Assistants)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (m *roomManager) createConversation(r *http.Request, caller Caller, selection roomSelection, assistants []assistantSource) (roomSummary, error) {
+	// Like open, serialize with short catalog updates. Only an outstanding
+	// lifecycle operation makes the catalog busy.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := r.Context().Err(); err != nil {
+		return roomSummary{}, err
+	}
+	if err := m.store.check(false); err != nil {
+		return roomSummary{}, err
+	}
+	if m.closing {
+		return roomSummary{}, ErrClosing
+	}
+	if m.busy {
+		return roomSummary{}, ErrBusy
+	}
+	if assistants != nil {
+		return m.createAssistantRoom(r, caller, selection, assistants)
+	}
+	return m.createForOperator(r, caller, selection)
 }
 
 // Authorize the resolved destinations before reserving a Room. Each new

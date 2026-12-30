@@ -2,6 +2,7 @@ import { deviceName } from "./collaboration-workers.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { agentName } from "../agent-names.mjs";
 import { renderAvatar } from "../avatars.mjs";
+import { createNavigationIcon } from "../icons.mjs";
 import { compactViewport, mentionRanges } from "../client.mjs";
 import { markdownPreview } from "../markdown.mjs";
 import { parseRoomLink } from "../room-links.mjs";
@@ -368,42 +369,106 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   }
 
   let pickingAssistants = false, assistantRead = null, assistantRows = [];
+  let assistantSnapshot = "", assistantError = "";
   const hasAssistants = () => state.catalog?.rooms.some(r => r.is_direct && r.status === "ready");
   const pickedAssistants = () => assistantRows.filter(row => row.choice.source && row.input.checked).map(row => row.choice);
+
+  function clearAssistantRows(query = "") {
+    assistantRows = [];
+    assistantSnapshot = assistantError = "";
+    $("assistant-list").replaceChildren();
+    $("selected-assistants").replaceChildren();
+    $("assistant-search").value = query;
+    $("assistant-no-results").hidden = true;
+    $("assistant-picker").hidden = true;
+  }
+
+  function filterAssistants() {
+    const query = $("assistant-search").value.trim().toLowerCase();
+    for (const {choice, row} of assistantRows) row.hidden = !matchesSearch(choice, query);
+    $("assistant-no-results").hidden = assistantRows.some(({row}) => !row.hidden);
+    $("assistant-list").scrollTop = 0;
+  }
+
+  function changeAssistantSelection() {
+    const selected = $("selected-assistants");
+    selected.replaceChildren();
+    for (const {choice, input, row, label} of assistantRows) {
+      if (!choice.source || !input.checked) continue;
+      const remove = document.createElement("button"), name = document.createElement("span");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `取消选择${label}`);
+      name.textContent = label;
+      remove.append(name, createNavigationIcon(document, "close"));
+      remove.addEventListener("click", () => {
+        input.checked = false;
+        changeAssistantSelection();
+        (row.hidden ? $("assistant-search") : input).focus();
+      });
+      selected.append(remove);
+    }
+    renderCreateSelection();
+  }
 
   async function loadAssistants() {
     const read = assistantRead = {epoch:state.catalog.service_epoch};
     const list = $("assistant-list");
-    assistantRows = [];
-    list.replaceChildren();
     notice("create-error", "");
-    $("assistant-count").textContent = "正在读取助理…";
     renderCreateSelection();
     try {
       const choices = await request("/v1/rooms/assistants");
       if (assistantRead !== read) return;
       if (read.epoch !== state.catalog?.service_epoch) throw new Error("服务已切换，请刷新助理列表。");
+      // Keep the current controls and scroll position until a different snapshot
+      // arrives. A change to any recipient's revision requires a fresh selection.
+      const snapshot = JSON.stringify(choices);
+      assistantError = "";
+      if (snapshot === assistantSnapshot) return;
+      $("assistant-search-panel").hidden = choices.length <= 6;
+      clearAssistantRows($("assistant-search-panel").hidden ? "" : $("assistant-search").value);
       const names = choices.map(choice => choice.name);
+      const local = choices.filter(c => c.source && !c.remote);
+      const differentModels = new Set(local.map(c => c.destination)).size > 1;
       for (const choice of choices) {
         const row = document.createElement("label"), input = document.createElement("input");
-        const text = document.createElement("span"), name = document.createElement("strong"), detail = document.createElement("small");
+        const text = document.createElement("span"), name = document.createElement("strong");
         input.type = "checkbox";
         input.disabled = !choice.source;
-        input.addEventListener("change", renderCreateSelection);
+        input.addEventListener("change", changeAssistantSelection);
+        const avatar = document.createElement("span");
+        avatar.setAttribute("aria-hidden", "true");
+        renderAvatar(document, avatar, {kind:"agent", direct:true, id:choice.source?.room_id,
+          defaultAssistant:!!choice.source && isDefaultAssistant(choice.source)});
         name.textContent = choice.name;
         if (choice.source && names.indexOf(choice.name) !== names.lastIndexOf(choice.name)) {
           const room = state.catalog.rooms.find(r => roomKey(r) === roomKey(choice.source));
           name.textContent += " · " + (isDefaultAssistant(room) ? "默认助理" : room ? settingsUI.formatDate(room.created_at, {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}) : choice.source.room_id.slice(0,8));
         }
-        detail.textContent = [choice.destination, choice.issue].filter(Boolean).join(" · ");
-        text.append(name, detail);
-        row.append(input, text);
+        text.append(name);
+        // The catalog allows duplicate model names. Show the full destination
+        // when a short label would hide a different recipient.
+        if (choice.destination && (choice.remote || !choice.source || differentModels)) {
+          const detail = document.createElement("small");
+          const compact = choice.model_label && !local.some(c => c.model_label === choice.model_label && c.destination !== choice.destination);
+          detail.textContent = compact ? choice.model_label : choice.destination;
+          if (compact) text.className = "assistant-model";
+          text.append(detail);
+        }
+        if (choice.issue) {
+          const issue = document.createElement("small");
+          issue.className = "assistant-issue";
+          issue.textContent = choice.issue;
+          text.append(issue);
+        }
+        row.append(input, avatar, text);
         list.append(row);
-        assistantRows.push({choice,input});
+        assistantRows.push({choice, input, row, label:name.textContent});
       }
-      if (!choices.length) $("assistant-count").textContent = "暂无助理，可先新建私信。";
+      $("assistant-picker").hidden = !choices.length;
+      if (choices.length) filterAssistants();
+      assistantSnapshot = snapshot;
     } catch (error) {
-      if (assistantRead === read) $("assistant-count").textContent = "无法读取助理，请刷新。" + error.message;
+      if (assistantRead === read) assistantError = "无法读取助理，请刷新。" + error.message;
     } finally {
       if (assistantRead === read) {
         assistantRead = null;
@@ -414,15 +479,27 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function renderAssistantSelection(disabled) {
     $("room-source").hidden = state.externalOnly || createDirect || (!pickingAssistants && !hasAssistants());
-    $("choose-assistants").setAttribute("aria-pressed", String(pickingAssistants));
-    $("choose-team").setAttribute("aria-pressed", String(!pickingAssistants));
-    $("choose-assistants").disabled = $("choose-team").disabled = disabled;
-    $("create-assistant-fields").hidden = !pickingAssistants;
-    if (!pickingAssistants) return [];
+    for (const [tab, panel, active] of [
+      [$("choose-assistants"), $("create-assistant-fields"), pickingAssistants],
+      [$("choose-team"), $("create-team-fields"), !createDirect && !pickingAssistants],
+    ]) {
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      tab.disabled = disabled;
+      panel.hidden = !active && $("room-source").hidden;
+      panel.inert = !active;
+    }
+    if ($("create-assistant-fields").hidden) return [];
     const picked = pickedAssistants();
+    $("selected-assistants").hidden = !picked.length;
+    for (const button of $("selected-assistants").children) button.disabled = disabled;
+    $("assistant-search").disabled = disabled;
     $("assistant-refresh").disabled = disabled || !!assistantRead;
     $("assistant-refresh").setAttribute("aria-busy", String(!!assistantRead));
-    if (assistantRows.length) $("assistant-count").textContent = picked.length ? `已选 ${picked.length} 位助理` : "勾选要加入房间的助理";
+    let status = picked.length ? `已选 ${picked.length} 位助理` : "选择一位或多位私信助理";
+    if (!assistantRows.length) status = assistantSnapshot ? "暂无助理，可先新建私信。" : "正在读取助理…";
+    if (assistantError) status = assistantError;
+    if ($("assistant-count").textContent !== status) $("assistant-count").textContent = status;
     for (const {input,choice} of assistantRows) input.disabled = disabled || !choice.source;
     const delivery = $("assistant-delivery");
     delivery.hidden = !picked.length;
@@ -436,14 +513,15 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   function renderCreateSelection() {
     const team = selectedTeam();
     $("create-title").textContent = createDirect ? "新建私信" : "新建房间";
+    $("create-room-description").hidden = createDirect;
     $("close-create").setAttribute("aria-label", createDirect ? "关闭新建私信" : "关闭新建房间");
     const disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending;
     const picked = renderAssistantSelection(disabled);
     const template = !createDirect && !pickingAssistants;
-    $("create-team-fields").hidden = !template;
     const remote = remoteSelected();
     $("create-direct-description").hidden = !createDirect || remote;
     $("create-execution").hidden = !createDirect || !state.remoteDirect;
+    $("direct-options").hidden = state.externalOnly;
     $("direct-remote").hidden = !remote;
     const canRead = remote && readDevices.has($("direct-device").value) && deviceHints.has($("direct-device").value);
     $("direct-reads-option").hidden = !canRead;
@@ -453,7 +531,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     if (!canSend) $("direct-sends").checked = false;
     $("direct-sends").disabled = disabled || !!deviceRead;
     $("team").required = template;
-    $("create-name-label").textContent = createDirect ? "私信名称" : "房间名称";
+    $("create-name-label").textContent = createDirect ? "助理名称" : "房间名称";
     $("new-room-name").placeholder = createDirect ? "个人助理" : pickingAssistants ? "讨论" : "默认使用团队名";
     $("team-description").textContent = team?.description || "暂无可用团队。请在团队目录添加 team.json，并重启服务。";
     $("team-members").replaceChildren(...(team?.members || []).map(member => {
@@ -465,12 +543,12 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("direct-backend").disabled = disabled || state.externalOnly;
     $("direct-refresh").setAttribute("aria-busy", String(!!deviceRead));
     $("direct-reads").disabled = $("direct-refresh").disabled = $("direct-device").disabled = disabled || !!deviceRead;
-    const valid = createDirect ? state.catalog?.agent_roles?.some(role => role.id === "assistant") : pickingAssistants ? picked.length : team;
+    const valid = createDirect ? state.catalog?.agent_roles?.some(role => role.id === "assistant")
+      : pickingAssistants ? picked.length && !assistantRead && !assistantError : team;
     const missingDevice = remote ? !!deviceRead || !deviceHints.has($("direct-device").value) : createDirect && state.externalOnly;
     $("create-room").disabled = disabled || !valid || !!missingDevice;
-    $("create-room").textContent = state.managementSending ? "正在创建…" : pickingAssistants && picked.some(c => c.remote) ? "确认并创建" : "创建并进入";
-    $("team-hint").hidden = !!remote || pickingAssistants;
-    $("team-hint").textContent = createDirect ? "创建后，在助理详情中启用即可。" : "每个房间独立运行。开场消息会填入草稿，由你发送。";
+    $("create-room").textContent = state.managementSending ? "正在创建…" : createDirect && !remote ? "创建并启用"
+      : pickingAssistants && picked.some(c => c.remote) ? "确认并创建" : "创建并进入";
   }
 
   function saveManagement() {
@@ -934,14 +1012,15 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   function openCreate(direct) {
     if ($("new-room").disabled) return;
     $("direct-backend").value = state.externalOnly ? "codex" : "dsh";
+    $("direct-options").open = false;
     createDirect = direct; $("create-menu").hidden = true; $("new-room").setAttribute("aria-expanded", "false");
     notice("create-error", ""); $("new-room-name").value = "";
     pickingAssistants = !direct && (state.externalOnly || hasAssistants());
-    assistantRows = [];
     renderCreateSelection();
     $("create-dialog").showModal();
-    const assistantField = state.externalOnly ? "assistant-refresh" : "choose-assistants";
-    $(direct ? "new-room-name" : pickingAssistants ? assistantField : "team").focus();
+    if (direct || !compactViewport(window)) $("new-room-name").focus();
+    else if (pickingAssistants) $(state.externalOnly ? "assistant-refresh" : "choose-assistants").focus();
+    else $("team").focus();
     if (remoteSelected()) void loadDirectDevices();
     if (pickingAssistants) void loadAssistants();
   }
@@ -1155,6 +1234,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if ($("new-room").disabled) return;
       closeFilterMenu();
       const menu = $("create-menu");
+      $("new-team-room-hint").textContent = state.externalOnly || !state.teams.length ? "邀请助理一起讨论"
+        : hasAssistants() ? "邀请助理，或使用团队模板" : "使用团队模板一起讨论";
       menu.hidden = false;
       // The menu lives outside the scrolling rail so it can open over the workspace.
       const anchor = $("new-room").getBoundingClientRect();
@@ -1204,8 +1285,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
     $("create-dialog").addEventListener("close", () => {
       deviceRead = assistantRead = null;
-      assistantRows = [];
-      $("assistant-list").replaceChildren();
+      clearAssistantRows();
       $("new-room").focus();
     });
     $("direct-backend").addEventListener("change", () => {
@@ -1227,18 +1307,29 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       if ($("create-dialog").open && remoteSelected()) void loadDirectDevices();
     });
 
-    $("choose-assistants").addEventListener("click", () => {
-      if (pickingAssistants) return;
-      pickingAssistants = true;
-      void loadAssistants();
-    });
-    $("choose-team").addEventListener("click", () => {
-      pickingAssistants = false;
-      assistantRead = null;
-      notice("create-error", "");
-      renderCreateSelection();
-    });
+    const sourceTabs = [$("choose-assistants"), $("choose-team")];
+    for (const tab of sourceTabs) {
+      tab.addEventListener("click", () => {
+        const assistants = tab === $("choose-assistants");
+        if (pickingAssistants === assistants) return;
+        pickingAssistants = assistants;
+        notice("create-error", "");
+        if (assistants && !assistantRead && !assistantSnapshot) void loadAssistants();
+        else renderCreateSelection();
+      });
+      tab.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? sourceTabs[0] : event.key === "End" ? sourceTabs[1] : sourceTabs.find(other => other !== tab);
+        next.focus();
+        next.click();
+      });
+    }
     $("assistant-refresh").addEventListener("click", loadAssistants);
+    $("assistant-search").addEventListener("input", filterAssistants);
+    $("assistant-search").addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+    });
     $("team").addEventListener("change", renderCreateSelection);
 
     $("create-form").addEventListener("submit", (event) => {
@@ -1246,7 +1337,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       const team = selectedTeam();
       if ((!createDirect && !pickingAssistants && !team) || $("create-room").disabled) return;
       const name = $("new-room-name").value.trim();
-      if (new TextEncoder().encode(name).length > 256) { notice("create-error", `${createDirect ? "私信" : "房间"}名称请控制在 256 字节内。`); return; }
+      if (new TextEncoder().encode(name).length > 256) { notice("create-error", `${$("create-name-label").textContent}请控制在 256 字节内。`); return; }
       if (!layoutUI.canLeaveAuxiliary()) return;
       const payload = {create_id:randomUUID(), name};
       let opening = "";

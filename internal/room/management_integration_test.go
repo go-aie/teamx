@@ -246,7 +246,7 @@ func TestRoomManagerIdentityAndSelectionPreflight(t *testing.T) {
 	parallelFixtureTest(t)
 	m := testManager(t, t.TempDir(), managerTestProfiles(t))
 	base := roomCreateRequest{ServiceEpoch: m.epoch, Caller: humanCaller, roomSelection: roomSelection{CreateID: "test", TeamID: "takeout-dinner"}}
-	for _, scenario := range []string{"stale epoch", "agent", "missing caller", "human membership", "unknown team", "missing create id", "long name"} {
+	for _, scenario := range []string{"stale epoch", "agent", "missing caller", "human membership", "unknown team", "missing create id", "long name", "catalog busy"} {
 		t.Run(scenario, func(t *testing.T) {
 			req := base
 			want := http.StatusBadRequest
@@ -269,6 +269,10 @@ func TestRoomManagerIdentityAndSelectionPreflight(t *testing.T) {
 				req.CreateID = ""
 			case "long name":
 				req.Name = strings.Repeat("x", 257)
+			case "catalog busy":
+				m.busy = true
+				defer func() { m.busy = false }()
+				want = http.StatusConflict
 			}
 			if r := managerHTTP(m, "/v1/rooms/create", req); r.Code != want {
 				t.Fatal(r.Code, r.Body.String())
@@ -460,7 +464,7 @@ func TestRoomManagerConcurrentCreateRetries(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			r := managerHTTP(m, "/v1/rooms/create", req)
-			if r.Code != 200 && r.Code != 409 {
+			if r.Code != http.StatusOK {
 				t.Error(r.Code, r.Body.String())
 			}
 		}()

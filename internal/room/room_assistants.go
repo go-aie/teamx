@@ -19,6 +19,7 @@ type assistantSource struct {
 type assistantChoice struct {
 	choice      remoteChoice
 	Name        string           `json:"name"`
+	ModelLabel  string           `json:"model_label,omitempty"`
 	Destination string           `json:"destination"`
 	Remote      bool             `json:"remote,omitempty"`
 	Issue       string           `json:"issue,omitempty"`
@@ -131,7 +132,9 @@ func (m *roomManager) assistantChoice(r *http.Request, e roomIndexEntry) (assist
 			}
 			model = target.materialize()
 			binding = referenceDigest("", target.ID, target.executionDigest())
+			v.ModelLabel = target.Name
 			if member.ModelSelection.Mode == "default" {
+				v.ModelLabel = "默认模型 · " + target.Name
 				v.Destination += " · 跟随默认"
 			}
 		} else if member.ModelSelection != nil || c.Runtime.Model.ModelID != model.ModelID || c.Runtime.Model.BaseURL != model.BaseURL || c.Runtime.Model.Protocol != model.Protocol {

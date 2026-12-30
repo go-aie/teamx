@@ -4366,6 +4366,10 @@ test("new direct creation uses a role without a team or seeded human task",async
   ui.el("room-search").value="开发";await ui.el("room-search").emit("input");
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
   assert.equal(ui.el("create-team-fields").hidden,true);assert.equal(ui.el("team").required,false);
+  assert.equal(ui.el("create-name-label").textContent,"助理名称");
+  assert.equal(ui.el("create-room-description").hidden,true);
+  assert.equal(ui.el("create-room").textContent,"创建并启用");
+  assert.equal(ui.el("create-execution").hidden,true);
   assert.equal(ui.el("create-room").disabled,false);ui.el("new-room-name").value="独立助理";
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
@@ -4376,17 +4380,72 @@ test("new direct creation uses a role without a team or seeded human task",async
   assert.equal(directRows(ui).length,1);
 });
 
+test("room assistant search and refresh preserve unchanged selections and submit remaining sources in list order",async()=>{
+  const rooms=Array.from({length:7},(_,i)=>({...makeRoom("Helper-"+i),is_direct:true}));
+  const choices=rooms.map(({name,room_id,room_instance})=>({name,source:{room_id,room_instance},destination:"内置助理"}));
+  const api=server(rooms);
+  let count=6;
+  api.hook=path=>path==="/v1/rooms/assistants" ? choices.slice(0,count) : undefined;
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
+  const panel=ui.el("assistant-search-panel"),search=ui.el("assistant-search"),selected=ui.el("selected-assistants");
+  assert.ok(panel.hidden && selected.hidden);
+  count=7;await ui.el("assistant-refresh").emit("click");
+  assert.equal(panel.hidden,false);
+  const rows=ui.el("assistant-list").children;
+  const filter=async text=>{search.value=text;await search.emit("input");};
+  for (const i of [6,0,3]) {
+    await filter(" helper-"+i+" ");
+    assert.deepEqual(rows.filter(row=>!row.hidden).map(row=>row.children[0]),[rows[i].children[0]]);
+    const input=rows[i].children[0];input.checked=true;await input.emit("change");
+  }
+  assert.equal(selected.children.length,3);
+  await filter("unknown");
+  assert.ok(!ui.el("assistant-no-results").hidden && !selected.hidden);
+  await selected.children.find(button=>button.getAttribute("aria-label")==="取消选择Helper-3").emit("click");
+  assert.equal(rows[3].children[0].checked,false);
+  assert.equal(selected.children.length,2);
+  await filter("helper-6");
+  assert.ok(ui.el("assistant-no-results").hidden);
+  const visibleRow=rows[6];
+  let failRefresh;
+  api.hook=path=>path==="/v1/rooms/assistants" ? new Promise((_,reject)=>{failRefresh=reject;}) : undefined;
+  const refresh=ui.el("assistant-refresh").emit("click");
+  await settle();
+  assert.ok(!ui.el("assistant-picker").hidden && ui.el("create-room").disabled);
+  assert.equal(ui.el("assistant-list").children[6],visibleRow);
+  assert.equal(selected.children.length,2);
+  failRefresh(Error("列表暂不可用"));await refresh;
+  assert.match(ui.el("assistant-count").textContent,/列表暂不可用/);
+  assert.ok(ui.el("create-room").disabled);
+  api.hook=path=>path==="/v1/rooms/assistants" ? choices : undefined;
+  await ui.el("assistant-refresh").emit("click");
+  assert.equal(search.value,"helper-6");
+  assert.equal(ui.el("assistant-list").children[6],visibleRow);
+  assert.equal(selected.children.length,2);
+  await ui.el("create-form").emit("submit");await settle();
+  assert.deepEqual(api.calls.find(c=>c.path==="/v1/rooms/create").data.assistants,[choices[0].source,choices[6].source]);
+});
+
 test("room creation confirms the selected destination and refresh never silently retargets a stale source",async()=>{
   const dm={...makeRoom("Bob"),is_direct:true},api=server([dm]);
   const source={room_id:dm.room_id,room_instance:dm.room_instance,agent_id:"assistant",membership_id:"first",revision:"original"};
   const choice={name:"Bob",remote:true,destination:"Mac · Codex · OpenAI",source};
+  const local=(name,model_label,destination)=>({name,model_label,destination,source:{...source,room_id:name,room_instance:name}});
+  const choices=[choice,{name:"Carol",remote:true,destination:"办公电脑",issue:"离线"},
+    local("甲","日常","内置 DSH · A · one.test"),local("乙","日常","内置 DSH · B · two.test"),
+    local("丙","深度推理","内置 DSH · C · three.test")];
   api.hook=path=>{
-    if(path==="/v1/rooms/assistants")return [choice,{name:"Carol",issue:"离线"}];
+    if(path==="/v1/rooms/assistants")return choices;
     if(path==="/v1/rooms/create")throw Object.assign(Error("接收方已变化，未创建房间。"),{code:"conflict",field:"assistants"});
   };
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
   const list=ui.el("assistant-list"),create=ui.el("create-room");
+  assert.equal(ui.el("create-room-description").hidden,false);
+  assert.match(ui.el("assistant-count").textContent,/一位或多位/);
+  assert.deepEqual(list.querySelectorAll("small").map(el=>el.textContent),
+    [choice.destination,"办公电脑","离线",choices[2].destination,choices[3].destination,"深度推理"]);
   assert.ok(list.children[1].children[0].disabled && create.disabled);
   const bob=list.children[0].children[0];
   bob.checked=true;await bob.emit("change");
@@ -4400,6 +4459,8 @@ test("room creation confirms the selected destination and refresh never silently
   choice.source={...source,revision:"changed"};
   await ui.el("assistant-refresh").emit("click");
   assert.ok(create.disabled && !list.children[0].children[0].checked);
+  assert.ok(ui.el("selected-assistants").hidden);
+  assert.ok(ui.el("assistant-delivery").hidden);
   assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/create").length,1);
 });
 
@@ -4413,6 +4474,7 @@ test("external only first use offers pairing before the first device is online",
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");await settle();
   assert.equal(ui.el("direct-backend").value,"codex");
+  assert.ok(ui.el("direct-options").hidden && !ui.el("direct-remote").hidden);
   assert.ok(ui.el("direct-backend").disabled && ui.el("create-room").disabled);
   assert.equal(ui.el("direct-remote").hidden,false);
   assert.equal(ui.el("direct-manage").disabled,false);
@@ -4433,7 +4495,10 @@ test("remote direct creation keeps only usable selections and refreshes model an
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
   const backend=ui.el("direct-backend"),select=ui.el("direct-device"),create=ui.el("create-room");
   assert.equal(backend.value,"dsh");
+  assert.equal(ui.el("direct-options").open,false);
+  assert.equal(create.textContent,"创建并启用");
   backend.value="codex";await backend.emit("change");await settle();
+  assert.equal(create.textContent,"创建并进入");
   const refresh=ui.el("direct-refresh"),hint=ui.el("direct-device-hint");
   const before=hint.textContent;
   assert.match(before,/升级 TeamX Worker.*无需重新配对/);

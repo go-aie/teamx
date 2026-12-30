@@ -120,8 +120,9 @@ func TestDirectConversationCreationIsolationAndFrozenRecovery(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &members) != nil || !members.IsDirect || len(members.Members) != 1 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if members.Members[0].MembershipID != member.MembershipID || members.Members[0].Status != "idle" || members.Members[0].Execution.Active {
-		t.Fatal("new conversation did not preserve ordinary idle startup behavior", members)
+	assistant := members.Members[0]
+	if assistant.MembershipID != member.MembershipID || assistant.Status != "idle" || assistant.Execution.Paused || assistant.Execution.Active {
+		t.Fatal("new assistant should be enabled and idle on first open", members)
 	}
 	w = managerHTTP(restored, "/v1/info?room_id="+info.RoomID+"&room_instance="+info.RoomInstance+"&service_epoch="+info.ServiceEpoch+"&caller_id=user", nil)
 	var public map[string]any
