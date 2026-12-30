@@ -70,7 +70,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       shortcut.hidden = mobile || !enabled || !fixed;
       shortcut.disabled = !state.info || tool.key === "tasks" && collaboration && !state.catalogConnected;
       shortcut.setAttribute("aria-expanded", String(tool.active()));
-      shortcut.setAttribute("aria-label", tool.label); shortcut.title = tool.label;
+      shortcut.setAttribute("aria-label", tool.label);
       $(`conversation-tool-${tool.key}`).hidden = !enabled;
       action.disabled = shortcut.disabled; action.setAttribute("aria-expanded", String(tool.active()));
       action.setAttribute("aria-label", tool.label); action.title = tool.label;
@@ -78,7 +78,7 @@ export function createConversationTools({ env, runtime, roomsUI, layoutUI, files
       pin.hidden = mobile; pin.setAttribute("aria-checked", String(fixed));
       const pinName = tool.key === "tasks" ? "任务" : tool.label;
       const label = `${fixed ? "取消固定" : "固定"}${pinName}`;
-      pin.setAttribute("aria-label", label); pin.title = label;
+      pin.setAttribute("aria-label", label);
     }
   }
   function openMenu(last = false) {

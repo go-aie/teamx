@@ -83,7 +83,7 @@ export function createCalendar({ env, runtime, roomsUI, conversationUI, settings
   function updateCalendarIcon(){
     const day=today(),label=`日历 · 今天 ${dayLabel(day)}`;
     for(const id of ["calendar-icon-day","calendar-menu-icon-day"])$(id).textContent=String(Number(day.slice(8)));
-    $("conversation-calendar").setAttribute("aria-label",label);$("conversation-calendar").title=label;
+    $("conversation-calendar").setAttribute("aria-label",label);
   }
   function syncCreateButton(){
     const icon=panelWidth()<=640||compactViewport(window),create=$("calendar-new");

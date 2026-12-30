@@ -211,15 +211,15 @@ test('collaboration badge follows pending work, stays in the menu when unpinned 
  }:previous(path);
  const ui=await launch(api);await settle();
  const icon=ui.el('conversation-tasks');
- assert.equal(icon.dataset.pending,'1');assert.equal(icon.title,'任务 · 1 项待处理');
+ assert.equal(icon.dataset.pending,'1');assert.equal(icon.getAttribute('aria-label'),'任务 · 1 项待处理');
  await pin(ui,'tasks');await menu(ui);
- assert.equal(ui.el('conversation-open-tasks').getAttribute('aria-label'),icon.title);
+ assert.equal(ui.el('conversation-open-tasks').getAttribute('aria-label'),icon.getAttribute('aria-label'));
  await ui.el('conversation-open-tasks').emit('click');await settle();
  assert.equal(icon.dataset.pending,'1');
  ui.el('collaboration-filter').value='mine';
  await ui.el('collaboration-filter').emit('change');
  assert.equal(ui.el('collaboration-filter').value,'mine');
  pending=false;await ui.refresh();await settle();
- assert.equal(icon.dataset.pending,'');assert.equal(icon.title,'任务');
+ assert.equal(icon.dataset.pending,'');assert.equal(icon.getAttribute('aria-label'),'任务');
  assert.equal(ui.el('conversation-open-tasks').getAttribute('aria-label'),'任务');
 });

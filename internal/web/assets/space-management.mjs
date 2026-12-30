@@ -27,7 +27,7 @@ export function createSpaceManager({ document, currentSpaceID, spaceName, isDefa
   }
   const manager = dialog("管理空间", "space-management"); manager.surface.id = "space-management"; manager.surface.classList.add("space-manager");
   const refreshButton = document.createElement("button"); refreshButton.id = "space-management-refresh"; refreshButton.type = "button"; refreshButton.className = "icon-button";
-  refreshButton.setAttribute("aria-label", "刷新列表"); refreshButton.title = "刷新列表";
+  refreshButton.setAttribute("aria-label", "刷新列表");
   refreshButton.append(createRefreshIcon(document));
   manager.header.insertBefore(refreshButton, manager.close);
   const rename = dialog("修改空间名称", "space-name", "保存");

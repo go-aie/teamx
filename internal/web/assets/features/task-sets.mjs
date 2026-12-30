@@ -82,7 +82,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
   const refresh=$("task-sets-refresh"),previous=$("task-sets-back");
   let screen, popup;
   function label(control,text){
-    control.title=text; control.setAttribute("aria-label",text);
+    control.setAttribute("aria-label",text);
   }
   function header(next){
     dismissMenu();
@@ -809,7 +809,7 @@ export function createTaskSets({env,runtime,roomsUI,layoutUI,focusTasks}) {
     controls.setAttribute("role","radiogroup");controls.setAttribute("aria-label","任务视图");
     function radio(label,target){
       const b=el("button","","icon-button");
-      b.type="button";b.title=label;b.setAttribute("aria-label",label);
+      b.type="button";b.setAttribute("aria-label",label);
       b.setAttribute("role","radio");b.setAttribute("aria-controls",target.id);
       controls.append(b);return b;
     }

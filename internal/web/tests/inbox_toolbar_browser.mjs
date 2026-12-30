@@ -69,7 +69,7 @@ try {
     await page.locator("#inbox-latest").click();
     await page.waitForFunction(() => document.querySelectorAll("#inbox-entries > section").length === 25);
     for (const id of ["inbox-prev", "inbox-prev-bottom", "inbox-next", "inbox-next-bottom"]) {
-      assert.equal(await page.locator("#" + id).getAttribute("title"), id.includes("prev") ? "较新" : "较早");
+      assert.equal(await page.locator("#" + id).getAttribute("data-tooltip"), id.includes("prev") ? "较新" : "较早");
       assert.equal(await page.locator("#" + id).getAttribute("aria-label"), id.includes("prev") ? "查看较新记录" : "查看较早记录");
     }
     assert.equal(await page.locator("#inbox-menu-status").count(), 0);
@@ -105,10 +105,10 @@ try {
         assert.equal(layout.bulk, layout.container > 260); assert.equal(layout.more, compact);
         if (layout.bulk) {
           const bulk = page.locator("#inbox-toggle-all-inline");
-          assert.equal(await bulk.getAttribute("title"), "全部收起");
-          await bulk.click(); assert.equal(await bulk.getAttribute("title"), "全部展开");
+          assert.equal(await bulk.getAttribute("data-tooltip"), "全部收起");
+          await bulk.click(); assert.equal(await bulk.getAttribute("data-tooltip"), "全部展开");
           assert.equal(await page.locator('#inbox-entries > section[data-expanded="false"]').count(), 25);
-          await bulk.click(); assert.equal(await bulk.getAttribute("title"), "全部收起");
+          await bulk.click(); assert.equal(await bulk.getAttribute("data-tooltip"), "全部收起");
         }
         const scroll = await page.locator("#inbox-member-view").evaluate(el => el.scrollTop);
         if (compact) {

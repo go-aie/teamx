@@ -103,7 +103,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     const destination = row.tab === "profile" ? "档案" : "活动";
     row.button.title = `查看 ${full} 的${destination}` + (item.reason ? `，${item.reason}` : "");
     row.button.setAttribute("aria-label", `查看 ${name} 的${destination}，${stopping ? "正在停止" : item.reason || description(item)}`);
-    row.stop.setAttribute("aria-label", `停止 ${name}`); row.stop.title = `停止 ${full} 当前回合`;
+    row.stop.setAttribute("aria-label", `停止 ${name}`); row.stop.dataset.tooltip = `停止 ${full} 当前回合`;
     row.stop.hidden = !member.execution?.active || !member.execution.execution_id;
     row.stop.disabled = !!stopping;
     row.feedback.textContent = request?.phase === "error" ? "停止未确认" : "";

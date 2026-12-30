@@ -23,7 +23,7 @@ export function createGmailLabelRefresh(document) {
 
 function createGmailLabelAction(document,label,icon) {
  const button=document.createElement("button");
- button.type="button";button.className="icon-button gmail-label-action";button.title=label;button.setAttribute("aria-label",label);
+ button.type="button";button.className="icon-button gmail-label-action";button.setAttribute("aria-label",label);
  icon.classList.add("navigation-icon");button.append(icon);
  // Actions in a disclosure heading must not toggle it or submit the form.
  button.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();});

@@ -80,6 +80,41 @@ try {
     await page.goto(origin);await page.locator("#message-32").waitFor();
     check(`${name}: only desktop shows the global unread count at the top`,await page.locator("#conversation-unread-total").isVisible()===!mobile && await page.locator("#conversation-unread-total").textContent()==="99+");
     check(`${name}: default entry reflects its navigation role`,await page.locator("#conversation-filter-label").textContent()===(mobile ? "全部" : "消息"));
+    const search=page.locator("#room-search"),searchButton=page.locator("#open-room-search");
+    check(`${name}: phones show the field and desktop shows the search button`,await search.isVisible()===mobile && await searchButton.isVisible()===!mobile);
+    if(!mobile) {
+      const first=page.locator(".room-entry").first(),top=(await first.boundingBox()).y;
+      await page.keyboard.press("Control+k");
+      check("desktop search takes over the toolbar without shifting the list",await search.evaluate(el=>el===document.activeElement) && !await page.locator("#new-room").isVisible() && (await first.boundingBox()).y===top);
+      await search.fill("研发");
+      await page.keyboard.press("Escape");
+      check("Escape restores the toolbar and returns focus to search",await searchButton.evaluate(el=>el===document.activeElement) && await page.locator("#new-room").isVisible());
+      const toggle=page.locator("#toggle-rooms"),logo=toggle.locator(".brand-mark");
+      const tip=page.locator(".action-tooltip");
+      await tip.waitFor();
+      check("keyboard focus shows the search shortcut",/^搜索会话 \((⌘K|Ctrl K)\)$/.test(await tip.innerText()));
+      await toggle.hover();
+      await tip.waitFor();
+      check("collapse hint leaves the actions below it unobstructed",await tip.innerText()==="收起侧栏" && !await toggle.getAttribute("title") &&
+        (await tip.boundingBox()).y+(await tip.boundingBox()).height<=(await searchButton.boundingBox()).y);
+      await toggle.click();
+      await page.locator("#room-nav").waitFor({state:"hidden"});
+      await page.mouse.move(width/2,height/2);
+      check("collapsed sidebar shows the logo and keeps the conversation list inert",await logo.isVisible() && await page.locator("#room-nav").evaluate(el=>el.inert));
+      await toggle.hover();
+      check("hover replaces the logo with the expand control",!await logo.isVisible() && await toggle.locator("svg").isVisible());
+      await tip.waitFor();
+      check("expand hint shows the unread total beside the rail",await tip.innerText()===await toggle.getAttribute("aria-label") &&
+        /条未读消息/.test(await tip.innerText()) && (await tip.boundingBox()).x>=(await page.locator("#room-rail").boundingBox()).width);
+      await page.keyboard.press("Escape");
+      check("Escape dismisses the hint without opening the sidebar",!await tip.isVisible() && await toggle.getAttribute("aria-expanded")==="false");
+      await page.locator("#new-room").click();
+      check("creation menu opens without expanding the list",await page.locator("#create-menu").isVisible() && await toggle.getAttribute("aria-expanded")==="false");
+      await page.keyboard.press("Escape");
+      await searchButton.click();
+      check("collapsed search expands the list and focuses the field",await toggle.getAttribute("aria-expanded")==="true" && await search.evaluate(el=>el===document.activeElement));
+      await page.keyboard.press("Escape");
+    }
     await page.locator("#conversation-filter").click();
     check(`${name}: filter menu contains only conversation types`,(await page.locator("#conversation-filter-menu button").allTextContents()).join(",")==="全部,私信,房间");
     await page.screenshot({path:path.join(out,`${name}-message-menu.png`),animations:"disabled"});
@@ -170,7 +205,13 @@ try {
     check(`${name}: browser Back returns connection editor to settings list`,await page.locator("#settings-dialog").evaluate(el=>el.open));
     await page.evaluate(()=>history.back());await page.waitForFunction(()=>!document.querySelector("#settings-dialog").open);
     check(`${name}: settings returns to notification source`,await page.locator("#notification-detail").evaluate(el=>el.open));
-    await page.locator("#gitlab-manage-platforms").click();await page.locator("#settings-tab-models").click();await page.locator("#model-list .model-row-main").click();
+    await page.locator("#gitlab-manage-platforms").click();await page.locator("#settings-tab-models").click();
+    check(`${name}: settings and sidebar add icons share dimensions and stroke`,await page.evaluate(()=>{
+      const sidebar=getComputedStyle(document.querySelector("#new-room svg"));
+      const settings=getComputedStyle(document.querySelector("#model-new svg"));
+      return sidebar.width===settings.width && sidebar.height===settings.height && sidebar.strokeWidth===settings.strokeWidth;
+    }));
+    await page.locator("#model-list .model-row-main").click();
     await page.locator("#catalog-replace-key").check();await page.locator("#catalog-api-key").fill("do-not-save-this-key");await page.keyboard.press("Escape");
     await page.waitForFunction(()=>document.querySelector("#model-edit-form").hidden);
     check(`${name}: Escape returns model editor and clears key`,await page.locator("#catalog-api-key").inputValue()==="" && await page.locator("#settings-dialog").evaluate(el=>el.open));

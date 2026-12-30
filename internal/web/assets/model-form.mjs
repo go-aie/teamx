@@ -2,8 +2,7 @@
 export function setModelKeyVisible($, visible) {
   const toggle = $("toggle-key");
   $("api-key").type = visible ? "text" : "password";
-  toggle.title = visible ? "隐藏 API Key" : "显示 API Key";
-  toggle.setAttribute("aria-label", toggle.title);
+  toggle.setAttribute("aria-label", visible ? "隐藏 API Key" : "显示 API Key");
   toggle.setAttribute("aria-pressed", String(visible));
 }
 // The login method is deployment-wide. Look it up only when the link could be useful.

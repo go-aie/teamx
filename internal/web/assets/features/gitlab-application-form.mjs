@@ -15,9 +15,9 @@ export function createGitLabApplicationForm({env,root,prefix="gitlab"}) {
   heading.append(title,link);
   const hint=element("p","initial-hint","创建应用时勾选 Confidential，并开通下方所选权限。创建后将 Application ID 和 Secret 填入此处。","quiet");
   const callback=input("redirect-uri","回调地址"),copy=element("button","copy-redirect","","text-button field-action-icon copy-icon-button"),callbackControl=document.createElement("div");
-  controls["redirect-uri"].readOnly=true;copy.type="button";copy.title="复制回调地址";copy.setAttribute("aria-label","复制 GitLab 回调地址");copy.append(createCopyIcon(document));
+  controls["redirect-uri"].readOnly=true;copy.type="button";copy.dataset.tooltip="复制回调地址";copy.setAttribute("aria-label","复制 GitLab 回调地址");copy.append(createCopyIcon(document));
   callback.className="gitlab-callback-field";callbackControl.className="field-action-input";callbackControl.append(controls["redirect-uri"],copy);callback.append(callbackControl);
-  copy.addEventListener("click",async()=>{try{await window.navigator.clipboard.writeText(controls["redirect-uri"].value);copy.dataset.copied="true";copy.title="已复制";copy.setAttribute("aria-label","回调地址已复制");}catch{controls["redirect-uri"].focus();controls["redirect-uri"].select?.();copy.title="请手动复制选中的回调地址";}setTimeout(()=>{copy.dataset.copied="false";copy.title="复制回调地址";copy.setAttribute("aria-label","复制 GitLab 回调地址");},1500);});
+  copy.addEventListener("click",async()=>{try{await window.navigator.clipboard.writeText(controls["redirect-uri"].value);copy.dataset.copied="true";copy.dataset.tooltip="已复制";copy.setAttribute("aria-label","回调地址已复制");}catch{controls["redirect-uri"].focus();controls["redirect-uri"].select?.();copy.dataset.tooltip="请手动复制选中的回调地址";}setTimeout(()=>{copy.dataset.copied="false";copy.dataset.tooltip="复制回调地址";copy.setAttribute("aria-label","复制 GitLab 回调地址");},1500);});
   const fields=element("div","client-fields","","gitlab-client-fields");fields.append(input("client-id","Application ID"),input("client-secret","Secret","password"));
   const scopes=element("fieldset","scopes","","gitlab-scopes"),legend=document.createElement("legend");legend.textContent="权限";scopes.append(legend);
   for(const [name,scope,description,required] of [["api","api","API 读写，用于通知、查询、评论等，必需。",true],["write-repository","write_repository","通过 HTTPS 拉取、推送代码，可选。",false]]) {

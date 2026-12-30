@@ -685,13 +685,29 @@ test("conversation filters keep the current chat and draft while preserving mixe
   assert.equal(ui.el("conversation-filter-menu").hidden,false);
   await ui.el("conversation-filter-direct").emit("click");
   assert.deepEqual(names(),["个人助理","临时助理"]);
+  assert.equal(ui.document.activeElement,ui.el("conversation-filter"));
+  const search=ui.el("room-search");
+  assert.equal(ui.el("room-search-panel").hidden,true);
+  await ui.el("open-room-search").emit("click");
+  assert.equal(ui.document.activeElement,search);
+  assert.equal(ui.el("room-nav-heading").hidden,true);
+  assert.equal(search.placeholder,"搜索私信");
+  search.value=" 临时 ";await search.emit("input");
+  assert.deepEqual(names(),["临时助理"]);
+  search.value="开发";await search.emit("input");
+  assert.deepEqual(names(),[]);
+  assert.equal(ui.el("rooms-empty").textContent,"没有找到匹配的私信");
+  await ui.el("room-search-panel").emit("keydown",{key:"Escape"});
+  assert.equal(search.value,"");
+  assert.deepEqual(names(),["个人助理","临时助理"]);
   assert.equal(api.calls.length,calls,"filtering never opens or writes to a conversation");
   assert.equal(ui.el("room-name").textContent,"开发房间");
   assert.equal(ui.el("message-input").value,"保留这个房间的草稿");
   assert.equal(ui.el("conversation-filter-label").textContent,"私信");
   assert.equal(ui.el("conversation-filter-direct").getAttribute("aria-checked"),"true");
   assert.equal(ui.el("conversation-filter-menu").hidden,true);
-  assert.equal(ui.document.activeElement,ui.el("conversation-filter"));
+  assert.equal(ui.document.activeElement,ui.el("open-room-search"));
+  assert.equal(ui.el("room-nav-heading").hidden,false);
   await ui.refresh();assert.deepEqual(names(),["个人助理","临时助理"]);
   await ui.el("conversation-filter-room").emit("click");
   assert.deepEqual(names(),["开发房间","旧房间"]);
@@ -702,6 +718,13 @@ test("conversation filters keep the current chat and draft while preserving mixe
 
 test("conversation filtering handles empty types and keyboard dismissal without hiding other conversations", async () => {
   const api=server([makeRoom("Team")]),ui=await launch(api);
+  const search=ui.el("room-search");
+  await ui.el("open-room-search").emit("click");
+  search.value="teAM";await search.emit("input");
+  assert.equal(ui.el("room-list").children.length,1);
+  await ui.el("close-room-search").emit("click");
+  assert.equal(search.value,"");
+  assert.equal(ui.el("room-search-panel").hidden,true);
   await ui.el("conversation-filter").emit("keydown",{key:"ArrowDown"});
   assert.equal(ui.document.activeElement,ui.el("conversation-filter-all"));
   await ui.el("conversation-filter-menu").emit("keydown",{key:"End"});
@@ -798,6 +821,9 @@ test("conversation previews show latest text and author, creation hints and prio
   assert.equal(choice("Empty direct").children[2].children[0].textContent,"私信已创建");
   direct.last_message_preview={author:{kind:"agent",id:"chief-of-staff"},text:"<img src=x> 已完成"};
   await ui.refresh();assert.equal(choice("Direct").children[2].children[0].textContent,"<img src=x> 已完成");
+  direct.last_message_preview.text="## ✅ **简报已生成** [下载简报](https://example.org/report) #1160";
+  await ui.refresh();
+  assert.equal(choice("Direct").children[2].children[0].textContent,"✅ 简报已生成 下载简报 #1160");
   team.runtime_status="opening";await ui.refresh();
   assert.equal(choice("Team").children[2].children[0].textContent,"正在打开…");
   team.runtime_status="ready";team.last_message_preview.text="等待反馈";await ui.refresh();
@@ -4334,7 +4360,10 @@ test("deleted default restoration stays explicit, reports uncertainty and select
 
 test("new direct creation uses a role without a team or seeded human task",async()=>{
   const api=server();api.catalog.teams=[];api.catalog.agent_roles=[{id:"assistant",name:"个人助理"}];
-  const ui=await launch(api);await ui.el("conversation-filter-room").emit("click");
+  const ui=await launch(api,new Map(),{beforeStart:({window})=>{window.innerWidth=390;}});
+  await ui.el("conversation-filter-room").emit("click");
+  assert.equal(ui.el("room-search-panel").hidden,false);
+  ui.el("room-search").value="开发";await ui.el("room-search").emit("input");
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
   assert.equal(ui.el("create-team-fields").hidden,true);assert.equal(ui.el("team").required,false);
   assert.equal(ui.el("create-room").disabled,false);ui.el("new-room-name").value="独立助理";
@@ -4342,7 +4371,8 @@ test("new direct creation uses a role without a team or seeded human task",async
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
   assert.equal(request.is_direct,true);assert.equal(request.agent_role_id,"assistant");assert.equal(request.team_id,undefined);
   assert.equal(ui.el("message-input").value,"");assert.equal(api.calls.some(call=>call.path==="/v1/send"),false);
-  assert.equal(ui.el("conversation-filter-label").textContent,"消息");
+  assert.equal(ui.el("conversation-filter-label").textContent,"全部");
+  assert.equal(ui.el("room-search").value,"");
   assert.equal(directRows(ui).length,1);
 });
 
@@ -4524,24 +4554,29 @@ test("a pending default selects once when ready, while late DM Inbox reads canno
   await ui.refresh();assert.equal(ui.el("room-name").textContent,"团队");
 });
 
-test("catalog room avatars retain full names and stable colors across member changes and renames", async () => {
-  const members=Array.from({length:10},(_,i)=>({id:`agent-${i}`,agent_name:String.fromCharCode(65+i)}));
-  const direct={...makeRoom("助理"),is_direct:true,members:[members[0]]};
-  const room={...makeRoom("协作房间"),members:members.slice(0,2)};
-  const api=server([direct,room]),ui=await launch(api);
-  const image=target=>ui.el("room-list").children.find(row=>row.dataset.roomKey===JSON.stringify([target.room_id,target.room_instance])).children[0].children.find(el=>el.className==="room-avatar").children[0];
+test("catalog distinguishes rooms from private chats and keeps the room color across member changes and renames", async () => {
+  const direct={...makeRoom("助理"),is_direct:true};
+  const room={...makeRoom("协作房间"),members:[{id:"agent"}]};
+  const ui=await launch(server([direct,room]));
+  const choice=target=>ui.el("room-list").children.find(row=>row.dataset.roomKey===JSON.stringify([target.room_id,target.room_instance])).children[0];
+  const image=target=>choice(target).children.find(el=>el.className==="room-avatar").children[0];
   assert.equal(image(direct).children[0].getAttribute("class"),"assistant-icon");
-  assert.equal(image(room).children[0].className,"room-avatar-name");
-  assert.equal(image(room).children[0].textContent,"协作房间");
+  const lines=()=>image(room).children.map(label=>label.textContent);
+  assert.deepEqual(lines(),["协作","房间"]);
   const tone=image(room).dataset.avatarTone;
-  for(const roster of [members,members.slice(0,1),[]]){
-    room.members=roster;await ui.refresh();
-    assert.equal(image(room).children.length,1);assert.equal(image(room).children[0].textContent,"协作房间");
+  room.members=[];await ui.refresh();
+  assert.deepEqual(lines(),["协作","房间"]);
+  assert.equal(image(room).dataset.avatarTone,tone);
+  for (const [name,expected] of [
+    ["讨论",["讨论"]], ["Scion-Dev",["Scion","Dev"]], ["AgenticOps-DEV",["Agen","ticO"]],
+    ["diamond-20261221-29 Epic",["diam","ond"]], ["Agent身份接入",["Agent","身份接入"]],
+    ["测试群20261225",["测试群","20261225"]]
+  ]) {
+    room.name=name;await ui.refresh();
+    assert.deepEqual(lines(),expected);
+    assert.equal(choice(room).children[0].textContent,name);
     assert.equal(image(room).dataset.avatarTone,tone);
   }
-  room.name="CSGScion";await ui.refresh();
-  assert.equal(image(room).children[0].textContent,"CSGScion","case and longer labels are preserved for wrapping");
-  assert.equal(image(room).dataset.avatarTone,tone,"renaming retains the room identity color");
 });
 
 test("private avatars use stable conversation colors across the list, messages and member details", async () => {
@@ -4614,10 +4649,18 @@ test("catalog unread badges include unopened direct replies and room mentions wi
   await ui.el("conversation-filter-direct").emit("click");
   assert.equal(ui.el("conversation-unread-total").hidden,true,"a read category hides its count while other categories remain unread");
   assert.equal(ui.el("mobile-messages-unread").textContent,"5");
+  const toggle=ui.el("toggle-rooms");
+  await toggle.emit("click");
+  assert.equal(toggle.dataset.unread,"true");
+  assert.match(toggle.getAttribute("aria-label"),/5 条未读消息/,"the collapsed sidebar includes unread conversations outside the filter");
+  await toggle.emit("click");
   await ui.el("conversation-filter-room").emit("click");
   assert.equal(ui.el("conversation-unread-total").hidden,false);
   assert.equal(ui.el("conversation-unread-total").textContent,"5");
+  await toggle.emit("click");
   room.human_read={...room.human_read,revision:2,unread_count:0,mention_count:0};await ui.refresh();
+  assert.equal(toggle.dataset.unread,"false");
+  assert.doesNotMatch(toggle.getAttribute("aria-label"),/未读/);
   for (const id of ["conversation-unread-total", "mobile-messages-unread"]) {
     assert.equal(ui.el(id).hidden,true,"zero unread counts hide their badges");
     assert.equal(ui.el(id).textContent,"");

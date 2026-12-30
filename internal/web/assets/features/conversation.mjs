@@ -941,7 +941,6 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     const sendLabel = state.draft.sending ? "发送中…" : state.draft.pending ? "重试发送" : "发送";
     $("send").setAttribute("aria-label", sendLabel);
     $("send").setAttribute("aria-busy", String(!!state.draft.sending));
-    $("send").title = sendLabel;
     sendIconPath.setAttribute("d", state.draft.sending ? "M20 12a8 8 0 1 1-5-7.4"
       : state.draft.pending ? "M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7" : "M12 19V5M5 12l7-7 7 7");
     $("send").replaceChildren(sendIcon);

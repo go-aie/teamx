@@ -23,7 +23,7 @@ export function dismissOnBackdrop(dialog, close) {
 
 export function addDialogClose({ document, dialog, header, canClose = () => true, onClose = () => dialog.close() }) {
   const button = document.createElement("button"); button.type = "button"; button.className = "icon-button";
-  button.dataset.dialogClose = "true"; button.setAttribute("aria-label", "关闭"); button.title = "关闭";
+  button.dataset.dialogClose = "true"; button.setAttribute("aria-label", "关闭");
   button.append(createNavigationIcon(document, "close")); header.append(button);
   const close = () => { if (canClose()) onClose(); };
   button.addEventListener("click", close);

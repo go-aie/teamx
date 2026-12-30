@@ -13,15 +13,14 @@ export function documentControls(document, toggle, download, change) {
     if (!event.repeat) toggle.click();
   });
   download.append(createPathIcon(document,"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"));
-  download.title = "下载文件";
-  download.setAttribute("aria-label",download.title);
+  download.setAttribute("aria-label","下载文件");
   let save;
   download.addEventListener("click",()=>save?.());
   return (sourceMode, target, html = false) => {
     save = target?.save;
     const label = sourceMode ? "查看预览" : "查看源码";
     toggle.setAttribute("aria-label",label);
-    toggle.title = html ? label + "（预览不运行脚本或加载外部资源）" : label;
+    toggle.dataset.tooltip = html ? label + "（预览不运行脚本或加载外部资源）" : "";
     toggle.replaceChildren(sourceMode ? eye : code);
     download.hidden = !target;
     if (target?.href) {

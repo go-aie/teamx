@@ -14,7 +14,7 @@
 <label id="login-password-label" for="token">访问密码</label>
 <div class="token-field">
 <input id="token" name="password" type="password" placeholder="输入或粘贴访问密码" autocomplete="current-password" autocapitalize="none" required spellcheck="false" aria-describedby="token-help login-feedback">
-<button id="toggle-token" type="button" aria-label="显示密码" aria-pressed="false" title="显示密码"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button>
+<button id="toggle-token" type="button" aria-label="显示密码" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button>
 </div>
 <p id="token-help" class="field-hint">首次登录请按安装提示获取访问密码。</p>
 <button id="login-submit" class="primary" type="submit">登录</button>
@@ -51,7 +51,7 @@
       <div class="model-key-heading"><label for="api-key">API Key</label><a id="key-link" href="https://opencsg.com/settings/api-keys" target="_blank" rel="noopener noreferrer" hidden>获取 OpenCSG API Key <span aria-hidden="true">↗</span></a></div>
       <div id="key-input" class="field-action-input model-key-input">
         <input id="api-key" class="field-control" type="password" placeholder="输入 API Key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-state api-key-error">
-        <button id="toggle-key" class="text-button field-action-icon" type="button" title="显示 API Key" aria-label="显示 API Key" aria-controls="api-key" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button>
+        <button id="toggle-key" class="text-button field-action-icon" type="button" aria-label="显示 API Key" aria-controls="api-key" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button>
       </div>
       <p id="api-key-error" class="field-error" hidden></p>
       <p id="key-state" class="field-hint">密钥保存在运行 TeamX 的设备上。</p>

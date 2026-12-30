@@ -3,7 +3,26 @@ import { randomUUID } from "../random-id.mjs";
 import { agentName } from "../agent-names.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { compactViewport, mentionRanges } from "../client.mjs";
+import { markdownPreview } from "../markdown.mjs";
 import { parseRoomLink } from "../room-links.mjs";
+
+const graphemes = Intl.Segmenter && new Intl.Segmenter();
+
+function roomAvatarLines(name) {
+  // Prefer whole words across separators and script changes. A long leading
+  // word gets both lines so a date or suffix never displaces its prefix.
+  const parts = name.match(/[a-z]+|[0-9]+|[^a-z0-9\s._/–—-]+/giu) || [name];
+  const chars = part => graphemes ? Array.from(graphemes.segment(part), item => item.segment) : Array.from(part);
+  const first = chars(parts[0]);
+  const latin = /^[a-z0-9]/i.test(parts[0]);
+  if (parts[1] && first.length <= (latin ? 5 : 3)) {
+    const limit = /^[0-9]/.test(parts[1]) ? 8 : /^[a-z]/i.test(parts[1]) ? 5 : 4;
+    return [first, chars(parts[1]).slice(0, limit)];
+  }
+  if (first.length <= (latin ? 5 : 2)) return [first];
+  const split = Math.min(latin ? 4 : 3, Math.ceil(first.length / 2));
+  return [first.slice(0, split), first.slice(split, split * 2)];
+}
 
 // Room catalog, selection, creation, deletion and default assistant recovery.
 export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI }) {
@@ -146,8 +165,25 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   const filterLabels = {all:"全部", direct:"私信", room:"房间"};
   const matchesFilter = room => conversationFilter === "all" || !!room.is_direct === (conversationFilter === "direct");
 
+  const searchQuery = () => $("room-search").value.trim().toLowerCase();
+  const matchesSearch = (room, query) => !query || room.name?.toLowerCase().includes(query);
+
+  let searchOpen = false;
+  function renderRoomSearch(mobile) {
+    const search = $("room-search");
+    // Keep an active phone query visible when switching to the desktop toolbar.
+    if (mobile) searchOpen = false;
+    else if (search.value) searchOpen = true;
+    const open = mobile || searchOpen;
+    $("room-search-panel").hidden = !open;
+    $("room-nav-heading").hidden = open;
+    $("close-room-search").hidden = mobile;
+    search.placeholder = mobile || conversationFilter === "all" ? "搜索会话" : `搜索${filterLabels[conversationFilter]}`;
+  }
+
   function renderConversationFilter() {
     const mobile = compactViewport(window);
+    renderRoomSearch(mobile);
     let unread = 0, filteredUnread = 0;
     for (const room of state.catalog?.rooms || []) {
       const count = room.human_read?.unread_count || 0;
@@ -163,12 +199,12 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     $("conversation-filter-label").textContent = !mobile && conversationFilter === "all" ? "消息" : filterLabels[conversationFilter];
     const label = `筛选消息：${filterLabels[conversationFilter]}` + (mobile ? "" : `，${filteredUnread} 条未读消息`);
     $("conversation-filter").setAttribute("aria-label", label);
-    $("conversation-filter").setAttribute("title", label);
     $("conversation-filter").dataset.filtered = String(conversationFilter !== "all");
     for (const filter of Object.keys(filterLabels)) {
       $("conversation-filter-" + filter).setAttribute("aria-checked", String(conversationFilter === filter));
       $("conversation-filter-" + filter).setAttribute("aria-label", filterLabels[filter]);
     }
+    return unread;
   }
 
   function closeFilterMenu() {
@@ -218,6 +254,10 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     notice("room-link-error", "");
     const entry = room && (state.catalog?.rooms.find(entry => entry.room_id === room.room_id && entry.room_instance === room.room_instance) || room);
     if (entry && !matchesFilter(entry)) conversationFilter = "all";
+    if (entry && !matchesSearch(entry, searchQuery())) {
+      $("room-search").value = "";
+      searchOpen = false;
+    }
     selectedRoom = room ? { room_id: room.room_id, room_instance: room.room_instance } : null;
     selectionVersion++; awaitDefaultSelection = false;
     layoutUI.resetDirectNavigation();
@@ -517,7 +557,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       : author?.kind === "human" && author.id === state.catalog.operator ? "你"
       : author?.kind === "agent" ? room.is_direct ? "" : preview.agent_name || agentName(room.members?.find(member => member.id === author.id)) || author.id
       : author?.id || "";
-    let text = preview.text || "";
+    const source = preview.text || "";
+    let text = markdownPreview(source) || source;
     // Catalog previews are plain text; resolve the same operator aliases as the
     // conversation body without changing stored messages or routing identities.
     for (const at of mentionRanges(text, [state.catalog.operator, state.operatorDisplayName]).reverse()) {
@@ -534,33 +575,39 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     renderAvatar(document, image, {kind:"agent", id:room.room_id,
       name:room.name, direct:!!room.is_direct, defaultAssistant:isDefaultAssistant(room)});
     if (!room.is_direct) {
-      const label = document.createElement("span"); label.className = "room-avatar-name"; label.textContent = room.name;
-      image.replaceChildren(label);
+      image.replaceChildren(...roomAvatarLines(room.name).map(line => {
+        const label = document.createElement("span");
+        label.textContent = line.join("");
+        // Estimate the width in em without measuring every row during catalog updates.
+        let width = 0;
+        for (const char of line) {
+          if (/[mw]/i.test(char)) width += 1;
+          else if (/[a-z0-9]/.test(char)) width += 0.6;
+          else if (/[A-Z]/.test(char)) width += 0.75;
+          else width += 1;
+        }
+        label.style.fontSize = `${Math.min(11, 28 / width)}px`;
+        return label;
+      }));
     }
     wrapper.append(image);
     return wrapper;
   }
 
-  function renderRooms() {
-    document.querySelector(".workspace").classList.toggle("managed", state.managed);
-    layoutUI.renderPanels();
-    $("open-general-settings").hidden = state.managed;
-    $("open-general-settings").disabled = !state.connected;
-    $("open-settings").disabled = state.managed ? !state.catalogConnected : !state.connected;
-    membersUI.renderRosterControls();
-    if (state.managed) $("add-form").hidden = true;
-    if (!state.managed || !state.catalog) return;
-    const catalog = state.catalog;
-    renderDefaultAssistant();
-    const visibleRooms = catalog.rooms.filter(matchesFilter);
+  function renderRoomList(catalog) {
+    const query = searchQuery();
+    const visibleRooms = catalog.rooms.filter(room => matchesFilter(room) && matchesSearch(room, query));
     $("rooms-empty").hidden = visibleRooms.length > 0;
-    $("rooms-empty").textContent = !catalog.rooms.length ? state.externalOnly ? "点击右上角 ＋ 新建私信，在「管理设备」中配对设备。" : "还没有会话。点击右上角 ＋，新建私信或房间。"
-      : `暂无${filterLabels[conversationFilter]}。点击右上角 ＋ 新建，或切换筛选查看其他会话。`;
-    $("new-room").disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending || !!catalog.write_error;
+    if (!visibleRooms.length) {
+      const scope = conversationFilter === "all" ? "会话" : filterLabels[conversationFilter];
+      $("rooms-empty").textContent = !catalog.rooms.length
+        ? state.externalOnly ? "点击右上角 ＋ 新建私信，在「管理设备」中配对设备。" : "还没有会话。点击右上角 ＋，新建私信或房间。"
+        : query ? `没有找到匹配的${scope}` : `暂无${scope}。点击右上角 ＋ 新建，或切换筛选查看其他会话。`;
+    }
     const now = Date.now();
     const signature = JSON.stringify({ rooms: catalog.rooms, selected: selectedRoom, timeZone:settingsUI.systemTime.zone, timeError:settingsUI.systemTime.error, day:settingsUI.systemTime.day(now),
       operator:catalog.operator, operatorDisplayName:state.operatorDisplayName, displayName:userMenuUI.displayName(),
-      defaultAssistant: catalog.default_assistant, filter:conversationFilter, busy: discussionBusy(), management: !!state.management, sending: state.managementSending, connected: state.catalogConnected });
+      defaultAssistant: catalog.default_assistant, filter:conversationFilter, query, busy: discussionBusy(), management: !!state.management, sending: state.managementSending, connected: state.catalogConnected });
     if ($("room-list").dataset.signature !== signature) {
       $("room-list").dataset.signature = signature;
       const rows = visibleRooms.sort((a,b) => Number(isDefaultAssistant(b)) - Number(isDefaultAssistant(a)) || new Date(roomListTime(b)) - new Date(roomListTime(a))).map(room => {
@@ -629,8 +676,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
         path.setAttribute("d", "M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6");
         icon.append(path); remove.append(icon);
-        remove.title = `${room.status === "deleting" ? "重试删除" : "删除"}${conversationType(room)}「${room.name}」`;
-        remove.setAttribute("aria-label", remove.title);
+        remove.dataset.tooltip = "";
+        remove.setAttribute("aria-label", `${room.status === "deleting" ? "重试删除" : "删除"}${conversationType(room)}「${room.name}」`);
         remove.disabled = !state.catalogConnected || !!catalog.busy || !!room.busy || !!state.management || !!catalog.write_error;
         remove.addEventListener("click", () => { closeRoomActions(); startDeletion(room); });
         bindRoomActions(button, remove, key);
@@ -640,6 +687,21 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       $("room-list").replaceChildren(...rows);
       if (revealedRoom && !rows.some(row => row.dataset.roomKey === revealedRoom && row.children.length > 1)) closeRoomActions();
     }
+  }
+
+  function renderRooms() {
+    document.querySelector(".workspace").classList.toggle("managed", state.managed);
+    layoutUI.renderPanels();
+    $("open-general-settings").hidden = state.managed;
+    $("open-general-settings").disabled = !state.connected;
+    $("open-settings").disabled = state.managed ? !state.catalogConnected : !state.connected;
+    membersUI.renderRosterControls();
+    if (state.managed) $("add-form").hidden = true;
+    if (!state.managed || !state.catalog) return;
+    const catalog = state.catalog;
+    renderDefaultAssistant();
+    renderRoomList(catalog);
+    $("new-room").disabled = !state.catalogConnected || discussionBusy() || !!state.management || state.managementSending || !!catalog.write_error;
     const operation = state.management;
     const deleting = operation?.kind === "delete";
     let text = state.managementError || catalog.write_error || "";
@@ -1009,6 +1071,44 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       $("new-room").setAttribute("aria-expanded", "false");
     };
     closeFilterMenu();
+    const search = $("room-search");
+    const searchButton = $("open-room-search");
+    searchButton.dataset.tooltip = `搜索会话 (${/Mac/.test(window.navigator?.platform) ? "⌘K" : "Ctrl K"})`;
+    const openSearch = () => {
+      if (!layoutUI.roomsPanelOpen()) $("toggle-rooms").click();
+      searchOpen = true;
+      renderRoomSearch(false);
+      search.focus();
+      if (search.value) search.select();
+    };
+    const applySearch = () => {
+      $("room-nav").scrollTop = 0;
+      if (state.catalog) renderRoomList(state.catalog);
+    };
+    const closeSearch = () => {
+      const mobile = compactViewport(window);
+      searchOpen = false;
+      if (search.value) {
+        search.value = "";
+        applySearch();
+      } else if (mobile) search.blur();
+      renderRoomSearch(mobile);
+      if (!mobile) searchButton.focus();
+    };
+    searchButton.addEventListener("click", openSearch);
+    $("close-room-search").addEventListener("click", closeSearch);
+    search.addEventListener("input", applySearch);
+    $("room-search-panel").addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault(); event.stopPropagation();
+      closeSearch();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key?.toLowerCase() !== "k") return;
+      if (!state.managed || compactViewport(window) || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      openSearch();
+    });
     const filterOptions = Object.keys(filterLabels).map(filter => $("conversation-filter-" + filter));
     const showFilterMenu = (last = false) => {
       closeCreateMenu();

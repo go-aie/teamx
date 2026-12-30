@@ -1,3 +1,4 @@
+import "./tooltips.mjs";
 import {parseCollaborationLink} from "./collaboration-links.mjs";
 import { installSessionController, observeAuthentication, beforeAuthenticatedRequest, temporaryAuthentication, authenticationMessage } from "./session.mjs";
 import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
@@ -264,9 +265,8 @@ $("model-id").addEventListener("input", protocolState);
 function showPassword(visible) {
   $("token").type = visible ? "text" : "password";
   const button = $("toggle-token");
-  button.title = visible ? "隐藏密码" : "显示密码";
   button.setAttribute("aria-pressed", String(visible));
-  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
 }
 $("toggle-token").addEventListener("click", () => showPassword($("token").type === "password"));
 $("token").addEventListener("input", () => {

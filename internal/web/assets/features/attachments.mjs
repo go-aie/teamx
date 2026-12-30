@@ -122,6 +122,7 @@ export function createAttachments({ env, runtime, changed, persist, closeMenu })
         }); node.append(retry);
       }
       const remove = document.createElement("button"); remove.type = "button"; remove.className = "attachment-remove";
+      remove.dataset.tooltip = isFile(item) ? "移除文件" : "移除图片";
       remove.append(createNavigationIcon(document, "close")); remove.setAttribute("aria-label", `移除${isFile(item) ? "文件" : "图片"} ${item.name}`); remove.disabled = !!state.draft.pending;
       remove.addEventListener("click", () => { if (active === owner && editable()) { owner.model.remove(item.id); $("message-input").focus(); } });
       node.append(remove); return node;

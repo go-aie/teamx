@@ -84,7 +84,8 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     for (const id of ["inbox-toggle-all", "inbox-toggle-all-inline"]) {
       const button = $(id);
       button.dataset.action = expandAll ? "expand" : "collapse";
-      button.title = id === "inbox-toggle-all-inline" ? label : description;
+      if (id === "inbox-toggle-all-inline") button.dataset.tooltip = label;
+      else button.title = description;
       button.setAttribute("aria-label", description);
       button.disabled = !rows.length || !!view?.loading;
     }

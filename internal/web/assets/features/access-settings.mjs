@@ -20,7 +20,6 @@ export function createAccessSettings({env, runtime}) {
     const label = show ? "隐藏密码" : "显示密码";
     $("access-token-toggle").setAttribute("aria-pressed", String(show));
     $("access-token-toggle").setAttribute("aria-label", label);
-    $("access-token-toggle").title = label;
   }
 
   function resetCopied() {
@@ -28,7 +27,7 @@ export function createAccessSettings({env, runtime}) {
     copyTimer = null;
     $("access-token-copy").dataset.copied = "false";
     $("access-token-copy").setAttribute("aria-label", "复制密码");
-    $("access-token-copy").title = "复制密码";
+    $("access-token-copy").dataset.tooltip = "复制密码";
   }
 
   const modes = ["local", "lan", "proxy"];
@@ -302,7 +301,7 @@ export function createAccessSettings({env, runtime}) {
         if (version !== generation || token !== $("access-new-token").value) return;
         $("access-token-copy").dataset.copied = "true";
         $("access-token-copy").setAttribute("aria-label", "密码已复制");
-        $("access-token-copy").title = "已复制";
+        $("access-token-copy").dataset.tooltip = "已复制";
         copyTimer = setTimeout(resetCopied, 1500);
         feedback("密码已复制。");
       } catch {

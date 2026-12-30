@@ -41,7 +41,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   function renderMemberListToggle() {
     const button = $("toggle-member-list"), label = `${memberListExpanded ? "收起" : "展开"}成员列表`;
     button.setAttribute("aria-expanded", String(memberListExpanded));
-    button.setAttribute("aria-label", label); button.title = label;
+    button.setAttribute("aria-label", label);
     $("members").classList.toggle("members-compact", !roomsUI.isDirect() && !memberListExpanded);
   }
 
@@ -556,7 +556,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     const direction = !source && root && !compactViewport(window) ? "close" : "left";
     const label = source ? source.label : root ? compactViewport(window) ? "返回对话" : roomsUI.isDirect() ? "关闭设置" : "关闭成员详情" : "返回设置";
     button.hidden = false;
-    button.setAttribute("aria-label", label); button.title = label;
+    button.setAttribute("aria-label", label);
     button.classList.toggle("agent-detail-close", direction === "close");
     if (button.dataset.direction !== direction) {
       button.replaceChildren(createNavigationIcon(document, direction));
@@ -682,7 +682,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     if (mode === "primary") add(enable ? member.remote ? "恢复" : "启用" : "暂停", enable ? "run" : "pause");
     if (mode === "primary" && !execution.active && execution.work_continuation) {
       const toggle = document.createElement("button"), menu = document.createElement("div");
-      toggle.type = "button"; toggle.className = "icon-button member-work-more"; toggle.textContent = "⋯"; toggle.title = "更多操作";
+      toggle.type = "button"; toggle.className = "icon-button member-work-more"; toggle.textContent = "⋯"; toggle.dataset.tooltip = "更多操作";
       toggle.setAttribute("aria-label", `更多操作 ${agentName(member)}`); toggle.setAttribute("aria-haspopup", "menu"); toggle.setAttribute("aria-expanded", "false");
       menu.id = "agent-work-menu"; menu.className = "member-work-menu menu-surface"; menu.hidden = true;
       menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", `${agentName(member)} 的更多操作`); menu.setAttribute("popover", "auto");

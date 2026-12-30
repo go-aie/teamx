@@ -103,7 +103,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   const main=button(c.dispatch_paused?'继续派发':'暂停派发',()=>writeControl({action:c.dispatch_paused?'continue_dispatch':'pause_dispatch',expected_revision:c.revision}),'collaboration-dispatch-toggle');main.disabled=busy||detailLoading||c.ended||c.paused;
   if(!c.dispatch_enabled){const start=button('启用就绪任务派发',()=>writeControl({action:'dispatch',preset:view.presets[0]?.id,expected_revision:c.revision}),'collaboration-enable-dispatch');start.disabled=busy||detailLoading||c.ended;moreActions.push(start);}
   const more=node('details',undefined,'collaboration-menu');more.setAttribute('name','collaboration-summary');more.open=moreOpen;more.addEventListener('toggle',()=>{if(more.isConnected)moreOpen=more.open;});
-  const summary=node('summary',undefined,'icon-button');summary.id='collaboration-control-summary';summary.title='协作操作';summary.setAttribute('aria-label','协作操作');
+  const summary=node('summary',undefined,'icon-button');summary.id='collaboration-control-summary';summary.setAttribute('aria-label','协作操作');
   summary.append(createMoreIcon(document));
   const body=node('div',undefined,'collaboration-menu-body collaboration-control-menu');more.append(summary,body);body.append(main,...moreActions);
   for(const [action,label] of [[c.paused?'continue':'pause',c.paused?'继续协作':'暂停协作'],['end','结束协作']]){const b=button(label,()=>writeControl({action,expected_revision:c.revision}),`collaboration-${action}`);b.disabled=busy||detailLoading||c.ended;body.append(b);}
@@ -322,7 +322,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   if(!box.hidden)actions.append(detailsButton);
   if(secondary.length){
    const menu=node('details',undefined,'collaboration-menu collaboration-task-menu');menu.id='collaboration-task-menu';menu.open=!!taskMenuOpen;
-   const summary=node('summary',undefined,'icon-button');summary.id='collaboration-task-menu-summary';summary.title='更多任务操作';summary.setAttribute('aria-label','更多任务操作');summary.append(createMoreIcon(document));
+   const summary=node('summary',undefined,'icon-button');summary.id='collaboration-task-menu-summary';summary.setAttribute('aria-label','更多任务操作');summary.append(createMoreIcon(document));
    const body=node('div',undefined,'collaboration-menu-body collaboration-control-menu');body.append(...secondary);menu.append(summary,body);actions.append(menu);
   }
   for(const b of actions.querySelectorAll('button'))if(b!==detailsButton)b.disabled||=busy||detailLoading||historical||!state.connected||!state.catalogConnected;
@@ -406,7 +406,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   $('collaboration-task-tools').hidden=tab==='members';
   const global=[view.control.ended?'协作已结束':view.control.paused?'协作已暂停':'',view.control.dispatch_paused?'派发已暂停':!view.control.dispatch_enabled?'尚未启用自动派发':'',view.control.pending?'控制结果待确认，等待原执行结清':''].filter(Boolean).join(' · ');
   $('collaboration-global-status').textContent=global;$('collaboration-global-status').hidden=!global;
-  $('collaboration-back').title=tab==='members'?'返回成员列表':taskPanel.backLabel;$('collaboration-back').setAttribute('aria-label',$('collaboration-back').title);
+  $('collaboration-back').setAttribute('aria-label',tab==='members'?'返回成员列表':taskPanel.backLabel);
   renderControls();if(selected)renderDetail();else renderList();
   message(error);
   if(operation){$('collaboration-error').hidden=false;const retry=button('核对并重试原操作',()=>retryOperation(),'collaboration-retry');retry.disabled=busy;$('collaboration-error').append(retry);}

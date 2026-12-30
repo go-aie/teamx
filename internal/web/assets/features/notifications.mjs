@@ -182,7 +182,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const avatar=document.createElement("span"),label=document.createElement("span"),title=document.createElement("strong"),summary=document.createElement("small"),arrow=editable ? null : document.createElement("button");
     renderAvatar(document,avatar,{kind:"integration",id:item.id,provider:item.provider});avatar.setAttribute("aria-hidden","true");
     label.className="notification-source-name";title.textContent=item.name;summary.textContent=notificationDescription(view.config,item.provider);label.append(title,summary);detail.append(avatar,label);
-    if(arrow){arrow.type="button";arrow.className="notification-source-arrow";arrow.append(createNavigationIcon(document));arrow.setAttribute("aria-label",`${item.name} 通知详情`);arrow.title=`${item.name} 通知详情`;}
+    if(arrow){arrow.type="button";arrow.className="notification-source-arrow";arrow.append(createNavigationIcon(document));arrow.setAttribute("aria-label",`${item.name} 通知详情`);arrow.dataset.tooltip="";}
     const open=opener=>membersUI.openMemberPlatform(opener,item,target);
     detail.addEventListener("click",()=>open(detail));if(arrow)arrow.addEventListener("click",()=>open(arrow));
     const toggle=document.createElement("input");toggle.type="checkbox";toggle.className="notification-switch";
@@ -297,7 +297,7 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     const status=!connected || toolsOnly || history ? "" : configured && !enabled ? "通知已暂停" : !configured ? "尚未开启通知" : "";
     notice("notification-enabled-state",status);
     notice("notification-toggle-error",ws?.notificationToggleError?.key===notificationScopeKey(target,id) ? ws.notificationToggleError.message : "");
-    $("close-notification").setAttribute("aria-label","返回");$("close-notification").title="返回";
+    $("close-notification").setAttribute("aria-label","返回");
     if(history){$("notification-title").textContent="通知来源诊断";$("notification-account").textContent="";}
     if(toolsOnly){larkNotifications()?.show(false);sourceNotifications()?.show(false);notice("notification-notice","此平台暂无可调整的配置，工具启停请返回平台列表。");$("notification-reload").hidden=true;}
 

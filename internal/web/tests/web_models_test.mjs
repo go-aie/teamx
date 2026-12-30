@@ -109,7 +109,7 @@ test("model drafts survive reload with original version and compatibility while 
  replace.checked=true;await replace.emit("change");
  ui.el("catalog-api-key").value="private-model-key";
  await toggle.emit("click");assert.equal(ui.el("catalog-api-key").type,"text");
- assert.equal(toggle.getAttribute("aria-pressed"),"true");assert.equal(toggle.title,"隐藏 API Key");
+ assert.equal(toggle.getAttribute("aria-pressed"),"true");assert.equal(toggle.getAttribute("aria-label"),"隐藏 API Key");
  ui.el("catalog-developer-role").value="false";await ui.el("catalog-developer-role").emit("change");
  ui.el("catalog-context-window").value="128000";await ui.el("catalog-context-window").emit("input");
  await ui.window.emit("pagehide");assert.equal(ui.el("catalog-api-key").value,"");

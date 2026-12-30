@@ -1,3 +1,4 @@
+import "./tooltips.mjs";
 import { createConfirmation } from "./confirmation.mjs";
 import { createCopyIcon, createRefreshIcon } from "./icons.mjs";
 
@@ -12,7 +13,7 @@ copy.append(createCopyIcon(document));
 
 function showCopyState(copied, message = "") {
   copy.dataset.copied = String(copied);
-  copy.title = copied ? "已复制" : "复制初始密码";
+  copy.dataset.tooltip = copied ? "已复制" : "复制初始密码";
   copy.setAttribute("aria-label", copied ? "初始密码已复制" : "复制初始密码");
   copyFeedback.textContent = message;
 }

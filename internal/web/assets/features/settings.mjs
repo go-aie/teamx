@@ -125,7 +125,6 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     $("settings-navigation").setAttribute("aria-orientation", compactViewport(window) ? "horizontal" : "vertical");
     const closeLabel = compactViewport(window) ? "返回" : "关闭设置";
     $("close-settings").setAttribute("aria-label", closeLabel);
-    $("close-settings").setAttribute("title", closeLabel);
     for (const tab of settingsTabs) {
       const button = $(`settings-tab-${tab}`), selected = settingsTab === tab;
       button.setAttribute("aria-selected", String(selected)); button.setAttribute("tabindex", selected ? "0" : "-1");

@@ -144,9 +144,9 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     workspace.classList.toggle("auxiliary-expanded", !!auxiliary && auxiliaryExpanded);
     for (const kind of ["files", "calendar", "environment", "task-sets", "collaboration"]) {
       const close = $(`${kind}-close`), closeLabel = mobile ? "返回" : `关闭${{files:"文件",calendar:"日历",environment:"电脑","task-sets":"任务",collaboration:"协作"}[kind]}`;
-      close.title = closeLabel; close.setAttribute("aria-label", closeLabel);
+      close.setAttribute("aria-label", closeLabel);
       const expand = $(`${kind}-expand`), label = auxiliaryExpanded ? "还原" : "展开";
-      expand.title = label; expand.setAttribute("aria-label", label);
+      expand.setAttribute("aria-label", label);
       expand.setAttribute("aria-expanded", String(auxiliaryExpanded));
       if (kind === "files") $("files-expand-label").textContent = label;
       $(`${kind}-expand-icon`).setAttribute("d", auxiliaryExpanded ? "M20 10h-6V4m0 6 6-6M4 14h6v6m0-6-6 6" : "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6");
@@ -180,14 +180,21 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     }
     $("toggle-rooms").hidden = !state.managed || mobile;
     $("mobile-back-to-rooms").hidden = !state.managed || !mobile;
-    const filterParent = $(mobile ? "mobile-home-actions" : "conversation-filter-container");
-    const createParent = $(mobile ? "mobile-home-actions" : "room-list-actions");
-    if ($("conversation-filter").parentElement !== filterParent) {
+    const collapsed = !mobile && !roomsOpen;
+    $("collapsed-room-actions").hidden = !collapsed;
+    const createParent = $(mobile ? "mobile-home-actions" : collapsed ? "collapsed-room-actions" : "room-list-actions");
+    const create = $("new-room"), search = $("open-room-search");
+    if (create.parentElement !== createParent) {
       roomsUI.closeFilterMenu(); userMenuUI.close();
-      filterParent.append($("conversation-filter"));
-      createParent.append($("new-room"));
+      $(mobile ? "mobile-home-actions" : "conversation-filter-container").append($("conversation-filter"));
+      // Move both shortcuts out of the inert list in visual and keyboard order.
+      if (collapsed) createParent.append(create, search);
+      else {
+        $("room-list-actions").append(search);
+        createParent.append(create);
+      }
     }
-    roomsUI.renderConversationFilter();
+    const unread = roomsUI.renderConversationFilter();
     if ($("user-menu-container").parentElement !== $("room-rail")) {
       $("room-rail").insertBefore($("user-menu-container"), $("mobile-primary-navigation"));
     }
@@ -206,9 +213,11 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     applySidebarWidths();
     runtime.navigationChanged();
     runtime.conversationVisibilityChanged?.();
-    const toggle = $("toggle-rooms"), label = `${roomsOpen ? "收起" : "展开"}会话侧栏`;
+    const toggle = $("toggle-rooms");
     toggle.setAttribute("aria-expanded", String(roomsOpen));
-    toggle.setAttribute("aria-label", label); toggle.title = label;
+    toggle.dataset.unread = String(collapsed && unread > 0);
+    const label = roomsOpen ? "收起侧栏" : "展开侧栏";
+    toggle.setAttribute("aria-label", collapsed && unread ? `${label} · ${unread} 条未读消息` : label);
     runtime.conversationToolsChanged?.();
   }
 

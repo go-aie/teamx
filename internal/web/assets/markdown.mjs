@@ -62,7 +62,7 @@ export function openImagePreview(doc, src, alt) {
     const tool = (action, label) => {
       const button = doc.createElement("button"); button.type = "button";
       button.dataset.imageAction = action;
-      button.setAttribute("aria-label", label); button.title = label;
+      button.setAttribute("aria-label", label); button.dataset.tooltip = "";
       if (action === "original") button.textContent = "1:1";
       else button.append(createImageToolIcon(doc, action));
       return button;
@@ -73,11 +73,11 @@ export function openImagePreview(doc, src, alt) {
     const original = tool("original", "原始大小（1）"), fit = tool("fit", "适应窗口（0）"), rotate = tool("rotate", "旋转（R）");
     const divider = doc.createElement("span"); divider.className = "message-image-divider"; divider.setAttribute("aria-hidden", "true");
     const download = doc.createElement("a"); download.className = "message-image-download";
-    download.setAttribute("aria-label", "下载图片"); download.title = "下载图片";
+    download.setAttribute("aria-label", "下载图片"); download.dataset.tooltip = "";
     download.download = "image"; download.referrerPolicy = "no-referrer";
     download.append(createImageToolIcon(doc, "download"));
     const close = doc.createElement("button"); close.type = "button";
-    close.setAttribute("aria-label", "关闭图片预览"); close.title = "关闭图片预览";
+    close.setAttribute("aria-label", "关闭图片预览"); close.dataset.tooltip = "";
     close.append(createNavigationIcon(doc, "close"));
     controls.append(zoomOut, scale, zoomIn, original, fit, divider, rotate, download);
     toolbar.append(controls, close);
@@ -302,8 +302,8 @@ const markdown = makeMarkdown();
 
 // Text-only previews share the message lexer, including native image/mention
 // tokens. Walking tokens never renders HTML or resolves attachment URLs.
-export function markdownPreview(text, options = {}) {
-  const source = options.prepareText ? options.prepareText(text) : text;
+export function markdownPreview(text, options) {
+  const source = options?.prepareText ? options.prepareText(text) : text;
   const walk = tokens => tokens.map(token => {
     const lineEnd = token.raw?.endsWith("\n") ? " " : "";
     if (token.kind === "image" || token.type === "image") return "[图片]" + lineEnd;
@@ -316,7 +316,7 @@ export function markdownPreview(text, options = {}) {
     const value = token.tokens ? walk(token.tokens) : linkAttribute(token.text || "");
     return value + (["paragraph", "heading", "blockquote", "code"].includes(token.type) ? " " : "");
   }).join("");
-  return walk(makeMarkdown(options).lexer(source)).replace(/\s+/g, " ").trim();
+  return walk((options ? makeMarkdown(options) : markdown).lexer(source)).replace(/\s+/g, " ").trim();
 }
 
 export function markdownHTML(text, options) {

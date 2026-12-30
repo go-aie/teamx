@@ -158,6 +158,7 @@ import "embed"
 //go:embed assets/styles/spaces.css
 //go:embed assets/styles/workspace.css
 //go:embed assets/time.mjs
+//go:embed assets/tooltips.mjs
 //go:embed assets/updates.mjs
 //go:embed assets/vendor/jsbi.mjs
 //go:embed assets/vendor/marked.mjs

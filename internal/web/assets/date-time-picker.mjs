@@ -160,7 +160,6 @@ export function createDateTimePicker({env}) {
     $("date-time-navigation").dataset.level = level;
     for (const [id, direction, prefix] of [["date-time-prev", -1, "上一"], ["date-time-next", 1, "下一"]]) {
       $(id).setAttribute("aria-label", `${prefix}${interval}`);
-      $(id).title = `${prefix}${interval}`;
       $(id).disabled = !pageTarget(direction);
     }
     const range = new Set(active.range?.(draftDate) || []);

@@ -27,13 +27,26 @@
       <header class="rail-header room-rail-header">
         <a id="room-brand" class="brand" href="/" aria-label="TeamX 首页"><img class="brand-mark" src="/ui/brand-mark.svg" width="28" height="29" alt="">TeamX</a>
         <div id="mobile-home-actions" class="mobile-home-actions"></div>
-        <button id="toggle-rooms" class="panel-toggle" type="button" aria-label="收起会话侧栏" title="收起会话侧栏" aria-controls="room-nav" aria-expanded="true" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect class="panel-fill" x="3.8" y="4.8" width="4.4" height="14.4"/><path d="M9 4v16"/></svg></button>
+        <button id="toggle-rooms" class="panel-toggle" type="button" aria-label="收起侧栏" aria-controls="room-nav" aria-expanded="true" hidden data-tooltip>
+          <img class="brand-mark" src="/ui/brand-mark.svg" width="28" height="29" alt="">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect class="panel-fill" x="3.8" y="4.8" width="4.4" height="14.4"/><path d="M9 4v16"/></svg>
+        </button>
       </header>
+      <div id="collapsed-room-actions" class="collapsed-room-actions" hidden></div>
       <nav id="room-nav" class="room-nav" aria-label="会话列表" tabindex="-1" hidden>
-        <div class="room-nav-heading">
-          <h2 id="conversation-filter-container"><button id="conversation-filter" class="conversation-filter" type="button" aria-label="筛选消息：全部" title="筛选消息：全部" aria-haspopup="menu" aria-expanded="false" aria-controls="conversation-filter-menu"><span id="conversation-filter-label">消息</span><span id="conversation-unread-total" class="navigation-unread" aria-hidden="true" hidden></span><svg class="conversation-filter-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
-          <div id="room-list-actions" class="room-list-actions"><button id="new-room" class="add-button" type="button" aria-label="新建会话" title="新建会话" aria-haspopup="menu" aria-expanded="false" aria-controls="create-menu" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-
+        <div class="room-nav-tools">
+          <div id="room-search-panel" class="room-search" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+            <input id="room-search" type="search" placeholder="搜索会话" aria-label="搜索会话名称" aria-controls="room-list" autocomplete="off" spellcheck="false">
+            <button id="close-room-search" class="icon-button" type="button" aria-label="退出搜索" aria-keyshortcuts="Escape" data-tooltip="退出搜索 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+          </div>
+          <div id="room-nav-heading" class="room-nav-heading">
+            <h2 id="conversation-filter-container"><button id="conversation-filter" class="conversation-filter" type="button" aria-label="筛选消息：全部" aria-haspopup="menu" aria-expanded="false" aria-controls="conversation-filter-menu" data-tooltip><span id="conversation-filter-label">消息</span><span id="conversation-unread-total" class="navigation-unread" aria-hidden="true" hidden></span><svg class="conversation-filter-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
+            <div id="room-list-actions" class="room-list-actions">
+              <button id="open-room-search" class="icon-button" type="button" aria-label="搜索会话" aria-keyshortcuts="Meta+k Control+k" aria-controls="room-search-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg></button>
+              <button id="new-room" class="add-button" type="button" aria-label="新建会话" aria-haspopup="menu" aria-expanded="false" aria-controls="create-menu" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+          </div>
         </div>
         <div id="default-assistant-notice" class="management-notice" role="status" hidden></div><button id="retry-default-assistant" class="text-button" type="button" hidden>重试初始化助理</button>
         <p id="rooms-empty" class="quiet" hidden>还没有会话。点击右上角 ＋，新建私信或房间。</p>
@@ -61,7 +74,7 @@
         <p id="profile-feedback" class="form-error" role="status" aria-live="polite" hidden></p>
       </section>
       <footer id="user-menu-container" class="rail-settings">
-        <button id="user-menu-toggle" class="user-menu-toggle" type="button" aria-label="用户菜单" title="用户菜单" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+        <button id="user-menu-toggle" class="user-menu-toggle" type="button" aria-label="用户菜单" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu" data-tooltip>
           <span id="user-avatar" class="user-avatar" aria-hidden="true"></span>
           <span id="user-name" class="user-name">用户</span>
           <svg class="user-menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 14 4-4 4 4"/></svg>
@@ -80,37 +93,37 @@
     </aside>
     <section id="conversation" class="conversation" aria-label="房间消息">
       <header id="room-header" class="room-header">
-        <button id="mobile-back-to-rooms" class="text-button mobile-conversation-back back-button" type="button" aria-label="返回会话列表" title="返回会话列表" aria-controls="room-nav" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
+        <button id="mobile-back-to-rooms" class="text-button mobile-conversation-back back-button" type="button" aria-label="返回会话列表" aria-controls="room-nav" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
         <div class="room-title">
           <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
         </div>
         <div id="conversation-actions" class="room-actions">
-          <button id="conversation-tasks" class="icon-button conversation-shortcut" type="button" aria-label="任务" title="任务" aria-controls="task-sets" hidden></button>
-          <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" title="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
-          <button id="conversation-calendar" class="icon-button conversation-shortcut" type="button" aria-label="日历" title="日历" aria-controls="calendar-page" aria-expanded="false" data-conversation-shortcut="calendar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-icon-day" x="12" y="18" text-anchor="middle"></text></svg></button>
-          <button id="conversation-environment" class="icon-button conversation-shortcut" type="button" aria-label="电脑" title="电脑" aria-controls="environment-page" aria-expanded="false" data-conversation-shortcut="environment" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
-          <button id="conversation-details" class="icon-button conversation-shortcut" type="button" aria-label="设置" title="设置" aria-controls="member-rail" aria-expanded="false" data-conversation-shortcut="settings"></button>
-          <button id="room-menu-label" class="icon-button conversation-menu-toggle" type="button" aria-label="会话菜单" title="会话菜单" aria-controls="conversation-menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="20" cy="12" r="1.8"/></svg></button>
+          <button id="conversation-tasks" class="icon-button conversation-shortcut" type="button" aria-label="任务" aria-controls="task-sets" hidden></button>
+          <button id="conversation-files" class="icon-button conversation-shortcut" type="button" aria-label="文件" aria-controls="files-page" aria-expanded="false" data-conversation-shortcut="files"></button>
+          <button id="conversation-calendar" class="icon-button conversation-shortcut" type="button" aria-label="日历" aria-controls="calendar-page" aria-expanded="false" data-conversation-shortcut="calendar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-icon-day" x="12" y="18" text-anchor="middle"></text></svg></button>
+          <button id="conversation-environment" class="icon-button conversation-shortcut" type="button" aria-label="电脑" aria-controls="environment-page" aria-expanded="false" data-conversation-shortcut="environment" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+          <button id="conversation-details" class="icon-button conversation-shortcut" type="button" aria-label="设置" aria-controls="member-rail" aria-expanded="false" data-conversation-shortcut="settings"></button>
+          <button id="room-menu-label" class="icon-button conversation-menu-toggle" type="button" aria-label="会话菜单" aria-controls="conversation-menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="20" cy="12" r="1.8"/></svg></button>
           <div id="conversation-menu" class="conversation-menu" role="menu" aria-label="会话菜单" hidden>
             <div id="conversation-tool-files" class="conversation-menu-row" role="none">
               <button id="conversation-open-files" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>文件</span></button>
-              <button id="conversation-pin-files" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定文件" title="取消固定文件" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-pin-files" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定文件" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-tasks" class="conversation-menu-row" role="none">
               <button id="conversation-open-tasks" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>任务</span></button>
-              <button id="conversation-pin-tasks" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定任务" title="固定任务" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-pin-tasks" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定任务" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-calendar" class="conversation-menu-row" role="none">
               <button id="conversation-open-calendar" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2.5" width="18" height="19" rx="1"/><path d="M3 7h18"/><text id="calendar-menu-icon-day" x="12" y="18" text-anchor="middle"></text></svg><span>日历</span></button>
-              <button id="conversation-pin-calendar" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定日历" title="固定日历" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-pin-calendar" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定日历" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-environment" class="conversation-menu-row" role="none">
               <button id="conversation-open-environment" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>电脑</span></button>
-              <button id="conversation-pin-environment" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定电脑" title="固定电脑" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-pin-environment" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定电脑" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-settings" class="conversation-menu-row" role="none">
               <button id="conversation-open-details" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>设置</span></button>
-              <button id="conversation-pin-settings" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定设置" title="取消固定设置" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+              <button id="conversation-pin-settings" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定设置" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
           </div>
         </div>
@@ -176,13 +189,13 @@
           </div>
           <div id="reply-context" class="reply-context" role="group" aria-label="当前引用" hidden>
             <button id="reply-preview" class="reply-preview" type="button" aria-describedby="reply-label"><span class="reply-heading"><span id="reply-author"></span><span id="reply-sequence" class="reply-sequence"></span></span><span id="reply-label" class="reply-excerpt"></span></button>
-            <button type="button" id="cancel-reply" class="reply-cancel" aria-label="取消引用" title="取消引用"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            <button type="button" id="cancel-reply" class="reply-cancel" aria-label="取消引用" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
           </div>
         </div>
         <div id="attachment-strip" class="attachment-strip" hidden>
           <div id="attachment-drafts" class="attachment-drafts" role="group" aria-label="待发送附件" hidden></div>
-          <button id="attachment-scroll-prev" class="attachment-scroll attachment-scroll-prev" type="button" aria-label="向左滚动待发送附件" aria-controls="attachment-drafts" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-          <button id="attachment-scroll-next" class="attachment-scroll attachment-scroll-next" type="button" aria-label="向右滚动待发送附件" aria-controls="attachment-drafts" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+          <button id="attachment-scroll-prev" class="attachment-scroll attachment-scroll-prev" type="button" aria-label="向左滚动待发送附件" aria-controls="attachment-drafts" hidden data-tooltip><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button id="attachment-scroll-next" class="attachment-scroll attachment-scroll-next" type="button" aria-label="向右滚动待发送附件" aria-controls="attachment-drafts" hidden data-tooltip><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
         <label id="message-input-label" class="sr-only" for="message-input">发送给 会话</label>
         <div class="compose-footer">
@@ -192,9 +205,9 @@
             <textarea id="message-input" rows="1" placeholder="发送给 会话" title="Enter 发送；Shift + Enter、Ctrl + Enter 或 ⌘ + Enter 换行" aria-describedby="message-shortcuts" aria-autocomplete="list" aria-controls="mention-options" aria-expanded="false" disabled></textarea>
           </div>
           <input id="attachment-input" type="file" multiple hidden>
-          <button id="compose-more" class="compose-more" type="button" aria-label="添加内容" title="添加内容" aria-haspopup="menu" aria-expanded="false" aria-controls="compose-menu" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="compose-more" class="compose-more" type="button" aria-label="添加内容" aria-haspopup="menu" aria-expanded="false" aria-controls="compose-menu" disabled data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <div class="compose-options">
-            <button id="cancel-plan-tasks" class="compose-plan" type="button" aria-label="取消规划任务" title="取消规划任务" hidden>
+            <button id="cancel-plan-tasks" class="compose-plan" type="button" aria-label="取消规划任务" data-tooltip hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></svg>
               <svg class="compose-plan-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
               规划
@@ -206,7 +219,7 @@
             </button>
           </div>
           <span class="compose-hint"><span id="message-shortcuts" class="shortcut" title="Enter 发送；Shift + Enter、Ctrl + Enter 或 ⌘ + Enter 换行">Enter 发送 · Shift + Enter 换行</span></span>
-          <button id="send" class="primary" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button>
+          <button id="send" class="primary" type="submit" disabled data-tooltip>发送 <span aria-hidden="true">↑</span></button>
         </div>
         <span id="workspace-summary" class="workspace-summary quiet" role="status" hidden></span>
         <div id="attachment-status" class="attachment-status" role="status" hidden></div>
@@ -238,10 +251,10 @@
       <div id="member-resizer" class="sidebar-resizer member-resizer" role="separator" tabindex="0" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-controls="member-rail" title="左右拖动调整宽度"></div>
 <section id="collaboration-page" class="auxiliary-page collaboration-page" aria-label="协作" hidden>
         <header class="auxiliary-header collaboration-header">
-          <button type="button" id="collaboration-back" class="icon-button back-button" aria-label="返回任务列表" title="返回任务列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button type="button" id="collaboration-back" class="icon-button back-button" aria-label="返回任务列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="collaboration-title">协作</h2>
-          <button id="collaboration-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="collaboration-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
-          <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭协作" title="关闭协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button id="collaboration-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="collaboration-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
+          <button type="button" id="collaboration-close" class="icon-button back-button auxiliary-close" aria-label="关闭协作"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <p id="collaboration-global-status" class="collaboration-global-status" role="status" hidden></p>
         <p id="collaboration-source-warning" class="collaboration-global-status" role="status" hidden></p>
@@ -269,8 +282,8 @@
           <nav aria-label="协作视图">
             <div role="tablist" aria-label="协作内容"><button type="button" id="collaboration-tasks-tab" role="tab" aria-controls="collaboration-list" aria-selected="true">任务</button><button type="button" id="collaboration-members-tab" role="tab" aria-controls="collaboration-list" aria-selected="false" tabindex="-1">成员</button></div>
             <div id="collaboration-task-tools" class="collaboration-task-tools">
-              <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" title="刷新任务状态" aria-busy="false" data-refresh-icon></button>
-              <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" title="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" title="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
+              <button id="collaboration-refresh" type="button" class="icon-button" aria-label="刷新任务状态" aria-busy="false" data-refresh-icon></button>
+              <div class="collaboration-view-switch" role="radiogroup" aria-label="任务视图"><button type="button" id="collaboration-list-view" class="icon-button" role="radio" aria-label="列表" aria-checked="true" aria-controls="collaboration-list"></button><button type="button" id="collaboration-topology-tab" class="icon-button" role="radio" aria-label="依赖图" aria-checked="false" aria-controls="collaboration-list" tabindex="-1"></button></div>
               <select id="collaboration-filter" class="field-control" aria-label="筛选任务"></select>
             </div>
           </nav>
@@ -323,9 +336,9 @@
         <header class="auxiliary-header">
           <h2>电脑</h2>
           <button id="environment-control" type="button" class="secondary-button button-compact" disabled>接管操作</button>
-          <button id="environment-refresh" type="button" class="icon-button" aria-label="重新连接" title="重新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg></button>
-          <button id="environment-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="environment-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
-          <button id="environment-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭电脑" title="关闭电脑"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button id="environment-refresh" type="button" class="icon-button" aria-label="重新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg></button>
+          <button id="environment-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="environment-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
+          <button id="environment-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭电脑"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <label id="environment-source-field" class="environment-source" hidden><span>成员</span><select id="environment-source" class="field-control" aria-label="选择电脑"></select></label>
         <div id="environment-screen" class="environment-screen"></div>
@@ -333,13 +346,13 @@
       </section>
       <section id="calendar-page" class="auxiliary-page calendar-page" aria-label="日历" hidden>
         <header class="auxiliary-header calendar-header">
-          <button id="calendar-detail-close" type="button" class="icon-button back-button" aria-label="返回日历" title="返回日历" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="calendar-detail-close" type="button" class="icon-button back-button" aria-label="返回日历" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="calendar-heading">日历</h2>
           <div id="calendar-header-actions" class="calendar-toolbar-actions calendar-header-actions">
-            <button id="calendar-new" type="button" class="primary button-compact" aria-label="新建任务" title="新建任务"><span id="calendar-new-label">新建任务</span><svg id="calendar-new-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M12 5v14M5 12h14"/></svg></button>
+            <button id="calendar-new" type="button" class="primary button-compact" aria-label="新建任务" data-tooltip><span id="calendar-new-label">新建任务</span><svg id="calendar-new-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M12 5v14M5 12h14"/></svg></button>
           </div>
-          <button id="calendar-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="calendar-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
-          <button id="calendar-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭日历" title="关闭日历"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button id="calendar-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="calendar-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
+          <button id="calendar-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭日历"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <section id="calendar-panel" class="calendar-panel" aria-label="日历" hidden>
           <div class="calendar-toolbar">
@@ -352,9 +365,9 @@
             <div class="calendar-view-actions">
               <div id="calendar-mode" class="calendar-modes" role="group" aria-label="日期范围"><button type="button" data-mode="day" aria-pressed="false">日</button><button type="button" data-mode="week" aria-pressed="true">周</button><button type="button" data-mode="month" aria-pressed="false">月</button></div>
               <div id="calendar-view" class="calendar-modes calendar-view-toggle" role="group" aria-label="呈现方式">
-                <button type="button" data-view="calendar" aria-label="日历视图" title="日历视图" aria-pressed="true"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+                <button type="button" data-view="calendar" aria-label="日历视图" data-tooltip aria-pressed="true"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
                 <button id="calendar-mode-open" class="calendar-mode-open" type="button" aria-label="选择日历视图，当前日" aria-haspopup="dialog" aria-controls="calendar-mode-sheet" aria-expanded="false"><span id="calendar-mode-label">日</span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                <button type="button" data-view="list" aria-label="任务列表" title="任务列表" aria-pressed="false"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h12M9 12h12M9 19h12M3 5h.01M3 12h.01M3 19h.01"/></svg></button>
+                <button type="button" data-view="list" aria-label="任务列表" data-tooltip aria-pressed="false"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h12M9 12h12M9 19h12M3 5h.01M3 12h.01M3 19h.01"/></svg></button>
               </div>
             </div>
           </div>
@@ -366,14 +379,14 @@
             <form id="calendar-form">
               <label class="calendar-form-wide">任务标题<input id="calendar-title" class="field-control" required maxlength="256" autocomplete="off" placeholder="例如：实习生面试提醒"></label>
               <label class="calendar-form-wide">任务说明<textarea id="calendar-instruction" class="field-control" required maxlength="16384" rows="3" placeholder="到时要做什么？结果将发回本私信。"></textarea></label>
-              <label><span id="calendar-start-label">执行日期</span><span class="date-time-field"><input id="calendar-start-date" class="field-control" type="text" required autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"><button id="calendar-start-date-toggle" class="date-time-toggle" type="button" aria-label="选择执行日期"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span><small id="calendar-start-hint" hidden>留空从下一个有效时刻开始。</small></label>
-              <label>执行时刻<span class="date-time-field"><input id="calendar-local-time" class="field-control" type="text" required autocomplete="off" spellcheck="false" placeholder="HH:mm"><button id="calendar-local-time-toggle" class="date-time-toggle" type="button" aria-label="选择执行时刻"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button></span></label>
+              <label><span id="calendar-start-label">执行日期</span><span class="date-time-field"><input id="calendar-start-date" class="field-control" type="text" required autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"><button id="calendar-start-date-toggle" class="date-time-toggle" type="button" aria-label="选择执行日期" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span><small id="calendar-start-hint" hidden>留空从下一个有效时刻开始。</small></label>
+              <label>执行时刻<span class="date-time-field"><input id="calendar-local-time" class="field-control" type="text" required autocomplete="off" spellcheck="false" placeholder="HH:mm"><button id="calendar-local-time-toggle" class="date-time-toggle" type="button" aria-label="选择执行时刻" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button></span></label>
               <label>重复<select id="calendar-frequency" class="field-control"><option value="once">一次性</option><option value="daily">每天</option><option value="weekly">每周指定星期</option></select></label>
               <label id="calendar-filter-field" hidden>日期筛选<select id="calendar-day-filter" class="field-control"><option value="all_days">不排除周末和节假日</option><option value="weekdays">周一至周五</option><option value="business_days">中国大陆法定工作日（含补班）</option></select><small id="calendar-filter-hint"></small></label>
               <fieldset id="calendar-weekdays" class="calendar-form-wide" hidden><legend>每周执行日</legend><label><input type="checkbox" value="1">周一</label><label><input type="checkbox" value="2">周二</label><label><input type="checkbox" value="3">周三</label><label><input type="checkbox" value="4">周四</label><label><input type="checkbox" value="5">周五</label><label><input type="checkbox" value="6">周六</label><label><input type="checkbox" value="7">周日</label></fieldset>
               <details id="calendar-advanced" class="calendar-form-wide calendar-disclosure"><summary>高级设置</summary><div class="calendar-form-grid">
                 <label>执行时区<input id="calendar-time-zone" class="field-control" placeholder="使用系统时区" autocomplete="off"></label>
-                <label id="calendar-end-field" hidden>结束日期（可选，含当天）<span class="date-time-field"><input id="calendar-end-date" class="field-control" type="text" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"><button id="calendar-end-date-toggle" class="date-time-toggle" type="button" aria-label="选择结束日期"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></label>
+                <label id="calendar-end-field" hidden>结束日期（可选，含当天）<span class="date-time-field"><input id="calendar-end-date" class="field-control" type="text" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"><button id="calendar-end-date-toggle" class="date-time-toggle" type="button" aria-label="选择结束日期" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></label>
                 <label>错过后如何处理<select id="calendar-misfire" class="field-control"><option value="latest_within_one_hour">一小时内补最近一次</option><option value="skip">错过即跳过</option></select></label>
                 <label id="calendar-once-filter-field" hidden>单次日期筛选<select id="calendar-once-filter" class="field-control"><option value="all_days">按指定日期执行</option><option value="weekdays">仅周一至周五</option><option value="business_days">仅中国大陆法定工作日</option></select><small id="calendar-once-filter-hint"></small></label>
                 <label class="calendar-form-wide">任务范围（可选）<textarea id="calendar-scope" class="field-control" rows="2" maxlength="8192" placeholder="需要时填写已确认的项目、数据来源或工作目录。"></textarea></label>
@@ -396,19 +409,19 @@
       </section>
       <section id="task-sets" class="auxiliary-page" aria-labelledby="task-sets-title" hidden>
         <header class="auxiliary-header">
-          <button id="task-sets-back" type="button" class="text-button back-button" aria-label="返回列表" title="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="task-sets-back" type="button" class="text-button back-button" aria-label="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="task-sets-title">任务</h2>
-          <button id="task-sets-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
+          <button id="task-sets-refresh" type="button" class="icon-button" aria-label="刷新" data-refresh-icon></button>
           <div class="task-more-anchor">
-            <button id="task-sets-more" type="button" class="icon-button" aria-label="更多" title="更多" aria-expanded="false" aria-controls="task-sets-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+            <button id="task-sets-more" type="button" class="icon-button" aria-label="更多" aria-expanded="false" aria-controls="task-sets-menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
           </div>
-          <button id="task-sets-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="task-sets-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
-          <button id="task-sets-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭任务" title="关闭任务"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button id="task-sets-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="task-sets-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg></button>
+          <button id="task-sets-close" type="button" class="icon-button back-button auxiliary-close" aria-label="关闭任务"><svg class="navigation-icon auxiliary-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg><svg class="auxiliary-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
           <div id="task-sets-menu" class="menu-surface" hidden></div>
         </header>
         <div id="task-sets-toolbar" class="list-toolbar" hidden>
           <p id="task-sets-count" class="quiet"></p>
-          <button id="task-sets-add" type="button" class="add-button" aria-label="新增" title="新增" aria-expanded="false" aria-controls="task-sets-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="task-sets-add" type="button" class="add-button" aria-label="新增" aria-expanded="false" aria-controls="task-sets-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
         <div id="task-sets-update" class="quiet" role="status" hidden></div>
         <p id="task-sets-error" class="task-error" role="alert"></p>
@@ -416,7 +429,7 @@
       </section>
       <section id="files-page" class="auxiliary-page files-page" aria-label="文件" hidden>
         <header id="files-header" class="auxiliary-header files-header">
-          <button id="files-back" type="button" class="text-button back-button" aria-label="返回列表" title="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="files-back" type="button" class="text-button back-button" aria-label="返回列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <div id="files-breadcrumb-row" class="files-breadcrumb-row">
             <div id="files-source-field" class="files-source-field" hidden><label for="files-source" class="sr-only">工作目录来源</label><select id="files-source" class="field-control"></select></div>
             <nav id="files-path" class="files-path" aria-label="文件路径">
@@ -425,11 +438,11 @@
               <span class="files-crumb-separator" aria-hidden="true">/</span>
               <h2 id="files-title" hidden></h2>
             </nav>
-            <button id="files-path-edit" class="icon-button" type="button" aria-label="输入相对路径" title="输入相对路径"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M5 15 15 5a3 3 0 0 1 4 4L9 19l-5 1Z"/></svg></button>
+            <button id="files-path-edit" class="icon-button" type="button" aria-label="输入相对路径"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M5 15 15 5a3 3 0 0 1 4 4L9 19l-5 1Z"/></svg></button>
           </div>
-          <form id="files-locate" hidden><input id="files-locate-path" class="field-control" placeholder="相对路径，如 docs/说明.md" aria-label="相对路径定位" autocomplete="off"><button type="submit" class="text-button">定位</button><button id="files-path-cancel" type="button" class="icon-button" aria-label="取消路径输入" title="取消"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
-          <button id="files-expand" type="button" class="icon-button" aria-label="展开" title="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
-          <button id="files-close" type="button" class="icon-button auxiliary-close" aria-label="关闭文件" title="关闭文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <form id="files-locate" hidden><input id="files-locate-path" class="field-control" placeholder="相对路径，如 docs/说明.md" aria-label="相对路径定位" autocomplete="off"><button type="submit" class="text-button">定位</button><button id="files-path-cancel" type="button" class="icon-button" aria-label="取消路径输入" data-tooltip="取消"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
+          <button id="files-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
+          <button id="files-close" type="button" class="icon-button auxiliary-close" aria-label="关闭文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <div id="files-toolbar" class="files-toolbar">
           <label id="files-list-tools" class="files-search">
@@ -438,9 +451,9 @@
           </label>
           <p id="files-status" class="quiet" role="status" hidden></p>
           <button id="files-source-toggle" class="icon-button" type="button" hidden></button>
-          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" title="刷新" data-refresh-icon></button>
+          <button id="files-refresh" type="button" class="icon-button" aria-label="刷新" data-refresh-icon></button>
           <a id="files-download" class="icon-button" hidden></a>
-          <button id="files-options-toggle" type="button" class="icon-button" aria-label="目录选项" title="目录选项" aria-expanded="false" aria-controls="files-options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          <button id="files-options-toggle" type="button" class="icon-button" aria-label="目录选项" aria-expanded="false" aria-controls="files-options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
           <div id="files-options" class="files-options menu-surface" hidden>
             <fieldset>
               <legend>排序方式</legend>
@@ -458,9 +471,9 @@
       </section>
       <div id="member-list-view" class="member-list-view">
         <header class="rail-header member-rail-header">
-          <button id="close-mobile-members" class="text-button mobile-panel-back back-button" type="button" aria-label="返回对话" title="返回对话"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="close-mobile-members" class="text-button mobile-panel-back back-button" type="button" aria-label="返回对话"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <h2 id="member-list-title" tabindex="-1">设置</h2>
-          <button id="close-room-details" class="icon-button desktop-panel-close" type="button" aria-label="关闭设置" title="关闭设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+          <button id="close-room-details" class="icon-button desktop-panel-close" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
         <div id="member-sidebar" class="sidebar" aria-label="房间成员">
           <p id="direct-settings-loading" class="quiet" role="status" aria-live="polite" hidden>正在读取助理设置…</p>
@@ -472,7 +485,7 @@
               <div id="rename-error" class="form-error" role="alert" hidden></div>
             </form>
           </section>
-          <div id="room-members-heading" class="sources-heading room-members-heading"><h2><button id="toggle-member-list" class="member-list-toggle" type="button" aria-label="展开成员列表" aria-expanded="false" aria-controls="members"><span>成员 <span id="member-count">0</span></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2><button id="toggle-add" class="add-button" type="button" aria-label="添加成员" title="添加成员" aria-expanded="false" aria-controls="add-form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div id="room-members-heading" class="sources-heading room-members-heading"><h2><button id="toggle-member-list" class="member-list-toggle" type="button" aria-label="展开成员列表" aria-expanded="false" aria-controls="members" data-tooltip><span>成员 <span id="member-count">0</span></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2><button id="toggle-add" class="add-button" type="button" aria-label="添加成员" aria-expanded="false" aria-controls="add-form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <form id="invite-form" class="add-form" hidden>
             <label for="invite-assistant">邀请已有助理</label>
             <select id="invite-assistant" class="field-control" required></select>
@@ -512,7 +525,7 @@
         </div>
       </div>
       <dialog id="notification-detail" class="activity-dialog notification-detail" aria-labelledby="notification-title">
-        <header class="activity-header detail-header"><button id="close-notification" class="text-button back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h2 id="notification-title" tabindex="-1">平台通知</h2></header>
+        <header class="activity-header detail-header"><button id="close-notification" class="text-button back-button" type="button" aria-label="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h2 id="notification-title" tabindex="-1">平台通知</h2></header>
         <div class="notification-body">
           <p id="notification-account" class="notification-account quiet"></p>
           <div id="notification-body-attention"><div id="notification-attention" hidden></div></div>
@@ -537,7 +550,7 @@
       </dialog>
       <dialog id="activity-dialog" class="activity-dialog" aria-labelledby="activity-title">
         <header class="activity-header detail-header">
-          <button id="close-activity" type="button" class="text-button back-button" aria-label="返回" title="返回" autofocus><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="close-activity" type="button" class="text-button back-button" aria-label="返回" autofocus><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
           <div class="agent-heading"><h2 id="activity-title">设置</h2></div>
         </header>
         <div id="agent-tabs" class="notification-tabs agent-tabs" role="tablist" aria-label="Agent 详情">
@@ -584,14 +597,14 @@
               <span class="member-model-value"><span id="member-model-summary"></span><span id="member-reasoning-summary" class="quiet"></span></span>
               <svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
-            <button id="member-model-progress" type="button" class="text-button button-compact member-model-progress" aria-label="查看模型详情" title="查看模型详情" aria-controls="member-model-details" aria-expanded="false">
+            <button id="member-model-progress" type="button" class="text-button button-compact member-model-progress" aria-label="查看模型详情" data-tooltip aria-controls="member-model-details" aria-expanded="false">
               <svg id="member-model-ok" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="m5 12 4 4L19 6"/></svg>
               <svg id="member-model-busy" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M20 12a8 8 0 1 1-5-7.4"/></svg>
               <svg id="member-model-error-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>
               <span id="member-model-status" class="sr-only"></span>
             </button>
             <div id="member-model-popover" class="member-model-popover" popover="manual" role="dialog" aria-label="模型与推理强度" hidden>
-              <div class="member-model-heading"><button id="member-model-open-list" type="button" class="text-button member-model-choice" aria-haspopup="menu" aria-controls="member-model-menu" aria-expanded="false"><strong id="member-reasoning-value"></strong><span class="member-model-choice-name"><span id="member-model-name"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span></button><button id="member-reasoning-default" class="text-button member-reasoning-reset" type="button" aria-label="推理强度跟随模型默认" title="推理强度跟随模型默认"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
+              <div class="member-model-heading"><button id="member-model-open-list" type="button" class="text-button member-model-choice" aria-haspopup="menu" aria-controls="member-model-menu" aria-expanded="false"><strong id="member-reasoning-value"></strong><span class="member-model-choice-name"><span id="member-model-name"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span></button><button id="member-reasoning-default" class="text-button member-reasoning-reset" type="button" aria-label="推理强度跟随模型默认" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
               <div class="reasoning-slider"><div class="reasoning-rail" aria-hidden="true"><div class="reasoning-fill"></div></div><div id="member-reasoning-ticks" class="reasoning-ticks" aria-hidden="true"></div><div class="reasoning-thumb" aria-hidden="true"></div><input id="member-reasoning-effort" type="range" min="0" max="3" step="1" aria-label="成员推理强度" aria-describedby="member-reasoning-hint"></div>
               <p id="member-reasoning-hint" class="member-picker-hint">强度仅对新 Session 生效</p>
               <p id="member-picker-status" class="reasoning-feedback quiet" role="status" hidden></p>
@@ -667,7 +680,7 @@
         </section>
         <div id="platforms-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-platforms" hidden>
           <section id="member-notification-sources" class="member-notification-sources" aria-label="当前成员平台" hidden>
-            <div class="member-platform-toolbar list-toolbar"><p id="member-platform-count" class="quiet">共 <span id="member-notification-source-count">0</span> 个平台</p><button id="member-notification-add-toggle" class="add-button" type="button" aria-label="添加平台" title="添加平台" aria-expanded="false" aria-controls="member-notification-add-picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            <div class="member-platform-toolbar list-toolbar"><p id="member-platform-count" class="quiet">共 <span id="member-notification-source-count">0</span> 个平台</p><button id="member-notification-add-toggle" class="add-button" type="button" aria-label="添加平台" aria-expanded="false" aria-controls="member-notification-add-picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
             <div id="member-platform-issues" role="status"></div>
             <div id="member-notification-content">
               <div id="member-notification-platforms"></div>
@@ -717,10 +730,10 @@
           <div id="inbox-toolbar" class="inbox-toolbar">
             <div class="inbox-summary">
               <p id="inbox-status" class="quiet" role="status" aria-live="polite" title="只读预览，不会推进成员读取进度，也不会启动自动处理。"></p>
-              <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" title="刷新，保留当前位置" data-refresh-icon></button>
+              <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" data-tooltip="刷新，保留当前位置" data-refresh-icon></button>
               <button id="inbox-latest" class="text-button button-compact" type="button" aria-label="跳到最新记录" title="跳到最新记录">最新</button>
-              <button id="inbox-toggle-all-inline" class="icon-button" type="button" aria-label="收起全部通知，后续翻页沿用此状态" title="全部收起" aria-controls="inbox-entries" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 5-5 5 5M7 18l5-5 5 5"/></svg></button>
-              <button id="inbox-more" class="icon-button" type="button" aria-label="更多通知操作" title="更多通知操作" aria-haspopup="menu" aria-expanded="false" aria-controls="inbox-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="20" cy="12" r="1"/></svg></button>
+              <button id="inbox-toggle-all-inline" class="icon-button" type="button" aria-label="收起全部通知，后续翻页沿用此状态" data-tooltip="全部收起" aria-controls="inbox-entries" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 5-5 5 5M7 18l5-5 5 5"/></svg></button>
+              <button id="inbox-more" class="icon-button" type="button" aria-label="更多通知操作" aria-haspopup="menu" aria-expanded="false" aria-controls="inbox-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="20" cy="12" r="1"/></svg></button>
             </div>
             <div id="inbox-menu" class="inbox-menu menu-surface" popover="manual" role="menu" aria-label="通知操作" hidden>
               <button id="inbox-menu-reload" class="text-button" type="button" role="menuitem" tabindex="-1" title="刷新，保留当前位置">刷新</button>
@@ -728,9 +741,9 @@
               <button id="inbox-toggle-all" class="text-button" type="button" role="menuitem" tabindex="-1" aria-label="收起全部通知，后续翻页沿用此状态" title="收起全部通知，后续翻页沿用此状态" disabled>全部收起</button>
             </div>
             <nav id="inbox-pagination" class="inbox-pagination" aria-label="通知分页">
-              <button id="inbox-prev" class="icon-button" type="button" aria-label="查看较新记录" title="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+              <button id="inbox-prev" class="icon-button" type="button" aria-label="查看较新记录" data-tooltip="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
               <span id="inbox-page" class="inbox-page" role="status" aria-live="polite" tabindex="-1">—</span>
-              <button id="inbox-next" class="icon-button" type="button" aria-label="查看较早记录" title="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+              <button id="inbox-next" class="icon-button" type="button" aria-label="查看较早记录" data-tooltip="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
             </nav>
           </div>
           <p id="inbox-empty-hint" class="quiet" role="status" hidden></p>
@@ -744,9 +757,9 @@
           </div>
           <div id="inbox-entries" aria-busy="false"></div>
           <nav id="inbox-pagination-bottom" class="inbox-pagination inbox-pagination-bottom" aria-label="通知底部分页" hidden>
-            <button id="inbox-prev-bottom" class="icon-button" type="button" aria-label="查看较新记录" title="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+            <button id="inbox-prev-bottom" class="icon-button" type="button" aria-label="查看较新记录" data-tooltip="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
             <span id="inbox-page-bottom" class="inbox-page">—</span>
-            <button id="inbox-next-bottom" class="icon-button" type="button" aria-label="查看较早记录" title="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+            <button id="inbox-next-bottom" class="icon-button" type="button" aria-label="查看较早记录" data-tooltip="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
           </nav>
         </div>
         <div id="policy-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-policy" hidden>
@@ -755,14 +768,14 @@
               <p id="policy-status" role="status" aria-live="polite" title="未确认的建议不生效；具体操作取决于规则内容和可用能力。"></p>
               <button id="policy-retry" class="text-button" type="button" hidden>重新读取</button>
             </div>
-            <div class="member-actions"><button id="policy-new" class="add-button" type="button" aria-label="新增规则" title="新增规则"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            <div class="member-actions"><button id="policy-new" class="add-button" type="button" aria-label="新增规则"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
           </div>
           <p id="policy-empty" class="quiet policy-empty" hidden>可以在会话中告诉 Agent 今后应如何处理。</p>
           <div id="policy-entries"></div>
           <form id="policy-form" class="policy-form" hidden>
             <h3 id="policy-editor-title">新增规则</h3>
             <label>内容<textarea id="policy-text" rows="4" maxlength="32768" placeholder="例如：涉及交付时间，先向我确认。" aria-describedby="policy-save-hint" required class="field-control"></textarea></label>
-            <label>有效期（可选）<span class="date-time-field"><input id="policy-expires" type="text" aria-describedby="policy-expires-hint" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="policy-expires-toggle" class="date-time-toggle" type="button" aria-label="选择规则有效期"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span><span id="policy-expires-hint" class="policy-field-hint">留空则不设到期时间。</span></label>
+            <label>有效期（可选）<span class="date-time-field"><input id="policy-expires" type="text" aria-describedby="policy-expires-hint" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="policy-expires-toggle" class="date-time-toggle" type="button" aria-label="选择规则有效期" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span><span id="policy-expires-hint" class="policy-field-hint">留空则不设到期时间。</span></label>
             <p id="policy-save-hint" class="policy-form-note">写清适用情况、处理要求和例外；涉及授权时注明范围。</p>
             <div id="policy-form-feedback" class="policy-form-feedback" hidden>
               <p id="policy-form-status" role="status" aria-live="polite" tabindex="-1"></p>
@@ -795,7 +808,7 @@
     </div>
   </dialog>
   <dialog id="create-dialog" class="create-dialog dialog-surface" aria-labelledby="create-title">
-    <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间" title="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="create-form" class="create-form">
       <div id="room-source" class="room-source" role="group" aria-label="房间成员来源" hidden>
         <button type="button" id="choose-assistants" aria-pressed="false">已有助理</button>
@@ -803,7 +816,7 @@
       </div>
       <div id="create-assistant-fields" hidden>
         <div class="direct-device-heading"><span id="assistant-count" role="status"></span>
-          <button id="assistant-refresh" class="icon-button" type="button" aria-label="刷新助理列表" title="刷新助理列表" data-refresh-icon></button>
+          <button id="assistant-refresh" class="icon-button" type="button" aria-label="刷新助理列表" data-refresh-icon></button>
         </div>
         <div id="assistant-list" role="group" aria-label="选择助理"></div>
         <p class="quiet">助理不会自动读取私信或其他房间的聊天记录。平台授权需另行设置。</p>
@@ -818,7 +831,7 @@
         <div id="direct-remote" hidden>
           <p class="quiet">附件支持取决于所选设备和模型。启用平台查询后不支持附件。</p>
           <div class="direct-device-heading"><label for="direct-device">设备</label>
-            <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" title="刷新设备列表" data-refresh-icon></button>
+            <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" data-refresh-icon></button>
             <button id="direct-manage" class="text-button" type="button">管理设备</button>
           </div>
           <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
@@ -835,7 +848,7 @@
     </form>
   </dialog>
   <dialog id="workspace-selector" class="workspace-selector dialog-surface" aria-labelledby="workspace-select-title">
-    <header class="workspace-selector-header"><h2 id="workspace-select-title" class="sr-only">工作目录</h2><input id="workspace-select-search" class="field-control" type="search" placeholder="搜索目录或输入绝对路径" aria-label="搜索工作目录" autocomplete="off" spellcheck="false" autocapitalize="none"><button id="workspace-select-close" class="icon-button" type="button" aria-label="关闭目录选择" title="关闭目录选择"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <header class="workspace-selector-header"><h2 id="workspace-select-title" class="sr-only">工作目录</h2><input id="workspace-select-search" class="field-control" type="search" placeholder="搜索目录或输入绝对路径" aria-label="搜索工作目录" autocomplete="off" spellcheck="false" autocapitalize="none"><button id="workspace-select-close" class="icon-button" type="button" aria-label="关闭目录选择"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <p id="workspace-select-scope" class="workspace-selector-feedback quiet"></p>
     <p id="workspace-select-parallel" class="workspace-selector-feedback quiet" hidden>当前群聊并行执行，仅支持各自默认；共用目录需要串行执行。</p>
     <div id="workspace-select-options" class="workspace-select-options" role="group" aria-label="工作目录选项"></div>
@@ -845,7 +858,7 @@
     <footer class="workspace-selector-actions"><button id="workspace-select-settings" class="text-button" type="button">仓库设置</button><button id="workspace-select-status" class="text-button" type="button" hidden>查看状态</button><button id="workspace-select-retry" class="text-button" type="button" hidden>重试原操作</button><button id="workspace-select-new" class="text-button" type="button" hidden>重新选择</button><button id="workspace-select-refresh" class="text-button" type="button" hidden>刷新后重新选择</button><button id="workspace-select-apply" class="primary" type="button" hidden>应用目录</button></footer>
   </dialog>
   <dialog id="workspace-dialog" class="workspace-dialog dialog-surface" aria-labelledby="workspace-title">
-    <header class="dialog-header"><h2 id="workspace-title">仓库设置</h2><button id="close-workspace" class="icon-button" type="button" aria-label="关闭仓库设置" title="关闭仓库设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <header class="dialog-header"><h2 id="workspace-title">仓库设置</h2><button id="close-workspace" class="icon-button" type="button" aria-label="关闭仓库设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="workspace-form" class="workspace-form" autocomplete="off">
       <p class="quiet">仓库初始化用于各成员的默认目录。请从聊天框的「＋ → 工作目录」选择实际工作目录。</p>
       <p id="workspace-current" class="workspace-current"></p>
@@ -884,7 +897,7 @@
       <p id="directory-configured" class="quiet directory-configured"></p>
       <p id="directory-initial-warning" class="directory-initial-warning quiet" role="status" hidden></p>
       <div id="directory-roots-field" class="directory-roots-field" hidden><label for="directory-roots">位置</label><select id="directory-roots" class="field-control"></select></div>
-      <div class="directory-toolbar"><button id="directory-root" class="icon-button" type="button" aria-label="返回可选根目录" title="返回可选根目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7"/></svg></button><button id="directory-parent" class="icon-button" type="button" aria-label="返回上级" title="返回上级"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 10 7-7 7 7M12 3v17"/></svg></button><form id="directory-locate" class="directory-locate" autocomplete="off"><label for="directory-path" class="sr-only">浏览路径</label><input id="directory-path" required spellcheck="false" autocapitalize="none" placeholder="输入服务端绝对路径"><button class="icon-button" type="submit" aria-label="定位" title="定位"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></form></div>
+      <div class="directory-toolbar"><button id="directory-root" class="icon-button" type="button" aria-label="返回可选根目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7"/></svg></button><button id="directory-parent" class="icon-button" type="button" aria-label="返回上级"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 10 7-7 7 7M12 3v17"/></svg></button><form id="directory-locate" class="directory-locate" autocomplete="off"><label for="directory-path" class="sr-only">浏览路径</label><input id="directory-path" required spellcheck="false" autocapitalize="none" placeholder="输入服务端绝对路径"><button class="icon-button" type="submit" aria-label="定位"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></form></div>
       <div class="directory-list-heading"><span id="directory-count" class="quiet"></span><label><input id="directory-show-hidden" type="checkbox">显示隐藏目录</label></div>
       <div id="directory-entries" class="directory-entries" aria-label="子目录"></div>
       <p id="directory-status" class="quiet" role="status" aria-live="polite"></p><p id="directory-error" class="form-error" role="alert" hidden></p>
@@ -918,7 +931,7 @@
   <dialog id="settings-dialog" class="workspace-dialog settings-dialog dialog-surface" aria-labelledby="settings-title">
     <header class="dialog-header settings-header">
       <div><h2 id="settings-title">设置</h2><p class="quiet settings-description">这些设置适用于所有会话。</p></div>
-      <button id="close-settings" class="icon-button" type="button" aria-label="关闭设置" title="关闭设置" autofocus><svg class="settings-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><svg class="settings-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+      <button id="close-settings" class="icon-button" type="button" aria-label="关闭设置" autofocus><svg class="settings-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><svg class="settings-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
     </header>
     <div class="settings-layout">
       <nav id="settings-navigation" class="settings-navigation" role="tablist" aria-label="设置分类" aria-orientation="vertical">
@@ -944,7 +957,7 @@
         <div id="timezone-picker" class="settings-picker">
           <div class="settings-picker-field">
             <input id="system-timezone" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="timezone-options" autocomplete="off" required placeholder="搜索 IANA 时区，如 Asia/Shanghai" aria-describedby="timezone-current timezone-draft-hint timezone-feedback" class="field-control">
-            <button id="timezone-picker-toggle" class="settings-picker-toggle" type="button" aria-label="选择系统时区" aria-expanded="false" aria-controls="timezone-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button id="timezone-picker-toggle" class="settings-picker-toggle" type="button" aria-label="选择系统时区" aria-expanded="false" aria-controls="timezone-options" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
           </div>
           <div id="timezone-options" class="settings-picker-options menu-surface" role="listbox" aria-label="IANA 时区" hidden></div>
         </div>
@@ -958,7 +971,7 @@
         <h4 id="storage-title">存储位置</h4>
         <div class="storage-home-row">
           <p id="storage-home" class="storage-path"></p>
-          <button id="storage-copy" class="icon-button storage-copy" type="button" title="复制存储目录" aria-label="复制存储目录"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg></button>
+          <button id="storage-copy" class="icon-button storage-copy" type="button" aria-label="复制存储目录"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg></button>
         </div>
         <p class="quiet storage-hint">保存在 TeamX 服务所在设备上。</p>
         <p id="storage-feedback" class="quiet" role="status" aria-live="polite" hidden></p>
@@ -971,10 +984,10 @@
     <section id="workers-settings" class="platforms-content" role="tabpanel" aria-labelledby="settings-tab-workers" hidden>
       <div id="worker-heading" class="platforms-heading">
         <div class="worker-heading detail-header">
-          <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表" title="返回设备列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+          <button id="worker-back" class="back-button" type="button" aria-label="返回设备列表" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
           <h3 id="worker-title">已绑定的设备</h3>
         </div>
-        <button id="worker-add" class="add-button" type="button" aria-label="添加设备" title="添加设备"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="worker-add" class="add-button" type="button" aria-label="添加设备"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <p id="worker-disabled" hidden>请通过 HTTPS 管理设备。个人版也可在运行 TeamX 的电脑上通过 127.0.0.1 访问。</p>
       <div id="worker-prepare" hidden>
@@ -1045,7 +1058,7 @@
           </div>
           <div class="worker-value">
             <code id="worker-command"></code>
-            <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" title="复制命令" aria-label="复制命令"></button>
+            <button type="button" id="worker-copy-command" class="icon-button copy-icon-button" aria-label="复制命令"></button>
           </div>
           <p class="quiet">默认最多同时执行 4 个任务。</p>
           <details id="worker-local" hidden>
@@ -1086,7 +1099,7 @@
         <button type="button" id="worker-dismiss" class="secondary-button">返回</button>
       </div>
       <div id="worker-detail-heading" class="connection-form-heading detail-header" hidden>
-        <button id="worker-detail-back" class="back-button" type="button" aria-label="返回设备列表" title="返回设备列表"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
+        <button id="worker-detail-back" class="back-button" type="button" aria-label="返回设备列表"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4-8 8 8 8"/></svg></button>
         <h3>设备详情</h3>
       </div>
       <p id="worker-feedback" role="status"></p>
@@ -1120,7 +1133,7 @@
             <span class="connection-state"><span id="mac-state"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 8-8 8"/></svg></span>
           </button>
         <div id="mac-detail" hidden>
-          <div class="connection-form-heading detail-header"><button id="mac-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>我的电脑</h3></div>
+          <div class="connection-form-heading detail-header"><button id="mac-back" class="back-button" type="button" aria-label="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>我的电脑</h3></div>
           <div>
             <p id="mac-status" class="computer-state" role="status"></p>
           </div>
@@ -1190,7 +1203,7 @@
             <span class="connection-state"><span id="computer-state">读取中</span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 8 8-8 8"/></svg></span>
           </button>
         <div id="computer-detail" hidden>
-          <div class="connection-form-heading detail-header"><button id="computer-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>Agent 的电脑</h3></div>
+          <div class="connection-form-heading detail-header"><button id="computer-back" class="back-button" type="button" aria-label="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3>Agent 的电脑</h3></div>
           <div>
             <p id="computer-status" class="computer-state" role="status"></p>
             <p id="computer-counts" class="quiet"></p>
@@ -1243,7 +1256,7 @@
           <div id="access-token-summary" class="access-token-summary access-fields" hidden><span><span id="access-password-label" hidden>登录密码</span><span id="access-password-status" class="quiet">已设置访问密码</span></span><button id="access-token-change" class="text-button" type="button">修改密码</button></div>
           <div id="access-token-fields" class="access-fields" hidden>
             <div class="access-field-heading"><label for="access-new-token">新密码</label><div class="access-token-actions"><button id="access-token-edit-cancel" class="text-button" type="button" hidden>取消修改</button><button id="access-token-generate" class="text-button" type="button">随机生成</button></div></div>
-            <div class="access-token-input"><input id="access-new-token" name="new-password" class="field-control" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength="12" maxlength="256" placeholder="填写至少 12 个字符" aria-describedby="access-token-hint"><button id="access-token-toggle" class="text-button access-token-icon" type="button" title="显示密码" aria-label="显示密码" aria-pressed="false" aria-controls="access-new-token"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button><button id="access-token-copy" class="text-button access-token-icon" type="button" title="复制密码" aria-label="复制密码"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg></button></div>
+            <div class="access-token-input"><input id="access-new-token" name="new-password" class="field-control" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength="12" maxlength="256" placeholder="填写至少 12 个字符" aria-describedby="access-token-hint"><button id="access-token-toggle" class="text-button access-token-icon" type="button" aria-label="显示密码" aria-pressed="false" aria-controls="access-new-token" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button><button id="access-token-copy" class="text-button access-token-icon" type="button" aria-label="复制密码" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg></button></div>
             <p id="access-token-hint" class="quiet" aria-live="polite">至少 12 个字符，修改后需重新登录。</p>
             <p id="access-password-impact" class="quiet" hidden>修改后，你正在运行的空间将重启。所有设备都需要用账号名和新密码重新登录。</p>
           </div>
@@ -1280,18 +1293,18 @@
     </section>
       <section id="model-settings" class="platforms-content model-settings" role="tabpanel" aria-labelledby="settings-tab-models" hidden>
         <div id="model-list-view">
-        <div class="platforms-heading"><h3>已配置的模型</h3><button id="model-new" type="button" class="add-button" aria-label="添加模型" title="添加模型"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        <div class="platforms-heading"><h3>已配置的模型</h3><button id="model-new" type="button" class="add-button" aria-label="添加模型"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
         <div id="model-list" aria-label="模型列表"></div>
         <div id="models-empty" class="platforms-empty" hidden><h3>还没有模型</h3><p>点击右上角 ＋ 添加模型。</p></div>
         </div>
         <form id="model-edit-form" class="model-edit-form" hidden autocomplete="off">
-          <div class="connection-form-heading detail-header"><button id="model-edit-back" class="back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3 id="model-edit-title">添加模型</h3></div>
+          <div class="connection-form-heading detail-header"><button id="model-edit-back" class="back-button" type="button" aria-label="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3 id="model-edit-title">添加模型</h3></div>
           <div class="model-fields">
             <div class="connection-field"><label for="model-entry-name">显示名称（可选）</label><input id="model-entry-name" class="field-control" placeholder="留空使用模型 ID" maxlength="256"></div>
             <div class="connection-field"><label for="catalog-protocol">接口协议</label><select class="field-control" id="catalog-protocol" aria-describedby="catalog-protocol-help"><option value="openai-completions">OpenAI 兼容</option><option value="deepseek-messages">DeepSeek Messages</option></select><p id="catalog-protocol-help" class="quiet"></p></div>
             <div class="connection-field connection-field-wide"><label for="catalog-base-url">接口地址（Base URL）</label><input class="field-control" id="catalog-base-url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="connection-field"><label for="catalog-model-id">模型 ID</label><input class="field-control" id="catalog-model-id" placeholder="输入服务商提供的模型 ID" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-            <div class="connection-field"><div class="model-key-heading"><label for="catalog-api-key">API Key</label><a id="catalog-key-link" href="https://opencsg.com/settings/api-keys" target="_blank" rel="noopener noreferrer" hidden>获取 OpenCSG API Key <span aria-hidden="true">↗</span></a></div><div id="catalog-key-input" class="field-action-input model-key-input"><input class="field-control" id="catalog-api-key" type="password" placeholder="输入 API Key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="catalog-key-state"><button id="catalog-toggle-key" class="text-button field-action-icon" type="button" title="显示 API Key" aria-label="显示 API Key" aria-controls="catalog-api-key" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button></div><p id="catalog-key-state" class="quiet"></p><label id="catalog-replace-key-label" class="model-replace-key" hidden><input id="catalog-replace-key" type="checkbox">更换密钥</label></div>
+            <div class="connection-field"><div class="model-key-heading"><label for="catalog-api-key">API Key</label><a id="catalog-key-link" href="https://opencsg.com/settings/api-keys" target="_blank" rel="noopener noreferrer" hidden>获取 OpenCSG API Key <span aria-hidden="true">↗</span></a></div><div id="catalog-key-input" class="field-action-input model-key-input"><input class="field-control" id="catalog-api-key" type="password" placeholder="输入 API Key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="catalog-key-state"><button id="catalog-toggle-key" class="text-button field-action-icon" type="button" aria-label="显示 API Key" aria-controls="catalog-api-key" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button></div><p id="catalog-key-state" class="quiet"></p><label id="catalog-replace-key-label" class="model-replace-key" hidden><input id="catalog-replace-key" type="checkbox">更换密钥</label></div>
           </div>
 <details><summary>高级设置 <span class="quiet">· 通常无需修改</span></summary>
 <label for="catalog-input-modalities">输入类型</label><select class="field-control" id="catalog-input-modalities" aria-describedby="catalog-modalities-help"><option value="">默认</option><option value="text">文本</option><option value="text,image">文本和图片</option></select><p id="catalog-modalities-help">仅在模型支持图片输入时选择“文本和图片”。</p>
@@ -1314,7 +1327,7 @@
     <section id="platforms-list-view" class="platforms-content">
       <div class="platforms-heading">
         <h3>已接入的平台</h3>
-        <button id="connection-new" class="add-button" type="button" aria-label="添加平台" title="添加平台"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="connection-new" class="add-button" type="button" aria-label="添加平台"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div id="platforms-list" aria-label="平台列表"></div>
       <div id="platforms-empty" class="platforms-empty" hidden>
@@ -1328,7 +1341,7 @@
       </div>
     </section>
     <form id="connection-form" class="workspace-form" autocomplete="off" hidden>
-      <div class="connection-form-heading detail-header"><button id="connection-back" class="text-button back-button" type="button" aria-label="返回" title="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3 id="connection-title">添加平台</h3></div>
+      <div class="connection-form-heading detail-header"><button id="connection-back" class="text-button back-button" type="button" aria-label="返回"><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button><h3 id="connection-title">添加平台</h3></div>
       <fieldset id="connection-fields">
         <div id="connection-name-field" class="connection-field"><label for="connection-name">连接名称</label><input id="connection-name" maxlength="128" required placeholder="连接名称" class="field-control"></div>
         <div id="connection-provider-field" class="connection-field"><label for="connection-provider">平台类型</label><select id="connection-provider" class="field-control"><option value="feishu">飞书</option><option value="lark">Lark</option></select></div>
@@ -1350,7 +1363,7 @@
               <details id="onboarding-details" class="connection-advanced"><summary>调整首次接收时间</summary>
               <div id="onboarding-notification-details">
                 <label for="onboarding-backfill">开始接收时间</label><select id="onboarding-backfill" class="field-control"><option value="0">从开启时刻</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="custom">指定时间</option></select>
-                <div id="onboarding-backfill-custom" hidden><label id="onboarding-backfill-start-label" for="onboarding-backfill-start">起始时间</label><span class="date-time-field"><input id="onboarding-backfill-start" type="text" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="onboarding-backfill-start-toggle" class="date-time-toggle" type="button" aria-label="选择接收起始时间"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></div>
+                <div id="onboarding-backfill-custom" hidden><label id="onboarding-backfill-start-label" for="onboarding-backfill-start">起始时间</label><span class="date-time-field"><input id="onboarding-backfill-start" type="text" class="field-control" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:mm:ss"><button id="onboarding-backfill-start-toggle" class="date-time-toggle" type="button" aria-label="选择接收起始时间" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg></button></span></div>
                 <p class="quiet">首次成功开启后锁定起点。已有接收进度保持原起点。</p>
               </div>
               </details>
@@ -1396,7 +1409,7 @@
     </div>
   </dialog>
   <dialog id="access-confirm-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="access-confirm-title" aria-describedby="access-confirm-message">
-    <header class="dialog-header"><h2 id="access-confirm-title">验证更改</h2><button id="access-confirm-close" class="icon-button" type="button" aria-label="关闭验证" title="关闭验证"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <header class="dialog-header"><h2 id="access-confirm-title">验证更改</h2><button id="access-confirm-close" class="icon-button" type="button" aria-label="关闭验证"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="access-confirm-form" class="confirmation-body access-confirm-form" method="post" action="/v1/access/settings" autocomplete="on">
       <p id="access-confirm-message"></p>
       <input id="access-confirm-username" class="sr-only" name="username" type="text" value="TeamX" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
@@ -1407,7 +1420,7 @@
     </form>
   </dialog>
   <dialog id="confirmation-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="confirmation-title" aria-describedby="confirmation-message">
-    <header class="dialog-header"><h2 id="confirmation-title">确认操作</h2><button id="confirmation-close" class="icon-button" type="button" aria-label="关闭确认" title="关闭确认"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <header class="dialog-header"><h2 id="confirmation-title">确认操作</h2><button id="confirmation-close" class="icon-button" type="button" aria-label="关闭确认"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <div class="confirmation-body"><p id="confirmation-message"></p><div class="form-actions"><button id="confirmation-cancel" class="secondary-button" type="button" autofocus>取消</button><button id="confirmation-accept" class="primary danger-button" type="button">确认</button></div></div>
   </dialog>
   <div id="conversation-filter-menu" class="conversation-filter-menu menu-surface" role="menu" aria-label="筛选消息" hidden>
@@ -1419,7 +1432,7 @@
     <button id="new-direct" type="button" role="menuitem" tabindex="-1" aria-labelledby="new-direct-label" aria-describedby="new-direct-hint"><span id="new-direct-label" class="create-menu-label">新建私信</span><span id="new-direct-hint" class="create-menu-hint">与一个 Agent 单独交流</span></button>
     <button id="new-team-room" type="button" role="menuitem" tabindex="-1" aria-labelledby="new-team-room-label" aria-describedby="new-team-room-hint"><span id="new-team-room-label" class="create-menu-label">新建房间</span><span id="new-team-room-hint" class="create-menu-hint">让多个 Agent 共同协作</span></button>
   </div>
-  <template id="message-template"><article class="message"><div class="avatar"></div><div class="message-main"><div class="message-meta"><button class="author" type="button" disabled></button><time></time><button class="reply-button" type="button" title="引用此消息" aria-label="引用此消息"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg><span>引用</span></button></div><div class="message-content"><button class="message-reference text-button" type="button" hidden></button><div class="message-text"></div><div class="message-interactions"></div></div></div></article></template>
+  <template id="message-template"><article class="message"><div class="avatar"></div><div class="message-main"><div class="message-meta"><button class="author" type="button" disabled></button><time></time><button class="reply-button" type="button" aria-label="引用此消息" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg><span>引用</span></button></div><div class="message-content"><button class="message-reference text-button" type="button" hidden></button><div class="message-text"></div><div class="message-interactions"></div></div></div></article></template>
   <template id="member-template"><section class="member"><button class="member-summary" type="button" aria-controls="activity-dialog"><span class="member-top"><span class="avatar agent-avatar" aria-hidden="true"></span><span class="member-title"><span class="member-name"></span><span class="member-profile quiet"></span></span><span class="member-status"></span><svg class="navigation-icon member-chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></span><span class="member-details"></span><span class="member-error" hidden></span></button></section></template>
   <template id="human-member-template"><section class="member member-human"><div class="member-summary"><span class="member-top"><span class="avatar user-avatar" aria-hidden="true"></span><span class="member-title"><span class="member-name"></span><span class="member-profile quiet">你</span></span></span></div></section></template>
   <div id="date-time-picker" class="date-time-picker menu-surface" role="dialog" popover="manual" hidden>

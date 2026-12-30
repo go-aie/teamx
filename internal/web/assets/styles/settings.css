@@ -36,11 +36,12 @@
 .message.integration .message-text > p:last-child:not(:first-child) a:hover { color:var(--accent); text-decoration:underline; }
 
 /* The user menu stays below the independently scrolling conversation list. */
-.rail-settings { position:relative; flex:none; margin-top:auto; padding:10px; border-top:1px solid var(--line); }
+.rail-settings { position:relative; flex:none; margin-top:auto; padding:8px 10px; }
 .rail-settings button { display:flex; align-items:center; gap:10px; width:100%; min-height:var(--control-height); padding:8px 12px; border-radius:var(--radius-control); color:var(--muted); background:transparent; text-align:left; font-size:var(--font-body); font-weight:500; }
 .rail-settings button:hover { background:var(--surface-hover); }
 .rail-settings svg { width:20px; height:20px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-.rail-settings .user-menu-toggle { min-height:48px; padding:6px 8px; color:var(--text); }
+.rail-settings .user-menu-toggle { min-height:44px; padding:6px 8px; color:var(--text); font-size:13px; }
+.user-menu-toggle .user-avatar { width:28px; height:28px; }
 .user-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rail-settings .user-menu-chevron { width:16px; height:16px; color:var(--muted); transition:transform .15s; }
 .user-menu-toggle[aria-expanded="true"] { background:var(--soft); }

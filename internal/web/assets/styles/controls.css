@@ -1,4 +1,22 @@
 /* Shared controls own appearance. Feature styles own composition and layout. */
+.action-tooltip {
+  position:fixed;
+  inset:auto;
+  z-index:1000;
+  margin:0;
+  border:0;
+  border-radius:6px;
+  padding:6px 10px;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:min(320px, calc(100vw - 16px));
+  background:var(--text);
+  color:#fff;
+  font-size:12px;
+  line-height:17px;
+  overflow-wrap:anywhere;
+  pointer-events:none;
+}
 .model-key-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
 .model-key-heading a { color:var(--accent); font-size:var(--font-small); text-underline-offset:3px; }
 .model-key-heading a:hover { color:var(--accent-hover); text-decoration:underline; }
@@ -59,13 +77,12 @@
   background:transparent;
   color:var(--muted);
 }
-.icon-button:hover:not(:disabled) { color:var(--text); background:var(--surface-hover); }
+.add-button { padding:0; border:0; }
+:is(.icon-button,.add-button):hover:not(:disabled) { color:var(--text); background:var(--surface-hover); }
+.add-button[aria-expanded="true"]:not(:disabled) { color:var(--accent); background:var(--soft); }
 @media (prefers-reduced-motion:no-preference) {
   [data-refresh-icon][aria-busy=true] svg { animation:activity-spin 1.2s linear infinite; }
 }
-.add-button { border-color:var(--line); border-radius:50%; }
-.add-button:hover:not(:disabled) { color:var(--text); background:var(--surface-hover); border-color:var(--line-strong); }
-.add-button[aria-expanded="true"]:not(:disabled) { color:var(--accent); background:var(--soft); border-color:var(--line-strong); }
 .icon-button svg,.add-button svg {
   width:18px;
   height:18px;
@@ -76,6 +93,7 @@
   stroke-linecap:round;
   stroke-linejoin:round;
 }
+button.add-button > svg { width:24px; height:24px; stroke-width:1.8; }
 .field-control {
   width:100%;
   min-width:0;

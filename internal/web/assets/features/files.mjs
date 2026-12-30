@@ -135,11 +135,12 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
   function renderBack() {
     const button = $("files-back");
     button.hidden = !compactViewport(window) && !history.length;
-    if (history.length) button.title = history.at(-1).path === preview?.path ? "返回上个阅读位置" : "返回上个文档";
-    else if (preview) button.title = messageSeq !== null ? "返回会话" : "返回列表";
-    else if (pathEditing) button.title = "取消路径输入";
-    else button.title = directory && source ? "返回上一级目录" : "返回会话";
-    button.setAttribute("aria-label",button.title);
+    let label;
+    if (history.length) label = history.at(-1).path === preview?.path ? "返回上个阅读位置" : "返回上个文档";
+    else if (preview) label = messageSeq !== null ? "返回会话" : "返回列表";
+    else if (pathEditing) label = "取消路径输入";
+    else label = directory && source ? "返回上一级目录" : "返回会话";
+    button.setAttribute("aria-label",label);
   }
   function focusNavigation() {
     const target = $("files-back").hidden ? (preview ? "files-directory" : "files-close") : "files-back";

@@ -35,7 +35,6 @@ export function createUserMenu({ env, runtime, conversationUI, roomsUI, membersU
     $("user-display-name").placeholder = defaultName();
     $("user-name").textContent = name;
     $("mobile-profile-name").textContent = name;
-    $("user-menu-toggle").title = `${name} · 用户菜单`;
     $("user-menu-toggle").setAttribute("aria-label", `${name} · 用户菜单`);
   }
 

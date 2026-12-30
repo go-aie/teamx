@@ -71,8 +71,8 @@ export function createWorkerSettings({env, runtime, formatDate}) {
       revision++;
       clearTimeout(resetTimer);
       copy.dataset.copied = "false";
-      copy.title = label;
-      copy.setAttribute("aria-label",copy.title);
+      copy.dataset.tooltip = label;
+      copy.setAttribute("aria-label",label);
     }
     copy.addEventListener("click",async()=>{
       if (!available()) return;
@@ -90,7 +90,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
         if (version !== revision || !available()) return;
         clearTimeout(resetTimer);
         copy.dataset.copied = "true";
-        copy.title = "已复制";
+        copy.dataset.tooltip = "已复制";
         copy.setAttribute("aria-label","命令已复制");
         resetTimer = setTimeout(resetCommand,1500);
       } catch {
@@ -190,8 +190,7 @@ export function createWorkerSettings({env, runtime, formatDate}) {
     const adding = next !== "list";
     const back = $("worker-back");
     back.hidden = !adding || next === "expired";
-    back.title = next === "pair" ? "取消配对并返回准备设备" : "返回设备列表";
-    back.setAttribute("aria-label",back.title);
+    back.setAttribute("aria-label",next === "pair" ? "取消配对并返回准备设备" : "返回设备列表");
     $("worker-title").textContent = adding ? "添加设备" : "已绑定的设备";
     $("worker-add").hidden = adding || !state.workerManagement;
     $("worker-list").hidden = adding || !!selected;
