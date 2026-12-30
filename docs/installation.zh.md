@@ -229,7 +229,7 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 **配置内置 Agent** 时，请填写模型服务商提供的接口地址、模型 ID 和 API Key。默认使用 OpenAI 兼容接口，如需切换协议，请展开「高级设置」。点击「验证并开始使用」，验证通过后才会保存并初始化个人助理。
 
-多用户部署可由管理员设置[模型预填和密钥链接](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#多用户模型预填)。确认预填的模型与接口地址，按需点击「修改」。如果显示「获取 API Key」，可在新标签页查看或创建本人的密钥，回到 TeamX 粘贴并验证。验证和聊天会消耗本人额度。
+多用户部署可由管理员设置[模型预填和密钥链接](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#多用户模型预填)。确认预填的模型与接口地址，点击摘要即可修改。如果显示「获取 API Key」，可在新标签页查看或创建本人的密钥，回到 TeamX 粘贴并验证。验证和聊天会消耗本人额度。
 
 API Key 保存在服务端私有凭据库，不回显，后续无需 export；已有有效模型不在每次启动时联网重验。在默认「个人助理」私信直接发送需求；团队协作可用左侧「＋ → 新建房间」选择模板。
 

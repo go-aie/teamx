@@ -15,7 +15,7 @@ let runtimeEpoch = "";
 let version = 0, requestID, polling = false, configuredKey = false, active = true;
 let setupRead = 0, submitting = false;
 let operator, draftKey, draftReady=false, loginEnabled=true;
-let lastSetupError, localAccount = false;
+let lastSetupError, localAccount = false, settingDefaultModel = false;
 let modelDefaults, prefill = {}, editingPreset = false, presetFields;
 const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
 const advancedFields = new Set(["protocol", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
@@ -77,10 +77,12 @@ function keyState() {
   const canReuse = configuredKey && sameAddress && $("protocol").value === (prefill.protocol || "openai-completions");
   $("replace-key-label").hidden = !canReuse;
   setKeyReuse(!!canReuse && !$("replace-key").checked, modelDefaults);
-  if ($("base-url-field").hidden && $("model-id-field").hidden) {
-    $("setup-intro").textContent = $("key-input").hidden ? "确认模型信息，验证后即可开始对话。" : "填写 API Key，验证后即可开始对话。";
-  } else {
+  if (!$("base-url-field").hidden || !$("model-id-field").hidden) {
     $("setup-intro").textContent = "请填写模型服务商提供的连接信息。";
+  } else if (settingDefaultModel && loginEnabled) {
+    $("setup-intro").textContent = "你已登录。首次设置完成后，下次登录无需再填 API Key。";
+  } else {
+    $("setup-intro").textContent = $("key-input").hidden ? "确认模型信息，验证后即可开始对话。" : "填写 API Key，验证后即可开始对话。";
   }
 }
 // A preset's advanced options belong to its gateway, model and protocol.
@@ -103,9 +105,11 @@ function renderPreset() {
   const defaults = editingPreset ? null : modelDefaults;
   const address = defaults?.base_url && defaults.base_url === $("base-url").value;
   const model = defaults?.model_id && defaults.model_id === $("model-id").value;
-  $("model-preset").hidden = !address && !model;
+  $("edit-preset").hidden = !address && !model;
+  $("edit-preset").setAttribute("aria-label", model && address ? "修改模型和接口地址" : model ? "修改模型" : "修改接口地址");
   $("preset-address-row").hidden = !address;
   $("preset-model-row").hidden = !model;
+  $("preset-hint").hidden = !model || !settingDefaultModel;
   $("preset-address").textContent = address ? defaults.base_url : "";
   $("preset-model").textContent = model ? defaults.model_id : "";
   $("base-url-field").hidden = !!address;
@@ -131,7 +135,7 @@ function busy(value) {
 function showSetupForm() {
   $("setup-title").hidden = false;
   $("model").setAttribute("aria-labelledby", "setup-title");
-  document.title = "TeamX · 设置模型";
+  document.title = `TeamX · ${$("setup-title").textContent}`;
   $("setup-editor").hidden = false; $("setup-progress").hidden = true;
   $("check-setup-operation").hidden = true;
   $("setup-help").hidden = true;
@@ -256,8 +260,8 @@ async function showSession() {
   if (!state.setup_required) { returnToApp(); return; }
   if (state.migration) {$("model").hidden=true;$("retry-migration").hidden=false;$("retry-migration").disabled=state.migration.running;feedback(`${state.message} 已处理 ${state.migration.completed} / ${state.migration.total}。`);return;}
   $("model").hidden = false;
-  document.title = "TeamX · 设置模型";
-  $("setup-title").textContent = state.external_available ? "配置内置 Agent" : "设置模型";
+  settingDefaultModel = !state.external_available && state.writable && !state.credential_configured;
+  $("setup-title").textContent = state.external_available ? "配置内置 Agent" : settingDefaultModel ? "设置默认模型" : "设置模型";
   version = state.version;
   runtimeEpoch = state.runtime_epoch || "";
   modelDefaults = state.model_defaults;

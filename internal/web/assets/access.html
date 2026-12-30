@@ -31,13 +31,14 @@
   <p class="setup-intro" id="setup-intro">请填写模型服务商提供的连接信息。</p>
   <button id="reload-model-draft" class="text-button" type="button" hidden>放弃旧草稿，重新填写</button>
   <form id="model-form" autocomplete="off">
-    <div id="model-preset" hidden>
-      <dl>
-        <div id="preset-model-row"><dt>模型</dt><dd id="preset-model"></dd></div>
-        <div id="preset-address-row"><dt>接口地址</dt><dd id="preset-address"></dd></div>
-      </dl>
-      <button type="button" class="text-button" id="edit-preset" aria-label="修改模型连接信息">修改</button>
-    </div>
+    <button id="edit-preset" type="button" class="text-button" aria-describedby="model-preset" aria-controls="base-url model-id" data-tooltip hidden>
+      <span id="model-preset">
+        <span id="preset-model-row"><span>模型</span><span id="preset-model"></span></span>
+        <span id="preset-address-row"><span>接口地址</span><span id="preset-address"></span></span>
+      </span>
+      <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/></svg>
+    </button>
+    <p id="preset-hint" class="field-hint" hidden>之后可随时更换默认模型或添加其他模型。</p>
     <div class="setup-field" id="base-url-field">
       <label for="base-url">接口地址 <span class="label-detail">Base URL</span></label>
       <input id="base-url" class="field-control" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="base-url-error">
@@ -49,9 +50,9 @@
       <p id="model-id-error" class="field-error" hidden></p>
     </div>
     <div class="setup-field">
-      <div class="model-key-heading"><label for="api-key">API 密钥</label><a id="key-link" target="_blank" rel="noopener noreferrer" hidden>获取 API Key <span aria-hidden="true">↗</span></a></div>
+      <div class="model-key-heading"><label for="api-key">API Key</label><a id="key-link" target="_blank" rel="noopener noreferrer" hidden>获取 API Key <span aria-hidden="true">↗</span></a></div>
       <div id="key-input" class="field-action-input model-key-input">
-        <input id="api-key" class="field-control" type="password" placeholder="粘贴你的 API Key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-state api-key-error">
+        <input id="api-key" class="field-control" type="password" placeholder="在此粘贴" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-state api-key-error">
         <button id="toggle-key" class="text-button field-action-icon" type="button" aria-label="显示 API Key" aria-controls="api-key" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button>
       </div>
       <p id="api-key-error" class="field-error" hidden></p>
