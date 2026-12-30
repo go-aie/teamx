@@ -4384,7 +4384,7 @@ test("new direct creation uses a role without a team or seeded human task",async
   assert.equal(ui.el("avatar-picker").hidden,true);
   assert.equal(ui.el("avatar-preview").dataset.avatarTone,"rose");
   assert.equal(ui.el("create-room-description").hidden,true);
-  assert.equal(ui.el("create-room").textContent,"创建并启用");
+  assert.equal(ui.el("create-room").textContent,"创建并进入");
   assert.equal(ui.el("create-execution").hidden,true);
   name.value="　 ";await name.emit("input");
   assert.ok(create.disabled);
@@ -4503,7 +4503,9 @@ test("external only first use offers pairing before the first device is online",
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");await settle();
   assert.equal(ui.el("direct-backend").value,"codex");
-  assert.equal(ui.el("create-execution").hidden,true);
+  assert.equal(ui.el("create-execution").hidden,false);
+  assert.equal(ui.el("create-execution").open,true);
+  assert.ok(ui.el("direct-options").hidden && ui.el("direct-source").hidden);
   ui.el("new-room-name").value="设备助理";await ui.el("new-room-name").emit("input");
   assert.ok(ui.el("direct-backend").disabled && ui.el("create-room").disabled);
   assert.equal(ui.el("direct-remote").hidden,false);
@@ -4528,9 +4530,9 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(ui.el("create-execution").hidden,false);
   assert.equal(ui.el("create-execution").open,false);
   ui.el("create-execution").open=true;
-  assert.equal(create.textContent,"创建并启用");
-  backend.value="codex";await backend.emit("change");await settle();
   assert.equal(create.textContent,"创建并进入");
+  backend.value="codex";await backend.emit("change");await settle();
+  assert.equal(create.textContent,"确认并创建");
   const refresh=ui.el("direct-refresh"),hint=ui.el("direct-device-hint");
   const before=hint.textContent;
   assert.match(before,/升级 TeamX Worker.*无需重新配对/);
@@ -4574,7 +4576,11 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(select.value,device.ID);
   assert.equal(hint.textContent,"gpt-6.1-sol · 在线 · 预检通过");
   assert.equal(create.disabled,false);
+  ui.el("create-execution").open=false;
+  assert.equal(ui.el("direct-summary").textContent,"私有设备 · mac · aaaaaaaa");
   device.Online=false;await refresh.emit("click");
+  assert.equal(ui.el("direct-summary").textContent,"私有设备 · 暂无可用设备");
+  ui.el("create-execution").open=true;
   assert.equal(ui.el("direct-reads-option").hidden,true);
   assert.equal(ui.el("direct-sends").checked,false);
   assert.equal(ui.el("direct-reads").checked,false);

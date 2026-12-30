@@ -351,8 +351,9 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
             available.push(option);
             if (d.ReadDM) readDevices.add(key);
             const status = d.Used >= d.Limit ? "等待名额" : "预检通过";
-            const hint = [r.Runtime && label + (claude ? " · OpenCSG" : " · OpenAI"), r.Model, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
-            deviceHints.set(key, {device:d.ID, hint, choice:r.Choice, sends:r.SendDM});
+            const service = [r.Runtime && (claude ? "OpenCSG" : "OpenAI"), r.Model].filter(Boolean).join(" · ");
+            const hint = [r.Runtime && label, service, r.Effort && "推理强度配置 " + r.Effort, "在线", status].filter(Boolean).join(" · ");
+            deviceHints.set(key, {device:d.ID, service, hint, choice:r.Choice, sends:r.SendDM});
           }
         }
       }
@@ -534,12 +535,19 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
     const template = !createDirect && !pickingAssistants;
     const remote = remoteSelected();
     $("create-direct-description").hidden = !createDirect || remote;
-    $("create-execution").hidden = !createDirect || !state.remoteDirect || state.externalOnly;
-    $("direct-remote").hidden = !remote;
-    const canRead = remote && readDevices.has($("direct-device").value) && deviceHints.has($("direct-device").value);
+    $("create-execution").hidden = !createDirect || !state.remoteDirect;
+    $("direct-options").hidden = $("direct-source").hidden = state.externalOnly;
+    $("direct-remote").hidden = $("direct-device-notice").hidden = !remote;
+    const device = $("direct-device");
+    const selected = remote && deviceHints.get(device.value);
+    const summary = remote && !state.externalOnly ? "私有设备 · " + device.selectedOptions[0].textContent : "";
+    if ($("direct-summary").textContent !== summary) $("direct-summary").textContent = summary;
+    const service = selected?.service ? "（" + selected.service + "）" : "";
+    if ($("direct-service").textContent !== service) $("direct-service").textContent = service;
+    const canRead = !!selected && readDevices.has(device.value);
     $("direct-reads-option").hidden = !canRead;
     if (!canRead) $("direct-reads").checked = false;
-    const canSend = canRead && $("direct-reads").checked && deviceHints.get($("direct-device").value).sends;
+    const canSend = canRead && $("direct-reads").checked && selected.sends;
     $("direct-sends-option").hidden = !canSend;
     if (!canSend) $("direct-sends").checked = false;
     $("direct-sends").disabled = disabled || !!deviceRead;
@@ -565,8 +573,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
       const valid = pickingAssistants ? picked.length && !assistantRead && !assistantError : team;
       $("create-room").disabled = disabled || !valid;
     }
-    $("create-room").textContent = state.managementSending ? "正在创建…" : createDirect && !remote ? "创建并启用"
-      : pickingAssistants && picked.some(c => c.remote) ? "确认并创建" : "创建并进入";
+    const confirmDelivery = remote || (pickingAssistants && picked.some(c => c.remote));
+    $("create-room").textContent = state.managementSending ? "正在创建…" : confirmDelivery ? "确认并创建" : "创建并进入";
   }
 
   function saveManagement() {
@@ -1037,7 +1045,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
   function openCreate(direct) {
     if ($("new-room").disabled) return;
     $("direct-backend").value = state.externalOnly ? "codex" : "dsh";
-    $("create-execution").open = false;
+    $("create-execution").open = direct && state.externalOnly;
     createDirect = direct; $("create-menu").hidden = true; $("new-room").setAttribute("aria-expanded", "false");
     notice("create-error", ""); $("new-room-name").value = "";
     $("edit-avatar").hidden = !direct;

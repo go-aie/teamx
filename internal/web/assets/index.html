@@ -554,11 +554,11 @@
           <div class="agent-heading"><h2 id="activity-title">设置</h2></div>
         </header>
         <div id="agent-tabs" class="dialog-tabs" role="tablist" aria-label="Agent 详情">
-          <button id="agent-tab-profile" type="button" role="tab" aria-selected="true" aria-controls="agent-controls">档案</button>
-          <button id="agent-tab-platforms" type="button" role="tab" aria-selected="false" aria-controls="platforms-member-view" tabindex="-1">平台</button>
-          <button id="agent-tab-inbox" type="button" role="tab" aria-selected="false" aria-controls="inbox-member-view" tabindex="-1">通知</button>
-          <button id="agent-tab-policy" type="button" role="tab" aria-selected="false" aria-controls="policy-member-view" tabindex="-1">规则</button>
-          <button id="agent-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="activity-body" tabindex="-1">活动</button>
+          <button id="agent-tab-profile" type="button" role="tab" aria-selected="true" aria-controls="agent-controls"><span>档案</span></button>
+          <button id="agent-tab-platforms" type="button" role="tab" aria-selected="false" aria-controls="platforms-member-view" tabindex="-1"><span>平台</span></button>
+          <button id="agent-tab-inbox" type="button" role="tab" aria-selected="false" aria-controls="inbox-member-view" tabindex="-1"><span>通知</span></button>
+          <button id="agent-tab-policy" type="button" role="tab" aria-selected="false" aria-controls="policy-member-view" tabindex="-1"><span>规则</span></button>
+          <button id="agent-tab-activity" type="button" role="tab" aria-selected="false" aria-controls="activity-body" tabindex="-1"><span>活动</span></button>
         </div>
         <section id="agent-controls" class="agent-controls" role="tabpanel" aria-labelledby="agent-tab-profile">
           <div class="agent-profile-summary">
@@ -811,7 +811,7 @@
     <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="create-form" class="create-form">
       <p id="create-room-description" class="quiet">邀请助理一起讨论、分工协作。</p>
-      <p id="create-direct-description" class="quiet" hidden>与新的 AI 助理单独交流。聊天记录和设置独立保存。</p>
+      <p id="create-direct-description" class="quiet" hidden>创建一位 AI 助理，单独交流。聊天记录和设置独立保存。</p>
       <button id="edit-avatar" type="button" aria-label="修改头像" title="修改头像" aria-controls="avatar-picker" aria-expanded="false" hidden>
         <span id="avatar-preview" aria-hidden="true"></span>
         <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/></svg>
@@ -827,26 +827,28 @@
       <label for="new-room-name" id="create-name-heading"><span id="create-name-label">房间名称</span> <span id="create-name-optional" class="quiet">可选</span></label>
       <input id="new-room-name" maxlength="256" placeholder="默认使用团队名" autocomplete="off" class="field-control">
       <details id="create-execution" hidden>
-        <summary>更多选项</summary>
-        <label for="direct-backend">助理来源</label>
-        <select id="direct-backend" class="field-control"><option value="dsh">内置助理（推荐）</option><option value="codex">私有设备 · 试用</option></select>
-      </details>
-      <div id="direct-remote" hidden>
-        <label for="direct-device">设备和实例</label>
-        <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
-        <div class="direct-device-actions">
-          <button id="direct-manage" class="text-button" type="button">管理设备</button>
-          <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" title="刷新设备列表" data-refresh-icon></button>
+        <summary id="direct-options">更多选项<span id="direct-summary" class="quiet"></span></summary>
+        <div id="direct-source">
+          <label for="direct-backend">助理来源</label>
+          <select id="direct-backend" class="field-control"><option value="dsh">内置助理（推荐）</option><option value="codex">私有设备 · 试用</option></select>
         </div>
-        <p id="direct-device-hint" class="quiet" role="status"></p>
-        <p class="quiet">附件支持取决于所选设备和模型。启用平台查询后不支持附件。</p>
-        <label id="direct-reads-option" class="workspace-check" hidden><input type="checkbox" id="direct-reads">使用平台只读查询，创建后在助理设置中选择账号</label>
-        <label id="direct-sends-option" class="workspace-check" hidden><input type="checkbox" id="direct-sends">允许向单个群发送文字，每次须在私信中确认账号、群和正文</label>
-        <p id="direct-device-notice" class="quiet">私信正文、你发送的附件、可见历史和角色指令将提供给所选设备及其模型服务。不同步设备目录。设备不可更换。</p>
-      </div>
+        <div id="direct-remote" hidden>
+          <label for="direct-device">设备和实例</label>
+          <select id="direct-device" class="field-control" aria-describedby="direct-device-hint direct-device-notice"></select>
+          <div class="direct-device-actions">
+            <button id="direct-manage" class="text-button" type="button">管理设备</button>
+            <button id="direct-refresh" class="icon-button" type="button" aria-label="刷新设备列表" title="刷新设备列表" data-refresh-icon></button>
+          </div>
+          <p id="direct-device-hint" class="quiet" role="status"></p>
+          <p class="quiet">附件支持取决于所选设备和模型。启用平台查询后不支持附件。</p>
+          <label id="direct-reads-option" class="workspace-check" hidden><input type="checkbox" id="direct-reads">使用平台只读查询，创建后在助理设置中选择账号</label>
+          <label id="direct-sends-option" class="workspace-check" hidden><input type="checkbox" id="direct-sends">允许向单个群发送文字，每次须在私信中确认账号、群和正文</label>
+        </div>
+      </details>
+      <p id="direct-device-notice" class="quiet" hidden>私信正文、你发送的附件、可见历史和角色指令将提供给所选设备及其模型服务<span id="direct-service"></span>。不同步设备目录。设备不可更换。</p>
       <div id="room-source" class="dialog-tabs" role="tablist" aria-label="房间成员来源" hidden>
-        <button type="button" id="choose-assistants" role="tab" aria-selected="true" aria-controls="create-assistant-fields">选择助理</button>
-        <button type="button" id="choose-team" role="tab" aria-selected="false" aria-controls="create-team-fields" tabindex="-1">团队模板</button>
+        <button type="button" id="choose-assistants" role="tab" aria-selected="true" aria-controls="create-assistant-fields"><span>选择助理</span></button>
+        <button type="button" id="choose-team" role="tab" aria-selected="false" aria-controls="create-team-fields" tabindex="-1"><span>团队模板</span></button>
       </div>
       <div class="room-source-panels">
         <div id="create-assistant-fields" role="tabpanel" aria-labelledby="choose-assistants" hidden>

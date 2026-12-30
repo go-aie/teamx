@@ -222,15 +222,21 @@
 .create-form p {
   line-height:1.8;
 }
+#create-name-heading:not(.sr-only) { margin:12px 0 6px; }
 #new-room-name:required { margin-top:20px; text-align:center; }
 #create-execution { margin-top:12px; }
 #create-execution summary {
-  width:fit-content; color:var(--muted); font-size:var(--font-body); line-height:var(--control-height);
+  display:flex; align-items:center; min-height:var(--control-height); white-space:nowrap;
+  color:var(--muted); font-size:var(--font-body);
   cursor:pointer; -webkit-tap-highlight-color:transparent;
 }
 #create-execution summary:hover { background:transparent; }
 #create-execution summary:active { color:var(--accent); }
-#create-execution label { margin-top:8px; }
+#direct-source label { margin-top:8px; }
+#direct-summary { margin-left:auto; padding-left:12px; white-space:normal; overflow-wrap:anywhere; text-align:right; }
+#create-execution[open] #direct-summary,
+#create-execution[open] + #direct-device-notice #direct-service { display:none; }
+#create-execution:not([open]):has(#direct-device option[value=""]:checked) + #direct-device-notice { display:none; }
 #edit-avatar { display:block; position:relative; margin:18px auto 0; padding:0; border-radius:50%; background:none; }
 #avatar-preview { width:64px; height:64px; }
 #edit-avatar .edit-icon {
@@ -280,7 +286,7 @@
 .assistant-picker-heading { display:flex; align-items:center; gap:4px; margin:12px 0 4px; }
 .direct-device-actions { display:flex; align-items:center; justify-content:space-between; margin:4px -8px 0; }
 #direct-manage { padding-inline:8px; }
-#direct-device-hint, #agent-remote { overflow-wrap:anywhere; }
+#direct-device-hint, #direct-device-notice, #agent-remote { overflow-wrap:anywhere; }
 .create-form .form-error {
   padding:0;
 }
@@ -482,7 +488,7 @@
   .room-entry:has(.room-delete):hover .room-time,.room-entry:has(.room-delete:focus-visible) .room-time { visibility:visible; }
 }
 
-#room-source { margin-top:12px; }
+#room-source { margin-top:8px; }
 /* Both tabs size the same grid cell so switching leaves the dialog in place. */
 .room-source-panels { display:grid; grid-template-columns:minmax(0,1fr); }
 .room-source-panels > [role="tabpanel"] { grid-area:1 / 1; min-width:0; overflow-wrap:anywhere; }
@@ -515,7 +521,7 @@
 @media (max-height:700px) {
   #assistant-picker { --list-height:132px; }
   #create-form:has(#create-assistant-fields:not([hidden])) { padding:0 16px 16px; }
-  #create-room-description,#room-source,#create-assistant-fields .assistant-picker-heading { margin-top:8px; }
+  #create-room-description,#create-assistant-fields .assistant-picker-heading { margin-top:8px; }
   #create-room-description:not([hidden]) ~ label[for="new-room-name"] { margin-top:10px; }
 }
 #assistant-list label { display:flex; align-items:center; min-height:44px; gap:10px; margin:0; padding:8px 12px; color:var(--text); cursor:pointer; }
