@@ -438,7 +438,13 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     onboardingUI.renderMemberPlatformAddition();
     const subscriptions=configured.filter(item=>notificationsUI.notificationConfigured(item,notificationsUI.notificationView(ws,item,target)));
     const sources=readState(ws.platformsReadState,ws.notificationsReadState),sourcesLoaded=!!ws.allPlatforms && !!ws.allSubscriptions;
-    const hint=inboxUI.inboxView?.status?.expired_through ? "当前没有保留的通知，旧通知已过期清理。" : sources.failed ? "通知状态暂不可读，请查看平台设置。" : !sourcesLoaded ? sources.slow ? "正在读取通知来源…" : "" : !subscriptions.length ? "添加平台，开始接收通知。" : issues.length ? "尚未收到通知，请查看平台异常提示。" : subscriptions.some(item=>notificationsUI.notificationView(ws,item,target).config.enabled) ? "暂未收到通知。" : "通知已暂停。";
+    let hint;
+    if (inboxUI.inboxView?.status?.expired_through || inboxUI.inboxView?.status?.history?.reclaimed) hint = "";
+    else if (sources.failed) hint = "通知状态暂不可读，请查看平台设置。";
+    else if (!sourcesLoaded) hint = sources.slow ? "正在读取通知来源…" : "";
+    else if (!subscriptions.length) hint = "添加平台后，可在这里查看收到的通知。";
+    else if (issues.length) hint = "请查看平台异常提示。";
+    else hint = subscriptions.some(item => notificationsUI.notificationView(ws,item,target).config.enabled) ? "收到新通知后，会在这里显示。" : "通知已暂停。";
     $("inbox-empty-hint").hidden=!hint || !inboxUI.inboxView?.page || !!inboxUI.inboxView.page.entries.length;
     $("inbox-empty-hint").textContent=hint;
     $("inbox-add-platform").hidden=!!subscriptions.length || !sourcesLoaded || sources.failed;
@@ -859,7 +865,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("activity-progress").textContent = `已读至 #${member.read_through} · ${member.unread_count} 条未读`;
     const budget = execution?.turn_budget;
     const session = execution?.session_turns;
-    $("activity-budget").textContent = session ? `${session.baseline_known ? `${session.used} / ${session.limit}` : "待接入轮换"} · 累计 ${session.total}` : budget ? `${budget.used} / ${budget.limit}` : "暂不可用";
+    $("activity-budget").textContent = session ? (session.baseline_known ? `${session.used} / ${session.limit}` : "待接入轮换") : budget ? `${budget.used} / ${budget.limit}` : "暂不可用";
     const rotation = execution?.rotation;
     const rotationReasons = { session_max_turns: "达到会话回合阈值", manual: "手动轮换", model_change: "模型切换", backend_recovery: "自动恢复会话" };
     const phases = {prepared:"等待旧执行结束",old_closed:"正在准备新会话",completed:"已完成"};

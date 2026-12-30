@@ -8,7 +8,7 @@ export function createMemberComputer({env, runtime, current}) {
   let view, value, saving, reading, error = "", draft, timer;
   const target = data => data.target === "local" && ["browser","full"].includes(data.access) ? data.access : data.target || (data.computer_enabled ? "aio" : "off");
   const trigger = $("member-target"), menu = $("member-target-menu");
-  const names = {off:"关闭", aio:"Agent 的电脑", browser:"我的 Mac · 仅浏览器", local:"我的 Mac", full:"我的 Mac · 完整电脑"};
+  const names = {off:"未启用", aio:"Agent 的电脑", browser:"我的 Mac · 仅浏览器", local:"我的 Mac", full:"我的 Mac · 完整电脑"};
   const option = key => $("member-"+key+"-option");
   let opened = false, recovering;
   function position() {

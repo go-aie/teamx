@@ -3231,7 +3231,16 @@ test("Inbox initial failures and empty snapshots retain a working refresh entry"
   const ui=await openInboxFixture(api);assert.match(ui.el("inbox-notice").textContent,/请点击刷新重试/);
   api.inboxHook=null;await ui.el("inbox-reload").emit("click");
   assert.equal(ui.el("inbox-page").textContent,"暂无通知");assert.equal(ui.el("inbox-next").disabled,true);
-  api.latest=1;await ui.refresh();await settle();assert.match(ui.el("inbox-latest").textContent,/有更新/);
+  assert.equal(ui.el("inbox-status").textContent,"暂无通知");
+  assert.equal(ui.el("inbox-reload").disabled,false);
+  assert.match(ui.el("inbox-runtime").textContent,/暂停/);
+  for (const count of [1, 26]) {
+    api.latest=count;await ui.refresh();await settle();
+    assert.equal(ui.el("inbox-latest").textContent,"有更新");
+    await ui.el("inbox-latest").emit("click");
+    assert.equal(ui.el("inbox-entries").children.length,Math.min(count,25));
+    for (const id of ["inbox-pagination","inbox-pagination-bottom"]) assert.equal(ui.el(id).hidden,count===1);
+  }
 });
 
 test("Lark Inbox separates channel, sender and conversation while retaining source evidence and attachment identity", async () => {
@@ -4121,7 +4130,7 @@ test("DSH threshold shows Session counts and keeps pause available during automa
   };
   const ui=await launch(api);
   await ui.el("members").children[0].querySelector(".member-summary").emit("click"); await ui.el("agent-tab-activity").emit("click");await settle();
-  assert.equal(ui.el("activity-budget").textContent,"2 / 2 · 累计 6");
+  assert.equal(ui.el("activity-budget").textContent,"2 / 2");
   assert.equal(ui.el("activity-turn").textContent,"6");
   assert.match(ui.el("activity-rotation").textContent,/达到会话回合阈值 · 正在准备新会话/);
   assert.equal(ui.el("agent-enable-hint").hidden,true);
@@ -5130,6 +5139,8 @@ test("member directories show a compact summary with an expandable exact path an
 test("member directories remain read only and show saved paths until the composer draft is applied", async () => {
   const api=directoryServer(),ui=await launch(api);
   await inspectDirectoryMember(ui);
+  assert.equal(ui.el("member-directory-summary").textContent,"默认目录");
+  assert.equal(ui.el("member-directory-summary").title,api.workspaces.get("A").members[0].effective_directory);
   const path=ui.el("member-directory-path").textContent;
   await openComposerDirectory(ui);await ui.el("directory-select").emit("click");
   await ui.refresh();

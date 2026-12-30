@@ -85,7 +85,6 @@
     position:absolute; left:50%; transform:translateX(-50%); width:calc(100% - 104px); margin:0;
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center;
   }
-  .workspace .member-model { gap:6px; padding:0 12px; min-height:44px; }
   .workspace .member-model-progress { padding-inline:4px; }
   .workspace .agent-profile-summary { padding-block:6px; }
   .workspace .agent-profile-identity { gap:8px; }
@@ -94,19 +93,12 @@
   .workspace .agent-name-form .form-actions button { min-height:36px; }
   .workspace #agent-actions button { min-height:36px; padding:5px 10px; }
   .member-platform-account-actions > button { min-height:var(--button-height); }
-  .workspace .agent-tabs { gap:0; justify-content:space-between; padding:0 12px; }
-  .workspace .agent-tabs button { min-height:var(--button-height); padding:6px 4px; }
-  .member-platform-toolbar { margin-bottom:0; }
-  .policy-toolbar { padding:4px 12px; }
-  .workspace #platforms-member-view { padding-top:4px; }
+  .workspace .agent-tabs button,.workspace .member-model-trigger { margin-block:0; }
+  .member-platform-toolbar,.policy-toolbar { padding-block:4px; }
   .member-notification-sources .member-platform-row { padding:8px 0; }
   .inbox-toolbar { padding-block:4px; }
   .inbox-summary { gap:8px; }
   .inbox-pagination { gap:8px; }
-  .inbox-context { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; padding:4px 0; }
-  .inbox-context #inbox-notice,.inbox-context #inbox-runtime,.inbox-context #inbox-backlog { margin:0; }
-  .inbox-context #inbox-notice:not(:empty),.inbox-context #inbox-backlog:not(:empty) { flex-basis:100%; }
-  .inbox-context #inbox-followups { margin:0 0 0 auto; padding:4px 0; min-height:36px; }
   #inbox-entries > .activity-section { padding-block:12px; }
   .inbox-entry-header { margin-bottom:10px; }
   .inbox-entry-toggle { min-height:36px; }

@@ -117,24 +117,30 @@ try{
  await page.evaluate(async()=>{
   const {createMemberComputer}=await import("/ui/features/member-computer.mjs");
   const request=async(path,body)=>{const res=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});if(!res.ok)throw Object.assign(Error("HTTP "+res.status),{code:"conflict"});return res.json();};
-  const $=id=>document.getElementById(id);$("activity-dialog").showModal();$("agent-controls").hidden=false;
-  $("member-model").hidden=false;$("member-model-summary").textContent="deepseek-v4.1-flash-1017";
-  $("member-directory").hidden=false;$("member-directory-summary").textContent="默认 · test";
-  const name=$("agent-name");if(name)name.textContent="测试助理";
+  const $=id=>document.getElementById(id);
+  // Reload restores the loading overlay and the collapsed rail. Open the member
+  // inspector in its normal layout so the phone breakpoint keeps it visible.
+  $("app-loading").hidden=true;$("workspace").inert=false;$("workspace").removeAttribute("aria-busy");
+  $("workspace").classList.remove("members-collapsed");$("member-list-view").hidden=true;
+  $("activity-dialog").show();$("agent-controls").hidden=false;
+  $("activity-footer").hidden=true;$("member-model-progress").hidden=true;
+  $("member-model").hidden=false;$("member-model-summary").textContent="deepseek-v4.1-flash-1017";$("member-reasoning-summary").textContent="推理关闭";
+  $("member-directory").hidden=false;$("member-directory-summary").textContent="默认目录";
+  $("agent-profile-name").textContent="测试助理";
   const identity={room_id:"room-A",room_instance:"instance-A",agent_id:"A",membership_id:"member-A",epoch:"member-browser"};
   window.memberComputerUI=createMemberComputer({env:{request,window},runtime:{$,state:{operator:"owner"}},current:()=>true});
   window.memberComputerUI.mount();window.memberComputerUI.open(identity);
  });
  await page.locator("#member-computer").waitFor({state:"visible"});
  const trigger=page.locator("#member-target"),summary=page.locator("#member-target-summary");
- assert.equal(await summary.textContent(),"关闭");
+ assert.equal(await summary.textContent(),"未启用");
  assert.equal(await page.locator("#member-target-save").isVisible(),false);
- await trigger.click();
+ await trigger.locator(".member-model-label").click();
  assert.equal(await page.locator("#member-local-option").isVisible(),false);
  await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");
  assert.equal(await summary.textContent(),"Agent 的电脑");
  await page.locator("#member-target-cancel").click();
- assert.equal(await summary.textContent(),"关闭");
+ assert.equal(await summary.textContent(),"未启用");
  assert.equal(writes.length,0);
  await trigger.click();await page.locator("#member-aio-option").click();
  await page.locator("#member-target-save").click();

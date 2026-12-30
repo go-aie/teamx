@@ -57,7 +57,16 @@ try {
     await page.waitForFunction(() => document.getElementById("connection").textContent === "服务已连接");
     if (!await page.locator(".member-summary").count()) await page.locator(".room-choice").first().click();
     await page.evaluate(() => document.querySelector('.member-summary[data-activity-member="member-a"]').click());
+    latest = 0;
     await page.locator("#agent-tab-inbox").click();
+    await page.getByText("暂无通知", {exact:true}).filter({visible:true}).waitFor();
+    assert.equal(await page.locator("#inbox-reload").isVisible(), true);
+    for (const id of ["inbox-more", "inbox-toggle-all-inline", "inbox-latest", "inbox-pagination", "inbox-pagination-bottom"]) {
+      assert.equal(await page.locator("#" + id).isVisible(), false);
+    }
+    latest = 75;
+    await page.evaluate(() => window.inboxApp.reads.inbox());
+    await page.locator("#inbox-latest").click();
     await page.waitForFunction(() => document.querySelectorAll("#inbox-entries > section").length === 25);
     for (const id of ["inbox-prev", "inbox-prev-bottom", "inbox-next", "inbox-next-bottom"]) {
       assert.equal(await page.locator("#" + id).getAttribute("title"), id.includes("prev") ? "较新" : "较早");

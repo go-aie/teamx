@@ -199,41 +199,47 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
   function renderInboxStatus(view) {
     if (!inboxCurrent(view)) return;
     const status = view.status;
-    if (status) {
-      const summary = status.shared ? `私有 ${status.retained_entries} 条 · 共享 ${status.shared.records} 条（待阅读 ${status.shared.pending} 条）` : `保留 ${status.retained_entries} 条`;
-      $("inbox-status").textContent = status.shared ? summary : `${status.retained_entries} 条`;
-      $("inbox-status").title = `${summary}\n只读预览，不推进 Agent 消费进度。\n占用 ${status.bytes} / ${status.limits.bytes} 字节` +
-        (status.history ? "" : ` · 最新序号 #${status.latest_seq} · 已清理至 #${status.expired_through}`);
-    }
     const newer = view.page && (status?.history
       ? status.history.latest !== view.page.history?.latest
       : status?.latest_seq > view.page.snapshot_seq);
+    let label = newer ? "收到新通知" : view.page ? "暂无通知" : "通知";
+    if (status) {
+      const summary = status.shared ? `私有 ${status.retained_entries} 条 · 共享 ${status.shared.records} 条（待阅读 ${status.shared.pending} 条）` : `保留 ${status.retained_entries} 条`;
+      if (view.page?.entries.length) label = status.shared ? summary : `${status.retained_entries} 条`;
+      $("inbox-status").title = `${summary}\n只读预览，不推进 Agent 消费进度。\n占用 ${status.bytes} / ${status.limits.bytes} 字节` +
+        (status.history ? "" : ` · 最新序号 #${status.latest_seq} · 已清理至 #${status.expired_through}`);
+    }
+    $("inbox-status").textContent = label;
     $("inbox-latest").textContent = newer ? "有更新" : "最新";
     $("inbox-latest").dataset.newer = String(!!newer);
     $("inbox-latest").title = newer ? "有新记录，点击跳到最新" : "跳到最新记录";
     $("inbox-latest").setAttribute("aria-label", $("inbox-latest").title);
     $("inbox-notice").textContent = [view.error || view.syncError || view.notice || ((status?.expired_through || status?.history?.reclaimed) ? "旧通知正文已过期清理，跟进和动作记录继续保留。" : ""), status?.write_error && `写入受阻：${status.write_error}`].filter(Boolean).join(" · ");
     const member = membersUI.selectedAgent(), execution = member?.execution;
-    const paused = isSessionRecovering(member) ? "" : execution?.paused ? "自动处理已暂停" : execution?.active ? "Agent 正在处理" : `Agent ${membersUI.statusNames[member?.status] || member?.status || ""}`;
+    const processing = isSessionRecovering(member) ? "" : execution?.paused ? "自动处理已暂停" : execution?.active ? "Agent 正在处理" :
+      !member?.status || member.status === "idle" ? "" : `Agent ${membersUI.statusNames[member.status] || member.status}`;
     const through = Math.max(status?.consumed_through || 0, status?.expired_through || 0, status?.skipped_through || 0);
     const pending = status && (status.history ? status.history.pending > 0 : status.latest_seq > through);
     const capacity = status && (status.retained_entries >= status.limits.entries || status.bytes >= status.limits.bytes);
-    $("inbox-runtime").textContent = [paused, memberExecutionMessage(member, settingsUI.formatDate), pending && "有输入等待处理或来源核验", capacity && "容量已满，来源积压等待空间释放后自动重试"].filter(Boolean).join(" · ");
+    $("inbox-runtime").textContent = [processing, memberExecutionMessage(member, settingsUI.formatDate), pending && "有输入等待处理或来源核验", capacity && "容量已满，来源积压等待空间释放后自动重试"].filter(Boolean).join(" · ");
   }
 
   function renderInboxPagination(view) {
     const entries = view.page?.entries || [];
     const label = view.page ? entries.length ? `第 ${view.pageNumber} 页` : "暂无通知" : "—";
     const history = view.page?.history;
+    const hasNewer = history ? !!history.newer : view.end < view.page?.snapshot_seq;
+    const hasOlder = history ? !!history.older : view.after > view.status?.expired_through;
+    $("inbox-toolbar").dataset.empty = String(!entries.length);
     for (const suffix of ["", "-bottom"]) {
-      $("inbox-prev" + suffix).disabled = view.loading || !entries.length || (history ? !history.newer : view.end >= view.page.snapshot_seq);
-      $("inbox-next" + suffix).disabled = view.loading || !entries.length || (history ? !history.older : view.after <= view.status.expired_through);
+      $("inbox-pagination" + suffix).hidden = !entries.length || !(hasNewer || hasOlder);
+      $("inbox-prev" + suffix).disabled = view.loading || !entries.length || !hasNewer;
+      $("inbox-next" + suffix).disabled = view.loading || !entries.length || !hasOlder;
       $("inbox-page" + suffix).textContent = label;
       $("inbox-page" + suffix).title = !entries.length ? "" : history ? `本页 ${entries.length} 条通知` : `消息 #${entries[0].seq}–#${entries.at(-1).seq}`;
     }
     $("inbox-reload").disabled = $("inbox-latest").disabled = view.loading;
     $("inbox-menu-reload").disabled = $("inbox-menu-latest").disabled = view.loading;
-    $("inbox-pagination-bottom").hidden = !entries.length;
     $("inbox-entries").setAttribute("aria-busy", String(view.loading));
     renderInboxBulkControls(view);
   }
@@ -267,7 +273,13 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
     const keepPosition = action === "refresh" || action === "relocate";
     const view = {member:{agent_id:member.agent_id,membership_id:member.membership_id}, info:{...state.info}, disclosure:prior?.disclosure || {defaultExpanded:true,overrides:new Map()}, page:prior?.page, pageNumber:prior?.pageNumber || 1, status:prior?.status, after:prior?.after, end:prior?.end, loading:true, notice:action === "latest" ? "" : prior?.notice};
     inboxView = view;
-    if (!prior) { $("inbox-entries").replaceChildren(); $("inbox-status").textContent = "正在读取…"; $("inbox-notice").textContent = $("inbox-runtime").textContent = ""; }
+    if (!prior) {
+      $("inbox-entries").replaceChildren();
+      $("inbox-status").textContent = "正在读取…";
+      $("inbox-status").title = "";
+      $("inbox-notice").textContent = $("inbox-runtime").textContent = "";
+      $("inbox-latest").dataset.newer = "false";
+    }
     renderInboxPagination(view);
     try {
       let status = knownStatus || await rpc("/v1/member/inbox/status", view.member, view.info);
@@ -342,12 +354,20 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       }
       view.page = data; view.pageNumber = pageNumber; view.status = status; view.after = after; view.end = end; view.error = "";
       renderInboxEntries(view, prior, keepPosition);
-      if (prior && !keepPosition) $("inbox-page").focus({preventScroll:true});
       if (action === "latest" && !view.notice?.includes("重新定位")) view.notice = "";
     } catch(error) {
       if (inboxCurrent(view)) view.error = `读取失败：${error.message}` + (prior?.page ? "。当前页已保留，可点击刷新或重试翻页。" : "。请点击刷新重试。");
     } finally {
-      if (inboxCurrent(view)) { view.loading = false; renderInboxStatus(view); renderInboxPagination(view); notificationsUI.renderNotificationPlatforms(); runtime.wake("inbox"); }
+      if (inboxCurrent(view)) {
+        view.loading = false;
+        renderInboxStatus(view);
+        renderInboxPagination(view);
+        notificationsUI.renderNotificationPlatforms();
+        if (prior && !keepPosition && !view.error) {
+          ($("inbox-pagination").hidden ? $("inbox-member-view") : $("inbox-page")).focus({preventScroll:true});
+        }
+        runtime.wake("inbox");
+      }
     }
   }
 
@@ -519,6 +539,8 @@ export function createInbox({ env, settingsUI, notificationsUI, runtime, members
       await membersUI.selectAgentTab("policy");
       if (!policyUI.policyCurrent(policyUI.policyView)) return;
       $("policy-followups").open = true;
+      $("policy-followups-heading").focus({preventScroll:true});
+      $("policy-followups").scrollIntoView({block:"start"});
       if (!policyUI.policyView.followupsLoading) await policyUI.loadPolicyFollowups(policyUI.policyView);
     });
 

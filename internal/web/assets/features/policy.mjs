@@ -191,7 +191,7 @@ export function createPolicy({ env, membersUI, runtime, settingsUI, conversation
     if (!policyCurrent(view)) return;
     $("policy-entries").replaceChildren(...view.data.current.map(r=>policyCard(view,r,view.data.history)));
     renderPolicyEmptyHint();
-    $("policy-status").textContent=`${view.data.effective.length} 条有效`;
+    $("policy-status").textContent=`${view.data.effective.length} 条有效规则`;
   }
 
   function renderPolicyEmptyHint() {

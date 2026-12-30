@@ -399,18 +399,18 @@ test("member reasoning persists across reopening without changing the catalog or
  };
  const ui=await launch(api);await openMember(ui);
  assert.equal(ui.el("member-model").hidden,false);
- assert.equal(ui.el("member-reasoning-summary").textContent,"低");
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理强度低");
  await ui.el("member-model-trigger").emit("click");
  ui.el("member-reasoning-effort").value="4";await ui.el("member-reasoning-effort").emit("change");await settle();
- assert.equal(ui.el("member-reasoning-summary").textContent,"高");
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理强度高");
  assert.equal(ui.el("member-reasoning-feedback").textContent,"已保存");
  assert.deepEqual(api.models.catalog,catalog);assert.deepEqual(api.models.members[0].actual,actual);
  assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
  await ui.el("close-activity").emit("click");await openMember(ui);
- assert.equal(ui.el("member-reasoning-summary").textContent,"高");
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理强度高");
  assert.match(ui.el("member-model-actual").textContent,/推理强度：low/);
  const reopened=await launch(api);await openMember(reopened);
- assert.equal(reopened.el("member-reasoning-summary").textContent,"高");
+ assert.equal(reopened.el("member-reasoning-summary").textContent,"推理强度高");
  await chooseMemberModel(reopened,"B");
  const changed=api.calls.findLast(c=>c.path==="/v1/models/change");
  assert.equal(changed.body.selection.reasoning_effort,"high");
@@ -423,7 +423,7 @@ test("member reasoning offers protocol levels and rejects stale edits without re
  const ui=await launch(api);await openMember(ui);
  assert.equal(ui.el("member-reasoning-effort").max,"3");
  ui.el("member-reasoning-effort").value="2";await ui.el("member-reasoning-effort").emit("change");await settle();
- assert.equal(ui.el("member-reasoning-summary").textContent,"低");assert.equal(ui.el("member-reasoning-effort").disabled,false);
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理强度低");assert.equal(ui.el("member-reasoning-effort").disabled,false);
  assert.match(ui.el("member-reasoning-feedback").textContent,/刷新后重新选择/);
 });
 
@@ -434,12 +434,12 @@ test("member reasoning selection stays visible while saving and returning to def
  };});};
  const ui=await launch(api);await openMember(ui);
  ui.el("member-reasoning-effort").value="0";const save=ui.el("member-reasoning-effort").emit("change");await settle();
- assert.equal(ui.el("member-reasoning-summary").textContent,"关闭");assert.equal(ui.el("member-reasoning-effort").disabled,true);
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理关闭");assert.equal(ui.el("member-reasoning-effort").disabled,true);
  assert.equal(ui.el("member-model-trigger").disabled,true);
  release();await save;await settle();
  const reset=ui.el("member-reasoning-default").emit("click");await settle();
  assert.equal(api.calls.findLast(c=>c.path==="/v1/models/member-reasoning").body.reasoning_effort,"");
- release();await reset;await settle();assert.equal(ui.el("member-reasoning-summary").textContent,"默认");
+ release();await reset;await settle();assert.equal(ui.el("member-reasoning-summary").textContent,"推理默认");
 });
 
 test("reasoning slider previews without saving, commits on release, and Escape cancels a preview", async () => {
@@ -456,7 +456,7 @@ test("reasoning slider previews without saving, commits on release, and Escape c
  assert.equal(ui.el("member-reasoning-value").textContent,"高");
  await ui.window.emit("keydown",{key:"Escape"});
  assert.equal(ui.el("member-model-popover").hidden,true);
- assert.equal(ui.el("member-reasoning-summary").textContent,"低");
+ assert.equal(ui.el("member-reasoning-summary").textContent,"推理强度低");
  assert.equal(ui.el("activity-dialog").open,true);
  await ui.el("member-model-trigger").emit("click");
  ui.el("member-reasoning-effort").value="4";await ui.el("member-reasoning-effort").emit("change");await settle();
@@ -496,7 +496,7 @@ test("member Computer switch binds identity/version, reconciles a lost receipt a
   }
  };
  const ui=await launch(api);await openMember(ui);
- assert.equal(ui.el("member-computer").hidden,false);assert.equal(ui.el("member-target-summary").textContent,"关闭");
+ assert.equal(ui.el("member-computer").hidden,false);assert.equal(ui.el("member-target-summary").textContent,"未启用");
  await ui.el("member-target").emit("click");await ui.el("member-aio-option").emit("click");
  assert.equal(ui.el("member-target-actions").hidden,false);
  assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
@@ -526,6 +526,6 @@ test("enabling this Mac refreshes the open member profile without a target write
  await ui.el("mac-enable").emit("click");await settle();
  await ui.el("mac-auth-confirm").emit("click");await settle();
  assert.equal(ui.el("member-local-enable").hidden,true);
- assert.equal(ui.el("member-target-summary").textContent,"关闭");
+ assert.equal(ui.el("member-target-summary").textContent,"未启用");
  assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
 });

@@ -34,8 +34,6 @@
 .member-notification-sources .notification-source { min-height:48px; }
 .member-notification-sources .notification-add-picker { margin-top:6px; }
 .notification-add-picker input[type="search"] { width:100%; margin:6px 0; }
-/* The platform panel owns scrolling; keep every saved account in its flow. */
-#inbox-empty-hint { line-height:1.7; }
 #notification-orphans { margin-top:12px; font-size:var(--font-small); color:var(--danger); }
 #notification-orphan-items button { display:block; text-align:left; overflow-wrap:anywhere; }
 @media (max-width:640px) {
@@ -46,15 +44,15 @@
 }
 
 /* The platforms Tab uses the full inspector reading area. */
-#activity-dialog > #platforms-member-view { padding-top:12px; }
 #platforms-member-view > .member-notification-sources { margin:0; padding:0; border-bottom:0; background:transparent; }
-.member-notification-sources .member-platform-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+.member-notification-sources .member-platform-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:12px 0; border-bottom:1px solid var(--member-line); }
 .direct-conversation #member-notification-platforms > .member-platform-row:last-child { border-bottom:0; }
 .member-platform-row .notification-source { flex:1; width:0; max-width:100%; padding:0; min-height:44px; }
 #member-notification-platforms[data-stacked="true"] .notification-source { flex-basis:100%; }
-/* Use the widest platform title to choose one layout; summaries may truncate. */
+/* Reserve room for the account as well as the widest platform name. */
 #member-notification-platforms.member-platform-measuring .notification-source { flex:0 0 auto; width:max-content; max-width:none; }
-#member-notification-platforms.member-platform-measuring .notification-source-name small { width:0; }
+#member-notification-platforms.member-platform-measuring .notification-source-name small { max-width:132px; }
+#member-notification-platforms[data-stacked="true"] .member-platform-controls { margin-left:auto; }
 .member-platform-controls { display:flex; flex:none; align-items:center; gap:6px; }
 .member-platform-row .member-platform-notify-label { display:flex; align-items:center; min-height:var(--control-height); font-size:var(--font-small); cursor:pointer; white-space:nowrap; }
 .member-platform-row .member-platform-tool { min-height:var(--control-height); margin-left:6px; gap:6px; font-size:var(--font-small); white-space:nowrap; }
@@ -108,8 +106,6 @@
 .notification-add-picker { margin:10px 0; }
 .notification-add-picker:not([hidden]) { animation:workspace-appear .14s ease-out; }
 #platforms-member-view { container:member-platforms / inline-size; }
-.agent-tabs { overflow-x:auto; scrollbar-width:thin; gap:16px; }
-.agent-tabs button { flex-shrink:0; white-space:nowrap; }
 .notification-body { padding:16px var(--panel-space); container:notification-detail / inline-size; }
 .notification-body .notification-account { margin:0 0 14px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }
 #notification-enabled-state { margin:0 0 12px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }

@@ -24,9 +24,10 @@
 @import url("./styles/collaboration.css");
 @import url("./styles/conversation-tools.css");
 
-.member-model { display:flex; align-items:center; gap:8px; flex:none; min-width:0; min-height:44px; box-sizing:border-box; padding:4px var(--panel-space); border-bottom:1px solid var(--line); }
-.member-model-label { flex:none; color:var(--muted); font-size:var(--font-small); }
-.member-model-trigger { flex:0 1 auto; justify-content:flex-end; margin-left:auto; min-width:0; max-width:calc(100% - 36px); gap:6px; font-size:var(--font-small); font-weight:400; }
+.member-model { display:flex; align-items:center; flex-wrap:wrap; gap:0 8px; }
+.member-model-label { flex:none; margin-right:auto; }
+.member-model-trigger { flex:1 1 168px; min-width:0; padding:6px 0; border:0; margin:0; }
+.member-model-value { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:baseline; gap:0 8px; min-width:0; }
 #member-model-summary { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #member-reasoning-summary { flex:none; font-weight:400; }
 .member-model-trigger[aria-expanded="true"] { background:var(--surface-hover); }
@@ -82,4 +83,3 @@
 #member-model-busy { animation:model-progress-spin 1s linear infinite; }
 @keyframes model-progress-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { #member-model-busy { animation:none; } }
-@media(max-width:480px) { .member-model { padding-inline:16px; flex-wrap:nowrap; } }

@@ -579,8 +579,11 @@
           <p id="agent-enable-hint" class="agent-enable-hint quiet" role="status" hidden></p>
           <details id="agent-diagnostics" class="execution-diagnostics" hidden><summary>诊断详情</summary><pre id="agent-diagnostic-error"></pre></details>
           <div id="member-model" class="member-model" hidden>
-            <span class="member-model-label">模型</span>
-            <button id="member-model-trigger" type="button" class="text-button member-model-trigger" aria-haspopup="dialog" aria-controls="member-model-popover" aria-expanded="false"><span id="member-model-summary"></span><span id="member-reasoning-summary" class="quiet"></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <button id="member-model-trigger" type="button" class="text-button member-model-trigger" aria-haspopup="dialog" aria-controls="member-model-popover" aria-expanded="false">
+              <span class="member-model-label">模型</span>
+              <span class="member-model-value"><span id="member-model-summary"></span><span id="member-reasoning-summary" class="quiet"></span></span>
+              <svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
             <button id="member-model-progress" type="button" class="text-button button-compact member-model-progress" aria-label="查看模型详情" title="查看模型详情" aria-controls="member-model-details" aria-expanded="false">
               <svg id="member-model-ok" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="m5 12 4 4L19 6"/></svg>
               <svg id="member-model-busy" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M20 12a8 8 0 1 1-5-7.4"/></svg>
@@ -604,13 +607,13 @@
 
         <section id="member-computer" aria-label="成员电脑" hidden>
           <div class="member-model">
-            <span class="member-model-label">电脑</span>
-            <button type="button" id="member-local-stop" class="text-button danger-button" title="停止这台 Mac 上所有 TeamX 新请求" aria-label="立即停止这台 Mac 上所有 TeamX 新请求" hidden>立即停止</button>
             <button type="button" id="member-target" class="text-button member-model-trigger" aria-haspopup="menu" aria-controls="member-target-menu" aria-expanded="false">
+              <span class="member-model-label">电脑</span>
               <svg class="target-icon" aria-hidden="true"><use id="member-target-icon"/></svg>
               <span id="member-target-summary"></span>
               <svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
+            <button type="button" id="member-local-stop" class="text-button danger-button" title="停止这台 Mac 上所有 TeamX 新请求" aria-label="立即停止这台 Mac 上所有 TeamX 新请求" hidden>立即停止</button>
             <div id="member-target-menu" class="member-model-menu" role="menu" popover="manual" aria-label="选择电脑" hidden>
               <button type="button" class="member-model-option" role="menuitemradio" id="member-off-option">
                 <svg class="target-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg>
@@ -684,15 +687,15 @@
           </section>
         </div>
         <div id="activity-body" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-activity" aria-busy="false" hidden>
-          <p id="activity-notice" class="activity-notice" role="status">正在读取…</p>
           <section id="activity-state" class="activity-section" hidden>
-            <h3>当前状态</h3>
-            <dl class="activity-stats"><div><dt>运行状态</dt><dd id="activity-status"></dd></div><div><dt>读取进度</dt><dd id="activity-progress"></dd></div><div><dt>本会话回合</dt><dd id="activity-budget"></dd></div><div><dt>累计回合</dt><dd id="activity-turn"></dd></div></dl>
+            <div class="activity-section-heading"><h3>当前状态</h3><span id="activity-status"></span></div>
+            <dl class="activity-stats"><div><dt>读取进度</dt><dd id="activity-progress"></dd></div><div><dt>本会话回合</dt><dd id="activity-budget"></dd></div><div><dt>累计回合</dt><dd id="activity-turn"></dd></div></dl>
             <p id="activity-remote" class="activity-caption" hidden>仅同步工具摘要和执行状态。私有回复留在设备上，正式回复见对话。</p>
             <p id="activity-rotation" class="notice" hidden></p>
             <p id="activity-execution-error" class="form-error" hidden></p>
             <details id="activity-diagnostics" class="execution-diagnostics" hidden><summary>诊断详情</summary><pre id="activity-diagnostic-error"></pre></details>
           </section>
+          <p id="activity-notice" class="activity-notice" role="status">正在读取…</p>
           <details id="activity-previous" class="activity-group" hidden>
             <summary>上一回合回复</summary>
             <div class="activity-group-content">
@@ -710,11 +713,8 @@
             <p id="activity-output-error" class="form-error" hidden></p>
           </section>
         </div>
-        <div id="inbox-member-view" class="activity-body" role="tabpanel" aria-labelledby="agent-tab-inbox" hidden>
-          <p id="inbox-empty-hint" class="quiet" role="status" hidden></p>
-          <button id="inbox-add-platform" class="text-button" type="button" hidden>添加平台</button>
-          <div id="inbox-platform-issues"></div>
-          <div class="inbox-toolbar">
+        <div id="inbox-member-view" class="activity-body" role="tabpanel" tabindex="-1" aria-labelledby="agent-tab-inbox" hidden>
+          <div id="inbox-toolbar" class="inbox-toolbar">
             <div class="inbox-summary">
               <p id="inbox-status" class="quiet" role="status" aria-live="polite" title="只读预览，不会推进成员读取进度，也不会启动自动处理。"></p>
               <button id="inbox-reload" class="icon-button" type="button" aria-label="刷新通知，保留当前位置" title="刷新，保留当前位置" data-refresh-icon></button>
@@ -727,17 +727,20 @@
               <button id="inbox-menu-latest" class="text-button" type="button" role="menuitem" tabindex="-1" title="跳到最新记录">最新</button>
               <button id="inbox-toggle-all" class="text-button" type="button" role="menuitem" tabindex="-1" aria-label="收起全部通知，后续翻页沿用此状态" title="收起全部通知，后续翻页沿用此状态" disabled>全部收起</button>
             </div>
-            <nav class="inbox-pagination" aria-label="通知分页">
+            <nav id="inbox-pagination" class="inbox-pagination" aria-label="通知分页">
               <button id="inbox-prev" class="icon-button" type="button" aria-label="查看较新记录" title="较新" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
               <span id="inbox-page" class="inbox-page" role="status" aria-live="polite" tabindex="-1">—</span>
               <button id="inbox-next" class="icon-button" type="button" aria-label="查看较早记录" title="较早" disabled><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
             </nav>
           </div>
+          <p id="inbox-empty-hint" class="quiet" role="status" hidden></p>
+          <button id="inbox-add-platform" class="primary button-compact" type="button" hidden>添加平台</button>
+          <div id="inbox-platform-issues"></div>
           <div class="inbox-context">
             <p id="inbox-notice" class="quiet" role="status" aria-live="polite"></p>
             <p id="inbox-runtime" class="quiet" role="status"></p>
             <p id="inbox-backlog" class="quiet" role="status"></p>
-            <button id="inbox-followups" class="text-button" type="button">查看跟进与待你答复</button>
+            <button id="inbox-followups" class="text-button" type="button">跟进与待你答复<svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
           </div>
           <div id="inbox-entries" aria-busy="false"></div>
           <nav id="inbox-pagination-bottom" class="inbox-pagination inbox-pagination-bottom" aria-label="通知底部分页" hidden>
@@ -768,7 +771,7 @@
             <div class="policy-form-actions form-actions"><button id="policy-suggest" class="secondary-button" type="button">保存为建议</button><button id="policy-cancel" class="text-button" type="button">取消</button><button id="policy-save" class="primary" type="submit">保存并生效</button></div>
           </form>
           <details id="policy-followups" class="policy-followups">
-            <summary>跟进记录</summary>
+            <summary id="policy-followups-heading">跟进记录</summary>
             <p class="quiet">需要你决定时，Agent 会在当前会话中询问。</p>
             <div class="policy-followups-toolbar">
               <p id="followups-status" class="quiet" role="status" aria-live="polite"></p>

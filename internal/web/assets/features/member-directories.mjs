@@ -59,7 +59,7 @@ export function createMemberDirectories({ env, runtime, membersUI, workspaceView
     const path = member.effective_directory || workspace.member_directories?.[member.membership_id] || member.default_directory || member.workspace;
     const parts = path.split("/").filter(Boolean);
     const basename = parts.at(-1) || path;
-    $("member-directory-summary").textContent = `${workspace.member_directories?.[member.membership_id] ? "指定" : "默认"} · ${basename}`;
+    $("member-directory-summary").textContent = workspace.member_directories?.[member.membership_id] ? `指定 · ${basename}` : "默认目录";
     $("member-directory-summary").title = path;
     const detail = $("member-directory-details"), key = `${ws.key}/${member.membership_id}`;
     if (detail.dataset.member !== key) { detail.open = false; detail.dataset.member = key; }

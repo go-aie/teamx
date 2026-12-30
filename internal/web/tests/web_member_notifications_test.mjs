@@ -111,9 +111,12 @@ test("M4 source picker searches accounts and initializes B without granting tool
   assert.equal(recordsValue(api,"lark","a").subscription_version,3);assert.equal(api.calls.some(c=>c.path==="/v1/tools/bind"),false);
 });
 
-test("M4 empty states distinguish no sources, paused sources and source failure",async()=>{
+test("Inbox empty states distinguish no sources, paused sources and source failure",async()=>{
   const api=fixture({empty:true});api.hook=path=>path==="/v1/member/inbox" ? {snapshot_seq:0,entries:[],has_more:false,status:{latest_seq:0,limits:{bytes:1000},bytes:0}} : undefined;
+  api.members[0].status="idle";
   const ui=await launch(api);await openMemberInbox(ui,"member-a");assert.match(ui.el("inbox-empty-hint").textContent,/添加平台/);
+  assert.equal(ui.el("inbox-runtime").textContent,"");
+  assert.equal(ui.el("inbox-pagination").hidden,true);
   const populated=fixture();populated.hook=api.hook;for(const v of populated.records.values())v.config.enabled=false;
   const paused=await launch(populated);await openMemberInbox(paused,"member-a");assert.match(paused.el("inbox-empty-hint").textContent,/已暂停/);
   recordsValue(populated,"gl","a").target_error_code="target_removed";await paused.refresh();assert.match(paused.el("inbox-empty-hint").textContent,/异常/);
@@ -245,6 +248,8 @@ test("Inbox shows source capacity/backlog separately from retained input and use
   assert.match(ui.el("inbox-status").title,/保留 50 条/);
   await ui.el("inbox-followups").emit("click");
   assert.equal(ui.el("policy-followups").open,true);
+  assert.equal(ui.document.activeElement,ui.el("policy-followups-heading"));
+  assert.equal(ui.el("policy-followups").scrollIntoViewCount,1);
   assert.equal(ui.el("policy-matters").children[0].children.at(-1).textContent,"待你答复：请确认范围");
   assert.equal(api.calls.some(c=>/member\/run|inbox\/confirm|actions\/execute/.test(c.path)),false);
 });

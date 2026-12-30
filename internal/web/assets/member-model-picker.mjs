@@ -29,7 +29,7 @@ export function createMemberModelPicker({document, window, $, onChange, onModelC
     range.disabled = current.disabled;
     range.setAttribute("aria-valuetext", inherited ? `跟随模型默认：${label(effective)}` : label(selected));
     $("member-reasoning-value").textContent = label(effective);
-    $("member-reasoning-summary").textContent = effective ? label(effective) : "默认";
+    $("member-reasoning-summary").textContent = effective === "off" ? "推理关闭" : effective ? `推理强度${label(effective)}` : "推理默认";
     $("member-model-summary").textContent = current.modelName;
     $("member-model-name").textContent = current.modelName;
     trigger.disabled = current.disabled;
