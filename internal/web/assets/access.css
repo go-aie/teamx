@@ -88,13 +88,11 @@ main:has(#login:not([hidden])) .space-picker { display:none; }
 #edit-preset { min-width:0; min-height:44px; margin:-8px; padding:8px; border:0; gap:16px; text-align:left; white-space:normal; color:var(--text); font-size:14px; line-height:1.6; }
 #edit-preset:is(:hover,:focus-visible):not(:disabled) { background:var(--soft); }
 #edit-preset .edit-icon { width:16px; height:16px; }
-#preset-hint { margin-top:-12px; }
 #model-preset { display:grid; gap:6px; flex:1; min-width:0; }
 #model-preset > span { display:grid; grid-template-columns:4em minmax(0,1fr); gap:12px; overflow-wrap:anywhere; }
 #model-preset > span > :first-child { color:var(--muted); }
 .setup-field { display:grid; gap:8px; min-width:0; }
-.setup-field > label, .setup-field > .model-key-heading { font-size:14px; font-weight:500; line-height:20px; }
-.label-detail { margin-left:4px; color:var(--muted); font-size:13px; font-weight:400; }
+.setup-field > label, .setup-field > .model-key-heading { font-weight:500; line-height:20px; }
 .setup-field .field-hint { margin-top:-2px; }
 .setup-field .replace-key { display:flex; align-items:center; gap:8px; min-height:28px; font-weight:400; }
 .replace-key input { flex:none; width:16px; height:16px; margin:0; }

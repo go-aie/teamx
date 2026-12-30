@@ -212,7 +212,7 @@ test("member picker restores the published choice and exposes validation failure
 test("shared model form updates protocol guidance and clears OpenAI compatibility for Messages",()=>{
  const fields=new Map();const $=id=>{if(!fields.has(id))fields.set(id,{value:"",hidden:false});return fields.get(id);};
  for(const value of [undefined,false,true]){fillModelParameters($,{protocol:"openai-completions",model_id:"A",compat:value===undefined?{}:{supports_developer_role:value},reasoning_effort:"low"});assert.equal(readModelParameters($).compat?.supports_developer_role,value);assert.equal(readModelParameters($).reasoning_effort,"low");}
- assert.match($("protocol-help").textContent,/OpenAI/);
+ assert.match($("protocol-help").textContent,/服务商要求/);
  assert.match($("base-url").placeholder,/https:\/\//);
  fillModelParameters($,{protocol:"deepseek-messages",model_id:"B",compat:{supports_developer_role:false}});assert.equal(readModelParameters($).compat,undefined);assert.equal($("developer-role").value,"");
  assert.match($("protocol-help").textContent,/DeepSeek Messages/);

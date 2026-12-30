@@ -76,11 +76,14 @@ function keyState() {
   const sameAddress = modelAddress($("base-url").value) === modelAddress(prefill.base_url);
   const canReuse = configuredKey && sameAddress && $("protocol").value === (prefill.protocol || "openai-completions");
   $("replace-key-label").hidden = !canReuse;
-  setKeyReuse(!!canReuse && !$("replace-key").checked, modelDefaults);
-  if (!$("base-url-field").hidden || !$("model-id-field").hidden) {
+  const firstLoginSetup = settingDefaultModel && loginEnabled;
+  const keyHint = firstLoginSetup ? "密钥保存在运行 TeamX 的设备上，下次登录免填。" : undefined;
+  setKeyReuse(!!canReuse && !$("replace-key").checked, modelDefaults, keyHint);
+  const needsConnectionInfo = !$("base-url-field").hidden || !$("model-id-field").hidden;
+  $("setup-intro").hidden = !needsConnectionInfo && firstLoginSetup;
+  if ($("setup-intro").hidden) return;
+  if (needsConnectionInfo) {
     $("setup-intro").textContent = "请填写模型服务商提供的连接信息。";
-  } else if (settingDefaultModel && loginEnabled) {
-    $("setup-intro").textContent = "你已登录。首次设置完成后，下次登录无需再填 API Key。";
   } else {
     $("setup-intro").textContent = $("key-input").hidden ? "确认模型信息，验证后即可开始对话。" : "填写 API Key，验证后即可开始对话。";
   }
@@ -109,7 +112,6 @@ function renderPreset() {
   $("edit-preset").setAttribute("aria-label", model && address ? "修改模型和接口地址" : model ? "修改模型" : "修改接口地址");
   $("preset-address-row").hidden = !address;
   $("preset-model-row").hidden = !model;
-  $("preset-hint").hidden = !model || !settingDefaultModel;
   $("preset-address").textContent = address ? defaults.base_url : "";
   $("preset-model").textContent = model ? defaults.model_id : "";
   $("base-url-field").hidden = !!address;

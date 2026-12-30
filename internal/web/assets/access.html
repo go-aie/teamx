@@ -38,7 +38,6 @@
       </span>
       <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/></svg>
     </button>
-    <p id="preset-hint" class="field-hint" hidden>之后可随时更换默认模型或添加其他模型。</p>
     <div class="setup-field" id="base-url-field">
       <label for="base-url">接口地址 <span class="label-detail">Base URL</span></label>
       <input id="base-url" class="field-control" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="base-url-error">
@@ -52,11 +51,11 @@
     <div class="setup-field">
       <div class="model-key-heading"><label for="api-key">API Key</label><a id="key-link" target="_blank" rel="noopener noreferrer" hidden>获取 API Key <span aria-hidden="true">↗</span></a></div>
       <div id="key-input" class="field-action-input model-key-input">
-        <input id="api-key" class="field-control" type="password" placeholder="在此粘贴" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-state api-key-error">
+        <input id="api-key" class="field-control" type="password" placeholder="粘贴 API Key" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-state api-key-error">
         <button id="toggle-key" class="text-button field-action-icon" type="button" aria-label="显示 API Key" aria-controls="api-key" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/><path class="eye-slash" d="m3 3 18 18"/></svg></button>
       </div>
       <p id="api-key-error" class="field-error" hidden></p>
-      <p id="key-state" class="field-hint">密钥保存在运行 TeamX 的设备上。</p>
+      <p id="key-state" class="field-hint"></p>
       <label id="replace-key-label" class="replace-key" hidden><input id="replace-key" type="checkbox">更换密钥</label>
     </div>
     <details id="model-advanced" class="setup-advanced">
@@ -72,7 +71,7 @@
           <label for="input-modalities">输入类型</label>
           <select id="input-modalities" class="field-control" aria-describedby="modalities-help input-modalities-error"><option value="">默认</option><option value="text">文本</option><option value="text,image">文本和图片</option></select>
           <p id="input-modalities-error" class="field-error" hidden></p>
-          <p id="modalities-help" class="field-hint">仅在模型支持图片输入时选择“文本和图片”。</p>
+          <p id="modalities-help" class="field-hint">模型支持图片输入时，可选择「文本和图片」。</p>
         </div>
         <div class="setup-field">
           <label for="context-window">上下文窗口 <span class="label-detail">tokens</span></label>
@@ -86,15 +85,14 @@
         </div>
         <div class="setup-field">
           <label for="reasoning-effort">推理强度</label>
-          <select id="reasoning-effort" class="field-control" aria-describedby="reasoning-help reasoning-effort-error"><option value="">默认</option><option value="off">关闭（off）</option><option value="minimal">最低（minimal）</option><option value="low">低（low）</option><option value="medium">中（medium）</option><option value="high">高（high）</option><option value="xhigh">很高（xhigh）</option><option value="max">最高（max）</option></select>
+          <select id="reasoning-effort" class="field-control" aria-describedby="reasoning-effort-error"><option value="">默认</option><option value="off">关闭（off）</option><option value="minimal">最低（minimal）</option><option value="low">低（low）</option><option value="medium">中（medium）</option><option value="high">高（high）</option><option value="xhigh">很高（xhigh）</option><option value="max">最高（max）</option></select>
           <p id="reasoning-effort-error" class="field-error" hidden></p>
-          <p id="reasoning-help" class="field-hint" hidden></p>
         </div>
         <div id="developer-compat" class="setup-field">
           <label for="developer-role">developer 指令兼容性</label>
           <select id="developer-role" class="field-control" aria-describedby="developer-help developer-role-error"><option value="">默认</option><option value="false">不支持（使用 system）</option><option value="true">支持 developer</option></select>
           <p id="developer-role-error" class="field-error" hidden></p>
-          <p id="developer-help" class="field-hint">若接口提示不支持 developer，选择“不支持（使用 system）”。</p>
+          <p id="developer-help" class="field-hint"><span>接口不支持 developer 时，</span><span>选择「不支持（使用 system）」。</span></p>
         </div>
         <p id="protocol-note" class="field-hint" hidden>当前接口协议无需配置 developer 兼容性。</p>
       </div>

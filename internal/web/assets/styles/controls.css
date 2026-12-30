@@ -18,7 +18,7 @@
   pointer-events:none;
 }
 .model-key-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
-.model-key-heading a { color:var(--accent); font-size:var(--font-small); text-underline-offset:3px; }
+.model-key-heading a { color:var(--accent); font-size:13px; text-underline-offset:3px; }
 .model-key-heading a:hover { color:var(--accent-hover); text-decoration:underline; }
 .edit-icon { flex:none; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); }
 :is(.primary,.secondary-button,.text-button,.back-button) {
@@ -109,7 +109,12 @@ button.add-button > svg { width:24px; height:24px; stroke-width:1.8; }
   transition:border-color var(--motion-fast),box-shadow var(--motion-fast);
 }
 .field-control::placeholder { color:var(--muted); opacity:1; }
-:where(#model-form,#model-edit-form) .field-control::placeholder { color:#707870; }
+:is(#model-form,#model-edit-form) input.field-control { font-size:16px; }
+:is(#model-form,#model-edit-form) input.field-control::placeholder { font-size:14px; color:#707870; }
+:is(#model-form,#model-edit-form) :is(select.field-control,option,label) { font-size:14px; }
+:is(#model-form,#model-edit-form) :is(.field-hint,.label-detail) { font-size:13px; color:#727272; text-wrap:balance; }
+:is(#model-form,#model-edit-form) .field-hint > span { display:inline-block; }
+.label-detail { margin-left:4px; font-weight:400; }
 .field-control:hover:not(:disabled):not(:read-only),select.field-control:hover:not(:disabled) { border-color:var(--muted); }
 .field-control:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
 .field-control[aria-invalid="true"] { border-color:var(--danger); }

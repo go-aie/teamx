@@ -10,11 +10,11 @@ export function modelAddress(value = "") {
 }
 export function bindModelKeyField($) {
   $("toggle-key").addEventListener("click", () => setModelKeyVisible($, $("api-key").type !== "text"));
-  return function setKeyReuse(reuse, defaults) {
+  return function setKeyReuse(reuse, defaults, keyHint = "密钥保存在运行 TeamX 的设备上。") {
     $("api-key").hidden = reuse; $("api-key").required = !reuse;
     $("key-input").hidden = reuse; setModelKeyVisible($, false);
     if (reuse) $("api-key").value = "";
-    $("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : "密钥保存在运行 TeamX 的设备上。";
+    $("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : keyHint;
     const link = $("key-link");
     link.hidden = reuse || !defaults?.api_key_url || !defaults.base_url || modelAddress($("base-url").value) !== modelAddress(defaults.base_url);
     if (link.hidden) link.removeAttribute("href");
@@ -32,15 +32,13 @@ export function fillModelParameters($, model = {}) {
 }
 export function syncModelProtocol($) {
   const completions = $("protocol").value === "openai-completions";
-  $("protocol-help").textContent = completions ? "默认使用 OpenAI 兼容接口，仅在服务商要求时修改。" : "请确认接口支持 DeepSeek Messages。";
+  $("protocol-help").textContent = completions ? "仅在服务商要求时修改。" : "请确认接口支持 DeepSeek Messages。";
   $("base-url").placeholder = completions ? "例如 https://api.example.com/v1" : "留空使用默认地址";
   $("developer-compat").hidden = !completions;
   $("protocol-note").hidden = completions;
   if (!completions) $("developer-role").value = "";
   const deepseek = $("protocol").value === "deepseek-messages" || $("model-id").value.trim().toLowerCase().startsWith("deepseek-");
   for (const option of $("reasoning-effort").options || []) option.disabled = deepseek && ["minimal", "medium", "xhigh"].includes(option.value);
-  $("reasoning-help").hidden = !deepseek;
-  $("reasoning-help").textContent = deepseek ? "DeepSeek 模型支持默认、off、low、high 和 max；不支持 minimal、medium 或 xhigh。" : "";
 }
 export function readModelParameters($) {
   const model = {protocol:$("protocol").value, base_url:$("base-url").value.trim(), model_id:$("model-id").value.trim()};

@@ -179,8 +179,8 @@ test("deployment presets leave only missing inputs and match the key page after 
   const ui=await launch(api);
   const link=ui.el("key-link"),address=ui.el("base-url");
   assert.equal(ui.el("setup-title").textContent,"设置默认模型");
-  assert.match(ui.el("setup-intro").textContent,/已登录.*下次登录无需再填 API Key/);
-  assert.equal(ui.el("preset-hint").hidden,false);
+  assert.equal(ui.el("setup-intro").hidden,true);
+  assert.equal(ui.el("key-state").textContent,"密钥保存在运行 TeamX 的设备上，下次登录免填。");
   assert.equal(ui.el("base-url-field").hidden,true);
   assert.equal(ui.el("model-id-field").hidden,true);
   assert.equal(ui.el("edit-preset").hidden,false);
@@ -191,7 +191,7 @@ test("deployment presets leave only missing inputs and match the key page after 
   assert.equal(link.href,defaults.api_key_url);
   await ui.el("edit-preset").emit("click");
   assert.equal(ui.el("edit-preset").hidden,true);
-  assert.equal(ui.el("preset-hint").hidden,true);
+  assert.equal(ui.el("setup-intro").hidden,false);
   assert.match(ui.el("setup-intro").textContent,/连接信息/);
   assert.equal(ui.el("base-url-field").hidden,false);
   assert.equal(ui.el("model-id-field").hidden,false);
@@ -233,8 +233,8 @@ test("setup reveals rejected preset fields and requires a new key when the gatew
   const protocol=await launch(api);
   assert.equal(protocol.el("model-advanced").open,true);
   assert.equal(protocol.el("protocol").focused,true);
-  assert.equal(protocol.el("preset-hint").hidden,true);
-  assert.doesNotMatch(protocol.el("setup-intro").textContent,/首次设置/);
+  assert.equal(protocol.el("setup-intro").hidden,false);
+  assert.match(protocol.el("key-state").textContent,/密钥已配置/);
 });
 
 test("accepted first-use validation replaces the form with one summary and follows confirmed stages to the app",async()=>{

@@ -181,17 +181,15 @@
 .model-edit-form { margin:0; }
 .model-edit-form .connection-form-heading { justify-content:flex-start; }
 .model-edit-form .connection-form-heading h3 { margin:0; }
-.model-edit-form label { display:block; margin:16px 0 7px; font-size:var(--font-small); font-weight:var(--weight-medium); }
+.model-edit-form label { display:block; margin:16px 0 7px; font-weight:var(--weight-medium); }
 .model-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:8px; }
 .model-fields label { margin:0 0 7px; }
 .model-fields .model-replace-key { margin-top:8px; }
 .model-edit-form .model-replace-key { display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer; }
 .model-edit-form input[type="checkbox"] { width:15px; height:15px; margin:0; flex:none; }
 .model-edit-form details { margin-top:20px; padding:16px 0 0; border-top:1px solid var(--line); }
-.model-edit-form details summary { color:var(--muted); font-size:var(--font-small); cursor:pointer; }
-.model-edit-form details p { margin:6px 0 0; color:var(--muted); font-size:var(--font-small); line-height:1.7; }
-.model-edit-form #catalog-key-state { margin:6px 0 0; }
-.model-fields .connection-field > p { margin:6px 0 0; }
+.model-edit-form details summary { font-size:14px; cursor:pointer; }
+.model-edit-form p.field-hint { margin:6px 0 0; line-height:1.6; }
 .model-edit-form .connection-account-actions { margin-top:20px; }
 #model-impact { margin:16px 0 0; }
 #model-feedback { margin:16px 0 0; }
