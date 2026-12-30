@@ -95,13 +95,6 @@ export async function launch(api, saved = new Map(), environment = {}) {
   elements.get("member-notification-add-picker").hidden=true;
   elements.get("conversation-menu").hidden=true;
   elements.get("files-page").hidden=true;
-  // Messages start outside the measured viewport. Tests explicitly choose visible
-  // nodes; no-dwell reading must not observe every synthetic node at (0, 0).
-  elements.get("message-template").content.firstElementChild.cloneNode = () => {
-    const el = new Element();
-    el.rect = { top:200, bottom:280, left:0, right:300, width:300, height:80 };
-    return el;
-  };
   const workspace = elements.get("workspace"); workspace.clientWidth = 1440;
   elements.get("room-rail").clientWidth = 240;
   for (const [rail, side, fallback] of [["room-rail", "rooms", 240], ["member-rail", "members", 340]]) {
@@ -149,7 +142,13 @@ export async function launch(api, saved = new Map(), environment = {}) {
     } });
   for(const el of elements.values())el.focus=()=>{document.activeElement=el;};
   const createElement=document.createElement;
-  document.createElement=tag=>{const el=createElement(tag);el.focus=()=>{document.activeElement=el;};return el;};
+  document.createElement = tag => {
+    const el = createElement(tag);
+    el.focus = () => { document.activeElement = el; };
+    // Messages start outside the measured viewport until a test scrolls them into view.
+    if (tag === "article") el.rect = { top:200, bottom:280, left:0, right:300, width:300, height:80 };
+    return el;
+  };
   const storage = { getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
   let now = 0, timerID = 0;
   const timers = new Map();

@@ -288,11 +288,28 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
    await phone.reload();await phone.locator('#message-121').waitFor();
    await phone.locator('#mention-notice').waitFor({state:'hidden'});
    assert.equal((await readState()).mention_count,0);
-   await page.route('**/v1/human-read/state',route=>route.abort('timedout'));
-   await page.locator('#human-read-notice').waitFor({state:'visible'});
    await page.bringToFront();
+   // An idle conversation need not poll. Reopen it with the clock paused so
+   // the first failed read starts the full minute of silent retries.
+   const now=Date.now();
+   await page.clock.install({time:now});
+   await page.clock.pauseAt(now+60_000);
+   await page.route('**/v1/human-read/state',route=>route.abort('timedout'));
+   const failed=page.waitForEvent('requestfailed',request=>request.url().endsWith('/v1/human-read/state'));
+   await page.reload();
+   await failed;
+   await page.locator('#message-121').waitFor();
+   const notice=page.locator('#human-read-notice');
+   await page.clock.fastForward(59_999);
+   assert.equal(await notice.isVisible(),false,'reading retries stay quiet for a minute');
+   await page.clock.fastForward(1);
+   assert.equal(await notice.isVisible(),true,'persistent reading failure is visible after a minute');
+   await page.clock.resume();
    await page.locator('#message-input').fill('reading failures still allow sending');
-   assert.equal(await page.locator('#send').isEnabled(),true);
+   // Advancing a minute can also expire the update stream's heartbeat.
+   // Wait for actual send readiness while the reading failure persists.
+   await page.locator('#send:enabled').waitFor();
+   assert.equal(await notice.isVisible(),true);
    await page.locator('#send').click();
    await page.getByText('reading failures still allow sending',{exact:true}).waitFor();
    assert.equal(await page.locator('#connection').textContent(),'服务已连接');

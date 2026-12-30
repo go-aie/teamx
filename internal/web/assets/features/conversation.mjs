@@ -9,6 +9,77 @@ import { createMentionPicker } from "../mention-picker.mjs";
 import { createBrowserRetry } from "./local-computer.mjs";
 import { roomEventDisplayText } from "../room-events.mjs";
 
+// Only the supplied actions create interactive controls. Both the owner and
+// the independent reader render display values, never a shared Room state.
+export function messageRow(document, { name, avatar, at, formatDate, renderBody, openAuthor, reply, follow, interactions }) {
+  const row = document.createElement("article");
+  row.className = "message";
+  const authorTag = openAuthor ? '<button class="author" type="button"></button>' : '<span class="author"></span>';
+  const replyTag = reply ? '<button class="reply-button" type="button" aria-label="引用此消息" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg><span>引用</span></button>' : "";
+  // Only static markup goes here. Names and reference labels are plain text.
+  row.innerHTML = `<div class="avatar"></div><div class="message-main">
+    <div class="message-meta">${authorTag}<time></time>${replyTag}</div>
+    <div class="message-content">${follow ? '<button class="message-reference text-button" type="button"></button>' : ''}<div class="message-text"></div>${interactions ? '<div class="message-interactions"></div>' : ''}</div>
+  </div>`;
+  const icon = row.querySelector(".avatar"), author = row.querySelector(".author");
+  renderAvatar(document, icon, avatar);
+  author.textContent = name;
+  if (openAuthor) {
+    for (const control of [author, icon]) {
+      control.setAttribute("aria-label", `查看 ${name} 的详情`);
+      control.setAttribute("aria-controls", "activity-dialog");
+      control.addEventListener("click", () => openAuthor(control));
+    }
+    icon.setAttribute("role", "button");
+    icon.setAttribute("tabindex", "0");
+    icon.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openAuthor(icon); }
+    });
+  }
+  const time = row.querySelector("time");
+  time.dateTime = at;
+  time.textContent = formatDate(at, {hour:"2-digit",minute:"2-digit"});
+  time.title = formatDate(at);
+  if (reply) row.querySelector(".reply-button").addEventListener("click", reply);
+  if (follow) row.querySelector(".message-reference").addEventListener("click", follow);
+  renderBody(row.querySelector(".message-text"));
+  return row;
+}
+
+export function dayDivider(document, days, day, at, formatDate, error) {
+  let divider = days.get(day);
+  if (!divider) {
+    divider = document.createElement("div");
+    divider.className = "day-divider";
+    days.set(day, divider);
+  }
+  divider.textContent = error ? formatDate(at)
+    : `${formatDate(at, {month:"long",day:"numeric"})} ${formatDate(at, {weekday:"short"})}`;
+  return divider;
+}
+
+export function referenceLabel(number, name, text) {
+  return `↳ #${number} ${name}：${text}`;
+}
+
+export function revealRow(target, requestAnimationFrame) {
+  target.scrollIntoView({block:"center"});
+  target.tabIndex = -1;
+  target.focus({preventScroll:true});
+  target.classList.remove("flash");
+  requestAnimationFrame(() => target.classList.add("flash"));
+}
+
+// Measure immediately before insertion so scrolling during a read is respected.
+export function retainScroll(timeline, anchor) {
+  const offset = anchor?.getBoundingClientRect().top;
+  const height = timeline.scrollHeight, scroll = timeline.scrollTop;
+  return () => {
+    if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - offset;
+    else timeline.scrollTop = scroll + timeline.scrollHeight - height;
+  };
+}
+
 // Messages, drafts, mentions and the send/restart lifecycle.
 export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged = () => {}, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI, platformMessages }) {
   const { document, window, requestAnimationFrame, performance, setTimeout, ResizeObserver, renderMessageBody } = env;
@@ -331,11 +402,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.avatarOptions(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
   const messageDay = message => settingsUI.systemTime.day(new Date(message.created_at));
   function dayElement(message, day = messageDay(message)) {
-    let divider = dayNodes.get(day);
-    if (!divider) { divider = document.createElement("div"); divider.className = "day-divider"; dayNodes.set(day, divider); }
-    divider.textContent = settingsUI.systemTime.error ? settingsUI.formatDate(message.created_at)
-      : `${settingsUI.formatDate(message.created_at, {month:"long",day:"numeric"})} ${settingsUI.formatDate(message.created_at, {weekday:"short"})}`;
-    return divider;
+    return dayDivider(document, dayNodes, day, message.created_at, settingsUI.formatDate, settingsUI.systemTime.error);
   }
 
   function rememberMessage(message, cached) {
@@ -353,7 +420,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     // A Lead reminder already hosts the notice it replies to.
     ref.hidden = noticeTarget === element;
     ref.textContent = ref.hidden ? "" : noticeTarget ? "↳ 协作事项" : target
-      ? target.event?.event_type === "collaboration_action_required" ? `↳ 协作事项：${displayText(target)}` : `↳ #${target.seq} ${authorName(target.author,target)}：${displayText(target)}`
+      ? target.event?.event_type === "collaboration_action_required" ? `↳ 协作事项：${displayText(target)}` : referenceLabel(target.seq, authorName(target.author,target), displayText(target))
       : message.reply_to <= state.clearedThrough ? `↳ 引用消息 #${message.reply_to} · 已清空`
         : `↳ 引用消息 #${message.reply_to} · 加载更早消息可查看`;
   }
@@ -454,56 +521,34 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       event.title = settingsUI.formatDate(message.created_at);
       return event;
     }
-    const el = $("message-template").content.firstElementChild.cloneNode(true);
+    const integration = message.author.kind === "integration";
+    const presentation = platformMessages.present(message.source || {provider:message.author.id});
+    const name = authorName(message.author, message);
+    const el = messageRow(document, {
+      name:integration ? presentation.title : name, at:message.created_at, formatDate:settingsUI.formatDate,
+      avatar:{kind:message.author.kind, id:message.author.id, label:presentation.avatarLabel,
+        provider:message.source?.provider || message.author.id, ...roomsUI.avatarOptions(), name},
+      renderBody:node => renderMessageContent(node, message),
+      openAuthor:message.author.kind === "agent" && (opener => {
+        const member = state.members.find(item => item.agent_id === message.author.id && (!message.author_membership_id || item.membership_id === message.author_membership_id));
+        if (member) membersUI.openMemberActivity(member, opener, undefined, {fromConversation:true});
+      }),
+      reply:!interactionID && (() => beginReply(message)),
+      follow:message.reply_to && (() => revealMessage(message.reply_to)),
+      interactions:true,
+    });
     el.id = interactionID ? `platform-interaction-${interactionID}` : `message-${message.seq}`;
     el.classList.toggle("message-history", !animate);
     el.classList.toggle("own", ownMessage(message));
-    const agent = message.author.kind === "agent", integration = message.author.kind === "integration";
     el.classList.toggle("integration", integration);
-    const presentation = platformMessages.present(message.source || {provider:message.author.id});
-    const avatar = el.querySelector(".avatar");
-    renderAvatar(document, avatar, {kind:message.author.kind, id:message.author.id,
-      label:presentation.avatarLabel, provider:message.source?.provider || message.author.id, ...roomsUI.avatarOptions(), name:authorName(message.author,message)});
-    el.querySelector(".author").textContent = integration ? presentation.title : authorName(message.author,message);
-    if (agent) {
-      const author = el.querySelector(".author");
-      const open = opener => {
-        const member = state.members.find(item => item.agent_id === message.author.id && (!message.author_membership_id || item.membership_id === message.author_membership_id));
-        if (member) membersUI.openMemberActivity(member, opener, undefined, {fromConversation:true});
-      };
-      author.disabled = false;
-      author.setAttribute("aria-label", `查看 ${authorName(message.author,message)} 的详情`);
-      author.setAttribute("aria-controls", "activity-dialog");
-      author.addEventListener("click", () => open(author));
-      avatar.setAttribute("role", "button"); avatar.setAttribute("tabindex", "0");
-      avatar.setAttribute("aria-label", `查看 ${authorName(message.author,message)} 的详情`);
-      avatar.setAttribute("aria-controls", "activity-dialog");
-      avatar.addEventListener("click", () => open(avatar));
-      avatar.addEventListener("keydown", event => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(avatar); }
-      });
-    }
-    const text = el.querySelector(".message-text");
-    const ranges = mentionRanges(message.text, operatorNames());
-    renderMessageContent(text, message);
-    el.classList.toggle("mentioned", unreadMention(message.seq) && ranges.length > 0 && !ownMessage(message));
-    const time = el.querySelector("time");
-    time.textContent = settingsUI.formatDate(message.created_at, {hour:"2-digit",minute:"2-digit"});
+    el.classList.toggle("mentioned", unreadMention(message.seq) && mentionRanges(message.text, operatorNames()).length > 0 && !ownMessage(message));
     if (message.plan_tasks) {
       const label = document.createElement("span");
       label.className = "quiet";
       label.textContent = "规划任务";
-      time.after(label);
+      el.querySelector("time").after(label);
     }
-    time.dateTime = message.created_at;
-    time.title = settingsUI.formatDate(message.created_at);
-    if (interactionID) el.querySelector(".reply-button").remove();
-    else el.querySelector(".reply-button").addEventListener("click", () => beginReply(message));
-    if (message.reply_to) {
-      const ref = el.querySelector(".message-reference");
-      renderReference(message,el);
-      ref.addEventListener("click", () => revealMessage(message.reply_to));
-    }
+    if (message.reply_to) renderReference(message, el);
     return el;
   }
 
@@ -551,10 +596,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       const nextDay = settingsUI.systemTime.day(date);
       if (nextDay !== day) {
         day = nextDay;
-        let divider=dayNodes.get(day);
-        if(!divider){divider=document.createElement("div");divider.className="day-divider";dayNodes.set(day,divider);}
-        divider.textContent = settingsUI.systemTime.error ? settingsUI.formatDate(date) : `${settingsUI.formatDate(date, {month:"long",day:"numeric"})} ${settingsUI.formatDate(date, {weekday:"short"})}`;
-        nodes.push(divider);
+        nodes.push(dayElement(message, day));
       }
       let cached=messageNodes.get(message.seq);
       if(!cached){cached={element:messageElement(message, animate),memberNames:memberNamesKey};rememberMessage(message,cached);}
@@ -683,8 +725,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     if (!added.length) throw new Error("历史分页没有前进，请重试。");
     const timeline = $("timeline"), top = timeline.getBoundingClientRect().top;
     const anchor = messageNodes.get(messageOrder[firstVisible(top)])?.element;
-    const offset = anchor?.getBoundingClientRect().top;
-    const height = timeline.scrollHeight, scroll = timeline.scrollTop;
+    const restore = retainScroll(timeline, anchor);
     viewingPaused = true;
     try {
       // Reuse the boundary day's existing divider, moving it before the new
@@ -703,8 +744,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       state.oldest = messageOrder[0];
       // Moving the fixed new-message divider can also change height above us.
       renderDivider();
-      if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - offset;
-      else timeline.scrollTop = scroll + timeline.scrollHeight - height;
+      restore();
       onTimelineChanged();
       finishMessages();
     } finally {
@@ -821,10 +861,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   function revealMessage(seq) {
     const target=collaborationNoticeTargets.get(seq) || messageNodes.get(seq)?.element;
     if (!target) { $("load-history").focus(); return; }
-    target.scrollIntoView({block:"center"});
-    target.tabIndex=-1; target.focus({preventScroll:true});
-    target.classList.remove("flash");
-    requestAnimationFrame(()=>target.classList.add("flash"));
+    revealRow(target, requestAnimationFrame);
   }
 
   function saveDraft() {

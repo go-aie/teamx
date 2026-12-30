@@ -13,11 +13,11 @@ function escapeHTML(text, preserveEntities = false) {
 
 // General message links are absolute web links. Authenticated attachments
 // use a separate, strictly constructed same-origin URL below.
-function webLink(href, label, title) {
+function webLink(href, label, title, shareOrigin) {
   if (!/^https?:\/\//i.test(href) || /[\u0000-\u0020\u007f]/.test(href)) return label;
   try {
     const url = new URL(href);
-    if (!url.hostname) return label;
+    if (!url.hostname || shareOrigin && (url.origin === shareOrigin || !label.replace(/<[^>]*>/g, "").trim())) return label;
     const tooltip = title ? ` title="${escapeHTML(title)}"` : "";
     return `<a href="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer"${tooltip}>${label}</a>`;
   } catch { return label; }
@@ -33,6 +33,7 @@ function linkAttribute(text) {
 }
 
 function imageHTML({ href, text, title, width, height }, options) {
+  if (options.shareOrigin) return '<span class="quiet">图片未分享</span>';
   if (options.workspaceDocument) {
     const current = options.workspaceDocument.path;
     const target = workspaceFileTarget(linkAttribute(href), current.split("/").slice(0,-1).join("/"), current);
@@ -209,6 +210,10 @@ function makeMarkdown(options = {}) {
       },
     },
     renderer: {
+      checkbox(token) {
+        if (options.shareOrigin) return token.checked ? "☑" : "☐";
+        return Renderer.prototype.checkbox.call(this, token);
+      },
       blockquote(token) {
         // Quoted material never borrows the native message's file source.
         const fileLinks = options.workspaceFiles;
@@ -236,7 +241,7 @@ function makeMarkdown(options = {}) {
         }
         const path = options.workspaceFiles && workspaceFilePath(linkAttribute(href));
         if (path) return `<button type="button" class="workspace-file-link" data-file-path="${escapeHTML(path)}"${title ? ` title="${escapeHTML(title)}"` : ""}>${label}</button>`;
-        return webLink(href, label, title);
+        return webLink(href, label, title, options.shareOrigin);
       },
       image({ href, text, title }) {
         return imageHTML({ href, text, title }, options);
@@ -264,7 +269,7 @@ function makeMarkdown(options = {}) {
         if (!/^https?:\/\//i.test(href || "")) return;
         return { type: "inlineHTMLLink", raw: match[0], href, text: match[2], title: attrs.get("title") };
       },
-      renderer({ href, text, title }) { return webLink(href, escapeHTML(text, true), title); },
+      renderer({ href, text, title }) { return webLink(href, escapeHTML(text, true), title, options.shareOrigin); },
     }, {
       name: "inlineHTMLCode", level: "inline",
       start(src) { return src.search(/<code>/i); },

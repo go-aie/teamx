@@ -1,0 +1,68 @@
+.conversation-reader {
+  display:flex;
+  flex-direction:column;
+  height:100dvh;
+  max-height:100%;
+  min-height:0;
+  min-width:0;
+  background:var(--canvas);
+  color:var(--text);
+  --reader-width:960px;
+}
+.reader-header {
+  flex:none;
+  border-bottom:1px solid var(--line);
+  padding:16px max(24px, (100% - var(--reader-width)) / 2 + 24px);
+}
+.reader-title, .reader-range { display:flex; align-items:center; gap:10px; }
+.reader-title h2 {
+  margin:0;
+  min-width:0;
+  font-size:var(--font-title);
+  font-weight:var(--weight-strong);
+  line-height:1.5;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  overflow:hidden;
+}
+.reader-title > span {
+  flex:none;
+  font-size:var(--font-small);
+  color:var(--accent);
+  background:var(--soft);
+  padding:3px 7px;
+  border-radius:5px;
+}
+.reader-title button { margin-left:auto; color:var(--accent); }
+.reader-range { flex-wrap:wrap; gap:2px 20px; margin-top:5px; line-height:1.55; font-variant-numeric:tabular-nums; }
+.reader-warning { margin:8px 0 0; line-height:1.65; }
+.conversation-reader .empty { flex:1; height:auto; min-height:0; overflow:auto; }
+.conversation-reader .empty h2 { font-size:var(--font-body); color:var(--text-secondary); }
+.conversation-reader .timeline { overflow-anchor:none; }
+.reader-messages { max-width:var(--reader-width); margin:auto; padding-bottom:24px; }
+.reader-messages .message-meta { align-items:center; min-height:20px; }
+.reader-messages .message-meta time { opacity:1; }
+.reader-messages .message-reference { overflow-wrap:anywhere; }
+.reader-messages div.message-reference:hover { color:var(--muted); }
+.reader-messages .flash { animation:flash 1.5s ease-out; }
+.reader-long summary { cursor:pointer; color:var(--accent); font-size:var(--font-small); line-height:1.7; }
+.reader-long:not([open]) summary::before { display:none; }
+.reader-long summary span:first-child {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:3;
+  overflow:hidden;
+  margin-bottom:6px;
+  font-size:var(--font-body);
+  color:var(--text);
+  overflow-wrap:anywhere;
+}
+.reader-long[open] summary { margin-bottom:8px; }
+.reader-long[open] summary span:first-child { display:none; }
+@media(max-width:640px) {
+  .reader-header { padding:10px 14px; }
+  .reader-title { gap:6px; }
+  .reader-title h2 { font-size:var(--font-heading); }
+  .reader-title button { padding-inline:6px; min-height:40px; }
+  .reader-long summary { min-height:36px; }
+}

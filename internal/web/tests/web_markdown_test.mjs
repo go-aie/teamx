@@ -478,3 +478,15 @@ test("Room receipt links stay in the current Space and require an exact instance
   opened=null;prevented=false;
   click({ctrlKey:true,preventDefault(){prevented=true;}});assert.equal(opened,null);assert.equal(prevented,false);
 });
+
+test("shared discussions keep local links and tasks as text and isolate explicit external navigation", () => {
+  const html = markdownHTML([
+    "[会话](#room/abc) [工作区](/s/me) [本站](https://team.test/s/room)",
+    '<a href="https://team.test/v1/read">站内</a>',
+    "![远程](https://assets.test/photo) [文档](https://docs.test/) [](https://empty.test/)",
+    "- [x] 已完成", "- [ ] 待处理",
+  ].join("\n"), {shareOrigin:"https://team.test"});
+  for (const label of ["会话", "工作区", "本站", "站内", "图片未分享", "☑", "☐"]) assert.ok(html.includes(label), html);
+  assert.doesNotMatch(html, /<img|<input|<button|team\.test|assets\.test|empty\.test/);
+  assert.deepEqual(html.match(/<a .*?>/g), ['<a href="https://docs.test/" target="_blank" rel="noopener noreferrer">']);
+});

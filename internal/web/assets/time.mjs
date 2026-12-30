@@ -1,9 +1,21 @@
 import { Temporal } from "./vendor/temporal.mjs";
 
+// Omitting the zone uses the reader's local time without loading Space settings.
+export function createDateFormatter(timeZone) {
+  const formatters = new Map();
+  return function format(value, options = {year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}) {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return "时间未获取";
+    const key = JSON.stringify(options);
+    if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat("zh-CN", {hourCycle:"h23", ...options, timeZone}));
+    return formatters.get(key).format(date);
+  };
+}
+
 const unavailable = "系统时区异常";
 export function createSystemTime() {
   let epoch = "", version = 0, zone = "", error = unavailable;
-  const formatters = new Map();
+  let formatDate;
   function update(data) {
     if (data.service_epoch === epoch && data.settings_version < version) return false;
     if (data.service_epoch === epoch && data.settings_version === version && data.time_zone === zone) return false;
@@ -15,18 +27,11 @@ export function createSystemTime() {
       if (!epoch || !Number.isSafeInteger(version) || version < 1 || !zone || zone === "Local") throw new Error();
       new Intl.DateTimeFormat("zh-CN", {timeZone: zone}).format(0);
     } catch { error = "系统时区缺失或当前浏览器不支持，请在设置中检查。"; }
-    formatters.clear();
+    formatDate = createDateFormatter(zone);
     return true;
   }
   function requireZone() { if (error) throw new Error(error); return zone; }
-  function format(value, options = {year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}) {
-    if (error) return unavailable;
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime())) return "时间未获取";
-    const key = JSON.stringify(options);
-    if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat("zh-CN", {hourCycle:"h23", ...options, timeZone:zone}));
-    return formatters.get(key).format(date);
-  }
+  function format(value, options) { return error ? unavailable : formatDate(value, options); }
   function local(value) {
     if (error) return "";
     return Temporal.Instant.from(new Date(value).toISOString()).toZonedDateTimeISO(zone).toPlainDateTime().toString({smallestUnit:"second"});
