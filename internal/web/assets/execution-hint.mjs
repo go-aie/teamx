@@ -93,7 +93,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     row.member = member;
     row.tab = group === "attention" || group === "paused" ? "profile" : "activity";
     const name = compactAgentName(member, state.members), full = agentName(member);
-    renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, roomID:state.info?.room_id, ...avatarOptions()});
+    renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, ...avatarOptions()});
     const stopping = member.execution?.stopping || ["requesting", "settling"].includes(request?.phase);
     const moving = group === "running" && !member.execution?.paused && request?.phase !== "error";
     updateStateIcon(row.icon, {mark:moving ? "run" : markFor(group), moving});
@@ -119,7 +119,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     stackSignature = signature;
     const avatars = model.slice(0,count).map(({member}) => {
       const avatar = document.createElement("span");
-      renderAvatar(document, avatar, {kind:"agent", id:member.agent_id, name:agentName(member), roomID:state.info?.room_id, ...avatarOptions()});
+      renderAvatar(document, avatar, {kind:"agent", id:member.agent_id, name:agentName(member), ...avatarOptions()});
       avatar.title = compactAgentName(member,state.members);
       avatar.dataset.avatarMember = member.membership_id;
       return avatar;

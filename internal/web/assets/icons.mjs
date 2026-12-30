@@ -18,13 +18,28 @@ export function createUserIcon(document) {
   return svg;
 }
 
-// Shared assistant mark for navigation, messages and member details.
-export function createAssistantIcon(document) {
+// Each silhouette shares the same eye geometry, including the classic round avatar.
+const assistantShapes = {
+  circle: "M12 0a12 12 0 1 1 0 24 12 12 0 1 1 0-24",
+  square: "M7 .75h10q6.25 0 6.25 6.25v10q0 6.25-6.25 6.25H7Q.75 23.25.75 17V7Q.75.75 7 .75Z",
+  triangle: "M7.6 3.5Q12-2.9 16.4 3.5L23 15.2Q26.3 22.6 18.2 22.6H5.8Q-2.3 22.6 1 15.2Z",
+  hexagon: "M9.4.9Q12-.5 14.6.9l6.1 3.5q2.1 1.2 2.1 3.7v7.8q0 2.5-2.1 3.7l-6.1 3.5q-2.6 1.4-5.2 0l-6.1-3.5q-2.1-1.2-2.1-3.7V8.1q0-2.5 2.1-3.7Z",
+  drop: "M9.8 1.3Q12-.6 14.2 1.3C18.2 5 22.5 9.4 22.5 13.5a10.5 10.5 0 0 1-21 0C1.5 9.4 5.8 5 9.8 1.3Z",
+  flower: "M12 2.5C18-2.6 26.6 6 21.5 12 26.6 18 18 26.6 12 21.5 6 26.6-2.6 18 2.5 12-2.6 6 6-2.6 12 2.5Z",
+  cloud: "M6.3 21.3C-1.5 21.3-2.2 10.4 4.2 8.7 5.2.1 17.7-.8 19.7 8.2 26.4 10.1 25.6 21.3 17.7 21.3Z",
+  pebble: "M3 6.3C7.7.6 17.3-2.2 20.4 3.6 23.8 9.7 25.1 17.9 19.3 21.4 12.5 25.4 4.3 23.2 1.7 17 0 13 .4 9.4 3 6.3Z"
+};
+
+export function createAssistantIcon(document, icon) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("class", "assistant-icon");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  shape.setAttribute("d", Object.hasOwn(assistantShapes, icon) ? assistantShapes[icon] : assistantShapes.circle);
+  shape.setAttribute("fill", "var(--avatar-background)");
+  svg.append(shape);
   for (const x of [7, 14]) {
     const eye = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     for (const [name, value] of Object.entries({x, y:8, width:3, height:8, rx:1.5})) eye.setAttribute(name, String(value));

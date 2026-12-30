@@ -53,6 +53,7 @@ func TestDirectConversationCreationIsolationAndFrozenRecovery(t *testing.T) {
 		t.Fatal("manager automatically created an assistant")
 	}
 	selection := directSelection("direct-first")
+	selection.Avatar = assistantAvatar{Icon: "flower", Color: "sky"}
 	a := createDirectConversation(t, m, selection)
 	if a.Name != "个人助理" {
 		t.Fatal(a.Name)
@@ -81,9 +82,10 @@ func TestDirectConversationCreationIsolationAndFrozenRecovery(t *testing.T) {
 		t.Fatal("create retry changed receipt or duplicated a room", repeated)
 	}
 	for _, changed := range []roomSelection{
-		{IsDirect: true, AgentRoleID: assistantRoleID, CreateID: selection.CreateID, Name: "different"},
+		directSelection(selection.CreateID),
+		{IsDirect: true, AgentRoleID: assistantRoleID, CreateID: selection.CreateID, Avatar: selection.Avatar, Name: "different"},
 		{TeamID: "sample", CreateID: selection.CreateID},
-		{IsDirect: true, AgentRoleID: "other-role", CreateID: selection.CreateID},
+		{IsDirect: true, AgentRoleID: "other-role", CreateID: selection.CreateID, Avatar: selection.Avatar},
 	} {
 		if _, err := m.create(changed); !errors.Is(err, ErrConflict) {
 			t.Fatal("changed creation parameters did not conflict", changed, err)
@@ -92,8 +94,9 @@ func TestDirectConversationCreationIsolationAndFrozenRecovery(t *testing.T) {
 	// The public catalog discovers roles and type without publishing runtime/instructions.
 	w := managerHTTP(m, "/v1/rooms", nil)
 	var catalog roomsResponse
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog.AgentRoles) != 1 ||
-		!catalog.Rooms[0].IsDirect || catalog.AgentRoles[0].ID != assistantRoleID {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog.AgentRoles) != 1 || len(catalog.Rooms) != 2 ||
+		!catalog.Rooms[0].IsDirect || catalog.AgentRoles[0].ID != assistantRoleID ||
+		catalog.Rooms[0].Avatar != selection.Avatar || catalog.Rooms[1].Avatar != (assistantAvatar{}) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	for _, private := range []string{"instructions", "api_key_env", "binary_path", "offline-test-only"} {
@@ -134,6 +137,9 @@ func TestDirectConversationCreationIsolationAndFrozenRecovery(t *testing.T) {
 func TestDirectConversationRejectsInvalidCreationSources(t *testing.T) {
 	m := directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
 	for _, selection := range []roomSelection{
+		{IsDirect: true, AgentRoleID: assistantRoleID, CreateID: "unknown-icon", Avatar: assistantAvatar{Icon: "unknown", Color: "sage"}},
+		{IsDirect: true, AgentRoleID: assistantRoleID, CreateID: "unknown-color", Avatar: assistantAvatar{Icon: "circle", Color: "unknown"}},
+		{TeamID: "sample", CreateID: "team-avatar", Avatar: assistantAvatar{Icon: "flower", Color: "sage"}},
 		{IsDirect: true, TeamID: "sample", AgentRoleID: assistantRoleID, CreateID: "both-sources"},
 		{IsDirect: true, TeamID: "sample", CreateID: "direct-team"},
 		{IsDirect: true, CreateID: "missing-role"},
@@ -156,6 +162,7 @@ func TestDirectConversationInterruptedCreationKeepsReservedIdentity(t *testing.T
 	root := t.TempDir()
 	m := directTestManager(t, root, testTeamDefinition(t).Runtime)
 	selection := directSelection("interrupted-direct")
+	selection.Avatar = assistantAvatar{Icon: "retired", Color: "blue"}
 	e, err := m.prepare(selection)
 	if err != nil {
 		t.Fatal(err)

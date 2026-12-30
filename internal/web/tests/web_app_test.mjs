@@ -4367,12 +4367,35 @@ test("new direct creation uses a role without a team or seeded human task",async
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
   assert.equal(ui.el("create-team-fields").hidden,true);assert.equal(ui.el("team").required,false);
   assert.equal(ui.el("create-name-label").textContent,"助理名称");
+  const name=ui.el("new-room-name"),create=ui.el("create-room");
+  assert.ok(name.required && ui.el("create-name-optional").hidden);
+  assert.ok(ui.el("create-name-heading").classList.contains("sr-only"));
+  assert.equal(name.placeholder,"给助理起个名字");
+  assert.ok(create.disabled);
+  assert.equal(ui.el("avatar-picker").hidden,true);
+  assert.equal(ui.el("edit-avatar").hidden,false);
+  await ui.el("edit-avatar").emit("click");
+  assert.equal(ui.el("avatar-picker").hidden,false);
+  const choose = (group, value) => ui.el(group).querySelectorAll("input").find(input=>input.value===value).emit("change");
+  await choose("avatar-icons", "cloud");
+  await choose("avatar-colors", "rose");
+  await ui.refresh();
+  await ui.el("collapse-avatar-picker").emit("click");
+  assert.equal(ui.el("avatar-picker").hidden,true);
+  assert.equal(ui.el("avatar-preview").dataset.avatarTone,"rose");
   assert.equal(ui.el("create-room-description").hidden,true);
   assert.equal(ui.el("create-room").textContent,"创建并启用");
   assert.equal(ui.el("create-execution").hidden,true);
-  assert.equal(ui.el("create-room").disabled,false);ui.el("new-room-name").value="独立助理";
+  name.value="　 ";await name.emit("input");
+  assert.ok(create.disabled);
+  await ui.el("create-form").emit("submit");
+  assert.equal(api.calls.some(call=>call.path==="/v1/rooms/create"),false);
+  name.value="  独立助理  ";await name.emit("input");
+  assert.equal(create.disabled,false);
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
+  assert.equal(request.name,"独立助理");
+  assert.deepEqual(request.avatar,{icon:"cloud",color:"rose"});
   assert.equal(request.is_direct,true);assert.equal(request.agent_role_id,"assistant");assert.equal(request.team_id,undefined);
   assert.equal(ui.el("message-input").value,"");assert.equal(api.calls.some(call=>call.path==="/v1/send"),false);
   assert.equal(ui.el("conversation-filter-label").textContent,"全部");
@@ -4382,6 +4405,7 @@ test("new direct creation uses a role without a team or seeded human task",async
 
 test("room assistant search and refresh preserve unchanged selections and submit remaining sources in list order",async()=>{
   const rooms=Array.from({length:7},(_,i)=>({...makeRoom("Helper-"+i),is_direct:true}));
+  rooms[0].avatar={icon:"hexagon",color:"slate"};
   const choices=rooms.map(({name,room_id,room_instance})=>({name,source:{room_id,room_instance},destination:"内置助理"}));
   const api=server(rooms);
   let count=6;
@@ -4389,7 +4413,12 @@ test("room assistant search and refresh preserve unchanged selections and submit
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
   const panel=ui.el("assistant-search-panel"),search=ui.el("assistant-search"),selected=ui.el("selected-assistants");
+  assert.equal(ui.el("new-room-name").required,false);
+  assert.equal(ui.el("create-name-heading").classList.contains("sr-only"),false);
+  assert.equal(ui.el("create-name-optional").hidden,false);
   assert.ok(panel.hidden && selected.hidden);
+  assert.equal(ui.el("avatar-picker").hidden,true);
+  assert.equal(ui.el("assistant-list").children[0].children[1].dataset.avatarTone,"slate");
   count=7;await ui.el("assistant-refresh").emit("click");
   assert.equal(panel.hidden,false);
   const rows=ui.el("assistant-list").children;
@@ -4474,7 +4503,8 @@ test("external only first use offers pairing before the first device is online",
   const ui=await launch(api);
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");await settle();
   assert.equal(ui.el("direct-backend").value,"codex");
-  assert.ok(ui.el("direct-options").hidden && !ui.el("direct-remote").hidden);
+  assert.equal(ui.el("create-execution").hidden,true);
+  ui.el("new-room-name").value="设备助理";await ui.el("new-room-name").emit("input");
   assert.ok(ui.el("direct-backend").disabled && ui.el("create-room").disabled);
   assert.equal(ui.el("direct-remote").hidden,false);
   assert.equal(ui.el("direct-manage").disabled,false);
@@ -4495,7 +4525,9 @@ test("remote direct creation keeps only usable selections and refreshes model an
   await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");
   const backend=ui.el("direct-backend"),select=ui.el("direct-device"),create=ui.el("create-room");
   assert.equal(backend.value,"dsh");
-  assert.equal(ui.el("direct-options").open,false);
+  assert.equal(ui.el("create-execution").hidden,false);
+  assert.equal(ui.el("create-execution").open,false);
+  ui.el("create-execution").open=true;
   assert.equal(create.textContent,"创建并启用");
   backend.value="codex";await backend.emit("change");await settle();
   assert.equal(create.textContent,"创建并进入");
@@ -4515,6 +4547,7 @@ test("remote direct creation keeps only usable selections and refreshes model an
   list={devices:[legacy,{...device,ID:"c".repeat(64),Name:"办公电脑",Online:false},device,
     {...device,ID:"d".repeat(64),Name:"办公电脑",Revoked:true,Authorized:false}]};
   finish(list);await pending;
+  assert.equal(ui.el("create-execution").open,true);
   assert.equal(refresh.getAttribute("aria-busy"),"false");
   assert.equal(hint.hidden,true);
   assert.deepEqual(select.children.slice(1).map(o=>o.disabled),[false,true,true]);
@@ -4529,6 +4562,8 @@ test("remote direct creation keeps only usable selections and refreshes model an
   assert.equal(ui.el("direct-sends-option").hidden,false);
   assert.equal(ui.el("direct-sends").checked,false);
   ui.el("direct-sends").checked=true;
+  assert.ok(create.disabled);
+  ui.el("new-room-name").value="设备助理";await ui.el("new-room-name").emit("input");
   assert.equal(create.disabled,false);
   device.Used=0;
   const reload=refresh.emit("click");
@@ -4593,6 +4628,7 @@ test("remote direct creation keeps only usable selections and refreshes model an
   await ui.el("create-form").emit("submit");await settle();
   const request=api.calls.find(call=>call.path==="/v1/rooms/create").data;
   assert.deepEqual(request.member_choice,choice);
+  assert.deepEqual(request.avatar,{icon:"circle",color:ui.el("avatar-preview").dataset.avatarTone});
   assert.equal(request.is_direct,true);assert.equal(request.member_device,device.ID);assert.equal(request.member_reads,true);assert.equal(request.member_sends,true);assert.equal(request.team_id,undefined);
 });
 
@@ -4647,22 +4683,26 @@ test("catalog distinguishes rooms from private chats and keeps the room color ac
 test("private avatars use stable conversation colors across the list, messages and member details", async () => {
   const rooms=Array.from({length:5},(_,i)=>({...makeRoom(`助理 ${i}`,`dm-${i}`),is_direct:true,members:[{id:"assistant"}]}));
   const defaultRoom={...makeRoom("个人助理","default-dm"),is_direct:true,members:[{id:"assistant"}]};
-  const api=server([defaultRoom,...rooms]);
+  const custom={...makeRoom("小花","custom-dm"),is_direct:true,avatar:{icon:"flower",color:"coral"},members:[{id:"assistant"}]};
+  const api=server([defaultRoom,custom,...rooms]);
   api.catalog.default_assistant={status:"completed",room_id:defaultRoom.room_id,room_instance:defaultRoom.room_instance};
   api.hook=path=>path==="/v1/member/list" ? {members:[{agent_id:"assistant",membership_id:"member-assistant",status:"paused",runner:{profile:"runtime"}}]} : undefined;
-  for (const room of [defaultRoom,...rooms]) api.history.set(room.room_id,[{...message(1,"你好"),author:{kind:"agent",id:"assistant"}}]);
+  for (const room of [defaultRoom,custom,...rooms]) api.history.set(room.room_id,[{...message(1,"你好"),author:{kind:"agent",id:"assistant"}}]);
   const ui=await launch(api);
   const image=room=>ui.el("room-list").children.find(row=>row.dataset.roomKey===JSON.stringify([room.room_id,room.room_instance])).children[0].children.find(el=>el.className==="room-avatar").children[0];
   const tones=rooms.map(room=>image(room).dataset.avatarTone);
   assert.equal(new Set(tones).size,5,"repeated assistant IDs must not collapse to one color");
   assert.equal(image(defaultRoom).dataset.avatarTone,"assistant");
-  for (const room of [defaultRoom,...rooms]) {
+  assert.equal(image(custom).dataset.avatarTone,"coral");
+  for (const room of [defaultRoom,custom,...rooms]) {
     await ui.select(room.name);
     const tone=image(room).dataset.avatarTone;
     const messageAvatar=ui.el("messages").children.find(el=>el.id==="message-1").querySelector(".avatar");
     await ui.el("members").children[0].querySelector(".member-summary").emit("click");await settle();
     for (const avatar of [image(room),messageAvatar,ui.el("activity-avatar"),ui.el("members").children[0].querySelector(".avatar")]) {
       assert.equal(avatar.dataset.avatarTone,tone);
+      assert.equal(avatar.querySelectorAll("rect").length,2);
+      assert.equal(avatar.querySelectorAll("path")[0].getAttribute("d"),image(room).querySelectorAll("path")[0].getAttribute("d"));
       assert.equal(avatar.classList.contains("direct-avatar"),true);
     }
   }

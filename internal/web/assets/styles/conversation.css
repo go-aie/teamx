@@ -136,11 +136,19 @@
 .agent-avatar[data-avatar-tone="amber"] { --avatar-background:#875219; }
 .agent-avatar[data-avatar-tone="cyan"] { --avatar-background:#266279; }
 .agent-avatar[data-avatar-tone="assistant"] { --avatar-background:#4f6fa8; }
-.direct-avatar[data-avatar-tone="sage"] { --avatar-background:#587d6b; }
-.direct-avatar[data-avatar-tone="blue"] { --avatar-background:#596eaa; }
-.direct-avatar[data-avatar-tone="violet"] { --avatar-background:#7c68a0; }
-.direct-avatar[data-avatar-tone="amber"] { --avatar-background:#ac774b; }
-.direct-avatar[data-avatar-tone="cyan"] { --avatar-background:#4e8192; }
+.direct-avatar:has(> .assistant-icon) { border:0; border-radius:var(--radius-control); background:transparent; overflow:visible; }
+.direct-avatar[data-avatar-tone="slate"] { --avatar-background:#303542; }
+.direct-avatar[data-avatar-tone="amber"] { --avatar-background:#965c3d; }
+.direct-avatar[data-avatar-tone="coral"] { --avatar-background:#e2403d; }
+.direct-avatar[data-avatar-tone="orange"] { --avatar-background:#e6650b; }
+.direct-avatar[data-avatar-tone="gold"] { --avatar-background:#bb8c00; }
+.direct-avatar[data-avatar-tone="grass"] { --avatar-background:#6a9b1b; }
+.direct-avatar[data-avatar-tone="sage"] { --avatar-background:#19764d; }
+.direct-avatar[data-avatar-tone="cyan"] { --avatar-background:#0a9d98; }
+.direct-avatar[data-avatar-tone="sky"] { --avatar-background:#258eef; }
+.direct-avatar[data-avatar-tone="blue"] { --avatar-background:#4655bd; }
+.direct-avatar[data-avatar-tone="violet"] { --avatar-background:#9050d1; }
+.direct-avatar[data-avatar-tone="rose"] { --avatar-background:#d23984; }
 .integration-avatar { --avatar-background:#e5eaf1; --avatar-border:#c9d1dc; --avatar-color:#4e5d73; }
 .message-main {
   min-width:0;

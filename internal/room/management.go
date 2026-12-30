@@ -68,8 +68,9 @@ type collaborationSummary struct {
 	Root          taskapi.TaskRef `json:"root"`
 }
 type roomRuntimeSummary struct {
-	RosterVersion   uint64 `json:"roster_version,omitempty"`
-	RemovalPending  bool   `json:"removal_pending,omitempty"`
+	Avatar          assistantAvatar `json:"avatar,omitzero"`
+	RosterVersion   uint64          `json:"roster_version,omitempty"`
+	RemovalPending  bool            `json:"removal_pending,omitempty"`
 	selection       roomSelection
 	MemberMaterials bool                       `json:"member_materials,omitempty"`
 	RemoteCodex     bool                       `json:"remote_codex,omitempty"`
@@ -129,7 +130,14 @@ type roomMemberTarget struct {
 	Device  string       `json:"device,omitempty"`
 }
 
+// The avatar belongs to the private conversation, independent of its runner.
+type assistantAvatar struct {
+	Icon  string `json:"icon"`
+	Color string `json:"color"`
+}
+
 type roomSelection struct {
+	Avatar       assistantAvatar     `json:"avatar,omitzero"`
 	MemberChoice remoteChoice        `json:"member_choice,omitzero"`
 	Group        *roomGroupSelection `json:"group,omitempty"`
 	// Frozen by the server at initial creation, never selected by the client.
@@ -713,6 +721,12 @@ func (m *roomManager) createPreparedRoom(selection roomSelection, prepare func(r
 		break
 	}
 	if at == -1 {
+		// Retiring a design must not block catalog recovery or replay of an existing create.
+		if a := selection.Avatar; a != (assistantAvatar{}) &&
+			(!slices.Contains([]string{"circle", "square", "triangle", "hexagon", "drop", "flower", "cloud", "pebble"}, a.Icon) ||
+				!slices.Contains([]string{"slate", "amber", "coral", "orange", "gold", "grass", "sage", "cyan", "sky", "blue", "violet", "rose"}, a.Color)) {
+			return roomSummary{}, invalidField("avatar", "该头像或颜色不可用，请刷新后重新选择。")
+		}
 		if selection.MemberTextOnly {
 			return roomSummary{}, invalidField("member_text_only", "创建选项已更新，请刷新后重新创建私信。")
 		}

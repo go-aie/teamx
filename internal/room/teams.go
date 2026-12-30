@@ -415,6 +415,9 @@ func newRoomEntry(selection roomSelection, id, instance, name string) roomIndexE
 }
 
 func validSelection(s roomSelection) bool {
+	if a := s.Avatar; a != (assistantAvatar{}) && (!s.IsDirect || s.CreateID == defaultAssistantCreateID || !teamIdentifier(a.Icon) || !teamIdentifier(a.Color)) {
+		return false
+	}
 	if s.MemberMaterials && s.MemberTextOnly || s.UnifiedDM && !s.MemberMaterials {
 		return false
 	}

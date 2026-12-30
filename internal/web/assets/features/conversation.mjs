@@ -311,7 +311,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   const messageNodes = new Map(), dayNodes = new Map(), references = new Map(), interactionNodes = new Map(), collaborationNoticeTargets = new Map();
   let renderedKey = null, messageOrder = [];
   const renderingKey = () => JSON.stringify([state.members.map(m => [m.agent_id,m.membership_id,agentName(m)]),
-    state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.isDefaultAssistant(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
+    state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.avatarOptions(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
   const messageDay = message => settingsUI.systemTime.day(new Date(message.created_at));
   function dayElement(message, day = messageDay(message)) {
     let divider = dayNodes.get(day);
@@ -446,7 +446,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     const presentation = platformMessages.present(message.source || {provider:message.author.id});
     const avatar = el.querySelector(".avatar");
     renderAvatar(document, avatar, {kind:message.author.kind, id:message.author.id,
-      label:presentation.avatarLabel, provider:message.source?.provider || message.author.id, roomID:state.info?.room_id, direct:roomsUI.isDirect(), defaultAssistant:roomsUI.isDefaultAssistant(), name:authorName(message.author,message)});
+      label:presentation.avatarLabel, provider:message.source?.provider || message.author.id, ...roomsUI.avatarOptions(), name:authorName(message.author,message)});
     el.querySelector(".author").textContent = integration ? presentation.title : authorName(message.author,message);
     if (agent) {
       const author = el.querySelector(".author");
@@ -554,7 +554,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       el.classList.toggle("own", own);
       if (message.author.kind !== "integration") el.querySelector(".author").textContent = authorName(message.author,message);
       if(message.author.kind==="agent")for(const selector of [".avatar",".author"])el.querySelector(selector).setAttribute("aria-label",`查看 ${authorName(message.author,message)} 的详情`);
-      if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
+      if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),...roomsUI.avatarOptions()});
       if (cached.memberNames !== memberNamesKey) {
         if (message.author.kind === "integration") {
           const presentation = platformMessages.present(message.source || {provider:message.author.id});
@@ -1054,7 +1054,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       }
       if(row.key!==key) {
         row.element.querySelector(".author").textContent=authorName(message.author,message);
-        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),roomID:state.info?.room_id,direct:roomsUI.isDirect(),defaultAssistant:roomsUI.isDefaultAssistant()});
+        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),...roomsUI.avatarOptions()});
         const clock=row.element.querySelector("time");clock.textContent=settingsUI.formatDate(entry.createdAt,{hour:"2-digit",minute:"2-digit"});clock.title=settingsUI.formatDate(entry.createdAt);row.key=key;
       }
       visible.add(entry.id);hosts.set(entry.id,row.element.querySelector(".message-interactions"));
