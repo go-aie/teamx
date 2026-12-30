@@ -862,7 +862,7 @@ func TestAccessSessionRenewalTemporaryGraceSurvivesRestartWithoutExtension(t *te
 			t.Fatal("navigation lost automatic recovery", path, w.Code, w.Body.String())
 		}
 	}
-	for _, asset := range []string{"/ui/authentication-recovery.mjs", "/ui/session.mjs", "/ui/access.css"} {
+	for _, asset := range []string{"/ui/authentication-recovery.mjs", "/ui/session.mjs", "/ui/access.css", "/ui/styles/theme.css", "/ui/theme.js"} {
 		if w := hostedRequest(s, asset, nil, cookie, ""); w.Code != 200 {
 			t.Fatal("recovery dependency requires unavailable authentication", asset, w.Code)
 		}

@@ -9,7 +9,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   createGitLabApplicationForm({env,root:$("gitlab-setup")});
 
   const managedApplication = () => spaceCapabilities().gitlab_application_management === false || sourceState.gitlabSetup?.managed_application === true;
-  let serviceApplications = [];
+  let serviceApplications = null;
   const returnKey="teamx.gitlab-authorization";
   function clearSavedAuthorization() {try{runtime.storage?.removeItem(returnKey);}catch{}}
   function saveAuthorization(auth) {
@@ -47,6 +47,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   function renderGitLabReuse() {
     const prepared=sourceState.gitlabSetup, status=prepared?.status, creating=!connectionsUI.platforms.selected;
     $("gitlab-reuse").hidden=(!creating && status!=="application_incompatible") || !prepared || connectionsUI.connectionIsProfile() || connectionsUI.connectionIsRepository();
+    $("gitlab-reuse").dataset.kind=status==="application_incompatible" ? "warning" : "status";
     const candidates=prepared?.applications || [], compatible=candidates.filter(c=>c.callback_compatible && !c.missing_scopes?.length);
     const missingScopes=[...new Set(candidates.flatMap(c=>c.missing_scopes || []))];
     const reason=[candidates.some(c=>!c.callback_compatible) ? "回调地址不匹配" : "",missingScopes.length ? `缺少权限 ${missingScopes.join(" + ")}` : ""].filter(Boolean).join("；") || "GitLab 应用配置不兼容";
@@ -107,15 +108,18 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
     $("gitlab-initial-hint").hidden=hasApp;
     if (!hasApp && !sourceState.gitlabSetup) $("gitlab-setup").hidden=false;
     renderGitLabReuse();onboardingUI.renderOnboarding();
-    $("gitlab-service-application-row").hidden=!managedApplication() || serviceApplications.length<2 || !!item;
-    if (managedApplication()) $("connection-url-row").hidden=!item && serviceApplications.length!==1;
+    const applicationCount=serviceApplications?.length;
+    $("gitlab-service-application-row").hidden=!managedApplication() || (applicationCount ?? 0)<2 || !!item;
     if (managedApplication()) {
+      $("connection-url-row").hidden=!item && applicationCount!==1;
       for (const id of ["gitlab-app-config-row","gitlab-setup","gitlab-client-fields","gitlab-edit-application","gitlab-edit-cancel","gitlab-repair-application"]) $(id).hidden=true;
       if (spaceCapabilities().managed_repositories === false) { $("gitlab-scope-write-repository").checked=false; $("gitlab-scope-write-repository").disabled=true; }
       $("connection-url").readOnly=true;
       const ready=sourceState.gitlabSetup?.status === "ready";
       $("gitlab-login").hidden=!ready || pending;
-      $("gitlab-reuse").hidden=!!item;
+      // Only a completed, empty lookup means there is no application to select.
+      $("gitlab-reuse").hidden=!!item || (!sourceState.gitlabSetup && applicationCount!==0);
+      $("gitlab-reuse").dataset.kind=ready ? "status" : "warning";
       $("gitlab-reuse-summary").textContent=ready ? "使用服务提供的 GitLab 应用，请授权本人的账号。" : "此 GitLab 暂未接入，请联系管理员配置应用。";
     }
     renderGitLabSave();
@@ -421,7 +425,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
   function clearSecret() { $("gitlab-client-secret").value = ""; }
   function resetForm(item = null) {
     resetApplicationEditor(); gitlabSetupFeedback(); clearSecret();
-    const p = connectionsUI.platforms;
+    serviceApplications=null;
     sourceState.gitlabSetup=null; sourceState.gitlabEditingImportID=null; sourceState.gitlabApplicationID="";
     $("gitlab-compatibility-details").open=false;
     $("gitlab-advanced").open=!item?.authorization_status;
@@ -452,7 +456,7 @@ export function createGitLabConnection({ env, connectionsUI, runtime, settingsUI
 
   function mount() {
     $("gitlab-service-application").addEventListener("change",async()=>{
-      const app=serviceApplications.find(a=>a.application_id===$("gitlab-service-application").value);
+      const app=serviceApplications?.find(a=>a.application_id===$("gitlab-service-application").value);
       $("connection-url").value=app?.origin || "";sourceState.gitlabApplicationID=app?.application_id || "";
       sourceState.gitlabSetup=null;
       if (app) await discoverGitLabSetup(); else renderGitLabAccount();

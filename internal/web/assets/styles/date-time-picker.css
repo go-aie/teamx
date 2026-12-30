@@ -2,7 +2,7 @@
 .date-time-field > .field-control { padding-right:38px; font-variant-numeric:tabular-nums; }
 .date-time-toggle { position:absolute; right:2px; top:2px; bottom:2px; display:flex; align-items:center; justify-content:center; width:32px; border:0; border-radius:4px; background:transparent; color:var(--muted); }
 .date-time-toggle svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
-.date-time-toggle:hover,.date-time-toggle[aria-expanded="true"] { background:var(--soft); color:var(--accent); }
+.date-time-toggle:hover,.date-time-toggle[aria-expanded="true"] { background:var(--surface-hover); color:var(--text); }
 .date-time-field:has(> input:disabled) > .date-time-toggle { pointer-events:none; color:var(--faint); }
 .date-time-toggle:focus-visible,.date-time-picker button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
 .date-time-picker { position:fixed; inset:auto; margin:0; width:304px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); overflow:auto; padding:12px; z-index:100; font-size:var(--font-body); font-weight:400; }
@@ -26,11 +26,11 @@
 .date-time-day[data-in-range="true"]:nth-child(7n) { border-radius:0 6px 6px 0; }
 .date-time-day:hover:not(:disabled) > span { background:var(--surface-hover); }
 .date-time-day[aria-current="date"] > span { box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent); }
-.date-time-day[aria-pressed="true"] > span,.date-time-day[aria-pressed="true"]:hover > span { background:var(--accent); color:white; font-weight:var(--weight-strong); }
+.date-time-day[aria-pressed="true"] > span,.date-time-day[aria-pressed="true"]:hover > span { background:var(--accent-fill); color:white; font-weight:var(--weight-strong); }
 .date-time-grid[data-level="months"],.date-time-grid[data-level="years"] { grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(4,60px); }
 .date-time-choice { border:0; border-radius:6px; background:transparent; color:var(--text); padding:6px; }
 .date-time-choice:hover:not(:disabled) { background:var(--surface-hover); }
-.date-time-choice[aria-pressed="true"] { background:var(--soft); color:var(--accent); font-weight:var(--weight-strong); }
+.date-time-choice[aria-pressed="true"] { background:var(--selected-surface); color:var(--selected-text); font-weight:var(--weight-strong); }
 .date-time-clock { display:flex; justify-content:space-between; align-items:center; padding-top:10px; gap:10px; }
 #date-time-calendar:not([hidden]) ~ .date-time-clock { border-top:1px solid var(--line); margin-top:8px; }
 .date-time-clock > span { color:var(--muted); font-size:var(--font-small); }

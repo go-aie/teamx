@@ -44,6 +44,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   await openMemberDetails();
   // A cold page holds member readiness while the private settings stay open.
   const cold=await context.newPage();let releaseMembers;
+  await cold.emulateMedia({colorScheme:'light'});
   const membersReady=new Promise(resolve=>{releaseMembers=resolve;});
   await cold.route('**/v1/member/list',async route=>{await membersReady;await route.fallback();});
   await cold.addInitScript(()=>sessionStorage.setItem('teamx.room-panels',JSON.stringify({members:true})));
@@ -57,9 +58,28 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   releaseMembers();await cold.locator('#agent-controls').waitFor();
   assert.equal(await cold.locator('#direct-settings-loading').isVisible(),false);
   assert.equal(await cold.locator('#activity-title').innerText(),'设置');
+  await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();await page.locator('#settings-tab-general').click();
+  // A manual choice applies across tabs. Following the system uses each window's own preference.
+  const theme=page.getByRole('group',{name:'主题',exact:true});
+  const choice=name=>theme.getByRole('radio',{name,exact:true});
+  const expectScheme=(tab,scheme)=>tab.waitForFunction(value=>getComputedStyle(document.documentElement).colorScheme===value,scheme);
+  assert.equal(await choice('跟随系统').isChecked(),true);
+  await page.emulateMedia({colorScheme:'dark'});await expectScheme(page,'dark');
+  // Sample the first frame, before a slow assertion could mask a color transition.
+  await theme.evaluate(group=>{
+   group.addEventListener('change',()=>{
+    window.themeTransitions=new Promise(resolve=>requestAnimationFrame(()=>{
+     resolve(document.getAnimations().filter(a=>a.playState==='running' && a.transitionProperty?.endsWith('color')).map(a=>a.transitionProperty));
+    }));
+   },{once:true});
+  });
+  await choice('浅色').check();await expectScheme(page,'light');
+  assert.deepEqual(await page.evaluate(()=>window.themeTransitions),[]);
+  await choice('浅色').press('ArrowRight');await expectScheme(cold,'dark');
+  assert.equal(await choice('深色').isChecked(),true);
+  await choice('跟随系统').check();await expectScheme(cold,'light');await expectScheme(page,'dark');
   await cold.close();
   // Escape dismisses a nested picker before its parent settings dialog.
-  await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();await page.locator('#settings-tab-general').click();
   await page.locator('#timezone-picker-toggle').click();await page.keyboard.press('Escape');
   assert.equal(await page.locator('#settings-dialog').evaluate(el=>el.open),true);
   assert.equal(await page.locator('#timezone-options').isVisible(),false);

@@ -131,7 +131,6 @@
   .settings-navigation button { flex:1; justify-content:center; min-height:var(--button-height); padding:6px 8px; }
   .settings-dialog .general-settings,.settings-dialog .access-settings { padding-top:16px; }
   .general-settings h3,.access-settings h3 { margin-bottom:16px; }
-  .general-settings .user-name-form { margin-bottom:16px; padding-bottom:16px; }
   .user-name-actions,.timezone-actions { gap:8px; margin-top:12px; }
   .timezone-save-actions { gap:8px; }
   .access-settings form { gap:16px; }

@@ -18,7 +18,7 @@
 }
 @keyframes flash {
   from {
-    background:#e8f2df;
+    background:var(--soft);
   }
   to {
     background:transparent;

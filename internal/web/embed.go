@@ -156,7 +156,9 @@ import "embed"
 //go:embed assets/styles/scion.css
 //go:embed assets/styles/settings.css
 //go:embed assets/styles/spaces.css
+//go:embed assets/styles/theme.css
 //go:embed assets/styles/workspace.css
+//go:embed assets/theme.js
 //go:embed assets/time.mjs
 //go:embed assets/tooltips.mjs
 //go:embed assets/updates.mjs

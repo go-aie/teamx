@@ -58,7 +58,7 @@
   .mobile-primary-navigation svg { width:26px; height:26px; fill:transparent; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; transition:fill var(--motion-fast); }
   .mobile-tab-icon { position:relative; display:flex; }
   .mobile-tab-icon .navigation-unread { position:absolute; top:-4px; left:18px; }
-  .mobile-primary-navigation button[aria-current="page"] { color:var(--accent); font-weight:600; }
+  .mobile-primary-navigation button[aria-current="page"] { color:var(--selected-text); font-weight:600; }
   .mobile-primary-navigation button[aria-current="page"] svg { fill:currentColor; }
   .settings-dialog {
     width:100%; max-width:none; height:var(--app-height,100dvh); max-height:var(--app-height,100dvh);

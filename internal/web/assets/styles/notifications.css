@@ -8,7 +8,7 @@
 .notification-source-issue { grid-column:1 / -1; margin:0 0 8px 36px; color:var(--danger); font-size:var(--font-small); line-height:1.6; }
 .notification-switch { appearance:none; flex:none; position:relative; width:28px; height:16px; margin:0; border:1px solid var(--line-strong); border-radius:var(--radius-menu); background:var(--line-strong); cursor:pointer; transition:background-color var(--motion-fast),border-color var(--motion-fast); }
 .notification-switch::before { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:white; transition:transform var(--motion-fast); }
-.notification-switch:checked { background:var(--accent); border-color:var(--accent); }
+.notification-switch:checked { background:var(--accent-fill); border-color:var(--accent-fill); }
 .notification-switch:checked::before { transform:translateX(12px); }
 .notification-switch:focus-visible { outline: 2px solid var(--focus); outline-offset:3px; }
 .notification-switch:disabled { opacity:.45; cursor:wait; }
@@ -149,7 +149,7 @@
 .notification-filter-row { display:grid; grid-template-columns:84px minmax(0,1fr); align-items:center; gap:10px; margin-top:14px; }
 .notification-body .notification-filter-row > label { margin:0; }
 .notification-body .notification-help { margin:12px 0; }
-.notification-cost-warning { margin:12px 0; padding:10px 12px; border-left:3px solid #b67718; background:var(--warning-soft); color:var(--warning); font-size:var(--font-body); line-height:1.6; overflow-wrap:anywhere; }
+.notification-cost-warning { margin:12px 0; padding:10px 12px; box-shadow:var(--warning-edge); background:var(--notice-surface); color:var(--text); font-size:var(--font-body); line-height:1.6; overflow-wrap:anywhere; }
 .notification-body .notification-help > summary { min-height:var(--control-height); font-size:var(--font-small); }
 .notification-body .notification-advanced { margin:14px 0 0; padding-top:10px; }
 .notification-body .notification-advanced > summary,.notification-body .gitlab-events-records > summary { min-height:var(--control-height); margin:0; font-size:var(--font-small); }

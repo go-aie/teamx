@@ -41,7 +41,7 @@
 .gmail-label-toolbar[hidden] { display:none; }
 .gmail-label-toolbar .gmail-label-action { margin:0; width:36px; height:36px; min-height:36px; padding:0; color:var(--muted); }
 .gmail-label-refresh .navigation-icon { width:16px; height:16px; }
-.gmail-label-action:hover:not(:disabled) { color:var(--accent); background:var(--surface-hover); }
+.gmail-label-action:hover:not(:disabled) { color:var(--text); background:var(--surface-hover); }
 .gmail-label-card-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
 .gmail-label-card-heading > strong { min-width:0; }
 .gmail-label-groups { display:grid; gap:16px; }

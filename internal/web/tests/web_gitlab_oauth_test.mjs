@@ -63,6 +63,7 @@ test("GitLab reauthorization keeps saved scopes and displays incompatible callba
  assert.equal(api.calls.find(c=>c.path.endsWith("/gitlab/prepare")).body.scopes,undefined);
  assert.equal(ui.el("gitlab-scope-write-repository").checked,false);
  assert.equal(ui.el("gitlab-reuse").hidden,false);
+ assert.equal(ui.el("gitlab-reuse").dataset.kind,"warning");
  assert.equal(ui.el("gitlab-repair-application").hidden,false);
  assert.equal(ui.el("gitlab-repair-application").disabled,false);
  assert.equal(ui.el("gitlab-edit-application").hidden,true);
@@ -85,6 +86,7 @@ test("GitLab reauthorization keeps saved scopes and displays incompatible callba
  assert.equal(api.calls.some(c=>c.path.endsWith("/gitlab/initialize")),false);
  await ui.el("connection-auth-confirm").emit("click");
  assert.equal(ui.el("gitlab-reuse").hidden,true);
+ assert.equal(ui.el("gitlab-reuse").dataset.kind,"status");
  assert.equal(ui.el("gitlab-setup").hidden,false);
 });
 

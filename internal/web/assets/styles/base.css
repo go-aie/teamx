@@ -4,35 +4,6 @@
   background:var(--surface-muted);
   font-size:14px;
   font-synthesis:none;
-  /* Neutral surfaces establish structure; green distinguishes conversation context. */
-  --text:#22272e;
-  --text-secondary:#4e5969;
-  --muted:#626c78;
-  --faint:#707b87;
-  --line:#e5e8ec;
-  --line-strong:#c8ced5;
-  --divider:#dfe4e9;
-  --accent:#315f4b;
-  --accent-hover:#254e3b;
-  --soft:#e3f1e9;
-  --surface:#fff;
-  --surface-muted:#f4f6f8;
-  --surface-subtle:#f8f9fa;
-  --surface-hover:#edf0f3;
-  --canvas:#fff;
-  --conversation-selected:#e2f0e8;
-  --message-surface:#f3f5f7;
-  --message-own-surface:#e8f4ec;
-  --code-surface:var(--surface-muted);
-  --danger:#a3463c;
-  --danger-hover:#88392f;
-  --danger-soft:#fcf0ee;
-  --notification:#d63e45;
-  --warning:#85601e;
-  --warning-soft:#faf3e5;
-  --field-border:#c4c9d1;
-  --focus:#588d6e;
-  --focus-ring:0 0 0 3px #e8f0e9;
   --font-body:14px;
   --font-small:12px;
   --font-heading:16px;
@@ -42,9 +13,6 @@
   --radius-control:7px;
   --radius-menu:10px;
   --radius-dialog:14px;
-  --shadow-menu:0 8px 24px #172b3914,0 2px 5px #172b3909;
-  --shadow-dialog:0 20px 64px #14263621,0 3px 12px #1426360d;
-  --backdrop:#18263545;
   --control-height:36px;
   --control-compact:32px;
   --icon-size:32px;
@@ -146,10 +114,10 @@ a {
   display:inline-block;
 }
 .registry.offline {
-  color:#a05c42;
+  color:var(--danger);
 }
 .registry.offline:before {
-  background:#a05c42;
+  background:currentColor;
 }
 .workspace {
   width:100%;

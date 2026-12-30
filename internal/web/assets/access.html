@@ -1,6 +1,17 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TeamX · 登录</title><link rel="icon" type="image/svg+xml" href="/ui/brand-mark.svg"><link rel="stylesheet" href="/ui/access.css"><script type="module" src="/ui/access.mjs"></script><link rel="stylesheet" href="/ui/styles/spaces.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script src="/ui/theme.js"></script>
+  <link rel="stylesheet" href="/ui/styles/theme.css">
+  <title>TeamX · 登录</title>
+  <link rel="icon" type="image/svg+xml" href="/ui/brand-mark.svg">
+  <link rel="stylesheet" href="/ui/access.css">
+  <script type="module" src="/ui/access.mjs"></script>
+  <link rel="stylesheet" href="/ui/styles/spaces.css">
+</head>
 <body><main>
 <header id="access-header">
 <a class="brand" href="/" aria-label="TeamX 首页"><img class="brand-mark" src="/ui/brand-mark.svg" width="48" height="50" alt=""><span>TeamX</span></a>
@@ -13,7 +24,7 @@
 <input id="login-username" class="password-username" name="username" type="text" value="TeamX" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
 <label id="login-password-label" for="token">访问密码</label>
 <div class="token-field">
-<input id="token" name="password" type="password" placeholder="输入或粘贴访问密码" autocomplete="current-password" autocapitalize="none" required spellcheck="false" aria-describedby="token-help login-feedback">
+<input id="token" class="field-control" name="password" type="password" placeholder="输入或粘贴访问密码" autocomplete="current-password" autocapitalize="none" required spellcheck="false" aria-describedby="token-help login-feedback">
 <button id="toggle-token" type="button" aria-label="显示密码" aria-pressed="false" data-tooltip><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button>
 </div>
 <p id="token-help" class="field-hint">首次登录请按安装提示获取访问密码。</p>

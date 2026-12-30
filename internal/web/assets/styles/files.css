@@ -33,7 +33,8 @@ button.files-crumb:hover:not(:disabled) { background:var(--surface-hover); text-
 .files-search { position:relative; flex:1; min-width:0; margin-right:4px; }
 .files-search svg { position:absolute; left:9px; top:50%; transform:translateY(-50%); width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:1.7; stroke-linecap:round; pointer-events:none; }
 #files-filter { appearance:none; min-height:var(--filter-height); padding:4px 10px 4px 32px; font-size:var(--font-small); border-color:transparent; background-color:var(--surface-muted); }
-#files-filter:focus { border-color:var(--focus); background-color:var(--surface); outline:2px solid transparent; box-shadow:var(--focus-ring); }
+#files-filter:hover:where(:enabled) { border-color:var(--field-hover); }
+#files-filter:focus { border-color:var(--focus); background-color:var(--surface); }
 .files-options { position:absolute; z-index:6; right:12px; top:100%; min-width:164px; }
 .files-options fieldset { margin:0 0 4px; padding:0 0 4px; border:0; border-bottom:1px solid var(--line); }
 .files-options legend { padding:6px 10px 2px; font-size:var(--font-small); color:var(--muted); }
@@ -58,7 +59,7 @@ button.files-crumb:hover:not(:disabled) { background:var(--surface-hover); text-
 .files-capability { margin-top:24px; padding-top:12px; border-top:1px solid var(--line); font-size:var(--font-small); }
 .file-entry { display:grid; grid-template-columns:18px minmax(0,1fr) 64px; align-items:center; gap:10px; width:100%; min-height:38px; padding:7px 10px; border:0; border-radius:var(--radius-control); text-align:left; color:var(--text); background:transparent; font-size:var(--font-body); }
 .file-entry:hover { background:var(--surface-hover); }
-.file-entry:focus-visible { position:relative; outline-offset:-2px; background:var(--soft); }
+.file-entry:focus-visible { position:relative; outline-offset:-2px; background:var(--surface-hover); }
 .file-entry-icon { width:18px; height:18px; fill:none; stroke:var(--muted); stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 .file-entry[data-kind="directory"] .file-entry-icon { stroke:var(--accent); }
 .file-entry-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

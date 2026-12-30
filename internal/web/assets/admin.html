@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script src="/ui/theme.js"></script>
+  <link rel="stylesheet" href="/ui/styles/theme.css">
   <title>TeamX · 用户管理</title>
   <link rel="icon" type="image/svg+xml" href="/ui/brand-mark.svg">
   <link rel="stylesheet" href="/ui/access.css">
@@ -69,7 +72,7 @@
     <input id="delete-name" class="field-control" required autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
     <div class="actions">
       <button id="delete-cancel" class="text-button" type="button">取消</button>
-      <button id="delete-submit" class="primary" type="submit" disabled>永久删除</button>
+      <button id="delete-submit" class="primary danger-button" type="submit" disabled>永久删除</button>
     </div>
   </form>
 </dialog>

@@ -1,12 +1,12 @@
 .conversation-shortcut svg { width:19px; height:19px; }
-.conversation-shortcut[aria-expanded="true"] { color:var(--accent); background:var(--soft); }
+.conversation-shortcut[aria-expanded="true"] { color:var(--selected-text); background:var(--selected-surface); }
 .conversation-menu { position:absolute; right:12px; top:calc(var(--workspace-header-height) - 4px); z-index:30; width:200px; max-width:calc(100vw - 24px); padding:6px; border:1px solid var(--line); border-radius:var(--radius-menu); background:var(--surface); box-shadow:var(--shadow-menu); animation:arrive var(--motion-fast) ease-out; }
 .conversation-menu[hidden],.conversation-menu [hidden],.room-actions > [hidden] { display:none!important; }
 .conversation-menu-row { display:flex; align-items:center; gap:4px; }
 .conversation-menu-action { display:flex; align-items:center; gap:10px; flex:1; min-width:0; min-height:40px; padding:8px; border-radius:var(--radius-control); background:transparent; color:var(--text); font:inherit; text-align:left; }
 .conversation-menu-action svg { flex:none; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); }
 .conversation-menu-action:hover:not(:disabled),.conversation-pin:hover { background:var(--surface-hover); }
-.conversation-menu-action[aria-expanded="true"] svg { color:var(--accent); }
+.conversation-menu-action[aria-expanded="true"] svg { color:var(--selected-text); }
 .conversation-pin { margin-right:0; }
 .conversation-pin[aria-checked="true"] { color:var(--accent); }
 .conversation-pin[aria-checked="true"] .pin-head { fill:currentColor; }

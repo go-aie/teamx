@@ -16,14 +16,14 @@ async function capabilities(value) {
   }
 }
 
-function fixture() {
+function fixture(applications = [{application_id:"service-app",origin:"https://gitlab.invalid"}]) {
   const api = {calls:[],async request(path,body) {
     api.calls.push({path,body:structuredClone(body)});
     if (path === "/v1/ui") return {platform_guidance:platformGuidance,managed:true};
     if (path === "/v1/rooms") return {service_epoch:"manager",operator:"tester",rooms:[],teams:[]};
     if (path.startsWith("/v1/platforms?")) return {platforms:[]};
     if (path === "/v1/platforms/lark/discover") return {executable:"lark-cli",profiles:[]};
-    if (path.startsWith("/v1/platforms/gitlab/applications?")) return {managed_application:true,applications:[{application_id:"service-app",origin:"https://gitlab.invalid"}]};
+    if (path.startsWith("/v1/platforms/gitlab/applications?")) return {managed_application:true,applications};
     if (path === "/v1/platforms/gitlab/prepare") return {managed_application:true,status:"ready",application_id:"service-app",scopes:["api"],redirect_uri:"https://teamx.invalid/v1/platforms/gitlab/callback",affected:[]};
     throw Error(`Unexpected ${path}`);
   }};
@@ -60,6 +60,17 @@ test("adding a platform explains when no platform type is available", async t =>
   assert.equal(api.calls.some(c=>/\/platforms\/(gitlab|lark|scion)\//.test(c.path)),false);
 });
 
+test("managed GitLab warns only when there are no applications to choose from", async t => {
+  await capabilities({gitlab:true,gitlab_application_management:false});
+  t.after(()=>capabilities({}));
+  const empty = await add(fixture([]));
+  assert.equal(empty.el("gitlab-reuse").hidden,false);
+  assert.equal(empty.el("gitlab-reuse").dataset.kind,"warning");
+  const choice = await add(fixture(["one","two"].map(id=>({application_id:id,origin:`https://${id}.invalid`}))));
+  assert.equal(choice.el("gitlab-service-application-row").hidden,false);
+  assert.equal(choice.el("gitlab-reuse").hidden,true);
+});
+
 test("selecting managed GitLab discovers its application without asking for client credentials", async t => {
   await capabilities({gitlab:true,scion:false,lark:true,gitlab_application_management:false,managed_repositories:false});
   t.after(()=>capabilities({}));
@@ -67,6 +78,7 @@ test("selecting managed GitLab discovers its application without asking for clie
   assert.equal(ui.el("connection-provider").value,"gitlab");
   assert.equal(ui.el("connection-url").value,"https://gitlab.invalid");
   assert.equal(ui.el("gitlab-service-application-row").hidden,true);
+  assert.equal(ui.el("gitlab-reuse").dataset.kind,"status");
   assert.equal(ui.el("connection-url-row").hidden,false);
   assert.equal(ui.el("connection-url").readOnly,true);
   assert.equal(ui.el("gitlab-client-fields").hidden,true);

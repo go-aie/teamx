@@ -41,7 +41,11 @@
   .gitlab-setup-actions > .quiet { flex-basis:100%; }
 }
 #gitlab-reuse-summary, #gitlab-application-issues { font-size:var(--font-body); line-height:1.7; overflow-wrap:anywhere; }
-#gitlab-compatibility-details { margin-top:10px; }
+#gitlab-reuse { margin-bottom:0; }
+#gitlab-reuse-summary { margin:0; }
+#gitlab-repair-application, #gitlab-application-choice { margin-top:12px; }
+#gitlab-compatibility-details { margin:10px 0 0; }
+#gitlab-application-issues { margin:8px 0 0; padding-inline-start:20px; }
 #gitlab-application { width:100%; }
 .gitlab-callback-field { min-width:0; }
 .gitlab-setup .field-action-input .field-control { min-height:var(--control-height); }

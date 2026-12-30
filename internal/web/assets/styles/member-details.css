@@ -204,7 +204,7 @@
 .inbox-entry-header time { margin-left: auto; font-variant-numeric: tabular-nums; }
 .activity-section .inbox-sender { margin: 0 0 10px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .inbox-entry-toggle { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:baseline; gap:6px; width:100%; min-width:0; max-width:100%; min-height:28px; padding:2px 0; border:0; border-radius:var(--radius-control); background:transparent; color:inherit; font:inherit; text-align:start; cursor:pointer; }
-.inbox-entry-toggle:hover { color:var(--accent); }
+.inbox-entry-toggle:hover { color:var(--text); }
 .inbox-entry-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
 .inbox-entry-toggle .navigation-icon { flex:none; width:16px; height:16px; align-self:flex-start; margin-top:3px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .inbox-entry-toggle[aria-expanded="true"] .navigation-icon { transform:rotate(90deg); }
@@ -270,8 +270,8 @@
 .policy-entry-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 #policy-member-view .policy-entry-header > .member-actions { margin-left: auto; }
 
-.policy-entry-state { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #f0f2ee; color: #677269; font-size:var(--font-small); font-weight: 400; }
-.policy-entry-state[data-status="active"] { background: var(--soft); color: #315f4b; }
+.policy-entry-state { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--surface-hover); color: var(--muted); font-size:var(--font-small); font-weight: 400; }
+.policy-entry-state[data-status="active"] { background: var(--soft); color: var(--accent); }
 #policy-member-view .policy-entry-body { margin: 10px 0 12px; color: var(--text); font-size:var(--font-body); line-height: 1.7; }
 .policy-entry-meta { margin: 0 0 12px; color: var(--muted); font-size:var(--font-small); line-height: 1.7; }
 .policy-entry-meta:empty { display: none; }
@@ -279,7 +279,7 @@
 #policy-member-view details { color: var(--muted); }
 #policy-member-view details p { color: var(--text); }
 .policy-history { margin-top: 10px; font-size:var(--font-small); }
-.policy-history > summary, .policy-source > summary { width: fit-content; max-width: 100%; cursor: pointer; color: #68736b; overflow-wrap: anywhere; }
+.policy-history > summary, .policy-source > summary { width: fit-content; max-width: 100%; cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
 .policy-history > summary:hover, .policy-source > summary:hover { background:var(--surface-hover); }
 .policy-revision { margin: 12px 0 0 5px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line); }
 .policy-revision h5 { margin: 0; color: var(--text); font-size:var(--font-small); font-weight: 600; }
