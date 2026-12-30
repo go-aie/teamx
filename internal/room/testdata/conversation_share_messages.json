@@ -1,0 +1,35 @@
+{
+  "through": 3,
+  "has_older": false,
+  "has_newer": false,
+  "messages": [
+    {
+      "number": 1,
+      "kind": "human",
+      "name": "分享者",
+      "text": "😀 @成员 1 @分享者 https://example.org",
+      "at": "2026-10-31T01:00:04Z",
+      "reply_unavailable": true
+    },
+    {
+      "number": 2,
+      "kind": "agent",
+      "name": "成员 1",
+      "text": "原文",
+      "at": "2026-10-31T01:00:05Z",
+      "reply_to": 1
+    },
+    {
+      "number": 3,
+      "kind": "human",
+      "name": "分享者",
+      "text": "",
+      "at": "2026-10-31T01:00:06Z",
+      "reply_unavailable": true,
+      "attachments": [
+        "image",
+        "file"
+      ]
+    }
+  ]
+}

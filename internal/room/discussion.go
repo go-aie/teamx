@@ -35,23 +35,31 @@ func (s *service) discussionRestartStatus() *discussionRestart {
 	return &copy
 }
 
-func (s *service) loadDiscussionRestart() error {
+func readDiscussionRestart(dir string, id RoomIdentity) (*discussionRestart, error) {
 	var record discussionRestart
-	err := readSnapshot(filepath.Join(s.store.dir, "discussion-restart.json"), &record, maxPrivateFileBytes)
+	err := readSnapshot(filepath.Join(dir, "discussion-restart.json"), &record, maxPrivateFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("load discussion restart: %w", err)
+		return nil, fmt.Errorf("load discussion restart: %w", err)
 	}
-	if record.Version != formatVersion || record.RoomIdentity != s.info.RoomIdentity || !validRestartID(record.ID) ||
+	if record.Version != formatVersion || record.RoomIdentity != id || !validRestartID(record.ID) ||
 		(record.Status != "running" && record.Status != "completed" && record.Status != "failed") {
-		return fmt.Errorf("%w: discussion restart record", ErrInvalid)
+		return nil, fmt.Errorf("%w: discussion restart record", ErrInvalid)
+	}
+	return &record, nil
+}
+
+func (s *service) loadDiscussionRestart() error {
+	record, err := readDiscussionRestart(s.store.dir, s.info.RoomIdentity)
+	if err != nil || record == nil {
+		return err
 	}
 	if record.Status == "running" {
 		record.Status, record.Error = "failed", "service stopped during discussion restart; inspect members and retry; team remains paused"
 	}
-	s.restart = &record
+	s.restart = record
 	return nil
 }
 

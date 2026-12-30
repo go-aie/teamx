@@ -1,0 +1,315 @@
+package room
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// Only the page and its messages are visitor data. The history and preview
+// contain private identities and Room sequence numbers, even for an empty page.
+type shareMessageHistory struct {
+	room      RoomSnapshot
+	restartID string
+	title     string
+	names     *agentNameRegistry
+}
+
+type shareMessagePreview struct {
+	room           RoomIdentity
+	owner          string
+	clearedThrough uint64
+	throughSeq     uint64
+	restartID      string
+	asOf           time.Time
+	title          string
+	names          map[MemberIdentity]string
+}
+
+type shareMessage struct {
+	Number           int       `json:"number"`
+	Kind             string    `json:"kind"`
+	Name             string    `json:"name"`
+	Text             string    `json:"text"`
+	At               time.Time `json:"at"`
+	ReplyTo          int       `json:"reply_to,omitempty"`
+	ReplyUnavailable bool      `json:"reply_unavailable,omitempty"`
+	Attachments      []string  `json:"attachments,omitempty"`
+}
+
+type shareMessagePage struct {
+	Through  int            `json:"through"`
+	HasOlder bool           `json:"has_older"`
+	HasNewer bool           `json:"has_newer"`
+	Messages []shareMessage `json:"messages"`
+}
+
+type shareMessageQuery struct {
+	Before, After, Around *int
+	Through               *int // optional visible upper bound for a batch
+	Limit                 int
+}
+
+// The caller owns request admission and authorization, including the final
+// recheck before sending. Reading a closed Room never opens its runtime.
+func (m *roomManager) readShareMessageHistory(id RoomIdentity) (shareMessageHistory, error) {
+	if err := m.store.check(true); err != nil {
+		return shareMessageHistory{}, err
+	}
+	catalog := m.catalog.Load()
+	for _, entry := range catalog.rooms {
+		if entry.RoomIdentity != id || entry.Status != "ready" {
+			continue
+		}
+		dir := m.roomDir(entry.RoomID)
+		restart, err := readDiscussionRestart(dir, id)
+		if err != nil {
+			return shareMessageHistory{}, err
+		}
+		h := shareMessageHistory{title: entry.Name, names: catalog.names}
+		if restart != nil {
+			if restart.Status == "running" {
+				return shareMessageHistory{}, ErrBusy
+			}
+			h.restartID = restart.ID
+		}
+		h.room, err = readPublishedRoom(dir, id)
+		if err != nil {
+			return shareMessageHistory{}, err
+		}
+		if h.room.IsDirect != entry.IsDirect || entry.selection.Collaboration != (h.room.Version == collaborationRoomVersion) {
+			return shareMessageHistory{}, ErrIdentity
+		}
+		// Legacy messages can lack a membership. Where both records have
+		// one, the publication must belong to the same generation.
+		for _, receipt := range h.room.FollowupNoticeReceipts {
+			if receipt.Seq > h.room.ClearedThrough {
+				msg := h.room.Messages[receipt.Seq-h.room.ClearedThrough-1]
+				if !msg.ordinary() || msg.AuthorMembershipID != "" && msg.AuthorMembershipID != receipt.MembershipID {
+					return shareMessageHistory{}, ErrInvalid
+				}
+			}
+		}
+		if h.room.Version == collaborationRoomVersion {
+			control, err := m.loadCollaborationControl(id)
+			if err != nil {
+				return shareMessageHistory{}, err
+			}
+			for _, receipt := range control.Receipts {
+				if receipt.Deletion != nil {
+					return shareMessageHistory{}, ErrIdentity
+				}
+			}
+		}
+		return h, nil
+	}
+	return shareMessageHistory{}, ErrIdentity
+}
+
+func (h shareMessageHistory) preview(owner string, now time.Time) (shareMessagePreview, error) {
+	if !validText(owner) || now.IsZero() {
+		return shareMessagePreview{}, ErrInvalid
+	}
+	p := shareMessagePreview{
+		room: h.room.RoomIdentity, owner: owner, clearedThrough: h.room.ClearedThrough,
+		throughSeq: h.room.LatestSeq, restartID: h.restartID, asOf: now.UTC(), title: h.title,
+	}
+	p.names = h.displayNames(p, h.names, nil)
+	return p, nil
+}
+
+func (h shareMessageHistory) checkBoundary(p shareMessagePreview) error {
+	if p.room != h.room.RoomIdentity || !validText(p.owner) {
+		return ErrIdentity
+	}
+	if p.restartID != h.restartID || p.clearedThrough != h.room.ClearedThrough ||
+		p.throughSeq < p.clearedThrough || p.throughSeq > h.room.LatestSeq {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Only confirmation compares current labels. Later reads keep the confirmed
+// ones, and appends after the preview never add authors to a fixed share.
+func (h shareMessageHistory) confirm(p shareMessagePreview) error {
+	if err := h.checkBoundary(p); err != nil {
+		return err
+	}
+	if h.title != p.title || !maps.Equal(h.displayNames(p, h.names, nil), p.names) {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Only a server-authorized live read may advance the cutoff. Keep the
+// original labels and assign aliases to new authors in visible order.
+func (h shareMessageHistory) latestBatch(p shareMessagePreview) (shareMessagePreview, error) {
+	if err := h.checkBoundary(p); err != nil {
+		return shareMessagePreview{}, err
+	}
+	if h.room.IsDirect {
+		return shareMessagePreview{}, ErrRequest
+	}
+	p.throughSeq = h.room.LatestSeq
+	p.names = h.displayNames(p, nil, p.names)
+	return p, nil
+}
+
+func (s RoomSnapshot) shareableMessage(m RoomMessage, owner string) bool {
+	if !s.publicMessage(m) || !m.ordinary() || m.Source != nil {
+		return false
+	}
+	// validate matched each retained receipt to its actual message. Client
+	// IDs alone can coincide across authors and receipts survive clearing.
+	if receipt, ok := s.FollowupNoticeReceipts[m.ClientMessageID]; ok && receipt.Seq == m.Seq {
+		return false
+	}
+	return m.Author.Kind == "agent" || m.Author.Kind == "human" && m.Author.ID == owner
+}
+
+func (h shareMessageHistory) displayNames(p shareMessagePreview, registry *agentNameRegistry, frozen map[MemberIdentity]string) map[MemberIdentity]string {
+	names := make(map[MemberIdentity]string)
+	maps.Copy(names, frozen)
+	add := func(agent, membership string) {
+		id := MemberIdentity{RoomIdentity: p.room, AgentID: agent, MembershipID: membership}
+		if _, ok := names[id]; ok {
+			return
+		}
+		name := registry.name(id)
+		// The registry normally falls back to a runtime ID. Use the order
+		// of first visible appearance instead, including historical members.
+		if membership == "" || name == agent || !validAgentName(name) {
+			name = "成员 " + strconv.Itoa(len(names)+1)
+		}
+		names[id] = name
+	}
+	for _, m := range h.room.Messages[:p.throughSeq-p.clearedThrough] {
+		if !h.room.shareableMessage(m, p.owner) {
+			continue
+		}
+		if m.Author.Kind == "agent" {
+			add(m.Author.ID, m.AuthorMembershipID)
+		}
+		for _, at := range m.Mentions {
+			if at.Kind == "agent" {
+				add(at.ID, at.MembershipID)
+			}
+		}
+	}
+	return names
+}
+
+func (p shareMessagePreview) message(m RoomMessage, number int, visible []uint64) (shareMessage, error) {
+	var err error
+	agentName := func(agent, membership string) string {
+		name := p.names[MemberIdentity{RoomIdentity: p.room, AgentID: agent, MembershipID: membership}]
+		if name == "" {
+			err = ErrInvalid
+		}
+		return name
+	}
+	out := shareMessage{Number: number, Kind: m.Author.Kind, Name: "分享者", At: m.CreatedAt}
+	if m.Author.Kind == "agent" {
+		out.Name = agentName(m.Author.ID, m.AuthorMembershipID)
+	}
+	out.Text = renderMentionLabels(m, func(at MessageMention) string {
+		if at.Kind == "agent" {
+			return agentName(at.ID, at.MembershipID)
+		}
+		if at.ID == p.owner {
+			return "分享者"
+		}
+		return "用户"
+	})
+	if m.ReplyTo != 0 {
+		if i, ok := slices.BinarySearch(visible, m.ReplyTo); ok {
+			out.ReplyTo = i + 1
+		} else {
+			out.ReplyUnavailable = true
+		}
+	}
+	for _, a := range m.Attachments {
+		out.Attachments = append(out.Attachments, a.Kind)
+	}
+	return out, err
+}
+
+func (h shareMessageHistory) page(p shareMessagePreview, q shareMessageQuery) (shareMessagePage, error) {
+	if err := h.checkBoundary(p); err != nil {
+		return shareMessagePage{}, err
+	}
+	visible := make([]uint64, 0, p.throughSeq-p.clearedThrough)
+	for _, m := range h.room.Messages[:p.throughSeq-p.clearedThrough] {
+		if h.room.shareableMessage(m, p.owner) {
+			visible = append(visible, m.Seq)
+		}
+	}
+	if q.Through != nil {
+		if *q.Through < 0 || *q.Through > len(visible) {
+			return shareMessagePage{}, ErrRequest
+		}
+		visible = visible[:*q.Through]
+	}
+	n := len(visible)
+	if q.Limit == 0 {
+		q.Limit = 50
+	}
+	if q.Limit < 1 || q.Limit > maxPageMessages ||
+		q.Before != nil && (q.After != nil || q.Around != nil || *q.Before < 1 || *q.Before > n) ||
+		q.After != nil && (q.Around != nil || *q.After < 0 || *q.After > n) ||
+		q.Around != nil && (*q.Around < 1 || *q.Around > n) {
+		return shareMessagePage{}, ErrRequest
+	}
+
+	// Grow a contiguous window from the requested edge or reference. Charge
+	// encoded bytes (including escaping) and always include the anchor first.
+	lo, hi := 0, n
+	switch {
+	case q.Before != nil:
+		hi = *q.Before - 1
+	case q.After != nil:
+		lo = *q.After
+	}
+	start := hi
+	if q.After != nil {
+		start = lo
+	} else if q.Around != nil {
+		start = *q.Around - 1
+	}
+	left, right := start, start
+	messages := make([]shareMessage, 2*q.Limit)
+	budget := maxPageBytes - 128 // page fields, brackets and trailing newline
+	for right-left < q.Limit && (left > lo || right < hi) {
+		back := right == hi || left > lo && start-left < right-start
+		i := right
+		if back {
+			i = left - 1
+		}
+		m := h.room.Messages[visible[i]-p.clearedThrough-1]
+		msg, err := p.message(m, i+1, visible)
+		if err != nil {
+			return shareMessagePage{}, err
+		}
+		data, err := json.Marshal(msg)
+		if err != nil {
+			return shareMessagePage{}, err
+		}
+		budget -= len(data) + 1
+		if budget < 0 {
+			if left == right {
+				return shareMessagePage{}, ErrCapacity
+			}
+			break
+		}
+		messages[q.Limit+i-start] = msg
+		if back {
+			left--
+		} else {
+			right++
+		}
+	}
+	return shareMessagePage{Through: n, HasOlder: left > 0, HasNewer: right < n,
+		Messages: messages[q.Limit+left-start : q.Limit+right-start]}, nil
+}

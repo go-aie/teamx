@@ -121,6 +121,16 @@ func (s *service) labelMessage(page ReadPage) ReadPage {
 }
 
 func renderMentionText(message RoomMessage, agentName func(MessageMention) string) string {
+	return renderMentionLabels(message, func(at MessageMention) string {
+		if at.Kind == "agent" {
+			return agentName(at)
+		}
+		return ""
+	})
+}
+
+// An empty label preserves the original text at that range.
+func renderMentionLabels(message RoomMessage, label func(MessageMention) string) string {
 	if len(message.Mentions) == 0 {
 		return message.Text
 	}
@@ -129,8 +139,8 @@ func renderMentionText(message RoomMessage, agentName func(MessageMention) strin
 	end := 0
 	for _, at := range message.Mentions {
 		out.WriteString(string(utf16.Decode(units[end:at.Start])))
-		if at.Kind == "agent" {
-			out.WriteString("@" + agentName(at))
+		if name := label(at); name != "" {
+			out.WriteString("@" + name)
 		} else {
 			out.WriteString(string(utf16.Decode(units[at.Start:at.End])))
 		}
