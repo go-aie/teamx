@@ -35,6 +35,15 @@ export function scopedTasks(tasks,progress) {
   return progress.map(({task_ref:ref})=>native.get(taskKey(ref))||{ref,title:"任务来源待同步"});
 }
 
+export function renderTaskSummary(document,summary,parts) {
+  summary.replaceChildren(...parts.map((part,i)=>{
+    const span=document.createElement("span");
+    span.className="collaboration-summary-item";
+    span.textContent=part+(i<parts.length-1?" · ":"");
+    return span;
+  }));
+}
+
 export function renderTaskOverview(document,{heading,goal,summary,observation,warning},
   {title,body,caption,progress,disconnected,stale,observedAt,status,canComplete=true,complete=progress?.freshness?.complete}) {
   heading.textContent=title;
@@ -42,12 +51,7 @@ export function renderTaskOverview(document,{heading,goal,summary,observation,wa
   if(goal){goal.textContent=body||"";goal.hidden=!body;}
   const text=progress?.total!=null?summaryLabel(progress,canComplete&&!disconnected&&!stale):"任务状态待同步";
   const parts=[caption,(!caption||progress)&&text].filter(Boolean).join(" · ").split(" · ");
-  summary.replaceChildren(...parts.map((part,i)=>{
-    const span=document.createElement("span");
-    span.className="collaboration-summary-item";
-    span.textContent=part+(i<parts.length-1?" · ":"");
-    return span;
-  }));
+  renderTaskSummary(document,summary,parts);
   if(!observation)return;
   const f=progress?.freshness,at=f?.observed_at||observedAt;
   const message=[disconnected?"连接中断／正在同步":"",f?.error?"任务来源读取失败":
@@ -105,13 +109,13 @@ export function createTaskPanel({document,window,preference,prefix,room=false,fi
     let visible=0;
     for(const task of data.tasks){
       const ref=task.ref,key=taskKey(ref),p=facts.get(key),title=task.title||"任务 #"+ref.native_id;
-      if(p?.container||task.kind==="epic"){
+      if(!data.containerRows&&(p?.container||task.kind==="epic")){
         if(data.hideRootHeading&&sameTask(ref,data.root))continue;
         const heading=document.createElement("h3");heading.textContent=ref.provider==="builtin"&&sameTask(ref,data.root)?title:"#"+ref.native_id+" "+title;
         list.append(heading);continue;
       }
       if(!matchesFilter(p,filterName,data))continue;
-      const worker=taskWorker(p,data.assignments,data.members),rowID=id(ref);
+      const worker=p?.description?.worker||taskWorker(p,data.assignments,data.members),rowID=id(ref);
       const workerName=createTaskWorkerLabel(document,worker,{id:rowID+"-worker",disabled:!data.connected,onOpen:onOpenWorker});
       const row=createTaskRow(document,{id:rowID,key,selected:topology.selected===key,fullTitle:taskHeading(ref,title),p,parent:task.parent,
         worker,workerName,description:p?.description,onSelect:()=>{topology.select(key);mark(key);onSelect(ref);}});
@@ -150,8 +154,10 @@ export function renderTaskDetail(document,slots,{task,p,worker,description=p?.de
   member.hidden=!worker;
   reasons.textContent=description.summary||"";
   reasons.hidden=!reasons.textContent;
-  next.textContent=historical||hideNext||p?.workerWait||!p?.next||p.next.owner==="none"||p.next.action==="none"?"":nextLabel(p);
-  next.hidden=!next.textContent;
+  if(next){
+    next.textContent=historical||hideNext||p?.workerWait||!p?.next||p.next.owner==="none"||p.next.action==="none"?"":nextLabel(p);
+    next.hidden=!next.textContent;
+  }
 
   const body=task.body?.trim(),design=task.design_doc?.trim(),criteria=task.acceptance?.trim();
   const signature=JSON.stringify([taskKey(task.ref),body,design,criteria,prerequisites,delivery]);

@@ -1,0 +1,93 @@
+.shared-tasks-host { display:flex; min-height:0; min-width:0; }
+.shared-tasks-host > .conversation-reader { flex:1; }
+.shared-tasks-trigger { color:var(--accent); background:var(--soft); }
+dialog.shared-tasks {
+  position:relative;
+  inset:auto;
+  margin:0;
+  padding:0;
+  width:400px;
+  max-width:none;
+  height:100dvh;
+  max-height:100%;
+  flex:none;
+  border:0;
+  border-left:1px solid var(--line);
+  background:var(--surface);
+  color:var(--text);
+  overflow:hidden;
+  overflow-wrap:anywhere;
+}
+.shared-tasks[open], .shared-overview { display:flex; flex-direction:column; }
+.shared-tasks.expanded { width:min(65%, 100% - 360px); }
+.shared-tasks:modal { position:fixed; inset:0 0 0 auto; width:min(100%, 480px); }
+.shared-tasks::backdrop { background:var(--backdrop); }
+.shared-tasks header, .shared-tasks nav {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex:none;
+  padding:10px 16px;
+  border-bottom:1px solid var(--line);
+}
+.shared-tasks header h2 { margin:0; font-size:var(--font-heading); }
+.shared-tasks .shared-back { padding-inline:0 8px; color:var(--text); }
+.shared-tasks header .shared-back + .icon-button,
+.shared-tasks header .icon-button[hidden] + button { margin-left:auto; }
+.shared-observation { margin:12px 16px 0; line-height:1.6; }
+.shared-observation.warning { color:var(--warning); }
+.shared-overview { flex:1; min-height:0; }
+.shared-summary {
+  margin:6px 16px 0;
+  line-height:1.7;
+  font-size:13px;
+  max-height:18dvh;
+  overflow:auto;
+  font-variant-numeric:tabular-nums;
+}
+.shared-summary .collaboration-summary-item { white-space:pre; }
+.shared-tasks nav { justify-content:space-between; }
+.shared-tasks select { width:auto; max-width:52%; font-size:13px; }
+.shared-list, .shared-graph, .shared-detail {
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  overflow-anchor:none;
+  flex:1;
+  padding:12px 16px 20px;
+}
+.shared-list { padding-top:0; }
+.shared-list .collaboration-task-row:has([aria-pressed=true]) { background:var(--selected-surface); }
+.shared-tasks .collaboration-task-worker { pointer-events:none; }
+.shared-tasks .collaboration-graph-heading h3 {
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  overflow:hidden;
+}
+.shared-graph .collaboration-graph-workspace { min-height:200px; }
+.shared-detail { line-height:1.65; }
+.shared-detail h3 { margin:0 0 10px; font-size:var(--font-heading); }
+.shared-detail h4 { margin:0 0 6px; font-size:13px; }
+.shared-detail p { margin:6px 0 0; }
+.shared-relations > div, .shared-delivery, .shared-material > div {
+  border-top:1px solid var(--line);
+  padding-top:14px;
+  margin-top:14px;
+}
+.shared-relations .text-button {
+  display:block;
+  max-width:100%;
+  white-space:normal;
+  text-align:left;
+  color:var(--accent);
+  padding:6px 0;
+  overflow-wrap:anywhere;
+}
+.shared-delivery p { font-size:13px; color:var(--text-secondary); }
+@media (pointer:coarse) {
+  .shared-tasks header button, .shared-tasks select, .shared-relations .text-button, .shared-tasks-trigger { min-height:44px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .shared-tasks:modal { animation:shared-drawer-enter var(--motion-enter); }
+  @keyframes shared-drawer-enter { from { transform:translateX(100%); } }
+}

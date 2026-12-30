@@ -225,6 +225,7 @@ export function deliveryOverview(e,p) {
 }
 export function matchesFilter(p,filter,{operator,operations=[]}={}) {
  if(filter==='all')return true;
+ if(filter==='hasBlockers')return !!p?.description?.blocked;
  if(filter==='active')return p?.stage!=='cancelled';
  if(filter==='cancelled')return p?.stage==='cancelled';
  if(filter==='mine')return operations.some(o=>o.assignment_id===p?.assignment_id&&o.needs_human&&o.human_id===operator) || !!p?.questions?.some(q=>!q.answered);

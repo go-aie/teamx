@@ -60,7 +60,7 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID,pre
    const fullTitle=taskHeading(n.task.ref,n.task.title);name.textContent=fullTitle;name.title=fullTitle;
    const description=describe(n.progress,n.incoming),{label:stage,summary}=description;
    updateStageBadge(meta.firstChild,n.progress,description);
-   const worker=taskWorker(n.progress,assignments,members),workerSignature=JSON.stringify([worker?.agentID,worker?.member?.membership_id,worker?.name,worker?.label,connected]);
+   const worker=description.worker||taskWorker(n.progress,assignments,members),workerSignature=JSON.stringify([worker?.agentID,worker?.member?.membership_id,worker?.name,worker?.label,connected]);
    if(b.workerSignature!==workerSignature){
     if(meta.children[1])meta.children[1].remove();
     const label=createTaskWorkerLabel(document,worker,{id:b.id+'-worker',disabled:!connected,onOpen:onOpenWorker&&((member,opener)=>{if(!moved){remember();const current=members.find(m=>m.agent_id===member.agent_id&&m.membership_id===member.membership_id);if(current)onOpenWorker(current,opener);}})});
@@ -94,9 +94,9 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID,pre
   host=container;host.dataset.filter=filter;
   filterContext={operator:data.operator,operations:data.operations||[]};
   assignments=data.assignments||[];members=data.members||[];connected=!!data.connected;
-  const next=JSON.stringify([tasks,progress,root,filter,filterContext,assignments,members.map(m=>[m.agent_id,m.membership_id,m.agent_name]),connected]);if(signature===next&&viewport?.isConnected){select(selected);return;}
+  const next=JSON.stringify([tasks,progress,root,filter,data.includeCancelled,filterContext,assignments,members.map(m=>[m.agent_id,m.membership_id,m.agent_name]),connected]);if(signature===next&&viewport?.isConnected){select(selected);return;}
   remember();signature=next;
-  const nextGraph=dependencyGraph(tasks,progress,root,256,filter==='all'||filter==='cancelled'),nextStructure=JSON.stringify([nextGraph.nodes.map(n=>[n.key,n.incoming,n.outgoing,n.external]),nextGraph.diagnostics,root]);
+  const nextGraph=dependencyGraph(tasks,progress,root,256,data.includeCancelled||filter==='all'||filter==='cancelled'),nextStructure=JSON.stringify([nextGraph.nodes.map(n=>[n.key,n.incoming,n.outgoing,n.external]),nextGraph.diagnostics,root]);
   if(structureSignature===nextStructure&&viewport?.isConnected){
    graph=nextGraph;const facts=new Map(graph.nodes.map(n=>[n.key,n]));layout.nodes=layout.nodes.map(n=>({...n,...facts.get(n.key)}));
    headingTitle.textContent=graph.root?.title||'任务依赖';
@@ -142,5 +142,10 @@ export function createTopology({document,window,onSelect,onOpenWorker,nodeID,pre
   }
   emphasizeEdges();
  }
- return {render,select,get selected(){return selected;},resetRoom(){cardSize?.disconnect();remember();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';position={left:0,top:0};zoom=1;selected='';},snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){cardSize?.disconnect();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
+ return {render,select,get selected(){return selected;},resetRoom(){
+  cardSize?.disconnect();pointers.clear();deferred=null;
+  host=viewport=canvas=status=headingTitle=graph=layout=null;
+  assignments=[];members=[];filterContext={};
+  signature=structureSignature=selected=hovered=focused='';position={left:0,top:0};zoom=1;
+ },snapshot(){remember();return {zoom,position:{...position},selected};},restore(saved){cardSize?.disconnect();pointers.clear();deferred=null;viewport=null;canvas=null;signature='';structureSignature='';zoom=saved?.zoom||1;position=saved?.position||{left:0,top:0};selected=saved?.selected||'';}};
 }
