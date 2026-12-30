@@ -733,15 +733,13 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         updated.textContent = settingsUI.systemTime.recent(roomListTime(room), now);
         updated.dateTime = roomListTime(room);
         updated.title = `${room.last_message_at ? "最后消息" : "创建于"}：${settingsUI.formatDate(roomListTime(room), {year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})}`;
-        name.title = room.name;
         const detailText = statusText || roomListPreview(room);
-        button.title = [room.name, updated.title, detailText].join("\n");
-        button.setAttribute("aria-label", `${conversationType(room)}：${room.name}${isDefaultAssistant(room) ? "，默认助理" : ""}，${updated.title}，${detailText}`);
         button.append(name, updated);
-        const detail = document.createElement("span"); detail.className = "room-detail"; detail.title = detailText;
+        const detail = document.createElement("span"); detail.className = "room-detail";
         const preview = document.createElement("span"); preview.className = statusText ? "room-status" : "room-preview"; preview.textContent = detailText;
         button.append(detail, avatar);
-        const reading = room.human_read, labels = [];
+        const labels = [`${conversationType(room)}：${room.name}${isDefaultAssistant(room) ? "，默认助理" : ""}`, updated.title, detailText];
+        const reading = room.human_read;
         if (reading) {
           if (reading.unread_count > 0) {
             const count = document.createElement("span"); count.className = "room-unread";
@@ -760,10 +758,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           }
         }
         detail.append(preview);
-        if (labels.length) {
-          button.title += "\n" + labels.join("，");
-          button.setAttribute("aria-label", button.getAttribute("aria-label") + "，" + labels.join("，"));
-        }
+        button.setAttribute("aria-label", labels.join("，"));
         button.disabled = !state.catalogConnected || !failedDirect(room) && !hasDeletion(room) && (room.status !== "ready" || !!catalog.busy);
         if (hasDeletion(room)) button.setAttribute("aria-haspopup", "dialog");
         button.addEventListener("click", event => {

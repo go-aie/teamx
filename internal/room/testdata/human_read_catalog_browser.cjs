@@ -39,7 +39,7 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
   assert.equal(await choice(desktop,brokenID).locator('.room-read-unavailable').textContent(),'暂未同步');
   assert.equal(await choice(desktop,directID).locator('.room-mention').count(),0);
   assert.equal(await choice(desktop,directID).locator('.room-avatar .assistant-icon').count(),1);
-  assert.equal(await choice(desktop,groupID).locator('.room-avatar-name').textContent(),names.group);
+  assert.equal(await choice(desktop,groupID).locator('.room-avatar-image').textContent(),names.group);
   const before=await read(groupID);
   await phone.goto(endpoint);
   await phone.locator('#room-list .room-choice').first().waitFor();
@@ -159,13 +159,17 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
    for(const item of await page.locator('.room-choice').all()){
     const layout=await item.evaluate(el=>{
      const rect=node=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};};
-     const image=el.querySelector('.room-avatar-image'),label=el.querySelector('.room-avatar-name');
-     return {radius:getComputedStyle(image).borderRadius,label:label&&rect(label),rows:getComputedStyle(el).gridTemplateRows.split(' ').length,box:rect(el),avatar:rect(el.querySelector('.room-avatar')),detail:rect(el.querySelector('.room-detail')),name:rect(el.querySelector('strong')),time:rect(el.querySelector('time')),
+     const image=el.querySelector('.room-avatar-image'),icon=image.querySelector('.assistant-icon'),label=icon?null:document.createRange();
+     label?.selectNodeContents(image);
+     return {radius:getComputedStyle(image).borderRadius,icon:icon&&rect(icon),label:label&&rect(label),rows:getComputedStyle(el).gridTemplateRows.split(' ').length,box:rect(el),avatar:rect(el.querySelector('.room-avatar')),detail:rect(el.querySelector('.room-detail')),name:rect(el.querySelector('strong')),time:rect(el.querySelector('time')),
       mention:el.querySelector('.room-mention')&&rect(el.querySelector('.room-mention')),badge:el.querySelector('.room-unread')&&rect(el.querySelector('.room-unread'))};
     });
     assert.equal(layout.rows,2,'conversation stays on two rows');assert.ok(layout.box.height<=72);
-    assert.equal(layout.radius,'50%');
-    if(layout.label)assert.ok(layout.label.width<=32 && layout.label.height<=28,'name fits two lines inside the circle');
+    if(layout.icon)assert.deepEqual(layout.icon,layout.avatar,'assistant shape fills the avatar');
+    else {
+     assert.equal(layout.radius,'50%');
+     assert.ok(layout.label.width<=32 && layout.label.height<=28,'name fits two lines inside the circle');
+    }
     assert.ok(layout.name.width>0 && layout.name.right<=layout.time.x);
     assert.ok(layout.detail.x>layout.avatar.right && layout.detail.bottom<=layout.box.bottom);
     if(layout.mention)assert.equal(layout.mention.y,layout.detail.y);

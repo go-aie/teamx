@@ -85,7 +85,7 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
     return { min: config.min, max: Math.max(config.min, Math.min(config.max, sidebarBudget() - otherWidth)) };
   }
 
-  function applySidebarWidths(priority = "rooms") {
+  function applySidebarWidths(priority) {
     if (compactViewport(window)) return;
     if (auxiliary) {
       const limits = sidebarWidthLimits("members"), handle = $("member-resizer");
@@ -96,24 +96,29 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
       handle.setAttribute("aria-valuemin",String(limits.min)); handle.setAttribute("aria-valuemax",String(limits.max)); handle.setAttribute("aria-valuenow",String(Math.round(width)));
       return;
     }
-    const workspace = $("workspace"), styles = window.getComputedStyle(workspace);
+    const workspace = $("workspace"), total = workspace.clientWidth;
+    // Base both defaults on the whole window so opening details keeps the list stable.
+    const defaults = state.managed ? {
+      rooms: Math.max(232, Math.min(336, Math.round(total * .18))),
+      members: Math.max(288, Math.min(400, Math.round(total * .22))),
+    } : { members: Number.parseFloat(window.getComputedStyle(workspace).getPropertyValue("--members-default-width")) };
     const widths = {};
     for (const [side, config] of Object.entries(sidebarConfig)) {
-      const prefix = side === "rooms" ? "rooms" : "members";
-      const preferred = panels[config.key] ?? Number.parseFloat(styles.getPropertyValue(`--${prefix}-default-width`));
+      const preferred = panels[config.key] ?? defaults[side];
       widths[side] = side === "rooms" && !state.managed ? 0 : !panels[side] ? (side === "rooms" ? 52 : 0)
         : Math.max(config.min, Math.min(config.max, preferred));
     }
     const budget = sidebarBudget();
-    // Clamp displayed widths without overwriting the user's saved preference on a narrower window.
+    // Shrink the automatic side first, keeping saved widths for when space returns.
+    priority ??= panels.memberWidth && !panels.roomWidth ? "members" : "rooms";
     for (const side of [priority === "rooms" ? "members" : "rooms", priority]) {
       if (!panels[side] || side === "rooms" && !state.managed) continue;
       const other = side === "rooms" ? "members" : "rooms";
       widths[side] = Math.max(sidebarConfig[side].min, Math.min(widths[side], budget - widths[other]));
     }
-    for (const [side, config] of Object.entries(sidebarConfig)) {
+    for (const side of Object.keys(sidebarConfig)) {
       if (!panels[side] || side === "rooms" && !state.managed) continue;
-      workspace.style.setProperty(`--${side === "rooms" ? "rooms" : "members"}-open-width`, `${widths[side]}px`);
+      workspace.style.setProperty(`--${side}-open-width`, `${widths[side]}px`);
     }
     for (const [side, config] of Object.entries(sidebarConfig)) {
       const limits = sidebarWidthLimits(side), handle = $(config.handle);

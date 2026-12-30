@@ -128,7 +128,7 @@ export async function launch(api, saved = new Map(), environment = {}) {
   const window = new Element("window"); window.innerWidth = 1440; window.innerHeight = 900;
   window.requestAnimationFrame = fn => fn(); window.cancelAnimationFrame = () => {};
   window.Event = Event;
-  window.getComputedStyle = () => ({ getPropertyValue: name => name === "--rooms-default-width" ? "240px" : "340px" });
+  window.getComputedStyle = () => ({ getPropertyValue: name => name === "--members-default-width" ? "364px" : "" });
   window.confirm = text => api.confirm ? api.confirm(text) : true;
   window.open = () => null; // Default to a blocked popup; UI retains its explicit link.
   function findElement(id) {

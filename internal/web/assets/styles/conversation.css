@@ -10,7 +10,6 @@
   overflow-y:auto;
   overscroll-behavior:contain;
   scrollbar-width:thin;
-  scrollbar-color:#dce1da transparent;
   scroll-padding:20px;
 }
 .history-control {

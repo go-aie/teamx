@@ -816,6 +816,8 @@ test("conversation previews show latest text and author, creation hints and prio
   const api=server([team,direct,empty,emptyDirect]),ui=await launch(api);
   const choice=name=>ui.el("room-list").children.find(row=>row.children[0].children[0].textContent===name).children[0];
   assert.equal(choice("Team").children[2].children[0].textContent,"审阅者：完成审阅 请确认下一步");
+  const button=choice("Team");
+  assert.ok(!button.title && !button.children[0].title && !button.children[2].title,"conversation content has no native hover hints");
   assert.equal(choice("Direct").children[2].children[0].textContent,"你：检查一下");
   assert.equal(choice("Empty").children[2].children[0].textContent,"房间已创建");
   assert.equal(choice("Empty direct").children[2].children[0].textContent,"私信已创建");
@@ -848,7 +850,6 @@ test("conversation previews resolve operator mentions consistently through name 
   const check = (ui,name) => {
     const text = `@${name} 好，@${name} 请确认 @reviewer @${owner}2 user@${owner}`;
     assert.equal(choice(ui,"Direct").children[2].children[0].textContent,text);
-    assert.ok(choice(ui,"Direct").title.includes(text));
     assert.ok(choice(ui,"Direct").getAttribute("aria-label").includes(text));
     assert.equal(choice(ui,"Team").children[2].children[0].textContent,`reviewer：@${name} 收到`);
   };
@@ -1455,6 +1456,20 @@ test("member list and activity details share the right sidebar, with back, colla
   assert.equal(reload.el("activity-dialog").open, false);
 });
 
+test("desktop defaults scale with the workspace and keep the conversation list stable when opening details", async () => {
+  const ui = await launch(server([makeRoom("A")]));
+  const workspace = ui.el("workspace");
+  const width = side => Number.parseFloat(workspace.style.getPropertyValue(`--${side}-open-width`));
+  assert.ok(workspace.classList.contains("members-collapsed"));
+  const initial = width("rooms");
+  await ui.el("conversation-details").emit("click"); await settle();
+  assert.equal(width("rooms"), initial);
+  for (const [total,left,right] of [[1024,232,288],[1600,288,352],[2560,336,400],[1440,initial,317]]) {
+    workspace.clientWidth = total; await ui.window.emit("resize");
+    assert.deepEqual([width("rooms"),width("members")], [left,right]);
+  }
+});
+
 test("shared sidebar drag resizing clamps width, persists it and supports keyboard resizing", async () => {
   const api = server([makeRoom("A")]), ui = await launch(api);
   await ui.el("conversation-details").emit("click"); await settle();
@@ -1476,9 +1491,12 @@ test("shared sidebar drag resizing clamps width, persists it and supports keyboa
   const reload = await launch(api, ui.saved);
   assert.equal(reload.el("workspace").style.getPropertyValue("--members-open-width"), "500px");
   const afterReloadCalls = api.calls.length;
+  workspace.clientWidth = 1200; await ui.window.emit("resize");
+  assert.equal(workspace.style.getPropertyValue("--members-open-width"), "500px","shrink the automatic list before a manually sized panel");
+  assert.equal(workspace.style.getPropertyValue("--rooms-open-width"), "220px");
   workspace.clientWidth = 800; await ui.window.emit("resize");
   assert.equal(workspace.style.getPropertyValue("--members-open-width"), "220px");
-  workspace.clientWidth = 1440; await ui.window.emit("resize");
+  workspace.clientWidth = 1600; await ui.window.emit("resize");
   assert.equal(workspace.style.getPropertyValue("--members-open-width"), "500px");
   await handle.emit("pointerdown", { button: 0, pointerId: 3, clientX: 1000 });
   await handle.emit("pointermove", { pointerId: 3, clientX: -5000 });
@@ -1505,9 +1523,10 @@ test("left sidebar resizing persists, shares the message-space budget, and prese
   const api = server([makeRoom("A")]), ui = await launch(api);
   await ui.el("conversation-details").emit("click"); await settle();
   const workspace = ui.el("workspace"), handle = ui.el("room-resizer");
-  await handle.emit("pointerdown", { button: 0, pointerId: 10, clientX: 240 });
+  const start = ui.el("room-rail").getBoundingClientRect().width;
+  await handle.emit("pointerdown", { button: 0, pointerId: 10, clientX: start });
   await handle.emit("pointermove", { pointerId: 11, clientX: 1000 });
-  assert.equal(workspace.style.getPropertyValue("--rooms-open-width"), "240px");
+  assert.equal(workspace.style.getPropertyValue("--rooms-open-width"), `${start}px`);
   await handle.emit("pointermove", { pointerId: 10, clientX: 320 });
   await handle.emit("lostpointercapture", { pointerId: 10 });
   assert.equal(workspace.style.getPropertyValue("--rooms-open-width"), "320px");

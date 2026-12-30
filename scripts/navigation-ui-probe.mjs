@@ -84,6 +84,17 @@ try {
     check(`${name}: phones show the field and desktop shows the search button`,await search.isVisible()===mobile && await searchButton.isVisible()===!mobile);
     if(!mobile) {
       const first=page.locator(".room-entry").first(),top=(await first.boundingBox()).y;
+      const row=page.locator(".room-entry").nth(1),remove=row.locator(".room-delete"),date=row.locator(".room-time");
+      const showsDelete=()=>remove.evaluate(el=>el.getClientRects().length>0 && Number(getComputedStyle(el).opacity)>0);
+      await row.hover();
+      check("hover replaces the date with delete",await showsDelete() && !await date.isVisible());
+      await page.mouse.move(width/2,height/2);
+      check("leaving restores the date without a fading icon",await date.isVisible() && !await showsDelete());
+      await remove.evaluate(el=>el.disabled=true);
+      check("disabled delete stays hidden over the date",await date.isVisible() && !await showsDelete());
+      await row.hover();
+      check("hover keeps the date while delete is unavailable",await date.isVisible() && !await showsDelete());
+      await remove.evaluate(el=>el.disabled=false);
       await page.keyboard.press("Control+k");
       check("desktop search takes over the toolbar without shifting the list",await search.evaluate(el=>el===document.activeElement) && !await page.locator("#new-room").isVisible() && (await first.boundingBox()).y===top);
       await search.fill("研发");
