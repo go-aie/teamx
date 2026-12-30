@@ -414,6 +414,17 @@ func readLoginToken(w http.ResponseWriter, r *http.Request) ([32]byte, bool) {
 	return tokenDigest(input.Token), true
 }
 
+func (a *serverAccess) checkRequestOrigin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	origin, ok := a.requestOrigin(r)
+	if !ok || len(r.Header.Values("Origin")) > 1 || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin {
+		accessError(w, 403, "invalid_origin")
+		return "", false
+	}
+	return origin, true
+}
+
 func (a *serverAccess) wrap(next http.Handler) http.Handler {
 	var queryCatalog *platforms.Catalog
 	if owner, ok := next.(interface{ accountQueryCatalog() *platforms.Catalog }); ok {
@@ -430,15 +441,12 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := a.authority()
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		origin, ok := a.requestOrigin(r)
+		origin, ok := a.checkRequestOrigin(w, r)
 		if !ok {
-			accessError(w, 403, "invalid_origin")
 			return
 		}
-		if r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin {
-			accessError(w, 403, "invalid_origin")
+		if len(r.Header.Values(shareHeader)) != 0 {
+			accessError(w, 404, "share_unavailable")
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), accessContextKey{}, a))

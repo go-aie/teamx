@@ -93,7 +93,7 @@ func (s *spaceServer) serveDirectory(w http.ResponseWriter, r *http.Request) {
 				lifecycleError = entry.lifecycleError
 				lifecycleBusy = entry.lifecycleBusy
 			}
-			capabilities := map[string]bool{"computer": !s.assembly.config.hostTools.restricted, "managed_repositories": !s.assembly.config.hostTools.restricted}
+			capabilities := map[string]bool{"conversation_sharing": s.access.sharingEnabled(), "computer": !s.assembly.config.hostTools.restricted, "managed_repositories": !s.assembly.config.hostTools.restricted}
 			for _, definition := range s.assembly.config.platformCatalog.Definitions() {
 				enabled := true
 				provider := definition.Type.Provider

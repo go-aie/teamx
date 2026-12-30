@@ -59,7 +59,8 @@ func (m *roomManager) readShareMessageHistory(id RoomIdentity) (shareMessageHist
 	if err != nil {
 		return shareMessageHistory{}, err
 	}
-	return source.history()
+	h, _, err := m.shareHistory(source, false)
+	return h, err
 }
 
 // Even a check that can skip decoding history must verify the catalog,

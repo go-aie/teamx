@@ -70,3 +70,22 @@ func (c deploymentComposition) validate() error {
 }
 
 var errSpaceStopped = errors.New("space runtime is stopped")
+
+func (c startupConfig) validateConversationSharing() error {
+	switch c.Deployment.ConversationSharing {
+	case "", "off":
+		return nil
+	case "authenticated":
+		if c.Deployment.Mode == "multi-user" {
+			return nil
+		}
+		return fmt.Errorf("deployment.conversation_sharing authenticated requires multi-user mode")
+	default:
+		return fmt.Errorf("deployment.conversation_sharing must be off or authenticated")
+	}
+}
+
+func (a *serverAccess) sharingEnabled() bool {
+	auth := a.authority()
+	return auth.users != nil && auth.config.Deployment.ConversationSharing == "authenticated"
+}

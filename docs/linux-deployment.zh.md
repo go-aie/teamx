@@ -316,6 +316,12 @@ sudo -u teamx /usr/local/bin/teamx access web-admin reset
 
 用户在所属 Space [添加设备并选择远程执行](scion.zh.md#添加私有-worker)。用不同账号核对同仓库的设备清单各自独立。升级时保留各 Space 的授权、协作记录和 Worker 私有目录。原设备离线或授权失效时，先由发起人核对原绑定和未决操作。
 
+### 可选的只读会话分享
+
+多用户版默认关闭[会话分享](conversations.zh.md#只读分享会话)。在现有 `[deployment]` 段设置 `conversation_sharing = "authenticated"` 并重启后，持有链接且通过本站登录的用户都能阅读。若 OpenCSG 允许所有认证账号注册，受众也包括这些账号。普通房间和协作房间的所有者可选择持续分享后续发言，私信只能分享固定范围。确认符合站点要求后再启用。代理应保留 `X-TeamX-Share` 请求头，禁止记录其值或缓存分享响应。
+
+设为 `"off"` 并重启会暂停访问及新建，所有者仍能查看和停止已有分享。重新启用后，仍有效的链接可能恢复访问，持续分享也会包含暂停期间的可分享发言。降级前应先停止有效分享。
+
 ## 6. 升级、备份与恢复
 
 已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级无需改写旧 Room、模型验证记录或 Session，也不会自动更换 DSH。恢复仍检查原成员、目录、端点和运行时兼容性。
@@ -389,6 +395,8 @@ sudo /usr/local/bin/teamx service restore --server-root /opt/teamx \
   --from /srv/teamx-backups/before-upgrade-UNIQUE \
   --backup-dir /srv/teamx-backups/before-restore-UNIQUE
 ```
+
+**恢复后检查分享链接。** 本版 `service restore` 在发布恢复后的数据前移除各受管空间的会话分享授权，保留会话历史。确认旧链接不可用后再开放访问，需要分享时由所有者重新预览并生成链接。使用旧版工具或手工恢复时，请先隔离外部访问，在停服状态下移出各受管空间数据目录的 `conversation-shares.json`，避免恢复已撤销的授权。普通重启和原地升级保留分享。
 
 恢复要求同一安装登记、账号和**原绝对路径**；完整 home／releases、私有配置／历史 Key、执行描述及宿主依赖须匹配。不是将旧个人数据改成多用户，也不是任意换机器／换 UID 的迁移命令。
 

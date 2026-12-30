@@ -11,6 +11,7 @@ import { createSettings } from "./features/settings.mjs";
 import { createTaskViewPreference } from "./features/task-panel.mjs";
 import { createCollaboration } from "./features/collaboration.mjs";
 import { createRooms } from "./features/rooms.mjs";
+import { createConversationSharing } from "./features/conversation-sharing.mjs";
 import { createConversationTools } from "./features/conversation-tools.mjs";
 import { createFiles } from "./features/files.mjs";
 import { createEnvironment } from "./features/environment.mjs";
@@ -60,6 +61,7 @@ export async function createApp(overrides = {}) {
   const filesUI = {};
   const environmentUI = {};
   const conversationToolsUI = {};
+  const sharingUI = {};
   const workspaceUI = {};
   const notificationsUI = {};
   const membersUI = {};
@@ -154,6 +156,7 @@ export async function createApp(overrides = {}) {
     }
     if ($("workspace-selector").open) layers.push({id:"workspace-selector",close:() => $("workspace-select-close").click()});
     if ($("directory-dialog").open) layers.push({id:"directory-dialog",close:() => $("directory-cancel").click()});
+    if ($("share-dialog").open) layers.push({id:"share-dialog", close:sharingUI.close});
     if ($("confirmation-dialog").open) layers.push({id:"confirmation",close:() => $("confirmation-dialog").close()});
     if (dateTimeUI.isOpen) layers.push({id:"date-time-picker",close:() => dateTimeUI.close(true)});
     return layers;
@@ -644,8 +647,9 @@ export async function createApp(overrides = {}) {
   install(settingsUI, createSettings({
     env, runtime, connectionsUI, conversationUI, roomsUI, workspaceUI, policyUI, notificationsUI, onboardingUI, membersUI, dateTimeUI
   }));
+  install(sharingUI, createConversationSharing({env, runtime, roomsUI}));
   install(roomsUI, createRooms({
-    env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI
+    env, runtime, sharingUI, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI
   }));
   install(layoutUI, createLayout({
     env, roomsUI, conversationUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI
@@ -653,7 +657,7 @@ export async function createApp(overrides = {}) {
   install(collaborationUI,createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conversationToolsUI}));
   install(filesUI, createFiles({env, runtime, layoutUI, membersUI, conversationToolsUI}));
   install(environmentUI, createEnvironment({env, runtime, layoutUI, conversationToolsUI}));
-  install(conversationToolsUI, createConversationTools({env,runtime,roomsUI,layoutUI,filesUI,calendarUI,environmentUI,collaborationUI,membersUI}));
+  install(conversationToolsUI, createConversationTools({env,runtime,sharingUI,roomsUI,layoutUI,filesUI,calendarUI,environmentUI,collaborationUI,membersUI}));
   install(workspaceUI, createWorkspace({
     env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI, repositoryUI, sourceUI, profileUI
   }));
@@ -877,6 +881,7 @@ export async function createApp(overrides = {}) {
   workspaceUI.mount();
   filesUI.mount();
   environmentUI.mount();
+  sharingUI.mount();
   conversationToolsUI.mount();
   notificationsUI.mount();
   membersUI.mount();

@@ -113,27 +113,33 @@ func serveRuntimeHTTP(server *http.Server, listener net.Listener) error {
 	}
 	return err
 }
-func (l *spaceHTTPListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (l *spaceHTTPListener) enter() http.Handler {
 	l.mu.Lock()
-	handler := l.handler
-	if l.closed || handler == nil {
-		l.mu.Unlock()
-		accessError(w, 503, "space_starting")
-		return
+	defer l.mu.Unlock()
+	if l.closed || l.handler == nil {
+		return nil
 	}
 	if l.active == 0 {
 		l.idle = make(chan struct{})
 	}
 	l.active++
-	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		l.active--
-		if l.active == 0 {
-			close(l.idle)
-		}
-		l.mu.Unlock()
-	}()
+	return l.handler
+}
+func (l *spaceHTTPListener) leave() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.active--
+	if l.active == 0 {
+		close(l.idle)
+	}
+}
+func (l *spaceHTTPListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	handler := l.enter()
+	if handler == nil {
+		accessError(w, 503, "space_starting")
+		return
+	}
+	defer l.leave()
 	handler.ServeHTTP(w, r)
 }
 func shutdownRuntimeHTTP(server *http.Server, listener net.Listener, ctx context.Context) error {
@@ -272,6 +278,24 @@ func (s *spaceServer) openHostedLogin() error {
 func spaceRoute(id string) string { return "/s/" + id }
 
 func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/share/messages" || r.URL.Path == "/v1/share/check" {
+		s.serveSharedConversation(w, r)
+		return
+	}
+	if len(r.Header.Values(shareHeader)) != 0 || strings.HasPrefix(r.URL.Path, "/v1/share/") {
+		accessError(w, 404, "share_unavailable")
+		return
+	}
+	if s.access.users != nil && web.ShareAsset(r.URL.Path) {
+		if r.URL.Path == "/share" && (r.URL.RawQuery != "" || r.URL.RawPath != "") {
+			http.NotFound(w, r)
+			return
+		}
+		if _, ok := s.access.checkRequestOrigin(w, r); ok && !web.Serve(w, r) {
+			http.NotFound(w, r)
+		}
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, workerlink.Prefix) {
 		s.serveWorker(w, r)
 		return
@@ -307,6 +331,10 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			id, path = selected, "/v1/"+suffix
 		}
+	}
+	if path == "/share" || strings.HasPrefix(path, "/v1/share/") {
+		http.NotFound(w, r)
+		return
 	}
 	if _, action, ok := s.assembly.config.platformCatalog.BrowserAuthorizationRoute(path); ok && action == "callback" && !isBrowserCallback {
 		http.NotFound(w, r)

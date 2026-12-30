@@ -1,0 +1,38 @@
+#share-status,.room-share { flex:none; color:var(--accent); font-size:var(--font-small); padding-inline:6px; }
+#share-status { background:var(--soft); min-height:24px; padding-block:1px; }
+.room-share { position:absolute; right:6px; bottom:2px; min-height:24px; padding-block:2px; margin:0; }
+.room-entry:has(.room-share) .room-detail { padding-right:64px; }
+.room-entry.delete-revealed .room-share { visibility:hidden; }
+@media(min-width:641px) and (hover:hover) and (pointer:fine) {
+  .room-entry:has(.room-share) .room-delete { top:2px; height:30px; }
+}
+#share-dialog { width:min(480px, 94vw); line-height:1.6; }
+#share-dialog[open] { display:flex; flex-direction:column; }
+#share-dialog:has(#share-preview:not([hidden])) { width:min(820px, 96vw); height:min(820px, 92dvh); }
+#share-preview { flex:1; min-height:160px; }
+#share-summary { padding:16px 24px 24px; overflow-wrap:anywhere; }
+#share-summary h3 { margin:0; font-size:var(--font-heading); }
+#share-summary p { margin:8px 0; }
+#share-feedback { margin:0; padding:12px 24px; background:var(--soft); }
+#share-options { display:flex; flex:none; align-items:center; gap:8px; flex-wrap:wrap; padding:12px 24px; border-top:1px solid var(--line); }
+#share-options label { margin-right:auto; }
+#share-expiry { flex-basis:100%; font-size:var(--font-small); }
+#share-mode,#share-days { width:auto; margin-left:4px; }
+#share-retry { margin:16px auto; }
+#share-result { margin:16px 0; }
+#share-summary .form-actions { margin-top:12px; justify-content:space-between; }
+@media(max-width:640px), (max-height:500px) and (pointer:coarse) {
+  #share-dialog:has(#share-preview:not([hidden])) { width:100%; height:100dvh; max-height:none; max-width:none; border:0; border-radius:0; }
+  #share-header,#share-options,#share-summary,#share-feedback { padding:8px 14px; }
+  #share-options { gap:4px; padding-bottom:max(8px, env(safe-area-inset-bottom)); }
+  #share-options button { padding-inline:8px; }
+  #share-options:has(#share-scope:not([hidden])) { display:grid; grid-template-columns:1fr auto; }
+  #share-expiry { grid-column:1 / -1; }
+  #share-refresh { justify-self:start; }
+  #share-scope:not([hidden]) + label { margin-right:0; }
+  #share-mode,#share-days { padding-inline:4px; }
+  #share-status { margin-block:0; }
+}
+@media(max-height:560px) {
+  #share-preview { min-height:360px; }
+}

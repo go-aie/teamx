@@ -26,7 +26,7 @@ function roomAvatarLines(name) {
 }
 
 // Room catalog, selection, creation, deletion and default assistant recovery.
-export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI }) {
+export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI }) {
   const { document, window, Option, request, setTimeout, clearTimeout } = env;
   const { state, $, notice, setSelectOptions, currentView, refresh, discussionBusy, dismissOnBackdrop, storage } = runtime;
 
@@ -130,7 +130,8 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
 
   function showRoomActions(key) {
     const row = Array.from($("room-list").children).find(row => row.dataset.roomKey === key);
-    if (!row?.children[1] || row.children[1].disabled || document.hidden || state.suspended) return false;
+    const remove = row?.querySelectorAll("button.room-delete")[0];
+    if (!remove || remove.disabled || document.hidden || state.suspended) return false;
     revealedRoom = key;
     for (const item of $("room-list").children) item.classList.toggle("delete-revealed", item === row);
     return true;
@@ -768,6 +769,16 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
           else startSelection(room);
         });
         row.append(button);
+        if (sharingUI.manageable(room)) {
+          const share = document.createElement("button");
+          share.type = "button";
+          share.className = "text-button button-compact room-share";
+          share.textContent = "管理分享";
+          share.setAttribute("aria-label", "管理分享「" + room.name + "」");
+          share.setAttribute("aria-haspopup", "dialog");
+          share.addEventListener("click", () => { closeRoomActions(); sharingUI.open(room, share); });
+          row.append(share);
+        }
         if (isDefaultAssistant(room) || hasDeletion(room)) return row;
         const remove = document.createElement("button"); remove.type = "button"; remove.className = "room-delete";
         const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -784,7 +795,7 @@ export function createRooms({ env, runtime, layoutUI, workspaceUI, conversationU
         return row;
       });
       $("room-list").replaceChildren(...rows);
-      if (revealedRoom && !rows.some(row => row.dataset.roomKey === revealedRoom && row.children.length > 1)) closeRoomActions();
+      if (revealedRoom && !rows.some(row => row.dataset.roomKey === revealedRoom && row.querySelectorAll("button.room-delete").length)) closeRoomActions();
     }
   }
 

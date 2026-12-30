@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	conversationShareVersion = 1
-	shareContentVersion      = 1
+	conversationShareFilename = "conversation-shares.json"
+	conversationShareVersion  = 1
+	shareContentVersion       = 1
 	// A preview fits the current roster (32 members with agent and membership
 	// IDs plus display names). Reserve another 4 KiB per Room for the envelope.
 	maxSharePreviewBytes = 32 << 10
@@ -160,12 +161,14 @@ type conversationShareAccess struct {
 // One store under the manager's existing Data directory lock. Neither the
 // Room store nor manager.mu participates in share commits or recovery.
 type conversationShareStore struct {
-	mu      sync.Mutex
-	path    string
-	root    conversationShareRoot
-	catalog func() *roomsCatalogSnapshot // atomic catalog.Load, never a manager lock
-	now     func() time.Time
-	ops     snapshotOps
+	readers      chan struct{}
+	publications map[RoomIdentity]sharePublication
+	mu           sync.Mutex
+	path         string
+	root         conversationShareRoot
+	catalog      func() *roomsCatalogSnapshot // atomic catalog.Load, never a manager lock
+	now          func() time.Time
+	ops          snapshotOps
 
 	file    conversationShareFile
 	byToken map[string]int
@@ -175,7 +178,7 @@ type conversationShareStore struct {
 
 func newConversationShareStore(dir string, root conversationShareRoot, catalog func() *roomsCatalogSnapshot) *conversationShareStore {
 	s := &conversationShareStore{
-		path: filepath.Join(dir, "conversation-shares.json"), root: root,
+		readers: make(chan struct{}, 4), path: filepath.Join(dir, conversationShareFilename), root: root,
 		catalog: catalog, now: time.Now, ops: defaultSnapshotOps(),
 	}
 	// This store never creates or restores a missing Space directory.
@@ -203,8 +206,12 @@ func shareTokenDigest(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func validShareMode(mode string) bool {
+	return mode == "snapshot" || mode == "live"
+}
+
 func (g conversationShareGrant) validate() error {
-	if g.Audience != "authenticated_link" || g.Mode != "snapshot" || g.IncludeTasks ||
+	if g.Audience != "authenticated_link" || !validShareMode(g.Mode) || g.IncludeTasks ||
 		(g.ValidDays != 1 && g.ValidDays != 7 && g.ValidDays != 30) ||
 		g.AuthVersion == 0 || g.ContentVersion != shareContentVersion || !validSpaceID(g.ShareID) ||
 		g.CreatedAt.IsZero() || !g.ExpiresAt.Equal(g.CreatedAt.AddDate(0, 0, g.ValidDays)) ||
@@ -265,6 +272,7 @@ func (f conversationShareFile) validate() error {
 }
 
 func (s *conversationShareStore) publish(f conversationShareFile) {
+	s.publications = make(map[RoomIdentity]sharePublication)
 	s.file, s.pending = f, ""
 	s.byToken = make(map[string]int, len(f.Records))
 	for i, record := range f.Records {
@@ -409,6 +417,9 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 	}
 	rooms := make(map[RoomIdentity]string, len(catalog.rooms))
 	for _, r := range catalog.rooms {
+		if r.RoomIdentity == change.RoomIdentity && r.IsDirect && change.Mode == "live" {
+			return empty, "", ErrRequest
+		}
 		rooms[r.RoomIdentity] = r.Status
 	}
 	status, exists := rooms[change.RoomIdentity]
@@ -501,7 +512,7 @@ func (s *conversationShareStore) readable(scope conversationShareScope, r conver
 	if catalog := s.catalog(); catalog != nil {
 		for i := range catalog.rooms {
 			if catalog.rooms[i].RoomIdentity == r.RoomIdentity {
-				return catalog.rooms[i].Status == "ready"
+				return catalog.rooms[i].Status == "ready" && !(catalog.rooms[i].IsDirect && r.Grant.Mode == "live")
 			}
 		}
 	}

@@ -385,10 +385,29 @@ func TestConversationShareDamagedSnapshot(t *testing.T) {
 	}
 }
 
+func TestConversationShareLiveRoomOnly(t *testing.T) {
+	f := newShareStoreFixture(t)
+	f.create.Mode = "live"
+	f.rooms.rooms[0].IsDirect = true
+	if _, secret, err := f.apply(f.scope, f.create, f.source); !errors.Is(err, ErrRequest) || secret != "" {
+		t.Fatal("live direct conversation", err)
+	}
+	f.rooms.rooms[0].IsDirect = false
+	_, token := f.issue(t)
+	f.reopen()
+	if access, err := f.lookup(f.scope, token); err != nil || access.Mode != "live" {
+		t.Fatal("lost live grant", err)
+	}
+	f.rooms.rooms[0].IsDirect = true
+	if _, err := f.lookup(f.scope, token); !errors.Is(err, errShareUnavailable) {
+		t.Fatal("accepted live grant for direct conversation", err)
+	}
+}
+
 func TestConversationShareScopeAndCapacity(t *testing.T) {
 	f := newShareStoreFixture(t)
 	for _, opts := range []conversationShareOptions{
-		{"public", "snapshot", false, 7}, {"authenticated_link", "live", false, 7},
+		{"public", "snapshot", false, 7}, {"authenticated_link", "unknown", false, 7},
 		{"authenticated_link", "snapshot", true, 7}, {"authenticated_link", "snapshot", false, 2},
 	} {
 		req := f.create

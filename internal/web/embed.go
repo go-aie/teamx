@@ -41,6 +41,8 @@ import "embed"
 //go:embed assets/features/composer-actions.mjs
 //go:embed assets/features/computer-settings.mjs
 //go:embed assets/features/connections.mjs
+//go:embed assets/features/conversation-reader.mjs
+//go:embed assets/features/conversation-sharing.mjs
 //go:embed assets/features/conversation-tools.mjs
 //go:embed assets/features/conversation.mjs
 //go:embed assets/features/directory-picker.mjs
@@ -84,6 +86,7 @@ import "embed"
 //go:embed assets/features/member-computer.mjs
 //go:embed assets/features/member-directories.mjs
 //go:embed assets/features/members.mjs
+//go:embed assets/features/message-row.mjs
 //go:embed assets/features/models.mjs
 //go:embed assets/features/notification-gitlab.mjs
 //go:embed assets/features/notification-gmail.mjs
@@ -125,6 +128,9 @@ import "embed"
 //go:embed assets/room-links.mjs
 //go:embed assets/room-view-cache.mjs
 //go:embed assets/session.mjs
+//go:embed assets/share-links.mjs
+//go:embed assets/share.html
+//go:embed assets/share.mjs
 //go:embed assets/space-context.mjs
 //go:embed assets/space-loading.html
 //go:embed assets/space-loading.mjs
@@ -137,6 +143,8 @@ import "embed"
 //go:embed assets/styles/calendar.css
 //go:embed assets/styles/collaboration.css
 //go:embed assets/styles/controls.css
+//go:embed assets/styles/conversation-reader.css
+//go:embed assets/styles/conversation-sharing.css
 //go:embed assets/styles/conversation-tools.css
 //go:embed assets/styles/conversation.css
 //go:embed assets/styles/date-time-picker.css

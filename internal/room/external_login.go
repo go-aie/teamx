@@ -40,6 +40,7 @@ type externalLogin struct {
 type externalAttempt struct {
 	browser [32]byte
 	expires time.Time
+	share   bool
 }
 
 func newExternalLogin(provider authn.Provider, origin string, admit func(context.Context, http.ResponseWriter, authn.Identity) error) (*externalLogin, error) {
@@ -60,6 +61,15 @@ func (l *externalLogin) cookie(value string, age int) *http.Cookie {
 	return &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: age, Secure: secure, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 }
 
+// Keep a personal login in another tab independent of a sharing attempt.
+func (l *externalLogin) attemptCookie(share bool, value string, age int) *http.Cookie {
+	c := l.cookie(value, age)
+	if share {
+		c.Name += "-share"
+	}
+	return c
+}
+
 // ServeHTTP must run behind the deployment's existing trusted proxy/origin
 // boundary. It handles only these two paths, before browser authentication.
 func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +80,11 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case externalLoginPath:
 		if r.Method != http.MethodPost || r.Header.Get("Origin") != l.origin {
 			accessError(w, 403, "invalid_origin")
+			return
+		}
+		share := r.URL.RawQuery == "return_to=share"
+		if !share && r.URL.RawQuery != "" {
+			accessError(w, 400, "invalid_request")
 			return
 		}
 		state, err := randomAccessToken()
@@ -99,7 +114,7 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.started++
-		l.attempts[sha256.Sum256([]byte(state))] = externalAttempt{sha256.Sum256([]byte(browser)), now.Add(externalAttemptLifetime)}
+		l.attempts[sha256.Sum256([]byte(state))] = externalAttempt{browser: sha256.Sum256([]byte(browser)), expires: now.Add(externalAttemptLifetime), share: share}
 		l.mu.Unlock()
 		// Reserve the host attempt before a stateful provider allocates its PKCE
 		// proof, so rate-limited starts cannot exhaust the provider's pending set.
@@ -112,7 +127,7 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			accessError(w, 503, "login_unavailable")
 			return
 		}
-		http.SetCookie(w, l.cookie(browser, int(externalAttemptLifetime/time.Second)))
+		http.SetCookie(w, l.attemptCookie(share, browser, int(externalAttemptLifetime/time.Second)))
 		// Navigate separately from the same-origin POST: browsers apply a
 		// document's form-action CSP to the entire external redirect chain.
 		if r.Header.Get("Accept") == "application/json" {
@@ -124,11 +139,17 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Every callback clears sensitive URL parameters, including failure. The
 		// host's access page can render this fixed, non-sensitive error marker.
 		failureCode := "failed"
+		var verified *externalAttempt
 		finish := func(ok bool) {
-			http.SetCookie(w, l.cookie("", -1))
 			target := "/access?sso=" + failureCode
 			if ok {
 				target = "/access?sso=ok"
+			}
+			if verified != nil {
+				http.SetCookie(w, l.attemptCookie(verified.share, "", -1))
+				if verified.share {
+					target += "&return_to=share"
+				}
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 		}
@@ -141,16 +162,13 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			finish(false)
 			return
 		}
-		cookie, err := r.Cookie(l.cookie("", 0).Name)
-		if err != nil || !validAccessToken(cookie.Value) {
-			finish(false)
-			return
-		}
 		key := sha256.Sum256([]byte(values.Get("state")))
 		l.mu.Lock()
 		attempt, exists := l.attempts[key]
-		valid := exists && l.now().Before(attempt.expires) && attempt.browser == sha256.Sum256([]byte(cookie.Value))
+		cookie, err := r.Cookie(l.attemptCookie(attempt.share, "", 0).Name)
+		valid := exists && err == nil && validAccessToken(cookie.Value) && l.now().Before(attempt.expires) && attempt.browser == sha256.Sum256([]byte(cookie.Value))
 		if valid {
+			verified = &attempt
 			delete(l.attempts, key)
 		}
 		l.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Published only while holding manager.mu (or during exclusive startup).
@@ -67,6 +68,7 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 	displayName := requestOperatorDisplayName(r)
 	rooms := make([]roomRuntimeSummary, 0, len(view.rooms))
 	directs := map[MemberIdentity]bool{}
+	shares, uncertain := m.catalogShares(r)
 	for _, base := range view.rooms {
 		summary := base
 		summary.SummaryStatus = "ready"
@@ -135,6 +137,14 @@ func (m *roomManager) serveRoomsCatalog(w http.ResponseWriter, r *http.Request) 
 				}
 			}
 		}
+		if state, ok := shares[base.RoomIdentity]; ok {
+			v := &shareCatalogView{Mode: state.Grant.Mode, Revision: state.Revision, ExpiresAt: state.Grant.ExpiresAt}
+			if snapshotErr == nil && base.Status == "ready" && summary.Deletion == nil && m.config.access.sharingEnabled() && !uncertain && !state.Expired && !state.AuthChanged {
+				origin, err := m.shareMessageOrigin(base.RoomIdentity)
+				v.Active = err == nil && state.Grant.matches((shareMessageHistory{room: snapshot, restartID: origin.restartID}).source())
+			}
+			summary.Share = v
+		}
 		rooms = append(rooms, summary)
 	}
 	for _, room := range rooms {
@@ -172,4 +182,34 @@ func (c collaborationControl) catalogStatus() string {
 	default:
 		return "dispatch_disabled"
 	}
+}
+
+type shareCatalogView struct {
+	Mode      string    `json:"mode"`
+	Revision  uint64    `json:"revision"`
+	Active    bool      `json:"active"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Copy owner state once, outside history I/O. Only the summary is serialized.
+func (m *roomManager) catalogShares(r *http.Request) (map[RoomIdentity]conversationShareState, bool) {
+	scope, ok := r.Context().Value(spaceContextKey{}).(authorizedSpace)
+	s := m.shares
+	if !ok || s == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.file.Records) == 0 {
+		return nil, false
+	}
+	result := make(map[RoomIdentity]conversationShareState, len(s.file.Records))
+	now := s.now()
+	owner := conversationShareScope{s.root, scope.Subject.AuthVersion}
+	for _, record := range s.file.Records {
+		if record.Grant != nil {
+			result[record.RoomIdentity] = record.state(owner, now)
+		}
+	}
+	return result, s.pending != ""
 }

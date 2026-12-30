@@ -97,7 +97,7 @@
       <header id="room-header" class="room-header">
         <button id="mobile-back-to-rooms" class="text-button mobile-conversation-back back-button" type="button" aria-label="返回会话列表" aria-controls="room-nav" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
         <div class="room-title">
-          <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span></h1>
+          <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span><button id="share-status" type="button" class="text-button button-compact" aria-haspopup="dialog" hidden>已分享</button></h1>
         </div>
         <div id="conversation-actions" class="room-actions">
           <button id="conversation-tasks" class="icon-button conversation-shortcut" type="button" aria-label="任务" aria-controls="task-sets" hidden></button>
@@ -122,6 +122,9 @@
             <div id="conversation-tool-environment" class="conversation-menu-row" role="none">
               <button id="conversation-open-environment" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>电脑</span></button>
               <button id="conversation-pin-environment" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="固定电脑" aria-checked="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
+            </div>
+            <div id="conversation-tool-share" class="conversation-menu-row" role="none" hidden>
+              <button id="conversation-open-share" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg><span>分享会话</span></button>
             </div>
             <div id="conversation-tool-settings" class="conversation-menu-row" role="none">
               <button id="conversation-open-details" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1"><span>设置</span></button>
@@ -808,6 +811,33 @@
       <details id="delete-details" class="delete-details" hidden><summary>查看详情</summary><p id="delete-error-detail"></p></details>
       <div class="form-actions"><button id="delete-dismiss" class="secondary-button" type="button" autofocus>取消</button><button id="delete-submit" class="primary danger-button" type="button">永久删除</button></div>
     </div>
+  </dialog>
+  <dialog id="share-dialog" class="dialog-surface" aria-labelledby="share-title">
+    <header class="dialog-header" id="share-header"><h2 id="share-title">分享会话</h2></header>
+    <p id="share-feedback" role="status" hidden></p>
+    <div id="share-summary" hidden>
+      <h3 id="share-name"></h3>
+      <p id="share-range"></p>
+      <p>本站所有拿到链接并登录的用户都能查看。链接可以转发。</p>
+      <div id="share-result" hidden>
+        <input id="share-link" class="field-control" aria-label="分享链接" readonly autocomplete="off">
+        <div class="form-actions"><a id="share-open" class="secondary-button" target="_blank" rel="noopener noreferrer">打开查看</a><button id="share-copy" class="primary" type="button">复制链接</button></div>
+      </div>
+      <p class="quiet" id="share-help"></p>
+      <div class="form-actions">
+        <button id="share-stop" type="button" class="text-button danger-button">停止分享</button>
+        <button id="share-replace" type="button" class="secondary-button">重新生成链接</button>
+      </div>
+    </div>
+    <div id="share-preview" hidden></div>
+    <footer id="share-options" hidden>
+      <span id="share-expiry" class="quiet"></span>
+      <label id="share-scope">范围 <select id="share-mode" class="field-control"><option value="snapshot">截至当前消息</option><option value="live">持续更新</option></select></label>
+      <label>有效期 <select id="share-days" class="field-control"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
+      <button id="share-refresh" type="button" class="text-button">刷新预览</button>
+      <button id="share-apply" type="button" class="primary" disabled>生成链接</button>
+    </footer>
+    <button id="share-retry" type="button" class="secondary-button" hidden>核对分享状态</button>
   </dialog>
   <dialog id="create-dialog" class="create-dialog dialog-surface" aria-labelledby="create-title">
     <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>

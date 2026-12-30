@@ -9,11 +9,32 @@ import (
 	"time"
 )
 
+// ShareAsset is the complete static dependency set of the standalone reader.
+// The deployment router still owns origin checks and all data routes.
+func ShareAsset(path string) bool {
+	switch path {
+	case "/share", "/ui/share.mjs", "/ui/share-links.mjs", "/ui/theme.js", "/ui/brand-mark.svg",
+		"/ui/styles/theme.css", "/ui/styles/base.css", "/ui/styles/controls.css",
+		"/ui/styles/conversation.css", "/ui/styles/responsive.css", "/ui/styles/browser.css",
+		"/ui/styles/conversation-reader.css", "/ui/features/conversation-reader.mjs",
+		"/ui/features/message-row.mjs", "/ui/avatars.mjs", "/ui/icons.mjs", "/ui/time.mjs",
+		"/ui/vendor/temporal.mjs", "/ui/vendor/jsbi.mjs", "/ui/markdown.mjs", "/ui/vendor/marked.mjs",
+		"/ui/client.mjs", "/ui/attachment-drafts.mjs", "/ui/random-id.mjs",
+		"/ui/session.mjs", "/ui/room-links.mjs", "/ui/collaboration-links.mjs",
+		"/ui/workspace-file-path.mjs", "/ui/space-context.mjs", "/ui/space-management.mjs",
+		"/ui/dialogs.mjs":
+		return true
+	}
+	return false
+}
+
 // Serve writes a static UI response and reports whether the path was handled.
 // API routes, unknown assets, and non-public files are left to the caller.
 func Serve(w http.ResponseWriter, r *http.Request) bool {
 	file, contentType := "", ""
 	switch r.URL.Path {
+	case "/share":
+		file, contentType = "assets/share.html", "text/html; charset=utf-8"
 	case "/authentication-recovery":
 		file, contentType = "assets/authentication-recovery.html", "text/html; charset=utf-8"
 	case "/space-loading":
@@ -57,7 +78,10 @@ func Serve(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-	if r.URL.Path == "/admin" {
+	if r.URL.Path == "/share" {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
+	if r.URL.Path == "/admin" || r.URL.Path == "/share" {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	if r.URL.Path == "/authentication-recovery" {

@@ -206,7 +206,7 @@ export function createAccessSettings({env, runtime}) {
   function confirmSave(body) {
     const closing = body.login_enabled === false, replacing = !!account || !!body.token;
     $("access-confirm-title").textContent = closing ? "关闭登录验证" : replacing ? "修改密码" : "保存访问设置";
-    const impact = account ? "修改后，你正在运行的空间将重启，所有设备都需要重新登录。"
+    const impact = account ? "修改后，你正在运行的空间将重启，所有设备都需要重新登录。你生成的会话分享链接将失效。"
       : closing ? "关闭后，本机打开 TeamX 将无需登录。"
       : replacing ? "修改后，所有浏览器需重新登录。" : "";
     $("access-confirm-message").textContent = impact ? impact + "请输入当前密码确认。" : "请输入当前密码，确认本次访问设置更改。";

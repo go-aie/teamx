@@ -57,7 +57,7 @@ func TestShareMessageChangesPerReader(t *testing.T) {
 	// A new arrival between pages belongs to the next batch.
 	page := func(after int, text string, more bool) {
 		t.Helper()
-		got, err := m.readLiveShareMessages(p, shareMessageQuery{After: &after, Through: new(3), Limit: 1})
+		got, err := m.readLiveShareMessages("link", p, shareMessageQuery{After: &after, Through: new(3), Limit: 1})
 		if err != nil || got.Through != 3 || got.HasNewer != more || len(got.Messages) != 1 ||
 			got.Messages[0].Number != after+1 || got.Messages[0].Text != text {
 			t.Fatal(got, err)
@@ -68,7 +68,7 @@ func TestShareMessageChangesPerReader(t *testing.T) {
 	page(2, "detail", false)
 	check(3, 4)
 	check(4, 4)
-	if _, err := m.readLiveShareMessages(p, shareMessageQuery{After: new(1)}); !errors.Is(err, ErrRequest) {
+	if _, err := m.readLiveShareMessages("link", p, shareMessageQuery{After: new(1)}); !errors.Is(err, ErrRequest) {
 		t.Fatal("unbounded catch-up", err)
 	}
 	for _, known := range []int{-1, 5} {
@@ -82,7 +82,7 @@ func TestShareMessageChangesPerReader(t *testing.T) {
 	if _, err := m.checkShareMessages("link", p, 4); !errors.Is(err, ErrConflict) {
 		t.Fatal("clear did not invalidate an idle reader", err)
 	}
-	if _, err := m.readLiveShareMessages(p, shareMessageQuery{After: new(3), Through: new(4)}); !errors.Is(err, ErrConflict) {
+	if _, err := m.readLiveShareMessages("link", p, shareMessageQuery{After: new(3), Through: new(4)}); !errors.Is(err, ErrConflict) {
 		t.Fatal("clear during catch-up", err)
 	}
 }
@@ -104,7 +104,14 @@ func TestShareMessageChecksOnClosedRoom(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
-	check("first", 1)
+	// The first live page warms both the count and the source boundary.
+	root := conversationShareRoot{InstallationID: "installation", SpaceID: strings.Repeat("a", 32), OwnerUserID: "owner_" + strings.Repeat("b", 32)}
+	m.shares = newConversationShareStore(m.store.dir, root, m.catalog.Load)
+	grant := conversationShareGrant{ShareID: "first", conversationShareOptions: conversationShareOptions{Mode: "live"}, conversationSharePreview: p.snapshot()}
+	access := conversationShareAccess{RoomIdentity: p.room, conversationShareGrant: grant}
+	if _, err := m.sharedMessages(access, p.owner, shareMessageQuery{}); err != nil {
+		t.Fatal(err)
+	}
 	// Make segment reads fail while leaving the publication header in
 	// place. Idle polling can skip them, but a page or new grant cannot.
 	dir := store.roomLogDir()
@@ -112,10 +119,13 @@ func TestShareMessageChecksOnClosedRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("first", 1)
+	if src, err := m.currentShareSource(p.room); err != nil || !grant.matches(src) {
+		t.Fatal("idle recheck reread segments", err)
+	}
 	if _, err := m.checkShareMessages("replacement", p, 1); err == nil {
 		t.Fatal("new grant reused a previous projection")
 	}
-	if _, err := m.readLiveShareMessages(p, shareMessageQuery{}); err == nil {
+	if _, err := m.sharedMessages(access, p.owner, shareMessageQuery{}); err == nil {
 		t.Fatal("served unverified history")
 	}
 	m.runtimes[p.room] = &roomRuntime{status: "opening", busy: true}

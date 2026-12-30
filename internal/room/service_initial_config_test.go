@@ -268,3 +268,25 @@ func TestDeploymentModelValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationSharingDeploymentPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deployment.toml")
+	for _, tc := range []struct {
+		mode, policy string
+		valid        bool
+	}{
+		{"personal", "off", true}, {"personal", "authenticated", false},
+		{"multi-user", "authenticated", true}, {"multi-user", "public_links", false},
+	} {
+		seed := "[deployment]\nmode = '" + tc.mode + "'\nconversation_sharing = '" + tc.policy + "'\n"
+		if tc.mode == "multi-user" {
+			seed += "[deployment.authentication]\nprovider='local'\n"
+		}
+		serviceTestFile(t, path, seed, 0600)
+		_, installErr := readServiceInitialConfig(path)
+		cfg, startErr := readStartupConfig(path, true, false)
+		if (installErr == nil) != tc.valid || (startErr == nil) != tc.valid || tc.valid && cfg.Deployment.ConversationSharing != tc.policy {
+			t.Errorf("%v: install %v, startup %v", tc, installErr, startErr)
+		}
+	}
+}

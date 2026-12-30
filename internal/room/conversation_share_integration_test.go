@@ -1,0 +1,419 @@
+//go:build integration || e2e
+
+package room
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestConversationShareHostedReading(t *testing.T) {
+	home := t.TempDir()
+	s := hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	owner, alice, space := hostedLogin(t, s, "alice")
+	reader, bob, reserved := hostedSession(t, s, "bob")
+	m := hostedGitLabReady(t, s, space, owner)
+	m.mu.Lock()
+	room, err := m.create(roomSelection{CreateID: "review", IsDirect: true, AgentRoleID: assistantRoleID, Name: "讨论"})
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := m.roomDir(room.RoomID)
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "first"}, RoomMessage{Text: "second"})
+	prefix := spaceRoute(space) + "/v1/rooms/share/"
+	req := shareOwnerRequest{ServiceInfo{room.RoomIdentity, m.epoch}, Caller{Author: Author{Kind: "human", ID: alice.UserID}}}
+	post := func(path string, in any, want int, out any) {
+		t.Helper()
+		w := hostedRequest(s, prefix+path, in, owner, "")
+		if w.Code != want || out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s: HTTP %d, want %d", path, w.Code, want)
+		}
+	}
+	var page sharePageResponse
+	preview := sharePreviewRequest{shareOwnerRequest: req, Audience: "authenticated_link", Mode: "snapshot", Limit: new(1)}
+	post("preview", preview, 200, &page)
+	if page.Boundary == nil || page.Through != 2 || !page.HasOlder {
+		t.Fatal("missing preview boundary")
+	}
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "later"})
+	preview.Boundary = page.Boundary
+	preview.Before = new(2)
+	post("preview", preview, 200, &page)
+	if len(page.Messages) != 1 || page.Messages[0].Text != "first" || page.Through != 2 {
+		t.Fatal("preview moved")
+	}
+	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "create", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: "authenticated_link", Mode: "snapshot", ValidDays: 7}, Boundary: page.Boundary}
+	preview.Mode, issue.Mode = "live", "live"
+	post("preview", preview, 400, nil)
+	post("apply", issue, 400, nil)
+	preview.Mode, issue.Mode = "snapshot", "snapshot"
+	issue.Boundary.ThroughSeq++
+	post("apply", issue, 409, nil)
+	issue.Boundary.ThroughSeq--
+	var created, retry shareOwnerView
+	post("apply", issue, 200, &created)
+	if created.Grant == nil || !strings.HasPrefix(created.Fragment, "v1."+space+".") || created.Revision != 1 {
+		t.Fatal("missing grant")
+	}
+	post("apply", issue, 200, &retry)
+	if retry.Fragment != "" || retry.Revision != created.Revision {
+		t.Fatal("retry issued another link")
+	}
+	post("state", req, 200, &retry)
+	if retry.Fragment != "" || retry.RequestID != issue.RequestID {
+		t.Fatal("invalid state")
+	}
+	if w := hostedRequest(s, prefix+"state", req, reader, ""); w.Code != 403 {
+		t.Fatal("reader gained owner access", w.Code)
+	}
+	fragment := created.Fragment
+	request := func(path string, cookie *http.Cookie) *http.Request {
+		t.Helper()
+		r := httptest.NewRequest("GET", s.access.public+path, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		if fragment != "" {
+			r.Header.Set(shareHeader, fragment)
+		}
+		return r
+	}
+	get := func(path string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, request(path, cookie))
+		if w.Code != want {
+			t.Fatalf("%s: HTTP %d, want %d", path, w.Code, want)
+		}
+		return w
+	}
+	const messages = "/v1/share/messages"
+	const check = "/v1/share/check"
+	readFile := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	index, history := readFile(m.indexPath()), readFile(filepath.Join(dir, "room.json"))
+	get(messages, nil, 401)
+	for _, tc := range []struct {
+		header, value string
+		status        int
+	}{
+		{"Authorization", "Bearer " + strings.Repeat("a", 43), 401},
+		{"Origin", "https://other.example", 403},
+		{"X-Forwarded-Host", "other.example", 403},
+		{shareHeader, fragment, 404},
+	} {
+		r := request(messages, reader)
+		r.Header.Add(tc.header, tc.value)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatal(tc.header, w.Code)
+		}
+	}
+	write := request("/v1/access/logout", owner)
+	write.Method = "POST"
+	write.Header.Set("Origin", s.access.public)
+	denied := httptest.NewRecorder()
+	s.ServeHTTP(denied, write)
+	if denied.Code != 404 {
+		t.Fatal("share header accepted outside data route")
+	}
+
+	get(spaceRoute(space)+"/v1/rooms", owner, 404)
+	get(spaceRoute(space)+messages, reader, 404)
+	get(messages+"?room_id=other", reader, 400)
+	get(messages+"?after=1&around=1", reader, 400)
+	get(messages+"?limit=101", reader, 400)
+	get(check, reader, 204)
+	get(check+"?through=2", reader, 400)
+	w := get(messages+"?limit=1", reader, 200)
+	var data sharePageResponse
+	if json.Unmarshal(w.Body.Bytes(), &data) != nil || data.Through != 2 || len(data.Messages) != 1 || data.Messages[0].Text != "second" || data.Boundary != nil || data.ExpiresAt.IsZero() {
+		t.Fatal("invalid fixed page")
+	}
+	if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("unsafe page caching")
+	}
+	for _, value := range []string{alice.UserID, room.RoomInstance, fragment, "later", "through_seq", "cleared_through", "share_id", "digest"} {
+		if strings.Contains(w.Body.String(), value) {
+			t.Fatal("private data in shared page")
+		}
+	}
+	get(messages+"?before=2&through=2", reader, 200)
+	get(messages+"?around=1", reader, 200)
+	fragment = ""
+	get(messages, reader, 404)
+	get("/share", nil, 200)
+	get("/ui/share.mjs", nil, 200)
+	fragment = created.Fragment
+	if !bytes.Equal(index, readFile(m.indexPath())) || !bytes.Equal(history, readFile(filepath.Join(dir, "room.json"))) {
+		t.Fatal("reading changed room or catalog")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "human-read.json")); !os.IsNotExist(err) {
+		t.Fatal("unexpected read receipt")
+	}
+	s.mu.Lock()
+	_, published := s.spaceRecordLocked(reserved)
+	s.mu.Unlock()
+	if published {
+		t.Fatal("reading published visitor Space")
+	}
+	m.mu.Lock()
+	opened := m.runtimes[room.RoomIdentity] != nil
+	m.mu.Unlock()
+	if opened {
+		t.Fatal("reading created a Room runtime")
+	}
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s = hostedFixture(t, home)
+	get(messages, reader, 404)
+	record := spaceRecordForTest(t, s, space)
+	s.start(record, nil, spaceAddress(strings.TrimPrefix(s.access.internal, "http://")))
+	m = waitSpaceState(t, s, space, "ready").manager
+	req.ServiceEpoch = m.epoch
+	get(messages, reader, 404)
+	post("state", req, 200, &retry)
+	if retry.Grant == nil || retry.Grant.ShareID != created.Grant.ShareID {
+		t.Fatal("policy change lost grant")
+	}
+	preview.shareOwnerRequest = req
+	post("preview", preview, 403, nil)
+	if _, err := s.changeSpaceStatus(space, "archive", record.Version, alice); err != nil {
+		t.Fatal(err)
+	}
+	get(messages, reader, 404)
+	archived := waitSpaceArchived(t, s, space)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	get(check, reader, 404)
+	if _, err := s.changeSpaceStatus(space, "restore", archived.Version, alice); err != nil {
+		t.Fatal(err)
+	}
+	m = waitSpaceState(t, s, space, "ready").manager
+	req.ServiceEpoch = m.epoch
+	get(messages, reader, 200)
+	if _, err := s.access.users.setStatus(bob.UserID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	get(check, reader, 401)
+	get(check, owner, 204)
+	if _, err := s.access.users.setStatus(bob.UserID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	reader, _, _ = hostedSession(t, s, "bob")
+	if _, err := s.access.users.setStatus(alice.UserID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	get(messages, reader, 404)
+	if _, err := s.access.users.setStatus(alice.UserID, "active"); err != nil {
+		t.Fatal(err)
+	}
+	get(check, reader, 404)
+	owner, _, _ = hostedSession(t, s, "alice")
+	preview.shareOwnerRequest = req
+	preview.Boundary = nil
+	preview.Before = nil
+	post("preview", preview, 200, &page)
+	issue.shareOwnerRequest = req
+	issue.Action, issue.RequestID, issue.ShareID, issue.ExpectedRevision, issue.Boundary = "replace", "replace", created.Grant.ShareID, &created.Revision, page.Boundary
+	var replaced shareOwnerView
+	post("apply", issue, 200, &replaced)
+	get(messages, reader, 404)
+	fragment = replaced.Fragment
+	get(messages, reader, 200)
+	stop := shareApplyRequest{shareOwnerRequest: req, Action: "stop", RequestID: "stop", ExpectedRevision: &replaced.Revision, ShareID: replaced.Grant.ShareID}
+	stopDuringShareRead(t, s, m, request(messages, reader), func() { post("apply", stop, 200, nil) })
+	get(messages, reader, 404)
+	get(check, reader, 404)
+	issue.Action, issue.RequestID, issue.ShareID, issue.ExpectedRevision = "create", "new", "", new(uint64(3))
+	post("apply", issue, 200, &created)
+	fragment = created.Fragment
+	get(check, reader, 204)
+	// Startup inspects every room and retains an idle recovery entry.
+	awaitRecovery(t, m)
+	m.mu.Lock()
+	rt := m.runtimes[room.RoomIdentity]
+	if rt == nil || rt.status != "closed" || rt.service != nil {
+		m.mu.Unlock()
+		t.Fatal("reader opened Room")
+	}
+	_, err = m.startDeletion(room.RoomIdentity)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	get(messages, reader, 404)
+	if awaitDeletion(t, m, room) != nil {
+		t.Fatal("deletion failed")
+	}
+	get(check, reader, 404)
+}
+
+func stopDuringShareRead(t *testing.T, s *spaceServer, m *roomManager, inFlight *http.Request, stop func()) {
+	t.Helper()
+	// Pause after credential lookup at the first history read. Stop must
+	// settle independently and the old request must discard its result.
+	done := make(chan *httptest.ResponseRecorder, 1)
+	func() {
+		m.store.lockMu.Lock()
+		defer m.store.lockMu.Unlock()
+		go func() {
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, inFlight)
+			done <- w
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for len(m.shares.readers) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("reader did not enter")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	if w := <-done; w.Code != 404 || strings.Contains(w.Body.String(), "first") || strings.Contains(w.Body.String(), "changed") {
+		t.Fatal("revoked response escaped", w.Code)
+	}
+}
+
+func appendSharedDiscussion(t *testing.T, m *roomManager, room roomSummary, owner string, messages ...RoomMessage) {
+	t.Helper()
+	store, err := OpenStore(m.roomDir(room.RoomID), room.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	h, err := store.LoadRoom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range messages {
+		h.LatestSeq++
+		h.Revision++
+		message.Author = Author{Kind: "human", ID: owner}
+		message.Seq, message.CreatedAt, message.ClientMessageID = h.LatestSeq, time.Now().UTC(), message.Text
+		h.Messages = append(h.Messages, message)
+	}
+	if err := store.SaveRoom(h); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConversationShareHostedLiveUpdates(t *testing.T) {
+	home := t.TempDir()
+	s := hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	owner, alice, space := hostedLogin(t, s, "alice")
+	reader, _, reserved := hostedSession(t, s, "bob")
+	m := hostedGitLabReady(t, s, space, owner)
+	m.mu.Lock()
+	room, err := m.create(roomSelection{CreateID: "discussion", TeamID: "sample", Name: "进展"})
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "first"})
+	req := shareOwnerRequest{ServiceInfo{room.RoomIdentity, m.epoch}, Caller{Author: Author{Kind: "human", ID: alice.UserID}}}
+	post := func(path string, in any, want int, out any) {
+		t.Helper()
+		w := hostedRequest(s, spaceRoute(space)+"/v1/rooms/share/"+path, in, owner, "")
+		if w.Code != want || out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s: HTTP %d, want %d", path, w.Code, want)
+		}
+	}
+	preview := sharePreviewRequest{shareOwnerRequest: req, Audience: "authenticated_link", Mode: "snapshot"}
+	var page sharePageResponse
+	post("preview", preview, 200, &page)
+	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "live", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: preview.Audience, Mode: "live", ValidDays: 7}, Boundary: page.Boundary}
+	post("apply", issue, 409, nil)
+	preview.Mode = "live"
+	post("preview", preview, 200, &page)
+	issue.Boundary = page.Boundary
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "second"})
+	var live shareOwnerView
+	post("apply", issue, 200, &live)
+	if live.Grant == nil || live.Grant.Mode != "live" || live.Grant.ThroughSeq != 1 {
+		t.Fatal("wrong grant")
+	}
+	request := func(path string) *http.Request {
+		t.Helper()
+		r := httptest.NewRequest("GET", s.access.public+"/v1/share/"+path, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.AddCookie(reader)
+		r.Header.Set(shareHeader, live.Fragment)
+		return r
+	}
+	get := func(path string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, request(path))
+		if w.Code != want {
+			t.Fatalf("%s: HTTP %d, want %d", path, w.Code, want)
+		}
+		return w.Body.String()
+	}
+	var initial sharePageResponse
+	if json.Unmarshal([]byte(get("messages", 200)), &initial) != nil || initial.Mode != "live" || initial.Through != 2 || len(initial.Messages) != 2 || initial.Messages[1].Text != "second" || initial.Boundary != nil {
+		t.Fatal("wrong first page")
+	}
+	for _, path := range []string{"check?through=3", "check?through=1&limit=1", "check?after=1", "check?through=1&through=2", "messages?after=1"} {
+		get(path, 400)
+	}
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Type: "event", Text: "internal-event",
+		Event: &RoomEvent{ID: "op", Kind: "result", OperationID: "op", ResultVersion: 1, ResultRef: "result/op", Actor: req.Caller.Author}})
+	check := func(want shareMessageChange) {
+		t.Helper()
+		var got shareMessageChange
+		if json.Unmarshal([]byte(get("check?through=2", 200)), &got) != nil || got != want {
+			t.Fatalf("check returned %+v, want %+v", got, want)
+		}
+	}
+	check(shareMessageChange{Through: 2})
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "third"}, RoomMessage{Text: "fourth"})
+	check(shareMessageChange{Changed: true, Through: 4})
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s = hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	s.start(spaceRecordForTest(t, s, space), nil, spaceAddress(strings.TrimPrefix(s.access.internal, "http://")))
+	m = waitSpaceState(t, s, space, "ready").manager
+	awaitRecovery(t, m)
+	check(shareMessageChange{Changed: true, Through: 4})
+	var delta sharePageResponse
+	if json.Unmarshal([]byte(get("messages?after=2&through=4", 200)), &delta) != nil || len(delta.Messages) != 2 || delta.Messages[0].Number != 3 || delta.Messages[0].Text != "third" || delta.Messages[1].Text != "fourth" {
+		t.Fatal("incorrect delta")
+	}
+	m.mu.Lock()
+	rt := m.runtimes[room.RoomIdentity]
+	closed := rt != nil && rt.status == "closed" && rt.service == nil
+	m.mu.Unlock()
+	s.mu.Lock()
+	_, published := s.spaceRecordLocked(reserved)
+	s.mu.Unlock()
+	if !closed || published {
+		t.Fatal("reading activated a runtime")
+	}
+	stop := shareApplyRequest{shareOwnerRequest: req, Action: "stop", RequestID: "stop", ExpectedRevision: &live.Revision, ShareID: live.Grant.ShareID}
+	stop.ServiceEpoch = m.epoch
+	stopDuringShareRead(t, s, m, request("check?through=2"), func() { post("apply", stop, 200, nil) })
+	get("check?through=4", 404)
+	get("messages?after=2&through=4", 404)
+}

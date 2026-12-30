@@ -86,6 +86,7 @@ type roomRuntimeSummary struct {
 	SummaryStatus      string              `json:"summary_status"`
 	SummaryError       string              `json:"summary_error,omitempty"`
 	HumanRead          humanReadSummary    `json:"human_read"`
+	Share              *shareCatalogView   `json:"share,omitempty"`
 }
 
 type roomMessagePreview struct {
@@ -256,6 +257,7 @@ type roomsIndex struct {
 // The root lock owns catalog mutations and live services. Catalog reads use
 // the published immutable view. Durable operations outlive their HTTP caller.
 type roomManager struct {
+	shares                   *conversationShareStore
 	taskSets                 *localtasks.Store
 	workers                  *spaceWorkers
 	memberSlots              sync.Map                // member owner -> device, transient until the operation joins
@@ -1017,6 +1019,11 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	switch r.URL.Path {
+	case "/v1/rooms/share/state", "/v1/rooms/share/preview", "/v1/rooms/share/apply":
+		m.serveShareManagement(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/rooms/shared-inbox" {
 		m.serveSharedInbox(w, r)
 		return

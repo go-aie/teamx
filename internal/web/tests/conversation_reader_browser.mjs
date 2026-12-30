@@ -62,6 +62,16 @@ async function check(width, height, preview) {
         const page = {title:"架构讨论", mode:"snapshot", as_of:"2026-12-30T06:00:00Z",
           expires_at:"2027-01-06T06:02:00Z", through:24, has_older:start>0, has_newer:start+8<24,
           messages:all.slice(start, start+8), include_tasks:false};
+        if (window.live) {
+          page.mode = "live";
+          if (start >= 24) {
+            page.through = query.through;
+            const end = Math.min(start + 50, page.through);
+            page.has_newer = end < page.through;
+            page.messages = Array.from({length:end-start}, (_,i) =>
+              ({...all[0], number:start+i+1, text:"新增发言 " + (start+i+1)}));
+          }
+        }
         if (preview) page.boundary = {through_seq:96, as_of:page.as_of};
         if (window.pause) {
           window.signal = signal;
@@ -140,6 +150,27 @@ async function check(width, height, preview) {
   assert.deepEqual(await page.evaluate(() => calls), [{}, ...[{around:1},{after:8},{before:17},{before:9}].map(q => ({...q, through:24, ...bound}))]);
 
   assert.deepEqual(await page.evaluate(() => reader.boundary), bound.boundary);
+  if (!preview && !touch) {
+    await page.evaluate(async () => { window.live = true; await reader.load(); });
+    await activate(ref);
+    await row(1).waitFor();
+    await page.evaluate(() => reader.catchUp(75));
+    assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [{after:24, through:75}, {after:74, through:75}]);
+    assert.ok(await row(1).evaluate(el => el === document.activeElement));
+    assert.equal(await row(75).count(), 0);
+    await activate(button("返回原处"));
+    await activate(button("有新消息"));
+    assert.equal(await page.locator(".message").count(), 59);
+    assert.ok(await row(75).evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    await page.evaluate(() => { window.pause = true; window.update = reader.catchUp(76); });
+    await page.evaluate(async () => {
+      reader.fail(404);
+      window.pause = window.live = false;
+      release();
+      await window.update;
+    });
+    assert.equal(await page.locator(".message").count(), 0);
+  }
   await page.evaluate(async () => { await reader.load(); window.pause = true; });
   await activate(ref);
   await page.evaluate(() => reader.fail(404));

@@ -335,6 +335,8 @@ func serviceTestRegistration(t *testing.T) serviceRegistration {
 
 func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testing.T) {
 	r := serviceTestRegistration(t)
+	grants := filepath.Join(hostedSpaceRoots(r.Home, strings.Repeat("a", 32)).Data, conversationShareFilename)
+	serviceTestFile(t, grants, "previous authorization", 0600)
 	files := map[string]string{
 		"auth/admin-token":                        "synthetic-admin-token",
 		"auth/opencsg-client-secret":              "synthetic-opencsg-secret",
@@ -349,6 +351,7 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 		"data/room/workspace/file":                "workspace",
 		"teams/takeout-dinner/prompts/xiaolin.md": "user template edit",
 	}
+	files["data/room/workspace/conversation-shares.json"] = "workspace file"
 	for name, value := range files {
 		serviceTestFile(t, filepath.Join(r.Home, name), value, 0600)
 	}
@@ -381,6 +384,9 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 		t.Fatal(err)
 	}
 	releaseLock()
+	if _, err := os.Stat(grants); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("restored old authorization", err)
+	}
 	for name, value := range files {
 		b, err := os.ReadFile(filepath.Join(r.Home, name))
 		if err != nil || string(b) != value {

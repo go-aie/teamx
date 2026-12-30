@@ -1,4 +1,4 @@
-import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./conversation.mjs";
+import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
 import { renderMessageBody } from "../markdown.mjs";
 import { createDateFormatter } from "../time.mjs";
 
@@ -46,7 +46,7 @@ function renderText(body, message) {
 // The host supplies read(query, signal) and owns authentication, revalidation
 // and navigation. Call load() for a new snapshot, clear() before rechecking
 // access, and fail(status) on denial. Only a nonempty preview can be confirmed.
-export function mountConversationReader(root, {read, preview = false, enterSpace}) {
+export function mountConversationReader(root, {read, preview = false, enterSpace, login, changed = () => {}, onError}) {
   const document = root.ownerDocument;
   const formatDate = createDateFormatter();
   const reader = document.createElement("section");
@@ -64,18 +64,23 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
         <div class="reader-messages"></div>
         <div class="history-control"><button type="button" class="secondary-button button-compact">加载较新消息</button></div>
       </div>
-      <div class="timeline-jumps"><button type="button" class="timeline-jump" hidden>返回原处</button></div>
+      <div class="timeline-jumps">
+        <button type="button" class="timeline-jump" hidden>返回原处</button>
+        <button type="button" class="timeline-jump reader-new" hidden>有新消息</button>
+      </div>
     </div>`;
   root.replaceChildren(reader);
   const find = selector => reader.querySelector(selector);
   const title = find("h2"), range = find(".reader-range"), warning = find(".reader-warning");
   const empty = find(".empty"), retry = find(".empty button"), wrap = find(".timeline-wrap");
   const timeline = find(".timeline"), messages = find(".reader-messages"), back = find(".timeline-jump");
+  const jump = find(".reader-new");
   const [older, newer] = timeline.querySelectorAll(".history-control button");
   let snapshot, view, bookmark, pending, destroyed = false;
   find(".reader-title span").textContent = preview ? "预览分享内容" : "只读";
+  let enter;
   if (!preview && enterSpace) {
-    const enter = document.createElement("button");
+    enter = document.createElement("button");
     enter.type = "button";
     enter.className = "text-button button-compact";
     enter.textContent = "进入我的空间";
@@ -83,11 +88,13 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     find(".reader-title").append(enter);
   }
 
-  function status(text, canRetry = false) {
+  function status(text, canRetry = false, signIn = false) {
     wrap.hidden = true;
     empty.hidden = false;
     find(".empty h2").textContent = text;
     retry.hidden = !canRetry;
+    retry.textContent = signIn ? "登录后查看" : "重试";
+    retry.onclick = signIn ? login : load;
   }
 
   function setPending(controller) {
@@ -105,25 +112,30 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     cancel();
     snapshot = view = bookmark = null;
     messages.replaceChildren();
-    back.hidden = warning.hidden = true;
+    back.hidden = jump.hidden = warning.hidden = true;
     title.textContent = preview ? "会话预览" : "会话分享";
     title.removeAttribute("title");
     range.replaceChildren();
+    if (enter) enter.hidden = true;
     status("正在读取会话…");
+    changed();
   }
 
   function fail(code) {
     clear();
-    if (code === 401) status("请重新登录后查看。", true);
+    if (code === 401 && login) status("登录本站即可阅读，无需设置模型。", true, true);
+    else if (code === 401) status("请重新登录后查看。", true);
     else if (code === 404) status("此分享已不可用，请联系分享者。", true);
     else if (preview && code === 409) status("预览已失效，请重新预览。", true);
     else status("暂时无法读取会话，请重试。", true);
   }
 
   function showHeader(page) {
+    if (enter) enter.hidden = false;
     title.textContent = page.title;
     title.title = page.title;
-    const lines = [`截至 ${formatDate(page.as_of)} · 共 ${page.through} 条消息`];
+    const scope = !preview && page.mode === "live" ? "持续更新" : "截至 " + formatDate(page.as_of);
+    const lines = [`${scope} · 共 ${page.through} 条消息`];
     if (page.expires_at) lines.push(`${formatDate(page.expires_at)} 到期`);
     for (const line of lines) {
       const part = document.createElement("span");
@@ -176,6 +188,14 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     if (query.around) remember(opener);
     if (!view || query.around) view = {list:document.createElement("div"), rows:new Map(), days:new Map(), references:new Map()};
     const restore = query.before && retainScroll(timeline, view.rows.get(view.first).element);
+    insertRows(view, page, query);
+    showView();
+    if (restore) restore();
+    else if (query.around) revealRow(view.rows.get(query.around).element, requestAnimationFrame);
+    else if (!query.after) timeline.scrollTop = timeline.scrollHeight;
+  }
+
+  function insertRows(view, page, query) {
     const fragment = document.createDocumentFragment();
     let day = query.after ? view.lastDay : "";
     for (const message of page.messages) {
@@ -227,10 +247,41 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     }
     if (query.before) view.list.prepend(fragment);
     else view.list.append(fragment);
-    showView();
-    if (restore) restore();
-    else if (query.around) revealRow(view.rows.get(query.around).element, requestAnimationFrame);
-    else if (!query.after) timeline.scrollTop = timeline.scrollHeight;
+  }
+
+  function atBottom() {
+    return timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <= 2;
+  }
+
+  // A reference can temporarily replace the timeline. Append to the original
+  // tail, leaving the reader's reference and return position intact.
+  async function catchUp(through) {
+    if (pending || !snapshot?.live || destroyed) return;
+    const controller = new AbortController();
+    setPending(controller);
+    try {
+      while (snapshot.through < through) {
+        const after = snapshot.through;
+        const page = await read({after, through}, controller.signal);
+        if (pending !== controller) return;
+        const last = page.messages.at(-1)?.number;
+        if (page.through !== through || !last || last > through || page.has_newer !== (last < through) ||
+            page.messages.some((message, i) => message.number !== after + i + 1)) throw new Error("Invalid update");
+        const tail = bookmark?.view || view;
+        const followTail = !bookmark && atBottom();
+        insertRows(tail, page, {after});
+        // A partial batch is a valid resume point, never acknowledge unseen rows.
+        snapshot.through = last;
+        tail.newer = false;
+        range.firstChild.textContent = `持续更新 · 共 ${last} 条消息`;
+        if (followTail) timeline.scrollTop = timeline.scrollHeight;
+        jump.hidden = followTail;
+      }
+    } catch (error) {
+      if (pending === controller) throw error;
+    } finally {
+      if (pending === controller) setPending(null);
+    }
   }
 
   async function request(query, opener) {
@@ -243,7 +294,8 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       const page = await read(params, controller.signal);
       if (pending !== controller) return;
       if (!snapshot) {
-        snapshot = {through:page.through, boundary:preview ? page.boundary : undefined};
+        snapshot = {through:page.through, live:!preview && page.mode === "live",
+          expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
         showHeader(page);
         if (!page.through) {
           status(preview ? "当前没有可分享的消息，无法生成链接。" : "暂无可查看的消息。");
@@ -251,24 +303,33 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
         }
       }
       appendPage(page, query, opener);
+      changed(snapshot);
     } catch (error) {
-      if (pending === controller) fail(error?.status);
+      if (pending === controller) (onError || fail)(error?.status);
     } finally {
       if (pending === controller) setPending(null);
     }
   }
 
   function load() { clear(); return request({}); }
-  retry.addEventListener("click", load);
   older.addEventListener("click", () => request({before:view.first}));
   newer.addEventListener("click", () => request({after:view.last}));
   back.addEventListener("click", goBack);
+  jump.addEventListener("click", () => {
+    goBack();
+    timeline.scrollTop = timeline.scrollHeight;
+    jump.hidden = true;
+    timeline.focus({preventScroll:true});
+  });
+  timeline.addEventListener("scroll", () => {
+    if (!bookmark && atBottom()) jump.hidden = true;
+  });
   reader.addEventListener("keydown", event => {
     if (event.key === "Escape" && bookmark) { event.preventDefault(); goBack(); }
   });
   clear();
   return {
-    load, clear, fail,
+    load, clear, fail, cancel, catchUp,
     get boundary() { return snapshot?.through ? snapshot.boundary : undefined; },
     destroy() { destroyed = true; clear(); reader.remove(); },
   };

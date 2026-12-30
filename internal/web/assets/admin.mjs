@@ -74,8 +74,8 @@ function userRow(user, locked) {
     actions.append(button);
   }
   if (user.status !== "deleting") {
-    action("重置密码", "旧密码和现有会话将失效，运行中的空间将重启。\n账号的启用或停用状态不变。", {action: "reset"}, "secondary-button");
-    if (active) action("停用", "将撤销登录并归档该用户的空间。", {status: "disabled"}, "text-button danger-button");
+    action("重置密码", "旧密码和现有会话将失效，运行中的空间将重启。该用户生成的会话分享链接将失效。\n账号的启用或停用状态不变。", {action: "reset"}, "secondary-button");
+    if (active) action("停用", "将撤销登录并归档该用户的空间。该用户生成的会话分享链接将失效。", {status: "disabled"}, "text-button danger-button");
     else action("恢复", "允许该用户重新登录。已归档空间需由用户自行恢复。", {status: "active"}, "text-button");
   }
   if (!active) action(user.status === "deleting" ? "继续删除" : "删除", "", {action:"delete"}, "text-button danger-button");

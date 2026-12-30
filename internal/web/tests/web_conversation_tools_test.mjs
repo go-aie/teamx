@@ -223,3 +223,36 @@ test('collaboration badge follows pending work, stays in the menu when unpinned 
  assert.equal(icon.dataset.pending,'');assert.equal(icon.getAttribute('aria-label'),'任务');
  assert.equal(ui.el('conversation-open-tasks').getAttribute('aria-label'),'任务');
 });
+
+test("existing shares can be stopped from a closed Room without selecting it when creation is disabled", async () => {
+  const api = toolFixture(), original = api.request.bind(api);
+  const room = {room_id:"other", room_instance:"closed", created_at:"2026-01-01T00:00:00Z", status:"ready", name:"报告", runtime_status:"closed",
+    share:{revision:4, active:false}};
+  api.request = async (path, ...args) => {
+    const data = await original(path, ...args);
+    if (path === "/v1/rooms") data.rooms.push(room);
+    return data;
+  };
+  const grant = {share_id:"old", title:room.name};
+  api.hook = path => {
+    if (path === "/v1/rooms/share/state") return {revision:4, grant};
+    if (path === "/v1/rooms/share/apply") return {revision:5, action:"stop"};
+  };
+  const ui = await launch(api);
+  await menu(ui);
+  assert.equal(ui.el("conversation-tool-share").hidden, true);
+  const manage = ui.el("room-list").querySelectorAll("button.room-share")[0];
+  await manage.emit("click");
+  await settle();
+  assert.equal(ui.el("share-dialog").open, true);
+  assert.equal(ui.el("share-replace").hidden, true);
+  assert.equal(ui.el("share-stop").disabled, false);
+  await ui.el("share-stop").emit("click");
+  await settle();
+  const calls = api.calls.filter(c => c.path.startsWith("/v1/rooms/"));
+  assert.deepEqual(calls.map(c => c.path), ["/v1/rooms/share/state","/v1/rooms/share/apply"]);
+  const {request_id,...stop} = calls[1].body;
+  assert.ok(request_id);
+  assert.deepEqual(stop,{service_epoch:"manager", caller:{kind:"human",id:"tester"}, room_id:"other", room_instance:"closed",
+    action:"stop", expected_revision:4, share_id:"old"});
+});

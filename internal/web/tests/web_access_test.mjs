@@ -114,6 +114,21 @@ test("external authentication can replace the provider without changing the logi
 });
 
 
+test("share entry takes precedence over personal and recovery navigation", async () => {
+  for (const marker of ["?return_to=share", "?sso=ok&return_to=share"]) {
+    const saved = new Map([["teamx.personal-login", String(Date.now()+60000)], ["teamx.login-recovery",
+      JSON.stringify({installation:"host", operator:"alice", path:"/s/" + "a".repeat(32) + "/"})]]);
+    const calls = [];
+    const ui = await launch(async path => {
+      calls.push(path);
+      return {status:200, data:{deployment_managed:true, operator:"alice", installation_id:"host"}};
+    }, saved, "", marker);
+    assert.deepEqual(calls, ["/v1/access/session"]);
+    assert.deepEqual(ui.navigation, ["/share#resume"]);
+    assert.equal(saved.size, 2);
+  }
+});
+
 test("a reservation requires an explicit entry and reconciles lost responses without replay", async()=>{
   let writes=0;
   const ui=await launch(async path=>{
@@ -443,4 +458,32 @@ test("login preserves fixed platform and Room return fragments and performs no a
     assert.deepEqual(ui.navigation,["/"+(hash.startsWith("#platform-") || parseRoomLink(hash) || parseCollaborationLink(hash)?hash:"")]);
     assert.deepEqual(writes.map(v=>v.path),["/v1/access/login"]);
   }
+});
+
+test("share login accepts only a canonical time-limited fragment and clears it on return", async t => {
+  const {rememberShare, resumeShare} = await import("../assets/share-links.mjs");
+  const values = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else delete globalThis.sessionStorage;
+  });
+  Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:{
+    setItem:(key,value)=>values.set(key,value),getItem:key=>values.get(key),removeItem:key=>values.delete(key)
+  }});
+  const fragment = "v1." + "a".repeat(32) + "." + "A".repeat(43);
+  for (const value of [fragment.slice(0,-1)+"B",fragment+"?next=home",fragment.replace("v1","v2"),"https://other.test"]) {
+    assert.equal(rememberShare(value),false);
+    assert.equal(values.size,0);
+  }
+  assert.ok(rememberShare(fragment));
+  assert.equal(resumeShare(),fragment);
+  assert.equal(resumeShare(),"");
+  assert.ok(rememberShare(fragment));
+  t.mock.method(Date,"now",() => Number.MAX_SAFE_INTEGER);
+  assert.equal(resumeShare(),"");
+  assert.equal(values.size,0);
+  Object.defineProperty(globalThis,"sessionStorage",{get(){throw Error("blocked")}});
+  assert.equal(rememberShare(fragment),false);
+  assert.equal(resumeShare(),"");
 });

@@ -46,6 +46,38 @@ func TestExternalLoginJSONNavigationRetainsBrowserBinding(t *testing.T) {
 	}
 }
 
+func TestExternalLoginShareReturnBoundToAttempt(t *testing.T) {
+	login, _ := newExternalLogin(&loginProviderStub{}, "https://teamx.example", func(context.Context, http.ResponseWriter, authn.Identity) error { return nil })
+	start := func(query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, login.origin+externalLoginPath+query, nil)
+		r.Header.Set("Origin", login.origin)
+		w := httptest.NewRecorder()
+		login.ServeHTTP(w, r)
+		return w
+	}
+	if start("?return_to=https://other.example").Code != http.StatusBadRequest {
+		t.Fatal("accepted arbitrary destination")
+	}
+	personal, ordinary := beginLogin(t, login)
+	w := start("?return_to=share")
+	jump, err := url.Parse(w.Header().Get("Location"))
+	if w.Code != 303 || err != nil || jump.Query().Has("return_to") || jump.Query().Get("redirect_uri") != login.callback {
+		t.Fatal("share target crossed the provider boundary")
+	}
+	callback := fixtureCallbackURL(jump)
+	share := w.Result().Cookies()[0]
+	if share.Name == ordinary.Name || callbackLogin(login, callback, ordinary).Header().Get("Location") != "/access?sso=failed" {
+		t.Fatal("personal attempt can finish a share login")
+	}
+	if callbackLogin(login, personal+"&return_to=share", ordinary).Header().Get("Location") != "/access?sso=ok" {
+		t.Fatal("callback input changed the original destination")
+	}
+	if callbackLogin(login, callback, share).Header().Get("Location") != "/access?sso=ok&return_to=share" ||
+		callbackLogin(login, callback, share).Header().Get("Location") != "/access?sso=failed" {
+		t.Fatal("share return was not bound to exactly one verified callback")
+	}
+}
+
 type loginProviderStub struct {
 	calls  atomic.Int32
 	starts atomic.Int32

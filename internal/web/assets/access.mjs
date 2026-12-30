@@ -189,13 +189,16 @@ function reconcileSetup(state) {
 }
 // Only a login started from this tab's personal entry carries intent through
 // SSO. A session check, including one resumed from another tab, is read-only.
+const loginParams = new URL(location.search, location.origin).searchParams;
+const shareLogin = location.pathname === "/access" && loginParams.get("return_to") === "share";
 const personalLogin = "teamx.personal-login";
 let enteringSpace = false, gatewayAttempt;
 function resumedPersonalLogin() {
   try {
-    const until = Number(sessionStorage.getItem(personalLogin));
-    sessionStorage.removeItem(personalLogin);
-    return location.search === "?sso=ok" && until > Date.now();
+    const key = location.search === "?enter=personal" ? "teamx.enter-personal" : personalLogin;
+    const until = Number(sessionStorage.getItem(key));
+    sessionStorage.removeItem(key);
+    return (location.search === "?sso=ok" || location.search === "?enter=personal") && until > Date.now();
   } catch { return false; }
 }
 async function personalSpace(enter) {
@@ -248,6 +251,7 @@ async function showSession() {
   try {
     const session=await request("/v1/access/session");
     if (generation !== setupRead) return;
+    if (shareLogin) { location.replace("/share#resume"); return; }
     const enter = resumedPersonalLogin();
     if (sessionController?.restore(session)) return;
     if (session.deployment_managed && location.pathname === "/access") {
@@ -293,10 +297,12 @@ async function showSession() {
       }
       $("sso-login-form").hidden=!sso; $("login-form").hidden=sso;
       $("sso-login-submit").textContent=method.provider === "opencsg" ? "使用 OpenCSG 登录" : "使用账号登录";
+      if (shareLogin) feedback("登录后将返回分享会话，无需设置模型。");
       if (sso) {
-        if (location.search === "?sso=session_capacity_reached") { $("login-feedback").textContent="登录会话容量已满，请退出其他设备的登录后重试，或联系部署管理员。"; $("login-feedback").hidden=false; }
-        if (location.search === "?sso=session_storage_unavailable") { $("login-feedback").textContent="暂时无法保存登录，请稍后重试或联系部署管理员。"; $("login-feedback").hidden=false; }
-        if (location.search === "?sso=failed") { $("login-feedback").textContent="登录未完成或当前账号未获准使用，请重试或联系部署管理员。"; $("login-feedback").hidden=false; }
+        const result = loginParams.get("sso");
+        if (result === "session_capacity_reached") { $("login-feedback").textContent="登录会话容量已满，请退出其他设备的登录后重试，或联系部署管理员。"; $("login-feedback").hidden=false; }
+        if (result === "session_storage_unavailable") { $("login-feedback").textContent="暂时无法保存登录，请稍后重试或联系部署管理员。"; $("login-feedback").hidden=false; }
+        if (result === "failed") { $("login-feedback").textContent="登录未完成或当前账号未获准使用，请重试或联系部署管理员。"; $("login-feedback").hidden=false; }
         return;
       }
     } catch { /* Retain the existing token flow on older personal servers. */ }
@@ -404,8 +410,8 @@ $("sso-login-form").addEventListener("submit", async event => {
   if (button.disabled) return;
   button.disabled = true; $("login-feedback").hidden = true;
   try {
-    const result = await request("/v1/access/sso/login", {});
-    try { sessionStorage.setItem(personalLogin, String(Date.now() + 5 * 60 * 1000)); } catch {}
+    const result = await request("/v1/access/sso/login" + (shareLogin ? "?return_to=share" : ""), {});
+    if (!shareLogin) try { sessionStorage.setItem(personalLogin, String(Date.now() + 5 * 60 * 1000)); } catch {}
     location.assign(result.login_url);
   } catch (error) {
     $("login-feedback").textContent = error.status ? error.message : "暂时无法连接，请稍后重试。";
@@ -424,6 +430,7 @@ $("login-form").addEventListener("submit", async event => {
     const password = $("token").value;
     $("token").value = ""; showPassword(false);
     const session = await request("/v1/access/login", name ? {name, password} : {token:password.trim()});
+    if (shareLogin) { location.replace("/share#resume"); return; }
     // Local accounts can start in another user's old URL. Enter through the
     // authenticated default route, which also handles a still-starting Space.
     if (session.deployment_managed) {

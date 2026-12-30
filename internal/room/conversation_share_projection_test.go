@@ -212,6 +212,16 @@ func TestShareMessageFieldsAndReferences(t *testing.T) {
 func TestShareMessageSourceChanges(t *testing.T) {
 	s := historyRoom(1, "消息")
 	m, store := shareHistoryFixture(t, s)
+	root := conversationShareRoot{InstallationID: "installation", SpaceID: strings.Repeat("a", 32), OwnerUserID: "owner_" + strings.Repeat("b", 32)}
+	m.shares = newConversationShareStore(m.store.dir, root, m.catalog.Load)
+	checkPublication := func(wantRestart string, wantClear uint64) {
+		t.Helper()
+		src, err := m.currentShareSource(s.RoomIdentity)
+		if err != nil || src.RestartID != wantRestart || src.ClearedThrough != wantClear || src.LatestSeq != s.LatestSeq {
+			t.Fatalf("stale share boundary: %+v, %v", src, err)
+		}
+	}
+	checkPublication("", 0)
 	h, err := m.readShareMessageHistory(s.RoomIdentity)
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +261,7 @@ func TestShareMessageSourceChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkPublication(record.ID, 0)
 	reject(h, p, ErrConflict)
 	p, err = h.preview("user", s.Messages[0].CreatedAt)
 	if err != nil || p.restartID != record.ID || h.confirm(p) != nil {
@@ -265,6 +276,7 @@ func TestShareMessageSourceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject(h, p, ErrConflict)
+	checkPublication(record.ID, 1)
 	empty, err := h.preview("user", p.asOf)
 	if err != nil {
 		t.Fatal(err)

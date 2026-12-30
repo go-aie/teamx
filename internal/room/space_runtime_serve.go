@@ -144,6 +144,10 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		return err
 	}
 	manager.config, manager.factory = config, create
+	if config.access.authority().users != nil {
+		root := config.access.shareRoot(config.access.identity.Space)
+		manager.shares = newConversationShareStore(dir, root, manager.catalog.Load)
+	}
 	if r.workerRouter != nil {
 		r.privateWorkers, err = r.workerRouter.attach(config.access, manager.store.dir)
 		if err != nil {

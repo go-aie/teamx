@@ -56,6 +56,9 @@ export function createSpaceManager({ document, currentSpaceID, spaceName, isDefa
     changing = {...space}; lifecycle.heading.textContent = archived ? "恢复空间" : "归档空间";
     lifecycle.submit.textContent = archived ? "确认恢复" : "确认归档"; lifecycle.submit.className = archived ? "primary" : "primary danger-button";
     hint.textContent = archived ? `恢复「${spaceName(space)}」后，可继续使用原有会话与工作文件。` : `归档「${spaceName(space)}」将停止 Agent、通知采集和定时任务。会话与工作文件会保留，可稍后恢复。`;
+    if (space.capabilities?.conversation_sharing) hint.textContent += archived
+      ? "未到期且未停止的会话分享链接可能恢复访问。"
+      : "归档期间会话分享暂停，恢复空间后原链接可能重新生效。要永久撤销，请先停止分享。";
     lifecycle.message.textContent = ""; manager.surface.close(); lifecycle.surface.showModal();
   }
   function moreMenu(space, actions, unavailable) {

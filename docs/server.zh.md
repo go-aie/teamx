@@ -42,6 +42,15 @@ flowchart TB
 
 未收到响应时先核对目录。若返回 `commit_unknown`，管理员应重启服务重新读取目录，再以原 ID 核对并继续。不要另建空间替代。首次设置中的 [OpenCSG 网关凭据准备](opencsg-login.zh.md#可选的-hub-自动获取)与登录分开，读取 `GET /v1/setup` 只返回当前设置状态。
 
+### 只读分享入口
+
+[会话分享](conversations.zh.md#只读分享会话)使用站点根路径 `/share`。内置账号和 OpenCSG 登录后均回到独立阅读页。登录尝试只携带固定的返回目标，原链接片段在当前标签页暂存至多 5 分钟，返回时取出并清除。阅读页只向同源 `/v1/share/messages` 和 `/v1/share/check` 发送分享请求头，不打开原房间。切到后台时暂停请求并遮蔽会话，返回前台时先核对权限。撤销后服务端拒绝新的读取，已打开页面在下次核对时清除内容。
+
+- 固定分享（`snapshot`）按预览截止点读取，前台约每 30 秒核对一次权限。私信仅支持固定分享。
+- 房间选择「持续更新」（`live`）后，前台约每 10 秒检查一次。例如，访客已收到 24 条消息时请求 `/v1/share/check?through=24`。若返回 `{"changed":true,"through":26}`，则通过 `/v1/share/messages?after=24&through=26` 补读。跨页时只推进 `after`，每页重新验权。序号只统计本次分享可见的发言，内部事件不会触发补读。稳定空闲时复用已核实的消息计数，无需逐次解码完整历史。
+
+所有者通过本人空间的 `/v1/rooms/share/` 下的 `state`、`preview` 和 `apply` 管理链接。每个会话实例最多保留一个当前授权，记录随空间保存在 `conversation-shares.json`。记录只保存令牌摘要，无法取回原链接。普通重启保留授权。[从备份恢复](linux-deployment.zh.md#6-升级备份与恢复)时，`service restore` 会在发布数据前移除恢复副本中的分享记录，防止已停止的链接重新生效。
+
 ## 安装根、home 与账号 HOME
 
 Workspace 默认位于 Room 数据目录内，也可按成员引用服务端已有目录。`server.workspace_roots` 控制可选择范围，目录浏览只允许 human 身份；实际 cwd 统一供 DSH、模型执行配置和普通平台工具使用。串行 Room 可共用完全相同的外部目录，同空间跨 Room 绑定拒绝重叠，跨空间目录占用另经统一持久登记校验。目录引用不改变外部文件的所有权与备份生命周期。配置及容器挂载见[可选择的工作目录](installation.zh.md#可选择的工作目录)，恢复与并发边界见 [Workspace 技术参考](reference/workspace.zh.md)。

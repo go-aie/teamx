@@ -53,8 +53,9 @@ type startupConfig struct {
 	Env        map[string]string `toml:"env"`
 	Computer   computerConfig    `toml:"computer"`
 	Deployment struct {
-		Mode   string `toml:"mode"`
-		GitLab struct {
+		Mode                string `toml:"mode"`
+		ConversationSharing string `toml:"conversation_sharing"`
+		GitLab              struct {
 			Enabled bool `toml:"enabled"`
 		} `toml:"gitlab"`
 		Model          *deploymentModel   `toml:"model"`
@@ -131,6 +132,9 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 		return startupConfig{}, fmt.Errorf("deployment.gitlab requires multi-user mode")
 	}
 	config.path = path
+	if err := config.validateConversationSharing(); err != nil {
+		return startupConfig{}, err
+	}
 	if err := config.validateDeploymentModel(); err != nil {
 		return startupConfig{}, err
 	}

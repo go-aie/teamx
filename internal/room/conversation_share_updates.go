@@ -90,10 +90,9 @@ func (m *roomManager) checkShareMessages(shareID string, p shareMessagePreview, 
 	m.mu.Lock()
 	count := m.shareMessageCounts[p.room]
 	m.mu.Unlock()
-	key := shareMessageCountKey{shareID: shareID, owner: p.owner, restartID: p.restartID,
-		clearedThrough: p.clearedThrough, throughSeq: p.throughSeq}
+	key := p.countKey(shareID)
 	if count.key != key || !hint.matches(count.hint) {
-		h, err := source.history()
+		h, _, err := m.shareHistory(source, false)
 		if err != nil {
 			return shareMessageChange{}, err
 		}
@@ -106,12 +105,7 @@ func (m *roomManager) checkShareMessages(shareID string, p shareMessagePreview, 
 				count.visible++
 			}
 		}
-		// Never attach a new hint to an older read, or cache a publication
-		// seen on disk before its actor has installed it.
-		b := hint.installed
-		if hint.file != nil || b != nil && b.latestSeq == h.room.LatestSeq && b.clearedThrough == h.room.ClearedThrough {
-			m.rememberShareMessageCount(p.room, count)
-		}
+		m.rememberShareMessageCount(h.room, count)
 	}
 	if through > count.visible {
 		return shareMessageChange{}, ErrRequest
@@ -119,7 +113,19 @@ func (m *roomManager) checkShareMessages(shareID string, p shareMessagePreview, 
 	return shareMessageChange{Changed: through < count.visible, Through: count.visible}, nil
 }
 
-func (m *roomManager) rememberShareMessageCount(id RoomIdentity, count shareMessageCount) {
+func (p shareMessagePreview) countKey(shareID string) shareMessageCountKey {
+	return shareMessageCountKey{shareID: shareID, owner: p.owner, restartID: p.restartID,
+		clearedThrough: p.clearedThrough, throughSeq: p.throughSeq}
+}
+
+func (m *roomManager) rememberShareMessageCount(room RoomSnapshot, count shareMessageCount) {
+	// Never attach a new hint to an older read, or cache a publication
+	// seen on disk before its actor has installed it.
+	b := count.hint.installed
+	if count.hint.file == nil && (b == nil || b.latestSeq != room.LatestSeq || b.clearedThrough != room.ClearedThrough) {
+		return
+	}
+	id := room.RoomIdentity
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.shareMessageCounts == nil {
@@ -134,15 +140,15 @@ func (m *roomManager) rememberShareMessageCount(id RoomIdentity, count shareMess
 
 // Catch-up pages carry the same visible Through returned by the check. Even
 // on a cache hit, content always comes from a fresh validated publication.
-func (m *roomManager) readLiveShareMessages(p shareMessagePreview, q shareMessageQuery) (shareMessagePage, error) {
+func (m *roomManager) readLiveShareMessages(shareID string, p shareMessagePreview, q shareMessageQuery) (shareMessagePage, error) {
 	if q.After != nil && q.Through == nil {
 		return shareMessagePage{}, ErrRequest
 	}
-	source, _, err := m.liveShareOrigin(p)
+	source, hint, err := m.liveShareOrigin(p)
 	if err != nil {
 		return shareMessagePage{}, err
 	}
-	h, err := source.history()
+	h, _, err := m.shareHistory(source, false)
 	if err != nil {
 		return shareMessagePage{}, err
 	}
@@ -150,5 +156,9 @@ func (m *roomManager) readLiveShareMessages(p shareMessagePreview, q shareMessag
 	if err != nil {
 		return shareMessagePage{}, err
 	}
-	return h.page(batch, q)
+	page, err := h.page(batch, q)
+	if err == nil && q.Through == nil {
+		m.rememberShareMessageCount(h.room, shareMessageCount{key: p.countKey(shareID), hint: hint, visible: page.Through})
+	}
+	return page, err
 }
