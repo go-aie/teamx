@@ -200,6 +200,13 @@ func (c *modelController) submit(input modelChangeInput, owner string) (any, err
 		}
 		return c.viewLocked(previous), nil
 	}
+	// A stale editor has no work to start. Resolve duplicate request IDs first
+	// so a lost response can still be recovered after the original save.
+	if input.Kind == "save" {
+		if version := m.config.models.catalogVersion(); version != input.ExpectedVersion {
+			return nil, versionConflict("expected_version", input.ExpectedVersion, version, "reopen the model to review the current settings")
+		}
+	}
 	// A provisioned personal key remains bound to the OpenCSG gateway after
 	// first use, even when deployment defaults subsequently change.
 	if input.Kind == "save" && input.APIKey == "" && m.config.access != nil && m.config.access.authority().users != nil && !isHostedGateway(input.Entry.BaseURL) {
@@ -245,7 +252,7 @@ func (c *modelController) launchLocked(op *modelChangeOperation, retry bool) {
 	go func() {
 		defer c.workers.Done()
 		if retry {
-			c.apply(op)
+			c.apply(op, "")
 		} else {
 			c.run(op)
 		}
@@ -260,6 +267,7 @@ func (c *modelController) run(op *modelChangeOperation) {
 	// Cancellation is service-owned and allowed only before publication.
 	input := op.Input
 	current := c.service.snapshot()
+	var savedMessage string
 	var err error
 	if current.Version != input.ExpectedVersion {
 		err = ErrConflict
@@ -298,7 +306,12 @@ func (c *modelController) run(op *modelChangeOperation) {
 					return err
 				}
 				return c.prepareLocked(ctx, op, before, next)
-			}, afterCommit: func(modelCatalog) { publish() }})
+			}, afterCommit: func(detected dsh.WebProbe) {
+				publish()
+				if input.Kind == "save" {
+					savedMessage = modelSavedMessage(detected)
+				}
+			}})
 		}
 		if locked {
 			if op.Target != nil && reflect.DeepEqual(c.manager.config.models.catalog(), *op.Target) {
@@ -326,7 +339,7 @@ func (c *modelController) run(op *modelChangeOperation) {
 	}
 	c.manager.mu.Unlock()
 	if err == nil {
-		c.apply(op)
+		c.apply(op, savedMessage)
 	}
 	if op.Credential != "" {
 		_ = os.Remove(filepath.Join(c.service.credentials.dir, op.Credential))
@@ -358,6 +371,20 @@ var errModelRuntimeIdentity = errors.New("member DSH installation differs from v
 var errModelApplication = errors.New("member model rotation failed")
 var errWorkerModelSwitch = errors.New("collaboration worker model is fixed")
 var errModelTemplateReference = errors.New("model is referenced by a template")
+
+func modelSavedMessage(detected dsh.WebProbe) string {
+	web := detected.Enabled()
+	switch {
+	case web.Search && web.Fetch:
+		return "模型已保存。检测到网关支持联网搜索和网页抓取。"
+	case web.Search:
+		return "模型已保存。检测到网关支持联网搜索。"
+	case web.Fetch:
+		return "模型已保存。检测到网关支持网页抓取。"
+	default:
+		return "模型已保存。"
+	}
+}
 
 func modelChangeError(err error) string {
 	if errors.Is(err, errModelExecutionUnavailable) {

@@ -291,6 +291,49 @@ func TestOnlineModelsWaitGatePauseAndIndependentPublication(t *testing.T) {
 		t.Fatal("intent/count/cleanup changed", status)
 	}
 }
+func TestModelRevalidationReportsFreshResultsAndRejectsStaleSaves(t *testing.T) {
+	parallelFixtureTest(t)
+	m, c, _ := onlineModelManagerWithEntries(t, "A")
+	entry := c.service.snapshot().Entries[0]
+	web := dsh.WebProbe{Search: new(true), Fetch: new(true)}
+	var probes atomic.Int32
+	c.service.probe = func(ctx context.Context, opts dsh.Options) (dsh.ProbeResult, error) {
+		probes.Add(1)
+		result, err := successfulModelProbe(ctx, opts)
+		result.Web = web
+		return result, err
+	}
+	op := modelChange(t, c, modelChangeInput{Kind: "save", Entry: entry})
+	requireModelComplete(t, op)
+	if !strings.Contains(op.Message, "联网搜索和网页抓取") || !op.Committed || len(op.Members) != 0 {
+		t.Fatal("missing web capabilities on successful refresh", op.Message)
+	}
+	if _, err := c.submit(op.Input, humanOperator()); err != nil {
+		t.Fatal("original receipt lost after publication", err)
+	}
+	stale := op.Input
+	stale.RequestID = "stale-save"
+	stale.ServiceEpoch, stale.Caller = m.epoch, humanCaller
+	w := managerHTTP(m, "/v1/models/change", stale)
+	var failure apiError
+	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Field != "expected_version" ||
+		failure.ActualVersion == nil || *failure.ActualVersion != op.Target.Version || len(c.operations) != 1 || probes.Load() != 1 {
+		t.Fatalf("stale save displaced the completed operation: %d %s", w.Code, w.Body)
+	}
+	// A legacy rejected attempt stays readable, but needs no member recovery.
+	legacy := modelChangeOperation{ID: stale.RequestID, Input: stale, Status: "failed"}
+	data, err := json.Marshal(c.viewLocked(&legacy))
+	if err != nil || !strings.Contains(string(data), `"superseded":true`) {
+		t.Fatalf("legacy stale save still presented as current: %s", data)
+	}
+	web = dsh.WebProbe{Fetch: new(true)}
+	next := modelChange(t, c, modelChangeInput{Kind: "save", Entry: entry})
+	requireModelComplete(t, next)
+	if strings.Contains(next.Message, "搜索") || !strings.Contains(next.Message, "网页抓取") {
+		t.Fatal("a retained search capability was reported as newly detected", next.Message)
+	}
+}
+
 func TestOnlineModelsValidationConflictCancellationAndPrivacy(t *testing.T) {
 	parallelFixtureTest(t)
 	m, c, config := onlineModelManager(t)

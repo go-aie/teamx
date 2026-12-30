@@ -131,9 +131,12 @@ test("model drafts survive reload with original version and compatibility while 
  assert.equal(reopened.el("model-entry-name").value,"我的模型草稿");
  assert.equal(reopened.el("catalog-developer-role").value,"false");
  assert.equal(reopened.el("catalog-context-window").value,"128000");
- assert.match(reopened.el("model-feedback").textContent,/原预期版本保留/);
+ assert.match(reopened.el("model-feedback").textContent,/未保存.*重新打开/);
+ assert.equal(reopened.el("model-save").disabled,true);
+ const draft=JSON.parse([...saved].find(([key])=>key.includes("teamx.model-draft"))[1]).draft;
+ assert.equal(draft.expected_version,1);
  await reopened.el("model-edit-form").emit("submit");await settle();
- assert.equal(api.calls.find(c=>c.path==="/v1/models/change").body.expected_version,1);
+ assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
 });
 
 test("model recovery reads the original uncertain operation after reload without resubmitting",async()=>{
@@ -168,17 +171,33 @@ test("online editor reuses credentials and shared three-state parameters without
  assert.equal(ui.el("catalog-api-key").hidden,true);assert.equal(ui.el("catalog-developer-role").value,"false");
  assert.equal(ui.el("catalog-key-input").hidden,true);
  ui.el("model-entry-name").value="我的名称";
- // Another tab publishes a catalog revision; the editor retains its original
- // expected version so saving a stale draft produces a server conflict.
- api.models.catalog.version=2;
- await openSettings(ui);
+ // A concurrent save wins the race. Keep the refresh outstanding while
+ // checking that the rejected draft cannot be submitted again.
+ let finishRead;
+ api.hook=path=>{
+  if(path==="/v1/models")return new Promise(resolve=>{finishRead=()=>resolve(structuredClone(api.models));});
+  if(path!=="/v1/models/change")return;
+  api.models.catalog.version=2;
+  throw Object.assign(Error("conflict"),{code:"conflict",field:"expected_version",status:409});
+ };
  assert.equal(ui.el("model-entry-name").value,"我的名称");
  await ui.el("model-edit-form").emit("submit");await settle();
  const sent=api.calls.find(call=>call.path==="/v1/models/change").body;
  assert.equal(sent.expected_version,1);assert.equal(sent.entry.name,"我的名称");
  assert.equal(sent.entry.compat.supports_developer_role,false);assert.equal("api_key" in sent,false);assert.equal("api_key_env" in sent.entry,false);
  assert.equal(ui.el("catalog-api-key").value,"");
- assert.match(textOf(ui.el("model-operations")),/正在验证/);
+ assert.equal(ui.el("model-entry-name").value,"我的名称");
+ assert.equal(ui.el("model-save").disabled,true);
+ assert.match(ui.el("model-feedback").textContent,/未保存.*重新打开/);
+ await ui.el("model-edit-form").emit("submit");await settle();
+ assert.equal(api.calls.filter(c=>c.path==="/v1/models/change").length,1);
+ api.hook=null;finishRead();await settle();
+ assert.equal(ui.el("model-save").disabled,true);
+ assert.equal(api.calls.some(c=>c.path.startsWith("/v1/models/operation?")),false);
+ await ui.el("model-edit-cancel").emit("click");
+ await ui.el("model-list").children[0].children[0].emit("click");
+ assert.equal(ui.el("model-save").disabled,false);
+ assert.equal(ui.el("model-feedback").textContent,"");
 });
 
 test("compact member picker applies immediately with the captured versions and retains the choice while validating",async()=>{
@@ -245,7 +264,7 @@ test("unverified missing-key imports request only the key and template reference
 test("completed model operations stay out of the list and failures remain actionable",async()=>{
  const api=fixture();
  const completed={id:"latest",status:"completed",committed:true,message:"模型配置已保存，相关成员已完成应用。",members:[],completed:2,waiting:0,failed:0};
- api.models.operations=[completed,{id:"old",status:"failed",committed:false,message:"unsupported_installation",members:[],completed:0,waiting:0,failed:0}];
+ api.models.operations=[{id:"stale",status:"failed",committed:false,superseded:true,message:"已过期的提交",members:[]},completed,{id:"old",status:"failed",committed:false,message:"unsupported_installation",members:[],completed:0,waiting:0,failed:0}];
  const ui=await launch(api);await openSettings(ui);
  const list=ui.el("model-operations"),row=list.children[0];
  assert.equal(list.children.length,0);assert.doesNotMatch(textOf(list),/已完成|unsupported_installation|需处理|历史记录/);
@@ -254,6 +273,21 @@ test("completed model operations stay out of the list and failures remain action
  await (ui.invalidate("models"), ui.clock.advance(2000));
  assert.equal(list.children.length,1);assert.match(textOf(list),/部分成员未完成/);assert(list.children[0].children.some(el=>el.textContent==="重试未完成成员"));
  const failed=list.children[0];await (ui.invalidate("models"), ui.clock.advance(2000));assert.equal(list.children[0],failed);
+});
+
+test("validation keeps the editor closed until the new catalog and its result arrive",async()=>{
+ const api=fixture(),ui=await launch(api);await openSettings(ui);
+ const edit=()=>ui.el("model-list").children[0].children[0];
+ await edit().emit("click");await ui.el("model-edit-form").emit("submit");await settle();
+ assert.equal(edit().disabled,true);assert.equal(ui.el("model-new").disabled,true);
+ await edit().emit("click");assert.equal(ui.el("model-edit-form").hidden,true);
+ const saved="模型已保存。检测到网关支持联网搜索和网页抓取。";
+ Object.assign(api.models.operations[0],{committed:true,status:"completed",message:saved});
+ api.models.catalog.version=2;ui.invalidate("models");await ui.clock.advance(1000);
+ assert.equal(ui.el("model-feedback").textContent,saved);
+ assert.equal(edit().disabled,false);assert.equal(ui.el("model-new").disabled,false);
+ await edit().emit("click");await ui.el("model-edit-form").emit("submit");await settle();
+ assert.deepEqual(api.calls.filter(c=>c.path==="/v1/models/change").map(c=>c.body.expected_version),[1,2]);
 });
 
 test("submission feedback clears when validation finishes and a new failure stays visible",async()=>{
@@ -374,13 +408,18 @@ test("blank model display names save the model ID and custom names remain editab
 test("default model changes stay in the editor and keep its captured catalog version",async()=>{
  const api=fixture(),ui=await launch(api);await openSettings(ui);await ui.el("model-list").children[1].children[0].emit("click");
  assert.equal(ui.el("model-default-state").hidden,true);assert.equal(ui.el("model-set-default").hidden,false);
- api.models.catalog.version=2;await (ui.invalidate("models"), ui.clock.advance(2000));
  await ui.el("model-set-default").emit("click");
- const review=ui.el("model-action-review").children.find(el=>el.id==="model-default-confirm");
- assert.equal(ui.el("model-list-view").hidden,true);
- await review.children.find(el=>el.textContent==="验证并设为默认").emit("click");await settle();
+ const review=()=>ui.el("model-action-review").children.find(el=>el.id==="model-default-confirm");
+ assert.ok(review());assert.equal(ui.el("model-list-view").hidden,true);
+ api.models.catalog.version=2;ui.invalidate("models");await ui.clock.advance(2000);
+ assert.equal(review(),undefined);assert.equal(ui.el("model-set-default").disabled,true);
+ assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
+ await ui.el("model-edit-back").emit("click");await ui.el("model-list").children[1].children[0].emit("click");
+ await ui.el("model-set-default").emit("click");
+ api.models.catalog.version=3; // Not yet observed. Never silently rebase a confirmation.
+ await review().children.find(el=>el.textContent==="验证并设为默认").emit("click");await settle();
  const sent=api.calls.find(c=>c.path==="/v1/models/change").body;
- assert.equal(sent.kind,"default");assert.equal(sent.entry_id,"B");assert.equal(sent.expected_version,1);assert.equal("api_key" in sent,false);
+ assert.equal(sent.kind,"default");assert.equal(sent.entry_id,"B");assert.equal(sent.expected_version,2);assert.equal("api_key" in sent,false);
 });
 
 test("a visible model operation only observes invalidations and recovery, with no display poll",async()=>{

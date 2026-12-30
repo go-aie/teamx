@@ -70,16 +70,21 @@ func (c *modelController) viewLocked(op *modelChangeOperation) any {
 		}
 		members = append(members, progress{member.MemberIdentity, status, member.Error, member.Target.EntryID, member.Target.EntryRevision})
 	}
+	// Older servers journaled stale saves before checking the catalog version.
+	// Keep them queryable without treating them as pending work after a reload.
+	superseded := op.Status == "failed" && !op.Committed && op.Target == nil && op.Input.Kind == "save" &&
+		op.Input.ExpectedVersion < c.manager.config.models.catalogVersion()
 	return struct {
-		ID        string     `json:"id"`
-		Status    string     `json:"status"`
-		Message   string     `json:"message,omitempty"`
-		Committed bool       `json:"committed"`
-		Completed int        `json:"completed"`
-		Waiting   int        `json:"waiting"`
-		Failed    int        `json:"failed"`
-		Members   []progress `json:"members"`
-	}{op.ID, op.Status, op.Message, op.Committed, completed, waiting, failed, members}
+		ID         string     `json:"id"`
+		Status     string     `json:"status"`
+		Message    string     `json:"message,omitempty"`
+		Committed  bool       `json:"committed"`
+		Superseded bool       `json:"superseded,omitempty"`
+		Completed  int        `json:"completed"`
+		Waiting    int        `json:"waiting"`
+		Failed     int        `json:"failed"`
+		Members    []progress `json:"members"`
+	}{op.ID, op.Status, op.Message, op.Committed, superseded, completed, waiting, failed, members}
 }
 func (m *roomManager) serveModels(w http.ResponseWriter, r *http.Request) {
 	if m.modelControl == nil {

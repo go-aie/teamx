@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (c *modelController) apply(op *modelChangeOperation) {
+func (c *modelController) apply(op *modelChangeOperation, savedMessage string) {
 	if !op.Committed {
 		c.service.document.mu.Lock()
 		var reconcileErr error
@@ -67,6 +67,9 @@ func (c *modelController) apply(op *modelChangeOperation) {
 	defer c.manager.mu.Unlock()
 	op.Status = "completed"
 	op.Message = "模型配置已保存，相关成员已完成应用。"
+	if savedMessage != "" {
+		op.Message = savedMessage
+	}
 	for _, member := range op.Members {
 		if member.Error != "" {
 			op.Status = "failed"

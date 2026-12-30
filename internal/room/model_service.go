@@ -89,7 +89,7 @@ func (s *modelService) snapshot() modelCatalog {
 
 type modelSave struct {
 	beforeCommit    func(modelCatalog, modelCatalog) error
-	afterCommit     func(modelCatalog)
+	afterCommit     func(dsh.WebProbe)
 	Entry           modelEntry
 	APIKey          string `json:"-"`
 	OperationID     string
@@ -236,6 +236,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	// An explicit "validate and save" without edits can refresh an old
 	// gateway receipt. A display-name edit alone needs no network request.
 	refresh := unchanged && input.beforeCommit != nil && !input.MakeDefault && entry.Protocol == "openai-completions"
+	var detected dsh.WebProbe
 	if executionChanged || defaultExecutionChanged || refresh {
 		key, err := s.credentials.get(entry.CredentialRef)
 		if err != nil {
@@ -268,8 +269,9 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		if err != nil {
 			return current, err
 		}
-		// A private receipt is for diagnosis; it is never authority to skip a probe
-		// in a later operation. Its identity includes the exact credential version.
+		// A timeout can retain an older capability in the receipt. Report only
+		// the current probe, even when the same credential is used again.
+		detected = receipt.Web
 		if err := s.saveProbe(entry, old, receipt); err != nil {
 			return current, err
 		}
@@ -330,7 +332,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 				s.observe()
 			}
 			if input.afterCommit != nil {
-				input.afterCommit(next)
+				input.afterCommit(detected)
 			}
 		}, err
 	})

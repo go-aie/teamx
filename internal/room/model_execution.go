@@ -250,6 +250,12 @@ func (e *modelExecution) catalog() modelCatalog {
 	return e.Catalog.clone()
 }
 
+func (e *modelExecution) catalogVersion() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.Catalog.Version
+}
+
 func (e *modelExecution) hasValidation(id string) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

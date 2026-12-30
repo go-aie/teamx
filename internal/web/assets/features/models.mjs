@@ -52,13 +52,26 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     return `${room?.name || "未命名会话"} / ${agentName(member) || user.agent_id}`;
   }
   function clearReview() { defaultReview?.remove(); defaultReview=undefined; }
+  // The server accepts the request before validation publishes a new catalog.
+  // Opening a second editor in this interval would pin it to the old version.
+  function awaitingCatalog() {
+    if (!lastOperation) return false;
+    const op = data.operations.find(op => op.id === lastOperation.id);
+    return !op || op.status === "validating" || op.status === "prepared";
+  }
+  function staleEditor() { return !!editor && (editor.conflict || editor.version !== data.catalog.version); }
+  const staleMessage = "模型配置已更新，本次修改未保存。请保留需要的修改，返回列表后重新打开模型。";
   function renderEditorActions() {
     const entry=editor?.entry, isDefault=entry?.id===data?.catalog.default;
+    const stale = staleEditor();
+    if (stale && !lastOperation && !saving) { clearReview(); feedback(staleMessage); }
     $("model-management-actions").hidden=!entry;
     $("model-default-state").hidden=!entry || !isDefault;
     $("model-set-default").hidden=!entry || isDefault;
     $("model-save-actions").hidden=!!defaultReview?.parentElement;
-    for (const id of ["model-set-default", "model-delete"]) $(id).disabled=saving || !!entry?.pending_deletion || !!defaultReview?.parentElement || !!lastOperation?.unconfirmed;
+    const disabled = saving || !!lastOperation?.unconfirmed || stale;
+    $("model-save").disabled = disabled;
+    for (const id of ["model-set-default", "model-delete"]) $(id).disabled=disabled || !!entry?.pending_deletion || !!defaultReview?.parentElement;
   }
   const setKeyReuse = bindModelKeyField(field);
   function keyState() {
@@ -69,13 +82,14 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
   function returnFromEditor() {
     if (saving) return;
     const back = editorReturn; editorReturn = undefined;
-    closeEditor();
+    closeEditor(); feedback("");
     if (!back?.restore($("model-new"))) $("model-new").focus({preventScroll:true});
     runtime.navigationChanged();
   }
   function openEditor(entry, draft) {
     if (saving || !data) return;
     if (lastOperation?.unconfirmed && !draft) {feedback("请先读取原操作进度，再决定是否开始新的编辑。");return;}
+    if (!draft && awaitingCatalog()) return;
     if (!editor) editorReturn = captureReturnView(env, runtime);
     lastOperation = undefined; clearReview(); feedback("");
     editor = {entry, version:draft?.expected_version ?? data.catalog.version, id:draft?.id || entry?.id || `model-${randomUUID(crypto).replaceAll("-", "").slice(0,16)}`};
@@ -84,10 +98,10 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     fillModelParameters(field, entry); field("api-key").value = ""; field("replace-key").checked = data.entry_states?.[entry?.id]?.credential_configured === false;
     field("replace-key-label").hidden = !entry;
     const users = data.members.filter(m => m.target_entry_id === entry?.id).length;
-    $("model-impact").textContent = entry && users ? `更改配置将影响 ${users} 个 Agent，于当前回合结束后应用并重置私有上下文。仅改名不受影响。` : "";
+    $("model-impact").textContent = entry && users ? `更改连接或模型参数后，${users} 个 Agent 将在当前回合结束后重置私有上下文。仅改名或重新验证不会重置。` : "";
     if (draft) {
       $("model-entry-name").value = draft.name || ""; restoreModelFields(field,draft.fields); field("replace-key").checked=!!draft.replace_key;
-      feedback(editor.version === data.catalog.version ? "已恢复未保存的表单，请重新填写所需密钥。" : "其他页面或设备已修改模型，草稿与原预期版本保留，请核对后再编辑。");
+      feedback("已恢复未保存的表单，请重新填写所需密钥。");
     }
     $("model-entry-name").placeholder=field("model-id").value || "留空使用模型 ID";
     $("model-list-view").hidden = true; $("model-edit-form").hidden = false; keyState(); renderEditorActions(); persist(); $("model-entry-name").focus({preventScroll:true}); $("settings-panels").scrollTop=0;
@@ -133,17 +147,28 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       if (lastOperation?.epoch === epoch) {
         const op = data.operations.find(op => op.id === lastOperation.id);
         if (op && ["completed", "failed", "cancelled"].includes(op.status)) {
-          feedback(op.status === "completed" ? "模型已保存" : op.status === "cancelled" ? "操作已取消" : ""); lastOperation = undefined; persist();
+          if (op.status === "completed") feedback(op.message || "模型已保存");
+          else if (op.status === "cancelled") feedback("操作已取消");
+          else feedback(op.superseded ? "上次修改未保存。当前显示的是最新配置。" : "");
+          lastOperation = undefined; persist();
         }
       }
 
-    } catch (error) { if (current() && generation === read) {feedback(error.message); if (memberView && currentMemberView(memberView)) {memberView.error=error.message;renderMember();} onFailure(error);} }
+    } catch (error) {
+      if (!current() || generation !== read) return;
+      if (lastOperation) $("model-check-operation").hidden = false;
+      feedback(error.message);
+      if (memberView && currentMemberView(memberView)) {memberView.error=error.message;renderMember();}
+      onFailure(error);
+    }
   }
   function render() {
     renderEditorActions();
     if (defaultReview?.parentElement) return;
     const rooms = state.catalog?.rooms?.map(room=>[room.room_id,room.room_instance,room.name,room.members]);
-    const listKey=JSON.stringify([data.catalog,data.entry_states,rooms,data.members.map(m=>[m.room_id,m.room_instance,m.agent_id,m.target_entry_id,m.selection,m.operation_id])]);
+    const pending = awaitingCatalog();
+    $("model-new").disabled = pending;
+    const listKey=JSON.stringify([pending,data.catalog,data.entry_states,rooms,data.members.map(m=>[m.room_id,m.room_instance,m.agent_id,m.target_entry_id,m.selection,m.operation_id])]);
     if (listKey !== listRenderKey) $("model-list").replaceChildren(...data.catalog.entries.map(entry => {
       const row = document.createElement("section"); row.className = "model-row";
       const status = data.entry_states?.[entry.id], name=modelName(entry);
@@ -155,7 +180,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       content.append(title);
       if (name !== entry.model_id) content.append(text("span", entry.model_id, "model-id"));
       const chevron = createNavigationIcon(document); chevron.classList.add("model-row-chevron");
-      main.append(content, chevron); main.disabled=!!entry.pending_deletion;
+      main.append(content, chevron); main.disabled=pending || !!entry.pending_deletion;
       row.append(main);
       if (status?.credential_configured === false || status?.validated === false || status?.validated !== true && entry.unverified) row.append(text("p", status?.credential_configured === false ? "请补填 API Key" : "待验证", "model-state"));
       const users = data.members.filter(m => m.target_entry_id === entry.id || m.selection.mode === "explicit" && m.selection.entry_id === entry.id);
@@ -176,7 +201,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
   function renderOperations() {
     // Keep the latest feedback concise, but never hide work that still needs
     // attention just because another device or member finished a newer change.
-    const operations = data.operations.filter((op, index) => !["completed", "cancelled"].includes(op.status) &&
+    const operations = data.operations.filter((op, index) => !op.superseded && !["completed", "cancelled"].includes(op.status) &&
       (index === 0 || op.id === lastOperation?.id || op.committed || ["validating", "prepared", "applying"].includes(op.status)));
     const key = JSON.stringify([state.catalog.service_epoch, operations]);
     if (key === operationRenderKey) return;
@@ -259,9 +284,16 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       if (state.catalog?.service_epoch !== epoch) return;
       lastOperation = {id:requestID, epoch};
       accepted = {id:requestID, epoch};
-      closeEditor(); feedback("");
+      closeEditor(); feedback(""); $("settings-panels").scrollTop = 0;
     } catch(error) {
       if (state.catalog?.service_epoch !== epoch) return;
+      if (error.code === "conflict" && error.field === "expected_version" && editor) {
+        // The rejection is authoritative even if the catalog refresh is delayed.
+        editor.conflict = true;
+        lastOperation = undefined;
+        persist();
+        return;
+      }
       if (error.status === 400 && error.field === "api_key" && editor) {
         lastOperation = undefined;
         field("replace-key").checked = true;
@@ -273,7 +305,8 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       catch {if (["request","conflict","identity"].includes(error.code)) lastOperation=undefined; persist(); feedback(`${error.code === "conflict" ? "其他页面或设备已修改模型，草稿与原预期版本保留。" : "提交未确认："}${error.message}。请核对进度后再保存。`);}
     } finally {
       input.api_key = ""; field("api-key").value = ""; saving = false;
-      $("model-save").disabled = false; $("model-new").disabled = false;
+      if (accepted) render();
+      else renderEditorActions();
       await load();
     }
     return accepted;
@@ -361,7 +394,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     field("base-url").addEventListener("change",keyState);
     field("protocol").addEventListener("change",() => syncModelProtocol(field));
     $("model-edit-form").addEventListener("submit",event => {
-      event.preventDefault();if (!editor || saving || defaultReview?.parentElement) return;
+      event.preventDefault();if (!editor || saving || staleEditor() || defaultReview?.parentElement) return;
       const parameters=readModelParameters(field);
       const entry = {id:editor.id,name:$("model-entry-name").value.trim() || parameters.model_id,...parameters};
       const input = {kind:"save",entry,expected_version:editor.version};
