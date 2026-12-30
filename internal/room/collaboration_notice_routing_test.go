@@ -10,6 +10,7 @@ import (
 )
 
 func TestCollaborationOperationRoomSurvivesClosedLaunchConversation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, true)
 	m.mu.Lock()
 	base, _ := m.readCollaborationLocked(room.RoomIdentity)
@@ -44,6 +45,7 @@ func TestCollaborationOperationRoomSurvivesClosedLaunchConversation(t *testing.T
 }
 
 func TestCollaborationOperationLegacyNoticeRecoveryStaysInRoom(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, variant := range []string{"unpublished_notice", "saved_intent", "source_event_gap", "source_event_saved", "room_event_saved"} {
 		t.Run(variant, func(t *testing.T) {
 			m, room, q, r := collaborationOperationActionFixture(t, true, false)
@@ -137,6 +139,7 @@ func TestCollaborationOperationLegacyNoticeRecoveryStaysInRoom(t *testing.T) {
 }
 
 func TestCollaborationOperationControlAuthorizationUsesRoomMessage(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, true, false)
 	svc := mustSourceService(t, m, room.RoomIdentity)
 	m.mu.Lock()

@@ -44,6 +44,7 @@ func collaborationConsumeInput(ctx context.Context, s *service, id MemberIdentit
 }
 
 func TestCollaborationLifecycleDeliveryWakesLeadAndPublishesAcceptance(t *testing.T) {
+	parallelFixtureTest(t)
 	var manager *roomManager
 	var assignment string
 	var workerTurns atomic.Int32
@@ -110,6 +111,7 @@ func TestCollaborationLifecycleDeliveryWakesLeadAndPublishesAcceptance(t *testin
 }
 
 func TestCollaborationLifecycleReportingPreservesExecutionAndTargetGates(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	collaborationExecutionOperation(t, m, "start", req)
 	m.mu.Lock()
@@ -167,6 +169,7 @@ func TestCollaborationLifecycleReportingPreservesExecutionAndTargetGates(t *test
 }
 
 func TestCollaborationLifecycleLeadHonorsGlobalAndMemberPause(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req := collaborationWorkerFixture(t, nil, true)
 	collaborationExecutionOperation(t, m, "start", req)
 	m.mu.Lock()
@@ -203,6 +206,7 @@ func TestCollaborationLifecycleLeadHonorsGlobalAndMemberPause(t *testing.T) {
 }
 
 func TestCollaborationLifecycleRestartPreservesGlobalPauseAndLeadIntent(t *testing.T) {
+	parallelFixtureTest(t)
 	var leadTurns, workerTurns atomic.Int32
 	m, room, req := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if id == s.collaborationRun.Lead() {

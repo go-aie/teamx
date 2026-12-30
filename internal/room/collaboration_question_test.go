@@ -14,6 +14,7 @@ import (
 )
 
 func TestCollaborationQuestionReferenceUnpublishedAndConcurrentPublish(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start, legacy := collaborationUnpublishedQuestionFixture(t)
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)
@@ -139,6 +140,7 @@ func TestCollaborationQuestionReferenceUnpublishedAndConcurrentPublish(t *testin
 }
 
 func TestCollaborationQuestionReferenceAuthenticatedCLIAndRejections(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start, legacy := collaborationUnpublishedQuestionFixture(t)
 	m.mu.Lock()
 	svc, _ := m.runtimeServiceLocked(room.RoomIdentity)

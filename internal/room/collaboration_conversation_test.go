@@ -14,6 +14,7 @@ import (
 )
 
 func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	m, old, _, _ := dispatchFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	m.mu.Lock()
 	e, _ := m.workspaceRoom(old.RoomIdentity)
@@ -131,6 +132,7 @@ func TestCollaborationConversationLaunchBoundSourceAndReplay(t *testing.T) {
 }
 
 func TestCollaborationConversationOverviewOnlyLead(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
 	collaborationExecutionOperation(t, m, "start", start)
 	m.mu.Lock()

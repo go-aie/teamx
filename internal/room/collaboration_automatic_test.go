@@ -55,6 +55,7 @@ func (b *automaticRoomBackend) Update(_ context.Context, q codeapi.ReviewWrite) 
 }
 
 func TestCollaborationLiveReviewCreate(t *testing.T) {
+	parallelFixtureTest(t)
 	m, _, req, r, d, b := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
 	observeRoomWrite(t, m, req, r, d, b)
 	called := false
@@ -289,6 +290,7 @@ func deliverAutomaticRoom(t *testing.T, r *collaboration.Runner, b *automaticRoo
 }
 
 func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
+	parallelFixtureTest(t)
 	m, svc, req, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
 	for step, want := range []time.Duration{15 * time.Second, 20 * time.Second, 20 * time.Second} {
@@ -320,6 +322,7 @@ func TestCollaborationAutomaticDispatchWithoutNewReservations(t *testing.T) {
 }
 
 func TestCollaborationAutomaticFinishNotice(t *testing.T) {
+	parallelFixtureTest(t)
 	m, _, req, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
 	for range 2 {
@@ -392,6 +395,7 @@ func TestCollaborationAutomaticDeliveryWakesRetainedLoop(t *testing.T) {
 }
 
 func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
+	parallelFixtureTest(t)
 	m, svc, req, r, d, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, true)
 	for range 2 {
@@ -469,6 +473,11 @@ func TestCollaborationAutomaticNotificationAndControl(t *testing.T) {
 }
 
 func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
+	parallelFixtureTest(t)
+	synctest.Test(t, testAutomaticSlowPeerBudget)
+}
+
+func testAutomaticSlowPeerBudget(t *testing.T) {
 	m, svc, req, first, d, slow := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, first, slow, false)
 	if err := first.AdvanceCode(t.Context()); err != nil {
@@ -476,9 +485,8 @@ func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
 	}
 	slow.readWait.Store(true)
 	_, b := automaticParallelRunner(t, m, svc, req, first, d, slow)
-	var err error
 	start := time.Now()
-	err = m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{})
+	err := m.advanceCollaborationCode(t.Context(), req.RoomIdentity, &collaborationDispatcher{})
 	if err == nil || time.Since(start) > 8*time.Second {
 		t.Fatal("slow task escaped bounded step", err, time.Since(start))
 	}
@@ -489,6 +497,7 @@ func TestCollaborationAutomaticSlowPeerBudget(t *testing.T) {
 }
 
 func TestCollaborationAutomaticDurableHostControls(t *testing.T) {
+	parallelFixtureTest(t)
 	m, _, req, r, _, b := automaticRoomFixture(t)
 	deliverAutomaticRoom(t, r, b, false)
 	for _, kind := range []string{"pause", "stop", "pending", "end"} {
@@ -645,6 +654,7 @@ func submitAutomaticChange(t *testing.T, r *collaboration.Runner, commit string)
 }
 
 func TestCollaborationSubmissionContinuation(t *testing.T) {
+	parallelFixtureTest(t)
 	synctest.Test(t, func(t *testing.T) {
 		m, _, req, r, _, b := codeRoomWorkflowStart(t, collaboration.SubtaskMergeAuto, true)
 		submitAutomaticChange(t, r, b.commit)
@@ -693,6 +703,7 @@ func TestCollaborationSubmissionContinuation(t *testing.T) {
 }
 
 func TestCollaborationParallelInitialSubmissions(t *testing.T) {
+	parallelFixtureTest(t)
 	t.Run("healthy", func(t *testing.T) { testParallelSubmissions(t, false) })
 	t.Run("workspace conflict", func(t *testing.T) { testParallelSubmissions(t, true) })
 }
@@ -755,6 +766,7 @@ func testParallelSubmissions(t *testing.T, blocked bool) {
 }
 
 func TestCollaborationMissedDeliveryWake(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, fail := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
 			m, _, req, r, _, b := automaticRoomFixture(t)

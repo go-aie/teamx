@@ -17,6 +17,7 @@ import (
 )
 
 func TestCollaborationLeadPreparationAndExplicitRepair(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start, dir := collaborationExecutionFixture(t, nil, nil)
 	c, _ := readManagedRoom(t, m, room)
 	d := c.Collaboration.Definition
@@ -114,6 +115,7 @@ func TestCollaborationLeadPreparationAndExplicitRepair(t *testing.T) {
 }
 
 func TestCollaborationLeadPreparationBlockersNoClaim(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, kind := range []string{"disabled", "generation", "account", "version", "membership", "paused"} {
 		t.Run(kind, func(t *testing.T) {
 			m, room, create, dir := collaborationExecutionRoom(t)
@@ -216,6 +218,7 @@ func TestCollaborationLeadPreparationBlockersNoClaim(t *testing.T) {
 }
 
 func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
+	parallelFixtureTest(t)
 	type saved struct {
 		unit followupUnit
 		err  error
@@ -404,6 +407,7 @@ func TestCollaborationLeadOriginalQuestionAndReply(t *testing.T) {
 }
 
 func TestCollaborationLeadLaunchBlockedStatusAndSameIDRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	room := createCollaborationRoom(t, m, in)
@@ -480,6 +484,7 @@ func TestCollaborationLeadLaunchBlockedStatusAndSameIDRecovery(t *testing.T) {
 }
 
 func TestCollaborationLeadExplicitToolRepairWakesLead(t *testing.T) {
+	parallelFixtureTest(t)
 	woke := make(chan MemberIdentity, 4)
 	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if id == s.collaborationRun.Lead() {

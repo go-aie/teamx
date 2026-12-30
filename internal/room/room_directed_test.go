@@ -408,16 +408,22 @@ func TestCollaborationDirectedCommitFailureRecovery(t *testing.T) {
 	}
 }
 
+func seedDirectedMessage(state *RoomSnapshot, i int, target string) {
+	if state.DirectedReceipts == nil {
+		state.DirectedReceipts = make(map[string]roomEventReceipt)
+	}
+	m := &state.Messages[i]
+	m.Type, m.Text = "directed", "unrelated task coordination"
+	m.Directed = &RoomDirected{Category: "message", Targets: []string{target}, SourceRef: "assignment/original"}
+	state.DirectedReceipts[directedMessageKey(*m)] = roomEventReceipt{Seq: m.Seq, Digest: directedMessageDigest(*m)}
+}
+
 func TestCollaborationUnrelatedTrafficDoesNotBecomeReadableInput(t *testing.T) {
 	// Seed the long hidden prefix in one commit, then append live traffic
 	// for both members through the same Room and input session.
 	state := historyRoom(2+99, "public discussion")
-	state.DirectedReceipts = make(map[string]roomEventReceipt)
 	for i := 2; i < len(state.Messages); i++ {
-		m := &state.Messages[i]
-		m.Type, m.Text = "directed", "unrelated task coordination"
-		m.Directed = &RoomDirected{Category: "message", Targets: []string{"generation-B"}, SourceRef: "assignment/original"}
-		state.DirectedReceipts[directedMessageKey(*m)] = roomEventReceipt{Seq: m.Seq, Digest: directedMessageDigest(*m)}
+		seedDirectedMessage(&state, i, "generation-B")
 	}
 	h, s := collaborationHistoryFixture(t, state)
 	roomCall[PostReceipt](t, h, directedRequest(h, humanCaller, "B-update", "unrelated task coordination", "generation-B"))

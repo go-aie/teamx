@@ -18,6 +18,7 @@ import (
 )
 
 func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
+	parallelFixtureTest(t)
 	type prepared struct {
 		Unit   followupUnit
 		Worker MemberIdentity
@@ -246,6 +247,7 @@ func TestCollaborationCoordinationQuestionHumanReplyWhilePaused(t *testing.T) {
 }
 
 func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start := collaborationWorkerFixture(t, nil)
 	execution := collaborationExecutionOperation(t, m, "start", start)
 	req := collaborationCoordinationRequest{ServiceInfo: start.ServiceInfo, Caller: humanCaller, AssignmentID: start.AssignmentID, OperationID: "local-supplement", Text: "Keep the existing interface.", TargetAssignmentID: start.AssignmentID, TargetMembershipID: execution.Assignment.Worker.MembershipID}
@@ -373,6 +375,7 @@ func TestCollaborationCoordinationExactTargetsAndReplay(t *testing.T) {
 }
 
 func TestCollaborationConstraintsRequireSettledPauseAndHumanSource(t *testing.T) {
+	parallelFixtureTest(t)
 	entered := make(chan struct{}, 1)
 	m, room, start := collaborationWorkerFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
 		entered <- struct{}{}
@@ -481,6 +484,7 @@ func TestCollaborationConstraintsRequireSettledPauseAndHumanSource(t *testing.T)
 }
 
 func TestCollaborationCoordinationCLIDelegatedMessage(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start := collaborationWorkerFixture(t, nil)
 	execution := collaborationExecutionOperation(t, m, "start", start)
 	waitCollaborationExecution(t, m, start, "needs_attention")
@@ -621,6 +625,7 @@ func publishedWorkerQuestion(t *testing.T, resumed chan<- workerPageReceipt) (*r
 }
 
 func TestCollaborationCoordinationRestartRepairsHumanAnswerWithoutModel(t *testing.T) {
+	parallelFixtureTest(t)
 	resumed := make(chan workerPageReceipt, 1)
 	m, room, start, question, published := publishedWorkerQuestion(t, resumed)
 	pause := start
@@ -721,6 +726,7 @@ func TestCollaborationCoordinationRestartRepairsHumanAnswerWithoutModel(t *testi
 }
 
 func TestCollaborationCoordinationLateAnswerKeepsRetiredOwner(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start, question, published := publishedWorkerQuestion(t, nil)
 	first := collaborationExecutionOperation(t, m, "status", start)
 	stop := start
@@ -783,6 +789,7 @@ func TestCollaborationCoordinationLateAnswerKeepsRetiredOwner(t *testing.T) {
 }
 
 func TestCollaborationCoordinationPeerPrivacyAndSharedHandoff(t *testing.T) {
+	parallelFixtureTest(t)
 	started := make(chan MemberIdentity, 2)
 	m, req, _, _ := dispatchFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
 		started <- id

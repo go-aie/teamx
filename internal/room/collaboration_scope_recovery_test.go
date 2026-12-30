@@ -7,6 +7,7 @@ import (
 )
 
 func TestCollaborationScopePauseResumesOriginalInput(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"resume", "human-pause", "already-paused"} {
 		t.Run(mode, func(t *testing.T) {
 			entered := make(chan string, 4)

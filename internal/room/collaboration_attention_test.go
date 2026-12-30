@@ -13,6 +13,7 @@ import (
 )
 
 func TestCollaborationApprovalReminderKeepsOriginalAction(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, kind := range []string{"native_approval", "final_authorization"} {
 		t.Run(kind, func(t *testing.T) {
 			m, room, q, r := collaborationOperationActionFixture(t, kind == "final_authorization")
@@ -79,6 +80,7 @@ func TestCollaborationApprovalReminderKeepsOriginalAction(t *testing.T) {
 }
 
 func TestCollaborationAttentionGroupsLeadAndFallbackWithoutRepeatedMentions(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, answered := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unanswered", true: "lead_reply"}[answered], func(t *testing.T) {
 			m, room, _, r := collaborationOperationActionFixture(t, true)
@@ -211,6 +213,7 @@ func TestCollaborationAttentionEventReferencesAreBoundedAndImmutable(t *testing.
 }
 
 func TestCollaborationAttentionGraceStartsAtActualLeadNotification(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, true)
 	m.mu.Lock()
 	base, _ := m.readCollaborationLocked(room.RoomIdentity)
@@ -288,6 +291,7 @@ func TestFinalAuthorizationCompanion(t *testing.T) {
 }
 
 func TestFinalAuthorizationSingleLeadReminder(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, true)
 	svc := mustSourceService(t, m, room.RoomIdentity)
 	e := r.Snapshot()
@@ -333,6 +337,7 @@ func TestFinalAuthorizationSingleLeadReminder(t *testing.T) {
 }
 
 func TestCollaborationPickerAttention(t *testing.T) {
+	parallelFixtureTest(t)
 	m, _, q, _ := collaborationOperationActionFixture(t, true)
 	read := func() *httptest.ResponseRecorder { return managerHTTP(m, "/v1/collaboration/attention", q) }
 	w := read()

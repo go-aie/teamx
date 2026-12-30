@@ -66,6 +66,7 @@ func seedOperationScope(m *roomManager, id RoomIdentity, d collaboration.Definit
 }
 
 func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, dir := collaborationOperationsFixture(t)
 	paths := []string{m.collaborationExecutionPath(room.RoomIdentity, q.AssignmentID), m.collaborationJournalPath(room.RoomIdentity), m.collaborationControlPath(room.RoomIdentity), filepath.Join(m.roomDir(room.RoomID), "room-config.json"), filepath.Join(dir, "queries")}
 	before := map[string][]byte{}
@@ -127,6 +128,7 @@ func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {
 }
 
 func TestCollaborationOperationsRoomAggregation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, false)
 	m.mu.Lock()
 	base, err := m.readCollaborationLocked(room.RoomIdentity)
@@ -233,6 +235,7 @@ func TestCollaborationOperationsBrowser(t *testing.T) {
 }
 
 func TestCollaborationOperationsFinalAuthorizationAndOriginalReconcile(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
 	e, _ := m.loadCollaborationExecution(room.RoomIdentity, q.AssignmentID)
@@ -337,6 +340,7 @@ func TestCollaborationOperationsFinalAuthorizationAndOriginalReconcile(t *testin
 }
 
 func TestCollaborationOperationsFrozenAutomaticModeUsesCoreNext(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
 	entry, _ := m.workspaceRoom(room.RoomIdentity)
@@ -398,6 +402,7 @@ func TestCollaborationOperationsFrozenAutomaticModeUsesCoreNext(t *testing.T) {
 }
 
 func TestCollaborationOperationsRoomInvalidation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
 	base, _ := m.readCollaborationLocked(room.RoomIdentity)
@@ -454,6 +459,7 @@ func TestCollaborationOperationsRoomInvalidation(t *testing.T) {
 }
 
 func TestCollaborationOperationsDeliveryRecoveryWindow(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, _ := collaborationOperationsFixture(t)
 	m.mu.Lock()
 	e, err := m.loadCollaborationExecution(room.RoomIdentity, q.AssignmentID)

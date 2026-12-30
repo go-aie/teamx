@@ -59,6 +59,7 @@ func launchLinkCLI(t *testing.T, env func(string) string, id string, input any) 
 }
 
 func TestCollaborationLaunchLinkWithoutPlanAndReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	input := launchImmediateLinkInput(in)
 	first := launchLinkCLI(t, env, "link-only-launch", input)
@@ -85,6 +86,7 @@ func TestCollaborationLaunchLinkWithoutPlanAndReplay(t *testing.T) {
 }
 
 func TestCollaborationLaunchMissingLinkHasNoExecutionEffects(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	before := len(m.index.Rooms)
 	draft := launchLinkCLI(t, env, "missing-source", map[string]any{"source_seq": in.SourceSeq})
@@ -98,6 +100,7 @@ func TestCollaborationLaunchMissingLinkHasNoExecutionEffects(t *testing.T) {
 }
 
 func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"mismatch", "two-sources", "empty"} {
 		t.Run(mode, func(t *testing.T) {
 			m, in, dir, env := collaborationSourceCLIFixture(t)
@@ -127,6 +130,7 @@ func TestCollaborationLaunchLinkMismatchAndBlockedRepository(t *testing.T) {
 }
 
 func TestCollaborationLaunchAccountCardAndContinuation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	m.mu.Lock()
 	file, err := m.readPlatforms()
@@ -186,6 +190,7 @@ func TestCollaborationLaunchAccountCardAndContinuation(t *testing.T) {
 }
 
 func TestCollaborationLaunchConfirmationDefaultsAndCancellation(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, variant := range []string{"minimal", "explicit_false", "forced_confirmation"} {
 		t.Run(variant, func(t *testing.T) {
 			m, in, dir, env := collaborationSourceCLIFixture(t)
@@ -275,6 +280,7 @@ func TestCollaborationConfirmationLogsBufferedWriteFailure(t *testing.T) {
 }
 
 func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	// The persisted card and the platform must agree at confirmation.
 	path := filepath.Join(dir, "show.json")
@@ -362,6 +368,7 @@ func TestCollaborationLaunchDefaultConfirmationUsesCompactCard(t *testing.T) {
 }
 
 func TestCollaborationLaunchIntegrationIDMustBeInOriginalScope(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, id := range []string{"2", "999"} {
 		t.Run(id, func(t *testing.T) {
 			m, in, _, env := collaborationSourceCLIFixture(t)
@@ -384,6 +391,7 @@ func TestCollaborationLaunchIntegrationIDMustBeInOriginalScope(t *testing.T) {
 }
 
 func TestCollaborationLaunchCancelledAccountChoiceCannotBeBypassed(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	m.mu.Lock()
 	file, err := m.readPlatforms()
@@ -410,6 +418,7 @@ func TestCollaborationLaunchCancelledAccountChoiceCannotBeBypassed(t *testing.T)
 }
 
 func TestCollaborationLaunchTaskURLCannotChangeInstanceOrScope(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, _ := collaborationSourceCLIFixture(t)
 	for _, link := range []string{in.Root.Instance + "/other/repository/issues/1", "https://another.invalid/fixture/repo/issues/1", in.Root.Instance + "/fixture/repo/issues/1?token=x"} {
 		if _, err := m.collaborationLaunchTaskURL(link, in.Root); err == nil {
@@ -422,6 +431,7 @@ func TestCollaborationLaunchTaskURLCannotChangeInstanceOrScope(t *testing.T) {
 }
 
 func TestCollaborationLaunchAmbiguousIntegrationNeedsHumanChoice(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	file := filepath.Join(dir, "ls.json")
 	var scope struct {
@@ -451,6 +461,7 @@ func TestCollaborationLaunchAmbiguousIntegrationNeedsHumanChoice(t *testing.T) {
 }
 
 func TestCollaborationFinalScopeStartupRechecksGraph(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	input := launchLinkInput(in)
 	input["delivery_mode"] = "code"

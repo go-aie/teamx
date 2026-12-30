@@ -10,6 +10,7 @@ import (
 )
 
 func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "legacy"}[legacy], func(t *testing.T) {
 			m, in, card := startupPolicyFixture(t, enableMergeModeClosureFixture)
@@ -82,6 +83,7 @@ func TestCollaborationMergeModeStartupSchemaAndConfirmation(t *testing.T) {
 }
 
 func TestCollaborationMergeModeExplicitAutoStartupRetainsIntent(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, _ := collaborationSourceCLIFixture(t)
 	enableMergeModeClosureFixture(t, m)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
@@ -132,6 +134,7 @@ func TestCollaborationMergeModeExplicitAutoStartupRetainsIntent(t *testing.T) {
 }
 
 func TestCollaborationStartupFinalAuthorization(t *testing.T) {
+	parallelFixtureTest(t)
 	// TestCodeMergeModeFinalVerificationAndAdmission covers the full policy
 	// matrix. Exercise both confirmation values against the opposite subtask
 	// default so deriving the final grant from the mode cannot pass.
@@ -170,6 +173,7 @@ func TestCollaborationStartupFinalAuthorization(t *testing.T) {
 }
 
 func TestCollaborationStartupRejectsUnscopedFinalGrant(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, card := startupPolicyFixture(t)
 	grant := true
 	req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "code", Integration: card.Selection.Integration, MergeFinal: &grant}

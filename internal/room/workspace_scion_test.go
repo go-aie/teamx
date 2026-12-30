@@ -75,11 +75,11 @@ func scionWorkspaceManager(t *testing.T) (*roomManager, roomSummary, managedPlat
 	m.factory = controlledActivationFactory(nil, nil)
 	room := managerCreate(t, m, "scion-workspace")
 	openRoomOK(t, m, room, "open")
-	c, dir := scionWorkspaceAccount(t, m)
-	return m, room, c, dir
+	c, dir := saveScionWorkspaceAccount(t, m)
+	return m, room, verifyScion(t, m, c), dir
 }
 
-func scionWorkspaceAccount(t *testing.T, m *roomManager) (managedPlatform, string) {
+func saveScionWorkspaceAccount(t *testing.T, m *roomManager) (managedPlatform, string) {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "scn")
@@ -89,7 +89,6 @@ func scionWorkspaceAccount(t *testing.T, m *roomManager) (managedPlatform, strin
 	p := &platform.CLIProfile{Version: 1, Brand: "scion", Profile: strings.Repeat("c", 32), CLIVersion: scion.CLIVersion, Executable: bin}
 	scionWriteCredential(t, m, p.Profile, "alice")
 	c := platformTestSave(t, m, managedPlatformRequest{ServiceEpoch: m.epoch, Caller: humanCaller, ID: strings.Repeat("d", 32), Name: "Scion Workspace", Provider: "scion", URL: "https://scion.invalid", CLIProfile: p})
-	c = verifyScion(t, m, c)
 	return c, dir
 }
 func scionWorkspaceRequest(m *roomManager, room roomSummary, c managedPlatform) workspaceApplyRequest {

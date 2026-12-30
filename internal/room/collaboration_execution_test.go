@@ -156,7 +156,7 @@ func assignmentRoomSource(t *testing.T) (*roomManager, collaborationCreateReques
 	m := activationTestManager(t)
 	m.config.environment = os.Environ()
 	source := managerCreateWithMembers(t, m, "assignment-source", 1)
-	c, _ := scionWorkspaceAccount(t, m)
+	c, _ := collaborationAccount(t, m)
 	svc := eventLiveService(t, &eventHarness{m: m, room: source})
 	managedPost(t, m, svc, "start-scoped-work")
 	state, err := svc.store.LoadRoom()
@@ -165,7 +165,7 @@ func assignmentRoomSource(t *testing.T) (*roomManager, collaborationCreateReques
 	}
 	create := assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c)
 	f := assignmentTaskSource(create.Root, create.Integration)
-	useDispatchSource(t, m, f, true)
+	useDispatchSource(t, m, f)
 	return m, create, f
 }
 
@@ -307,6 +307,7 @@ func collaborationTestDelivery() taskapi.Delivery {
 }
 
 func TestCollaborationExecutionTurnReadAndDelivery(t *testing.T) {
+	parallelFixtureTest(t)
 	var ran atomic.Int32
 	m, room, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		a, e := s.store.LoadAgent(id)
@@ -414,6 +415,7 @@ func TestCollaborationExecutionTurnReadAndDelivery(t *testing.T) {
 }
 
 func TestCollaborationExecutionStopWaitsForSessionAndRenews(t *testing.T) {
+	parallelFixtureTest(t)
 	entered := make(chan struct{})
 	cancelled := make(chan struct{})
 	settle := make(chan struct{})
@@ -485,6 +487,7 @@ func TestCollaborationExecutionStopWaitsForSessionAndRenews(t *testing.T) {
 }
 
 func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
 	collaborationExecutionOperation(t, m, "start", req)
 	v := waitCollaborationExecution(t, m, req, "needs_attention")
@@ -620,6 +623,7 @@ func TestCollaborationExecutionReviewAndWorkerAuthority(t *testing.T) {
 }
 
 func TestCollaborationExecutionNativeClaimConflictDoesNotRunOrRetry(t *testing.T) {
+	parallelFixtureTest(t)
 	var started atomic.Bool
 	m, _, req, dir := collaborationExecutionFixture(t, func(*service, MemberIdentity, context.Context) error { started.Store(true); return nil }, nil)
 	if e := os.WriteFile(filepath.Join(dir, "mode"), []byte("claim-conflict"), 0600); e != nil {
@@ -651,6 +655,7 @@ func TestCollaborationExecutionNativeClaimConflictDoesNotRunOrRetry(t *testing.T
 }
 
 func TestCollaborationExecutionManagerCloseSettlesAndReleases(t *testing.T) {
+	parallelFixtureTest(t)
 	entered := make(chan struct{})
 	m, _, req, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
 		close(entered)
@@ -696,6 +701,7 @@ func TestCollaborationCLIRequiresStableWriteIDBeforeIO(t *testing.T) {
 }
 
 func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
+	parallelFixtureTest(t)
 	started := make(chan MemberIdentity, 8)
 	m, room, req, _ := collaborationExecutionFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
 		started <- id
@@ -729,6 +735,7 @@ func TestCollaborationExecutionLeadRunsWithoutWorkerClaim(t *testing.T) {
 }
 
 func TestCollaborationUnavailableBeforeAttachmentKeepsRoomOpen(t *testing.T) {
+	parallelFixtureTest(t)
 	m, c, a, _ := prepareAssignmentRoomFixture(t)
 	id := c.RoomIdentity
 	svc := eventLiveService(t, &eventHarness{m: m, room: roomSummary{RoomIdentity: id}})

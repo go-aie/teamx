@@ -99,11 +99,15 @@ func TestCollaborationPublicTimelineLongHiddenGap(t *testing.T) {
 }
 
 func TestCollaborationPublicTimelinePageContinuation(t *testing.T) {
-	h, _ := collaborationFixture(t, 0, time.Minute)
-	for i := range 105 {
-		roomCall[PostReceipt](t, h, h.post(agentCaller("lead", "generation-lead"), fmt.Sprintf("public-%d", i), "conclusion"))
-		roomCall[PostReceipt](t, h, directedRequest(h, humanCaller, fmt.Sprintf("private-%d", i), "internal", "generation-A"))
+	// Persist the interleaved history once. The cursor still has to cross
+	// the private message at the page boundary after reopening the Store.
+	state := historyRoom(2*105, "conclusion")
+	for i := 0; i < len(state.Messages); i += 2 {
+		state.Messages[i].Author = agentCaller("lead", "generation-lead").Author
+		state.Messages[i].AuthorMembershipID = "generation-lead"
+		seedDirectedMessage(&state, i+1, "generation-A")
 	}
+	h, _ := collaborationHistoryFixture(t, state)
 	page := publicRead(t, h, ReadLatest, 105, nil, nil)
 	if len(page.Messages) != maxPageMessages || !page.HasMore || page.NextAfter != 200 || page.Messages[0].Seq != 1 || page.Messages[99].Seq != 199 {
 		t.Fatal(page)

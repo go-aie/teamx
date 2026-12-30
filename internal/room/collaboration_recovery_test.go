@@ -13,6 +13,7 @@ import (
 )
 
 func TestCollaborationRecoveryPauseContinueKeepsIdentityAndHandoff(t *testing.T) {
+	parallelFixtureTest(t)
 	var turns atomic.Int32
 	entered := make(chan struct{}, 2)
 	m, _, req, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, ctx context.Context) error {
@@ -54,6 +55,7 @@ func TestCollaborationRecoveryPauseContinueKeepsIdentityAndHandoff(t *testing.T)
 }
 
 func TestCollaborationRecoveryRetiresExecutedMemberAndUsesNewIdentity(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req := collaborationWorkerFixture(t, nil)
 	first := collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
@@ -84,6 +86,7 @@ func TestCollaborationRecoveryRetiresExecutedMemberAndUsesNewIdentity(t *testing
 }
 
 func TestCollaborationRecoveryGlobalPauseIsDurableAndDoesNotRelease(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req, dir := collaborationExecutionFixture(t, nil, nil)
 	collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
@@ -116,6 +119,7 @@ func TestCollaborationRecoveryGlobalPauseIsDurableAndDoesNotRelease(t *testing.T
 }
 
 func TestCollaborationRecoveryRestartReconcilesPausedClaimWithoutModelReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	var turns atomic.Int32
 	m, room, req, dir := collaborationExecutionFixture(t, func(_ *service, _ MemberIdentity, _ context.Context) error { turns.Add(1); return nil }, nil)
 	collaborationExecutionOperation(t, m, "start", req)
@@ -149,6 +153,7 @@ func TestCollaborationRecoveryRestartReconcilesPausedClaimWithoutModelReplay(t *
 }
 
 func TestCollaborationRecoveryFormallyReadWorkContinuesWithoutNewInput(t *testing.T) {
+	parallelFixtureTest(t)
 	var turns atomic.Int32
 	var rootWork atomic.Value
 	firstRead := make(chan struct{})
@@ -233,6 +238,7 @@ func TestCollaborationRecoveryFormallyReadWorkContinuesWithoutNewInput(t *testin
 }
 
 func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req := collaborationWorkerFixture(t, nil)
 	first := collaborationExecutionOperation(t, m, "start", req)
 	waitCollaborationExecution(t, m, req, "needs_attention")
@@ -281,6 +287,7 @@ func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *test
 }
 
 func TestCollaborationRecoveryOpensArchivedWorkersWithoutRevivingThem(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, unsettled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("unsettled=%t", unsettled), func(t *testing.T) {
 			m, room, req, dir := collaborationExecutionFixture(t, nil, nil)

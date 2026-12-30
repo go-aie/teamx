@@ -11,11 +11,38 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/platform"
 )
+
+// Collaboration starts with an already verified account. Bind the fixture
+// identity to this profile through the registry. Subsequent account Calls
+// still read the credentials and run the selected adapter normally.
+func collaborationAccount(t *testing.T, m *roomManager) (managedPlatform, string) {
+	t.Helper()
+	c, dir := saveScionWorkspaceAccount(t, m)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ticket, err := m.platforms.BeginVerification(c.ID, c.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Platform, err = m.platforms.CompleteVerification(ticket, platform.Validation{
+		Status: "valid", CheckedAt: time.Now().UTC(), Username: "alice",
+		Account: platform.AccountIdentity{
+			IdentityScope: platform.IdentityScope{Provider: c.Provider, Instance: c.URL},
+			ID:            platform.ExternalID{Namespace: "scion:subject", Value: "alice"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, dir
+}
 
 // The selected Scion adapter, account Call and native subprocess are real. Only
 // its remote JSON is deterministic; this never contacts a Hub or runs a model.
@@ -27,7 +54,7 @@ func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreat
 	// The source hosts the human request. Lead and Workers join the collaboration Room.
 	source := managerCreateWithMembers(t, m, "scion-workspace", 1)
 	svc := openRoomOK(t, m, source, "open")
-	c, dir := scionWorkspaceAccount(t, m)
+	c, dir := collaborationAccount(t, m)
 	managedPost(t, m, svc, "start-scoped-work")
 	state, err := readPublishedRoom(m.roomDir(source.RoomID), source.RoomIdentity)
 	if err != nil {

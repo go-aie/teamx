@@ -115,6 +115,7 @@ func operationRequest(t *testing.T, m *roomManager, q collaborationUIRequest, ac
 	return collaborationOperationRequest{ServiceInfo: ServiceInfo{RoomIdentity: op.SourceRoom, ServiceEpoch: m.epoch}, Caller: humanCaller, Collaboration: op.RoomIdentity, AssignmentID: op.AssignmentID, OperationID: op.ID, NoticeKey: op.NoticeKey, NoticeSeq: op.NoticeSeq, ActionID: "action-" + action, Action: action, Basis: op.Basis}
 }
 func TestCollaborationOperationNoticePublicationRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, false)
 	e := r.Snapshot()
 	if len(e.OperationNotices) != 1 || e.OperationNotices[0].Seq == 0 || e.Version != 3 {
@@ -198,6 +199,7 @@ func mustSourceService(t *testing.T, m *roomManager, id RoomIdentity) *service {
 }
 
 func TestCollaborationOperationFinalAuthorizationAndIdempotency(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, true)
 	req := operationRequest(t, m, q, "authorize_final")
 	for _, mutate := range []func(*collaborationOperationRequest){
@@ -271,6 +273,7 @@ func TestCollaborationOperationFinalAuthorizationAndIdempotency(t *testing.T) {
 }
 
 func TestCollaborationOperationDeferAndSavedIntentRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, true)
 	req := operationRequest(t, m, q, "defer")
 	if w := managerHTTP(m, "/v1/collaboration/operation", req); w.Code != 200 {
@@ -363,6 +366,7 @@ func TestCollaborationOperationActionBrowser(t *testing.T) {
 }
 
 func TestCollaborationOperationSourceIntentAndGrantWakeRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, true)
 	req := operationRequest(t, m, q, "authorize_final")
 	b, _ := json.Marshal(req.Basis)
@@ -463,6 +467,7 @@ func (v *noticeApprovalReview) Read(context.Context, codeapi.ReviewRef) (codeapi
 }
 
 func TestCollaborationOperationApprovalRefreshWakesStrictLead(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, q, r := collaborationOperationActionFixture(t, false)
 	e := r.Snapshot()
 	notice := e.OperationNotices[0]
@@ -534,6 +539,7 @@ func TestCollaborationOperationApprovalRefreshWakesStrictLead(t *testing.T) {
 }
 
 func TestCollaborationOperationFinalGuidanceFollowsTechnicalConclusion(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, true)
 	m.mu.Lock()
 	base, _ := m.readCollaborationLocked(room.RoomIdentity)
@@ -626,6 +632,7 @@ func (v *slowMergeObserver) InspectMerge(ctx context.Context, q codeapi.MergeReq
 }
 
 func TestCollaborationAutomaticMergeObservationWhilePaused(t *testing.T) {
+	parallelFixtureTest(t)
 	backend := &slowMergeObserver{}
 	_, _, _, r, _ := unknownMergeFixture(t, backend, true)
 	d := &collaborationDispatcher{}
@@ -641,6 +648,7 @@ func TestCollaborationAutomaticMergeObservationWhilePaused(t *testing.T) {
 }
 
 func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T) {
+	parallelFixtureTest(t)
 	backend := &noticeUnknownReview{}
 	m, room, q, r, scope := unknownMergeFixture(t, backend, false)
 	if err := m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
@@ -689,6 +697,7 @@ func TestCollaborationOperationReconcileUsesOriginalReadOnlyRequest(t *testing.T
 }
 
 func TestCollaborationFinalScopeReminder(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, _, r := collaborationOperationActionFixture(t, true)
 	id := room.RoomIdentity
 	m.mu.Lock()
