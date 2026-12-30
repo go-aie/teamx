@@ -22,9 +22,15 @@ async function verifyConversationTools(page, shot) {
   await page.locator('#agent-controls').waitFor();
   const geometry = await page.locator('[data-conversation-shortcut]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
   for (let i=1;i<geometry.length;i++) assert.ok(geometry[i-1].right<=geometry[i].left);
-  assert.equal(await page.locator('#conversation-details').getAttribute('title'),'设置');
+  for (const [id,label] of [['conversation-details','设置'],['conversation-files','文件']]) {
+    const shortcut = page.locator('#'+id);
+    assert.equal(await shortcut.getAttribute('aria-label'),label);
+    await shortcut.hover();
+    await page.locator('.action-tooltip').filter({hasText:label}).waitFor();
+    assert.equal(await page.locator('.action-tooltip').innerText(),label);
+  }
+  await page.mouse.move(0,0);
   assert.equal(await page.locator('#conversation-details path').getAttribute('d'),await page.locator('#open-settings path').getAttribute('d'));
-  assert.equal(await page.locator('#conversation-files').getAttribute('title'),'文件');
   assert.equal(await page.locator('#activity-title').innerText(),'设置');
   assert.equal(await page.locator('#agent-controls').isVisible(),true);
   await shot('desktop-settings');

@@ -648,7 +648,7 @@ export async function createApp(overrides = {}) {
     env, runtime, layoutUI, workspaceUI, conversationUI, settingsUI, membersUI, userMenuUI
   }));
   install(layoutUI, createLayout({
-    env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI
+    env, roomsUI, conversationUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI
   }));
   install(collaborationUI,createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conversationToolsUI}));
   install(filesUI, createFiles({env, runtime, layoutUI, membersUI, conversationToolsUI}));

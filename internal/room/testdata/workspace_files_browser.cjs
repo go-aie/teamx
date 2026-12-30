@@ -32,7 +32,10 @@ const fs=require('node:fs');
    }
   };
   await page.locator('#message-input').fill('未发送的文件浏览草稿');await page.waitForTimeout(300);
+  // Start with settings open, then also check returning to a collapsed rail below.
+  await page.locator('#conversation-details').click();
   const original=await page.locator('#member-rail').evaluate(el=>({inert:el.inert,width:el.getBoundingClientRect().width}));
+  assert.equal(original.inert,false);
   await open();assert.equal(await page.locator('#member-list-view').isVisible(),false);assert.equal(await page.locator('#activity-dialog').isVisible(),false);
   await assertHeaderAlignment();await assertFilterSpacing(page,30);await page.locator('.files-header #files-breadcrumb-row').waitFor();await snapshot('desktop-root');
   assert.equal(await page.locator('#files-back').isVisible(),false);assert.equal(await page.locator('#files-sort-name').isVisible(),false);
@@ -113,8 +116,7 @@ const fs=require('node:fs');
   await locate('docs/示例.md');await page.locator('#files-body h1').waitFor();
   await page.locator('#files-close').click();assert.equal(await page.locator('#message-input').inputValue(),'未发送的文件浏览草稿');
   const restored=await page.locator('#member-rail').evaluate(el=>({inert:el.inert,width:el.getBoundingClientRect().width}));assert.equal(restored.inert,original.inert);
-  // Wait for sidebar transitions before checking restored geometry.
-  await page.waitForTimeout(300);assert.ok(Math.abs(await page.locator('#member-rail').evaluate(el=>el.getBoundingClientRect().width)-original.width)<2);
+  assert.ok(Math.abs(restored.width-original.width)<2);
   await page.locator('#room-menu-label').click();await page.locator('#conversation-open-details').click();
   assert.equal(await page.locator('#member-rail').evaluate(el=>el.inert),true);
   await open();await page.locator('#files-close').click();assert.equal(await page.locator('#member-rail').evaluate(el=>el.inert),true);

@@ -55,6 +55,7 @@ try {
       if(selected) {
         await page.locator('#platforms-list [data-platform-id="gl"]').click();
         assert.equal(await page.locator("#gitlab-account").textContent(),"已连接 · @alice");
+        await page.locator("#gitlab-account-manage > summary").click();
         await page.locator("#gitlab-edit-application").click();
         await page.locator("#connection-auth-confirm").click();
         await page.locator("#gitlab-client-secret").fill("unsubmitted-secret");

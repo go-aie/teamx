@@ -163,8 +163,7 @@ select.field-control {
 .choice-picker > summary[aria-disabled="true"] { color:var(--muted); cursor:not-allowed; }
 .dialog-tabs { display:flex; flex-shrink:0; min-width:0; border-bottom:1px solid var(--line); background:var(--surface); }
 .dialog-tabs button { display:flex; justify-content:center; flex:1; min-width:0; min-height:44px; padding:0; border-radius:0; background:transparent; color:var(--muted); font-size:var(--font-body); white-space:nowrap; cursor:pointer; transition-property:color; }
-.dialog-tabs button:active { transform:none; }
-.dialog-tabs button > span { display:flex; align-items:center; }
+.dialog-tabs button > span { display:flex; align-items:center; transition:box-shadow var(--motion-fast); }
 .dialog-tabs button[aria-selected="true"] { color:var(--accent); font-weight:600; }
 .dialog-tabs button[aria-selected="true"] > span { box-shadow:inset 0 -2px var(--accent); }
 .dialog-tabs button:focus-visible { outline-offset:-3px; }
@@ -178,7 +177,7 @@ select.field-control {
   color:var(--text);
   box-shadow:var(--shadow-dialog);
 }
-.dialog-surface[open] { animation:arrive var(--motion-fast) ease-out; }
+.dialog-surface[open] { animation:fade-in var(--motion-enter); }
 .dialog-surface::backdrop { background:var(--backdrop); }
 .dialog-header {
   display:flex;
@@ -186,7 +185,7 @@ select.field-control {
   align-items:center;
   justify-content:space-between;
   gap:var(--space-4);
-  padding:20px 24px;
+  padding:16px 24px;
   border-bottom:1px solid var(--line);
   background:var(--surface);
 }

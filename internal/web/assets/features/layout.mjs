@@ -1,6 +1,6 @@
 import { compactViewport } from "../client.mjs";
 // Room/member sidebars, responsive visibility and width persistence.
-export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI }) {
+export function createLayout({ env, roomsUI, conversationUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI }) {
   const { document, window } = env;
   const { state, $, storage } = runtime;
 
@@ -125,10 +125,15 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
   function setSidebarWidth(side, width) {
     const limits = sidebarWidthLimits(side);
     panels[side === "members" && auxiliary ? auxiliaryWidthKey() : sidebarConfig[side].key] = Math.round(Math.max(limits.min, Math.min(limits.max, width)));
-    applySidebarWidths(side);
+    conversationUI.preserveReadingPosition(() => applySidebarWidths(side));
   }
 
   function renderPanels() {
+    if (compactViewport(window)) updatePanels();
+    else conversationUI.preserveReadingPosition(updatePanels);
+  }
+
+  function updatePanels() {
     const workspace = document.querySelector(".workspace");
     const mobile = compactViewport(window);
     const membersOpen = membersPanelOpen() || !!auxiliary, roomsOpen = roomsPanelOpen();
@@ -173,7 +178,7 @@ export function createLayout({ env, roomsUI, runtime, notificationsUI, membersUI
     $("room-brand").inert = !roomsOpen && !compactViewport(window);
     $("room-brand").setAttribute("aria-hidden", String(!roomsOpen && !compactViewport(window)));
     for (const [side, id] of [["rooms", "room-nav"], ["members", "member-sidebar"]]) {
-      // Keep content mounted for the slide, while removing collapsed controls from keyboard/AT access.
+      // Keep panel content mounted, with collapsed controls out of keyboard/AT access.
       const open = side === "members" ? membersOpen : roomsOpen && !profileOpen;
       $(id).inert = !open;
       $(id).setAttribute("aria-hidden", String(!open));

@@ -48,7 +48,10 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   await cold.route('**/v1/member/list',async route=>{await membersReady;await route.fallback();});
   await cold.addInitScript(()=>sessionStorage.setItem('teamx.room-panels',JSON.stringify({members:true})));
   await cold.goto(endpoint,{waitUntil:'commit'});
-  await cold.locator('#direct-settings-loading').waitFor();
+  // Cold entry keeps the workspace behind the loading screen until members arrive.
+  await cold.locator('#direct-settings-loading:not([hidden])').waitFor({state:'attached'});
+  await cold.locator('#app-loading').waitFor();
+  assert.equal(await cold.locator('#member-rail').getAttribute('aria-hidden'),'false');
   assert.equal(await cold.locator('#members').isVisible(),false);
   assert.equal(await cold.locator('#activity-dialog').evaluate(el=>el.open),false);
   releaseMembers();await cold.locator('#agent-controls').waitFor();

@@ -76,7 +76,8 @@
   align-items:center;
   gap:4px;
   margin-bottom:2px;
-  border-radius:var(--radius-control);
+  border-radius:var(--radius-menu);
+  transition:background-color var(--motion-fast);
 }
 .room-choice {
   flex:1;
@@ -88,10 +89,10 @@
   align-items:center;
   align-content:center;
   column-gap:10px;
-  row-gap:2px;
+  row-gap:3px;
   padding:8px 10px;
-  min-height:58px;
-  border-radius:var(--radius-control);
+  min-height:60px;
+  border-radius:inherit;
   text-align:left;
   background:none;
   color:var(--text);
@@ -177,12 +178,12 @@
   grid-column:3;
   grid-row:1;
   white-space:nowrap;
-  color:var(--muted);
+  color:var(--faint);
   font-size:11px;
   font-weight:400;
   font-variant-numeric:tabular-nums;
 }
-.room-choice .room-unread { position:absolute; top:-8px; right:-6px; min-width:16px; padding:0 4px; border-radius:10px; background:var(--notification); color:#fff; text-align:center; font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; }
+.room-choice .room-unread { position:absolute; top:-7px; right:-6px; box-shadow:0 0 0 1.5px var(--surface-subtle); min-width:16px; padding:0 4px; border-radius:10px; background:var(--notification); color:#fff; text-align:center; font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; }
 /* Keep even a 99+ badge above the first line of a room name. */
 .room-entry[data-direct="false"] .room-unread { top:-10px; }
 .room-choice .room-mention { flex:none; color:var(--notification); font-weight:var(--weight-medium); }
@@ -295,7 +296,7 @@
   --members-default-width:280px;
 }
   .managed .room-header { padding:0 20px; }
-  .managed .message { padding:18px 20px; }
+  .managed .message { padding:10px 20px; }
   .managed .sidebar { padding:0 16px 24px; }
 }
 @media(max-width:800px) and (min-width:641px) {
@@ -349,12 +350,12 @@
   position:absolute;
   inset:0 4px;
   background:transparent;
-  transition:background .15s;
+  transition:background-color var(--motion-fast);
 }
 .sidebar-resizer:hover::after,.sidebar-resizer:focus-visible::after,.resizing-members .member-resizer::after,.resizing-rooms .room-resizer::after {
   background:var(--focus);
 }
-.workspace.resizing-members,.workspace.resizing-rooms { transition:none; user-select:none; cursor:col-resize; }
+.workspace.resizing-members,.workspace.resizing-rooms { user-select:none; cursor:col-resize; }
 .resizing-members *,.resizing-rooms * { cursor:col-resize!important; }
 .rail-header {
   display:flex;
@@ -372,25 +373,15 @@
   white-space:nowrap;
   max-width:120px;
   overflow:hidden;
-  transition:max-width .22s,opacity .14s,visibility 0s;
 }
-.room-rail-header { background:inherit; border-bottom:0; justify-content:space-between; transition:gap .22s; }
-.room-nav,.sidebar {
-  opacity:1;
-  visibility:visible;
-  transform:translateX(0);
-  transition:opacity .16s,transform .22s,visibility 0s;
-}
-.room-nav { min-width:var(--rooms-open-width); }
+.room-rail-header { background:inherit; border-bottom:0; justify-content:space-between; }
 .room-nav { overflow-x:hidden; }
-.sidebar { min-width:var(--members-open-width); }
-.rooms-collapsed #room-nav,.members-collapsed #member-sidebar {
+.room-nav,.member-rail { transition:opacity var(--motion-enter); }
+.rooms-collapsed #room-nav,.members-collapsed .member-rail {
   opacity:0;
   visibility:hidden;
-  transition:opacity .12s,transform .22s,visibility 0s .22s;
+  transition:none;
 }
-.rooms-collapsed #room-nav { transform:translateX(-16px); }
-.members-collapsed #member-sidebar { transform:translateX(16px); }
 .member-rail-header { padding:0 var(--panel-space); justify-content:space-between; gap:var(--space-1); }
 .member-rail-header h2 { flex:1; min-width:0; margin:0; font-size:var(--font-body); font-weight:600; white-space:nowrap; }
 .member-rail-header #member-count { margin-left:8px; color:var(--muted); font-size:var(--font-small); font-weight:var(--weight-medium); }
@@ -425,13 +416,11 @@
 .workspace.rooms-collapsed { --rooms-width:52px; }
 .rooms-collapsed .room-resizer { display:none; }
 .workspace.members-collapsed { --members-width:0px; }
-.members-collapsed .member-rail { visibility:hidden; }
 .members-collapsed .member-resizer { display:none; }
 .rooms-collapsed .room-rail .brand {
   max-width:0;
   opacity:0;
   visibility:hidden;
-  transition:max-width .22s,opacity .12s,visibility 0s .22s;
 }
 .rooms-collapsed .room-rail-header { gap:0; padding:0 4px; justify-content:center; }
 #toggle-rooms .brand-mark { display:none; }
@@ -464,8 +453,6 @@
 @media(max-width:640px) {
   .workspace { --workspace-header-height:64px; }
   .room-rail,.member-rail { flex-shrink:0; }
-  .room-nav,.sidebar { min-width:0; }
-  .managed .room-nav { transition:max-height .22s,padding .22s,opacity .16s,transform .22s,visibility 0s; }
   .rooms-collapsed #room-nav { max-height:0; padding-top:0; padding-bottom:0; border:0; }
   .members-collapsed .member-rail { display:none; }
   .sidebar-resizer { display:none; }
@@ -476,7 +463,7 @@
   .execution-hint { left:32px; width:calc(100% - 64px); }
 }
 @media(hover:hover) and (pointer:fine) {
-  .room-delete { opacity:0; }
+  .room-delete { opacity:0; transition:opacity var(--motion-fast),background-color var(--motion-fast),color var(--motion-fast); }
   .room-entry:hover .room-delete,.room-delete:focus-visible,.room-entry.delete-revealed .room-delete { opacity:1; }
   .room-entry:has(.room-delete):hover .room-time,.room-entry:has(.room-delete:focus-visible) .room-time { visibility:hidden; }
 }

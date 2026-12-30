@@ -1,6 +1,6 @@
-.conversation-shortcut svg { width:20px; height:20px; }
+.conversation-shortcut svg { width:19px; height:19px; }
 .conversation-shortcut[aria-expanded="true"] { color:var(--accent); background:var(--soft); }
-.conversation-menu { position:absolute; right:12px; top:calc(var(--workspace-header-height) - 4px); z-index:30; width:200px; max-width:calc(100vw - 24px); padding:6px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface); box-shadow:var(--shadow-menu); }
+.conversation-menu { position:absolute; right:12px; top:calc(var(--workspace-header-height) - 4px); z-index:30; width:200px; max-width:calc(100vw - 24px); padding:6px; border:1px solid var(--line); border-radius:var(--radius-menu); background:var(--surface); box-shadow:var(--shadow-menu); animation:arrive var(--motion-fast) ease-out; }
 .conversation-menu[hidden],.conversation-menu [hidden],.room-actions > [hidden] { display:none!important; }
 .conversation-menu-row { display:flex; align-items:center; gap:4px; }
 .conversation-menu-action { display:flex; align-items:center; gap:10px; flex:1; min-width:0; min-height:40px; padding:8px; border-radius:var(--radius-control); background:transparent; color:var(--text); font:inherit; text-align:left; }

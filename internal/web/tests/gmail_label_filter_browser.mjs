@@ -39,9 +39,16 @@ try{
  for(const [viewport,width,height] of [["desktop",1440,1000],["phone",390,844],["small-phone",320,740]]){
   api=gmailFixture();api.labels.push({id:"long",type:"user",name:"项目组/"+"跨团队协作与产品进展".repeat(15)});
   const context=await browser.newContext({viewport:{width,height},hasTouch:width<=640,isMobile:width<=640}),page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",error=>errors.push(error.stack));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.evaluate(async()=>{const {createApp}=await import("/ui/application.mjs");window.gmailApp=await createApp();});
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.evaluate(async()=>{await import("/ui/tooltips.mjs");const {createApp}=await import("/ui/application.mjs");window.gmailApp=await createApp();});
   await page.waitForFunction(()=>document.getElementById("connection").textContent==="服务已连接");
   await page.evaluate(()=>document.querySelector(".member-summary").click());await page.locator("#agent-tab-inbox").click();
+  const save=async()=>{
+   // The button is disabled both in flight and after a successful save.
+   const configured=page.waitForResponse("**/v1/platform/notifications/configure");
+   await page.locator("#notification-polling-save").click();
+   assert.ok((await configured).ok());
+   await page.waitForFunction(()=>document.getElementById("notification-polling-save").disabled);
+  };
   const open=async()=>{
    await page.evaluate(async()=>window.gmailApp.openNotificationSource(document.getElementById("room-menu-label"),"polling","gmail",{mode:"inbox",agent_id:"a",membership_id:"member-a"}));
    await page.locator("#notification-polling-channel > summary").evaluate(el=>{el.parentElement.open=true;});
@@ -74,12 +81,14 @@ try{
    await page.locator("#notification-detail").screenshot({animations:"disabled",path:resolve(output,"desktop-help-hover.png")});
    await filterHeading.hover({position:{x:24,y:18}});assert.equal(await filterHeading.evaluate(el=>getComputedStyle(el).backgroundColor),helpColor);
    await page.locator("#notification-detail").screenshot({animations:"disabled",path:resolve(output,"desktop-filter-hover.png")});
-   await page.locator("#gmail-label-refresh").hover();assert.equal(await filterHeading.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+   await page.locator("#gmail-label-refresh").hover();
+   await page.locator(".action-tooltip").filter({hasText:"刷新标签"}).waitFor();
+   assert.equal(await filterHeading.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
    await page.locator("#notification-detail").screenshot({animations:"disabled",path:resolve(output,"desktop-refresh-hover.png")});await page.mouse.move(0,0);
   }
   assert.equal(await page.locator("#gmail-label-filter-summary").isVisible(),false,"expanded filter omits redundant summary");
   const heading=await page.locator("#gmail-notification-filter > summary").evaluate(el=>{const rect=el.getBoundingClientRect();return {top:rect.top,bottom:rect.bottom,right:rect.right,actions:[...el.querySelectorAll("button")].map(button=>{const b=button.getBoundingClientRect();return {top:b.top,bottom:b.bottom,right:b.right,width:b.width,height:b.height,title:button.title,label:button.getAttribute("aria-label"),icons:button.querySelectorAll("svg").length};})};});
-  assert.equal(heading.actions.length,2);for(const action of heading.actions){assert.ok(action.top>=heading.top && action.bottom<=heading.bottom+1 && action.right<=heading.right+1);assert.ok(action.width>=(width<=640 ? 44 : 36));assert.equal(action.title,action.label);assert.equal(action.icons,1);}
+  assert.deepEqual(heading.actions.map(action=>action.label),["清空过滤","刷新标签"]);for(const action of heading.actions){assert.ok(action.top>=heading.top && action.bottom<=heading.bottom+1 && action.right<=heading.right+1);assert.ok(action.width>=(width<=640 ? 44 : 36));assert.equal(action.title,"");assert.equal(action.icons,1);}
   assert.equal(await include().getAttribute("open"),null);assert.equal(await exclude().getAttribute("open"),null);
   assert.equal(await include().locator(".gmail-label-selected").isVisible(),false);assert.equal(await exclude().locator(".gmail-label-selected").isVisible(),false);
   const compact=await page.locator(".gmail-label-filter").evaluate(el=>el.getBoundingClientRect().height);
@@ -106,7 +115,7 @@ try{
   assert.ok(layout.scroll<=layout.width+1,JSON.stringify(layout));assert.ok(layout.body<=layout.viewport+1,JSON.stringify(layout));for(const row of layout.filter)assert.ok(row.scroll<=row.width+1,JSON.stringify(row));
   await page.locator("#notification-detail").screenshot({animations:"disabled",path:resolve(output,`${viewport}-selection.png`)});
   await include().locator("summary").click();
-  await page.locator("#notification-polling-save").click();await page.waitForFunction(()=>document.getElementById("notification-polling-save").disabled);
+  await save();
   assert.deepEqual(api.recordsList[0].config.label_filter,{include_any:["work","other"],exclude_any:["CATEGORY_SOCIAL","CATEGORY_PROMOTIONS"]});
   await page.locator("#close-notification").click();await open();assert.equal(await checkbox("include_any","other").isChecked(),true);
   api.labels=api.labels.filter(label=>label.id!=="CATEGORY_SOCIAL");
@@ -114,7 +123,7 @@ try{
   assert.equal(await page.locator("#gmail-notification-filter").getAttribute("open"),"","refresh must not close the disclosure");
   await page.locator("#notification-detail").screenshot({animations:"disabled",path:resolve(output,`${viewport}-unavailable.png`)});
   await page.locator("#gmail-notification-filter > summary").click();
-  await page.getByRole("button",{name:"清空过滤",exact:true}).click();assert.equal(await page.locator("#gmail-notification-filter").getAttribute("open"),null,"clear must not open the disclosure");assert.equal(await page.locator("#gmail-label-filter-summary").textContent(),"全部收件箱新邮件");await page.locator("#notification-polling-save").click();await page.waitForFunction(()=>document.getElementById("notification-polling-save").disabled);
+  await page.getByRole("button",{name:"清空过滤",exact:true}).click();assert.equal(await page.locator("#gmail-notification-filter").getAttribute("open"),null,"clear must not open the disclosure");assert.equal(await page.locator("#gmail-label-filter-summary").textContent(),"全部收件箱新邮件");await save();
   assert.deepEqual(api.recordsList[0].config.label_filter,{include_any:[],exclude_any:[]});
   reports.push({viewport,width,height,compact,heading,hoverRows,layout,status:"passed",writes:api.calls.filter(call=>call.path.endsWith("notifications/configure")).map(call=>call.body)});await context.close();
  }
@@ -128,7 +137,10 @@ try{
   await section.locator("summary").click();await section.getByRole("button",{name:"移除排除标签：社交",exact:true}).waitFor();const checkbox=section.locator('input[data-label-id="other"]');await checkbox.check();
   assert.equal(await checkbox.isChecked(),true);const geometry=await card.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));assert.ok(geometry.scroll<=geometry.width+1,JSON.stringify(geometry));
   await card.screenshot({animations:"disabled",path:resolve(output,`${viewport}-card-selection.png`)});
-  await card.getByRole("button",{name:"保存草稿",exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-interaction-id] button') && [...document.querySelectorAll('[data-interaction-id] button')].some(el=>el.textContent==="保存草稿" && el.disabled));
+  const updated=page.waitForResponse("**/v1/platforms/selection-interactions/update");
+  await card.getByRole("button",{name:"保存草稿",exact:true}).click();
+  assert.ok((await updated).ok());
+  await page.waitForFunction(()=>document.querySelector('[data-interaction-id] button') && [...document.querySelectorAll('[data-interaction-id] button')].some(el=>el.textContent==="保存草稿" && el.disabled));
   assert.deepEqual(api.selection.draft.native.label_filter.exclude_any,["CATEGORY_SOCIAL","other"]);
   reports.push({viewport,card:true,geometry,status:"passed"});await context.close();
  }

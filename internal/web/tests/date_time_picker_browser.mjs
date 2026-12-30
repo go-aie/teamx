@@ -32,6 +32,8 @@ try {
   await page.evaluate(async () => {
     const {createDateTimePicker} = await import("/ui/date-time-picker.mjs");
     document.querySelector("main").hidden = true;
+    const {gitlabNotificationsHTML} = await import("/ui/features/gitlab-settings-dom.mjs");
+    document.querySelector("main").insertAdjacentHTML("beforeend",gitlabNotificationsHTML);
     const surface = document.createElement("dialog"); surface.id = "picker-test-surface"; surface.className = "dialog-surface";
     surface.style.cssText = "width:min(460px,calc(100vw - 24px));padding:24px;overflow:visible";
     const title = document.createElement("h2"); title.textContent = "日期与时间"; title.style.marginTop = "0"; surface.append(title);

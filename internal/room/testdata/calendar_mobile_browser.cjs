@@ -215,13 +215,13 @@ module.exports=async({browser,endpoint,artifacts,swipeCalendar,chooseDate,choose
     const sheetBounds=await sheet.boundingBox();assert.ok(Math.abs(sheetBounds.y+sheetBounds.height-844)<2&&sheetBounds.width>=380,JSON.stringify(sheetBounds));
     await shot('mobile-range-sheet');
     await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
-    await page.waitForFunction(()=>history.state?.teamxOverlay!=='calendar-mode-sheet');
+    assert.equal(await modeButton.getAttribute('aria-expanded'),'false');
     assert.equal(await modeButton.evaluate(el=>document.activeElement===el),true);
-    await modeButton.click();await page.waitForFunction(()=>history.state?.teamxOverlay==='calendar-mode-sheet');
+    await modeButton.click();await sheet.waitFor();assert.equal(await modeButton.getAttribute('aria-expanded'),'true');
     await page.goBack();await sheet.waitFor({state:'hidden'});
-    await page.waitForFunction(()=>history.state?.teamxOverlay!=='calendar-mode-sheet');
+    assert.equal(await modeButton.getAttribute('aria-expanded'),'false');
     await modeButton.click();await page.mouse.click(4,4);await sheet.waitFor({state:'hidden'});
-    await page.waitForFunction(()=>history.state?.teamxOverlay!=='calendar-mode-sheet');
+    assert.equal(await modeButton.getAttribute('aria-expanded'),'false');
     await modeButton.click();await swipeCalendar(page,0,100,'.calendar-sheet-header');await sheet.waitFor({state:'hidden'});
     assert.equal(await modeButton.getAttribute('data-mode'),'day');
     await shot('mobile-default-day');

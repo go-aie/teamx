@@ -1,4 +1,5 @@
 const {chromium}=require('playwright');
+const {openCalendar}=require('./conversation_tools.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 (async()=>{
@@ -76,7 +77,8 @@ const fs=require('node:fs');
   page.once('dialog',d=>d.accept());await page.goBack();await add.waitFor();
   assert.ok(await add.evaluate(n=>n===document.activeElement));
   for(const tool of ['files','calendar']){
-    await page.locator('#conversation-'+tool).click();
+    if(tool==='calendar')await openCalendar(page);
+    else await page.locator('#conversation-files').click();
     await settled();
     const header=await page.locator('#'+tool+'-page > header').boundingBox();
     assert.equal(header.height,size.height);assert.equal(header.width,size.width);

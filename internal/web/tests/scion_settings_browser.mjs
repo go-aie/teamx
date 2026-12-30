@@ -58,6 +58,7 @@ try {
       if(selected) {
         await page.locator("#connection-provider").selectOption("scion");
         await page.waitForFunction(()=>document.getElementById("connection-scion-account").textContent.includes("alice"));
+        await page.locator("#connection-scion-manage > summary").click();
         await page.locator("#connection-scion-login-open").click();
         await page.locator("#connection-scion-pat").fill("unsubmitted-draft");
         const style=await page.locator("#connection-scion-login-panel").evaluate(node=>({margin:getComputedStyle(node).marginTop,overflow:node.getBoundingClientRect().right>innerWidth}));

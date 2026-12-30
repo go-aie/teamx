@@ -102,6 +102,13 @@ try{
       }
       if(expected) await page.waitForFunction(()=>[...document.querySelectorAll("#inbox-entries img.message-image")].every(img=>img.complete && img.naturalWidth>0));
       const rows=page.locator("#inbox-entries .activity-section");
+      // Narrow panels move actions from the toolbar into the overflow menu.
+      const toolbarAction=async id=>{
+        const inline=page.locator(id==="inbox-toggle-all" ? "#inbox-toggle-all-inline" : "#"+id);
+        if(await inline.isVisible())return inline.click();
+        await page.locator("#inbox-more").click();
+        await page.locator("#"+(id==="inbox-toggle-all" ? id : id.replace("inbox-","inbox-menu-"))).click();
+      };
       const checkCollapsedWidths=async()=>{
         const geometry=await page.locator("#inbox-member-view").evaluate(panel=>({
           width:panel.clientWidth,scroll:panel.scrollWidth,
@@ -168,7 +175,7 @@ try{
       assert.equal(await rows.nth(0).locator(".inbox-entry-content").isVisible(),true);
       await page.keyboard.press("Space");
       assert.equal(await toggles.nth(3).getAttribute("aria-expanded"),"true");
-      await page.locator("#inbox-toggle-all").click();
+      await toolbarAction("inbox-toggle-all");
       assert.equal(await page.locator('#inbox-entries .inbox-entry-toggle[aria-expanded="false"]').count(),5);
       assert.equal(await page.locator("#inbox-toggle-all").textContent(),"全部展开");
       if(mode==="selected")await resizeCollapsedWidths();
@@ -183,17 +190,17 @@ try{
       await toggles.first().click();
       assert.equal(await page.locator("#inbox-toggle-all").textContent(),"全部收起");
       const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/member/inbox");
-      await page.locator("#inbox-reload").click();await refreshed;
+      await toolbarAction("inbox-reload");await refreshed;
       await page.waitForFunction(()=>document.getElementById("inbox-entries").getAttribute("aria-busy")==="false");
       assert.equal(await page.locator('#inbox-entries .inbox-entry-toggle[aria-expanded="false"]').count(),4);
-      await page.locator("#inbox-toggle-all").click();
+      await toolbarAction("inbox-toggle-all");
       assert.equal(await page.locator("#inbox-toggle-all").textContent(),"全部展开");
-      await page.locator("#inbox-toggle-all").click();
+      await toolbarAction("inbox-toggle-all");
       assert.equal(await page.locator('#inbox-entries .inbox-entry-toggle[aria-expanded="true"]').count(),5);
       await checkSummaryLayout(0,true);await checkSummaryLayout(1,true);
       await page.screenshot({path:resolve(output,`${viewport}-${mode}-inbox.png`)});
       if(mode!=="unselected"){
-        const reload=async()=>{const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/member/inbox");await page.locator("#inbox-reload").click();await response;await page.waitForFunction(()=>document.getElementById("inbox-entries").getAttribute("aria-busy")==="false");};
+        const reload=async()=>{const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/member/inbox");await toolbarAction("inbox-reload");await response;await page.waitForFunction(()=>document.getElementById("inbox-entries").getAttribute("aria-busy")==="false");};
         sources[1].context.name="Issue #2";await reload();await checkSummaryLayout(1,true);
         sources[1].context.name=gitlabContext;await reload();
         const savedText=sources[0].text;
@@ -219,12 +226,12 @@ try{
         assert.equal(api.calls.filter(c=>c.path==="/v1/member/inbox").length,reads);
         paging={latest:60};
         const navigate=async id=>{
-          const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/member/inbox");await page.locator("#"+id).click();await response;
+          const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/v1/member/inbox");await toolbarAction(id);await response;
           await page.waitForFunction(()=>document.getElementById("inbox-entries").getAttribute("aria-busy")==="false");
         };
         const assertRows=async expanded=>assert.equal(await page.locator(`#inbox-entries .inbox-entry-toggle[aria-expanded="${expanded}"]`).count(),await rows.count());
         await navigate("inbox-latest");
-        await page.locator("#inbox-toggle-all").click();await assertRows(false);
+        await toolbarAction("inbox-toggle-all");await assertRows(false);
         await navigate("inbox-next");await assertRows(false);
         await rows.first().locator(".inbox-entry-toggle").click();
         const exception=await rows.first().getAttribute("data-inbox-seq");
@@ -234,13 +241,13 @@ try{
         paging.latest++;
         await navigate("inbox-latest");await assertRows(false);
         assert.equal(await rows.last().getAttribute("data-inbox-seq"),"61");
-        await page.locator("#inbox-toggle-all").click();await assertRows(true);
+        await toolbarAction("inbox-toggle-all");await assertRows(true);
         await navigate("inbox-next");await assertRows(true);
         await rows.first().locator(".inbox-entry-toggle").click();
         await navigate("inbox-prev");await assertRows(true);
-        await page.locator("#inbox-toggle-all").click();await assertRows(false);
+        await toolbarAction("inbox-toggle-all");await assertRows(false);
         await navigate("inbox-next");await assertRows(false);
-        await page.locator("#inbox-toggle-all").click();await assertRows(true);
+        await toolbarAction("inbox-toggle-all");await assertRows(true);
         paging.latest++;await navigate("inbox-latest");await assertRows(true);
         paging=null;
       }

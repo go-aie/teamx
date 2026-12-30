@@ -5,24 +5,24 @@
   font-size:14px;
   font-synthesis:none;
   /* Neutral surfaces establish structure; green distinguishes conversation context. */
-  --text:#1f2329;
+  --text:#22272e;
   --text-secondary:#4e5969;
-  --muted:#646a73;
-  --faint:#8f959e;
-  --line:#d5d8de;
-  --line-strong:#bfc5ce;
-  --divider:#c6cbd3;
+  --muted:#626c78;
+  --faint:#707b87;
+  --line:#e5e8ec;
+  --line-strong:#c8ced5;
+  --divider:#dfe4e9;
   --accent:#315f4b;
   --accent-hover:#254e3b;
-  --soft:#e1ede6;
+  --soft:#e3f1e9;
   --surface:#fff;
-  --surface-muted:#f5f6f8;
-  --surface-subtle:#f8f9fb;
-  --surface-hover:#ebedf0;
-  --canvas:#fcfcfd;
-  --conversation-selected:#e4eee7;
-  --message-surface:#f0f1f3;
-  --message-own-surface:#e1efe4;
+  --surface-muted:#f4f6f8;
+  --surface-subtle:#f8f9fa;
+  --surface-hover:#edf0f3;
+  --canvas:#fff;
+  --conversation-selected:#e2f0e8;
+  --message-surface:#f3f5f7;
+  --message-own-surface:#e8f4ec;
   --code-surface:var(--surface-muted);
   --danger:#a3463c;
   --danger-hover:#88392f;
@@ -36,15 +36,15 @@
   --font-body:14px;
   --font-small:12px;
   --font-heading:16px;
-  --font-title:20px;
+  --font-title:18px;
   --weight-medium:500;
   --weight-strong:600;
-  --radius-control:6px;
-  --radius-menu:8px;
-  --radius-dialog:12px;
-  --shadow-menu:0 6px 22px #1f232914,0 1px 4px #1f23290a;
-  --shadow-dialog:0 20px 64px #1f232926;
-  --backdrop:#1f232955;
+  --radius-control:7px;
+  --radius-menu:10px;
+  --radius-dialog:14px;
+  --shadow-menu:0 8px 24px #172b3914,0 2px 5px #172b3909;
+  --shadow-dialog:0 20px 64px #14263621,0 3px 12px #1426360d;
+  --backdrop:#18263545;
   --control-height:36px;
   --control-compact:32px;
   --icon-size:32px;
@@ -55,7 +55,8 @@
   --space-5:20px;
   --space-6:24px;
   --panel-space:20px;
-  --motion-fast:.15s;
+  --motion-fast:120ms;
+  --motion-enter:160ms cubic-bezier(.2,.7,.2,1);
   --workspace-header-height:64px;
 }
 * {
@@ -72,23 +73,20 @@ button,a,input,textarea,select {
 }
 button {
   cursor:pointer;
+  border:0;
+  transition:background-color var(--motion-fast),color var(--motion-fast);
 }
 button:disabled {
   cursor:default;
   opacity:.45;
 }
-button {
-  transition:background .15s,color .15s,transform .15s;
-}
-button:active:not(:disabled) {
-  transform:translateY(1px);
+button:active:enabled {
+  transition-duration:60ms;
+  filter:brightness(.95);
 }
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible {
   outline:2px solid var(--focus);
   outline-offset:2px;
-}
-button {
-  border:0;
 }
 a {
   color:inherit;
@@ -159,8 +157,8 @@ a {
   display:grid;
   --members-default-width:364px;
   --members-open-width:var(--members-default-width);
+  /* Settle column widths immediately so text wraps only once per panel toggle. */
   grid-template-columns:minmax(0,1fr) var(--members-width,var(--members-open-width));
-  transition:grid-template-columns .22s cubic-bezier(.2,.7,.2,1);
   grid-template-rows:minmax(0,1fr);
   height:100dvh;
   min-height:0;
@@ -184,7 +182,7 @@ a {
   z-index:6;
   height:var(--workspace-header-height);
   min-height:var(--workspace-header-height);
-  padding:0 32px;
+  padding:0 24px;
   display:flex;
   flex-wrap:nowrap;
   align-items:center;
@@ -214,8 +212,9 @@ h1 {
 .room-header h1 {
   min-width:0;
   flex:1;
-  font-size:20px;
+  font-size:var(--font-title);
   line-height:1.3;
+  letter-spacing:-.3px;
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
@@ -226,12 +225,12 @@ h1 {
   margin-left:auto;
   align-items:center;
   flex-shrink:0;
-  gap:12px;
+  gap:8px;
   white-space:nowrap;
 }
 #room-heading { display:flex; align-items:center; gap:4px; }
 #room-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#room-title-count { flex:none; font-weight:inherit; }
+#room-title-count { flex:none; font-weight:400; font-size:.85em; color:var(--muted); }
 .room-title { flex:1; min-width:0; }
 #room-menu-label svg { width:20px; height:20px; fill:currentColor; stroke:none; }
 .conversation-menu-toggle[aria-expanded="true"] { color:var(--accent); background:var(--soft); }

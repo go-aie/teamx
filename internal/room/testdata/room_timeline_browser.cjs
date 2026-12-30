@@ -7,7 +7,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
   await page.locator(`#room-list > [data-room-key=${JSON.stringify(JSON.stringify([room.room_id,room.room_instance]))}] > button:first-child`).click();
   await page.waitForFunction(()=>!document.querySelector('#message-input').disabled);
   if(await page.locator('#activity-dialog').evaluate(e=>e.open))await page.locator('#close-activity').click();
-  async function send(text){await page.locator('#message-input').fill(text);const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/send'&&r.request().method()==='POST');await page.locator('#send').click();const result=await response;assert.equal(result.status(),200);const receipt=await result.json();await page.locator('#message-'+receipt.seq).waitFor();return receipt;}
+  async function send(text){await page.locator('#message-input').fill(text);const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/v1/send')&&r.request().method()==='POST');await page.locator('#send').click();const result=await response;assert.equal(result.status(),200);const receipt=await result.json();await page.locator('#message-'+receipt.seq).waitFor();return receipt;}
   if(mode==='initial'){
    assert.equal((await send('ROOM_BROWSER_ONE')).seq,1);
    await page.locator('#message-1 .reply-button').click();

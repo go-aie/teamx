@@ -519,7 +519,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     activityNavigation++;
     if (returnTo || fromConversation || !$("activity-dialog").open || activityMember?.membership_id !== current.membership_id) {
       const previous = !returnTo && $("activity-dialog").open && !$("activity-dialog").hidden && selectedAgent();
-      activityReturn = { view: captureReturnView(env, runtime, { opener }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic, returnTo,
+      // Desktop direct settings sit alongside a live, independently scrollable chat.
+      const restoreScroll = !automatic || compactViewport(window);
+      activityReturn = { view: captureReturnView(env, runtime, { opener, restoreScroll }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic, returnTo,
         previous: previous ? { member: previous, page:activityPage, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
       activityPage = ++nextActivityPage;
     }

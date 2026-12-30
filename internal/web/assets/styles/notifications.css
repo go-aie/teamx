@@ -6,8 +6,8 @@
 .notification-source-arrow { display:inline-flex; align-items:center; justify-content:center; padding:0; min-height:var(--control-height); width:20px; background:transparent; color:var(--muted); border-radius:4px; cursor:pointer; }
 .notification-source-arrow:hover { background:var(--surface-hover); color:var(--text); }
 .notification-source-issue { grid-column:1 / -1; margin:0 0 8px 36px; color:var(--danger); font-size:var(--font-small); line-height:1.6; }
-.notification-switch { appearance:none; flex:none; position:relative; width:28px; height:16px; margin:0; border:1px solid var(--line-strong); border-radius:var(--radius-menu); background:var(--line-strong); cursor:pointer; transition:background .15s,border-color .15s; }
-.notification-switch::before { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:white; transition:transform .15s; }
+.notification-switch { appearance:none; flex:none; position:relative; width:28px; height:16px; margin:0; border:1px solid var(--line-strong); border-radius:var(--radius-menu); background:var(--line-strong); cursor:pointer; transition:background-color var(--motion-fast),border-color var(--motion-fast); }
+.notification-switch::before { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:white; transition:transform var(--motion-fast); }
 .notification-switch:checked { background:var(--accent); border-color:var(--accent); }
 .notification-switch:checked::before { transform:translateX(12px); }
 .notification-switch:focus-visible { outline: 2px solid var(--focus); outline-offset:3px; }
@@ -62,7 +62,7 @@
 .member-platform-row .notification-source-name strong { display:flex; align-items:center; gap:5px; min-width:0; }
 .member-platform-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .member-platform-attention { flex:none; color:var(--muted); font-size:var(--font-small); font-weight:400; white-space:nowrap; }
-.platform-edit-icon { opacity:0; transition:opacity .12s; }
+.platform-edit-icon { opacity:0; transition:opacity var(--motion-fast); }
 .member-platform-row .notification-source:hover .platform-edit-icon,.member-platform-row:focus-within .platform-edit-icon { opacity:1; }
 @media (hover:none),(pointer:coarse) { .member-platform-row .platform-edit-icon { opacity:1; } }
 @media (prefers-reduced-motion:reduce) { .platform-edit-icon { transition:none; } }
@@ -82,7 +82,7 @@
 .member-platform-add-option { display:flex; align-items:center; gap:12px; cursor:default; }
 .member-platform-add-info { flex:1; min-width:0; }
 .member-platform-add-info strong,.member-platform-add-info small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.member-platform-add-buttons { display:flex; flex:none; align-items:center; gap:10px; opacity:0; pointer-events:none; transition:opacity .12s; }
+.member-platform-add-buttons { display:flex; flex:none; align-items:center; gap:10px; opacity:0; pointer-events:none; transition:opacity var(--motion-fast); }
 .member-platform-add-option:hover .member-platform-add-buttons,.member-platform-add-option:focus-within .member-platform-add-buttons { opacity:1; pointer-events:auto; }
 .member-platform-add-buttons button { white-space:nowrap; }
 @media (hover:none),(pointer:coarse),(max-width:640px) {
@@ -104,7 +104,7 @@
 .sources-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .sources-heading h2 { margin:0; }
 .notification-add-picker { margin:10px 0; }
-.notification-add-picker:not([hidden]) { animation:workspace-appear .14s ease-out; }
+.notification-add-picker:not([hidden]) { animation:arrive var(--motion-fast) ease-out; }
 #platforms-member-view { container:member-platforms / inline-size; }
 .notification-body { padding:16px var(--panel-space); container:notification-detail / inline-size; }
 .notification-body .notification-account { margin:0 0 14px; font-size:var(--font-small); line-height:1.6; color:var(--muted); }

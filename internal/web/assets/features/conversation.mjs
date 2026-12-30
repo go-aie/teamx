@@ -189,8 +189,8 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     $("jump-latest").hidden = true;
   }
 
-  function capturePosition(retained) {
-    if (nearBottom() && ![...interactionNodes.values()].some(row=>row.element.contains(document.activeElement))) return { bottom: true };
+  function capturePosition(retained, atBottom = nearBottom()) {
+    if (atBottom && ![...interactionNodes.values()].some(row=>row.element.contains(document.activeElement))) return { bottom: true };
     const root=$("timeline"), top=root.getBoundingClientRect().top;
     let element=messageNodes.get(messageOrder[firstVisible(top)])?.element;
     for(const row of interactionNodes.values()) {
@@ -203,15 +203,32 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     return {rowID:element.id,seq:seq || undefined,offset:element.getBoundingClientRect().top-top,scrollTop:root.scrollTop};
   }
 
+  // A panel resize must not pull a reader in the last few lines to the end.
+  // Only follow the bottom when already pinned, and leave unread controls alone.
+  function preserveReadingPosition(resize) {
+    const root = $("timeline");
+    const width = root.clientWidth;
+    if (!width || !messageOrder.length) return resize();
+    const position = capturePosition(null, root.scrollHeight - root.scrollTop - root.clientHeight <= 1);
+    resize();
+    if (!position || root.clientWidth === width) return;
+    if (position.bottom) root.scrollTop = root.scrollHeight;
+    else alignRow(position);
+  }
+
+  function alignRow(position, initialScrollTop) {
+    const element = document.getElementById(position.rowID || `message-${position.seq}`);
+    if (!element) return false;
+    const root = $("timeline");
+    if (initialScrollTop !== undefined) root.scrollTop = initialScrollTop;
+    root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - position.offset;
+    return true;
+  }
+
   function restorePosition(position) {
     if(!position)return;
     if(position.bottom){bottom();return;}
-    const element=document.getElementById(position.rowID || `message-${position.seq}`);
-    if(!element)return;
-    const root=$("timeline");
-    root.scrollTop=position.scrollTop;
-    root.scrollTop+=element.getBoundingClientRect().top-root.getBoundingClientRect().top-position.offset;
-    $("jump-latest").hidden=false;
+    if (alignRow(position, position.scrollTop)) $("jump-latest").hidden = false;
   }
 
   function unreadMentions() {
@@ -1223,6 +1240,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     beginReply,
     nearBottom,
     capturePosition,
+    preserveReadingPosition,
     restorePosition,
     saveDraft,
     resetReadingContext,

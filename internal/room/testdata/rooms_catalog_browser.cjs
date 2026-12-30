@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
   try {
     const page = await browser.newPage({viewport:{width:1440,height:1000}}), errors=[], catalogs=[];
     page.on('pageerror', e => errors.push(e.message));
-    page.on('response', r => {if(new URL(r.url()).pathname==='/v1/rooms') catalogs.push(r.status());});
+    const isCatalog = r => new URL(r.url()).pathname.endsWith('/v1/rooms');
+    page.on('response', r => {if(isCatalog(r)) catalogs.push(r.status());});
     page.setDefaultTimeout(15000);
     const selector = room => `#room-list > [data-room-key=${JSON.stringify(JSON.stringify([room.room_id,room.room_instance]))}] > button:first-child`;
     const ready = async room => {
@@ -20,7 +21,7 @@ const assert = require('node:assert/strict');
     await page.request.post(endpoint+'/__catalog/hold');
     // Reload the actual application while the old maintenance gate is held.
     // Other Room APIs still wait on this gate in S1. The directory must render.
-    const refreshed = page.waitForResponse(r=>new URL(r.url()).pathname==='/v1/rooms');
+    const refreshed = page.waitForResponse(isCatalog);
     await page.reload({waitUntil:'domcontentloaded'});
     assert.equal((await refreshed).status(),200);
     await page.locator(selector(rooms[0])).waitFor();

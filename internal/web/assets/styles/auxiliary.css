@@ -4,11 +4,13 @@
 .auxiliary-open .member-rail { min-width:0; overflow:hidden; }
 .auxiliary-open .member-rail > :not(.auxiliary-page):not(.member-resizer) { display:none!important; }
 .auxiliary-header { position:relative; display:flex; align-items:center; flex:none; gap:4px; height:var(--workspace-header-height); min-height:var(--workspace-header-height); padding:8px 12px; border-bottom:1px solid var(--divider); }
-.auxiliary-header h2 { flex:1; min-width:0; margin:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; line-height:22px; }
+.auxiliary-header h2 { flex:1; min-width:0; margin:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-heading); font-weight:var(--weight-strong); line-height:22px; }
 .auxiliary-header .icon-button { flex:none; }
 .auxiliary-close .auxiliary-back-icon { display:none; }
 .calendar-page { container:calendar-page / inline-size; }
 .calendar-header-actions { gap:4px; }
+/* A covering view is out of flow and needs no extra grid track. */
+.workspace.auxiliary-cover { --members-width:0px; }
 .auxiliary-cover .member-rail { position:absolute!important; z-index:20; inset:0 0 0 auto; width:calc(100% - var(--rooms-width,0px)); max-width:none; height:100%; border-left:1px solid var(--line); }
 .auxiliary-cover .member-resizer { display:none; }
 .auxiliary-cover #conversation { visibility:hidden; }

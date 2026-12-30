@@ -63,7 +63,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
      if(page.viewportSize().width>640)assert.ok(Math.abs(center(geometry.mode)-center(geometry.navigation))<2);
    }else if(page.viewportSize().width>640||await page.locator('#calendar-panel').getAttribute('data-view')==='list')assert.equal(await page.locator('#calendar-navigation').isVisible(),false);
    assert.ok(geometry.view.right<=page.viewportSize().width);
-   assert.ok(geometry.create.right<=geometry.back.left);
+   if(page.viewportSize().width<=640)assert.ok(geometry.back.right<=geometry.title.left);
+   else assert.ok(geometry.create.right<=geometry.back.left);
    const covered=await page.locator('#workspace').evaluate(el=>el.classList.contains('auxiliary-cover'));
    assert.equal(await page.locator('#room-heading').isVisible(),!covered);
    assert.equal(await page.locator('#conversation-actions').isVisible(),!covered);
@@ -72,7 +73,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
      assert.equal(await page.locator('#calendar-new-label').isVisible(),false);
      assert.equal(await page.locator('#calendar-new-icon').isVisible(),true);
      const create=await page.locator('#calendar-new').evaluate(el=>{const style=getComputedStyle(el),hit=getComputedStyle(el,'::after');return {background:style.backgroundColor,radius:style.borderRadius,hitWidth:parseFloat(hit.minWidth),hitHeight:parseFloat(hit.minHeight)};});
-     assert.equal(create.background,'rgba(0, 0, 0, 0)');assert.equal(create.radius,'50%');assert.ok(create.hitWidth>=44&&create.hitHeight>=44);
+     assert.equal(create.background,'rgba(0, 0, 0, 0)');assert.equal(create.radius,await page.locator('#task-sets-add').evaluate(el=>getComputedStyle(el).borderRadius));assert.ok(create.hitWidth>=44&&create.hitHeight>=44);
      const centered=await page.locator('#calendar-heading').evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const text=range.getBoundingClientRect(),header=document.querySelector('.calendar-header').getBoundingClientRect();return Math.abs((text.left+text.right-header.left-header.right)/2)<2;});
      assert.equal(centered,true);
    }else{
@@ -232,18 +233,19 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   assert.equal(await page.locator('#date-time-next .date-time-double').isVisible(),true);
   assert.equal(await page.locator('#date-time-next .date-time-single').isVisible(),false);
   const browsingDay=await page.locator('#calendar-date').inputValue();
-  await page.locator('#date-time-next').click();assert.equal(await page.locator('#date-time-year').innerText(),'2027年');assert.equal(await page.locator('#date-time-month').innerText(),'11月');
+  const [year,month]=browsingDay.split('-').map(Number);
+  await page.locator('#date-time-next').click();assert.equal(await page.locator('#date-time-year').innerText(),(year+1)+'年');assert.equal(await page.locator('#date-time-month').innerText(),month+'月');
   assert.equal(await page.locator('#date-time-grid').getAttribute('data-level'),'months');assert.equal(await page.locator('#calendar-date').inputValue(),browsingDay);
-  await page.locator('#date-time-prev').click();assert.equal(await page.locator('#date-time-year').innerText(),'2026年');
+  await page.locator('#date-time-prev').click();assert.equal(await page.locator('#date-time-year').innerText(),year+'年');
   assert.equal(await page.locator('#date-time-month').evaluate(el=>new DOMMatrixReadOnly(getComputedStyle(el,'::after').transform).a<0),true);
   await page.locator('.date-time-choice[data-date-value="5"]').click();
   await page.locator('#date-time-year').click();await shot('desktop-year-picker');
   assert.equal(await page.locator('#date-time-year').getAttribute('aria-expanded'),'true');
   assert.equal(await page.locator('#date-time-year').evaluate(el=>new DOMMatrixReadOnly(getComputedStyle(el,'::after').transform).a<0),true);
   const yearSize=await page.locator('#date-time-picker').boundingBox();assert.equal(yearSize.height,pickerSize.height);assert.equal(yearSize.width,pickerSize.width);
-  await page.locator('.date-time-choice[data-date-value="2027"]').click();assert.equal(await page.locator('#date-time-month').innerText(),'5月');
-  await page.locator('#date-time-year').click();await page.locator('.date-time-choice[data-date-value="2026"]').click();
-  await page.locator('#date-time-month').click();await page.locator('.date-time-choice[data-date-value="11"]').click();
+  await page.locator(`.date-time-choice[data-date-value="${year+1}"]`).click();assert.equal(await page.locator('#date-time-month').innerText(),'5月');
+  await page.locator('#date-time-year').click();await page.locator(`.date-time-choice[data-date-value="${year}"]`).click();
+  await page.locator('#date-time-month').click();await page.locator(`.date-time-choice[data-date-value="${month}"]`).click();
   assert.equal(await page.locator('.date-time-day[data-in-range="true"]').count(),7);
 
   await page.locator('.date-time-day[aria-pressed="true"]').click();
@@ -385,7 +387,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.locator('#calendar-start-date-toggle').click();await shot('mobile-task-date-picker');
   const mobilePicker=await page.locator('#date-time-picker').boundingBox();assert.ok(mobilePicker.x>=0&&mobilePicker.x+mobilePicker.width<=390&&mobilePicker.y>=0&&mobilePicker.y+mobilePicker.height<=844);
   await page.keyboard.press('Escape');assert.equal(await page.locator('#calendar-create').evaluate(e=>e.open),true);
-  await page.locator('#calendar-start-date-toggle').click();await page.waitForFunction(()=>history.state?.teamxOverlay==='date-time-picker');await page.evaluate(()=>history.back());await page.locator('#date-time-picker').waitFor({state:'hidden'});assert.equal(await page.locator('#calendar-create').evaluate(e=>e.open),true);
+  await page.locator('#calendar-start-date-toggle').click();await page.locator('#date-time-picker').waitFor();await page.goBack();await page.locator('#date-time-picker').waitFor({state:'hidden'});assert.equal(await page.locator('#calendar-create').evaluate(e=>e.open),true);
   await page.locator('#calendar-local-time-toggle').click();assert.equal(await page.locator('#date-time-second-field').isVisible(),false);assert.equal(await page.locator('#date-time-zone').isVisible(),false);await shot('mobile-task-time-picker');
   await page.locator('#date-time-hour').fill('15');await page.locator('#date-time-minute').fill('45');
   assert.equal(await page.locator('#calendar-local-time').inputValue(),'14:30');await page.locator('#date-time-apply').click();assert.equal(await page.locator('#calendar-local-time').inputValue(),'15:45');
@@ -502,7 +504,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   const mobileDetailHeader=await page.evaluate(()=>{const title=document.querySelector('#calendar-heading').getBoundingClientRect(),back=document.querySelector('#calendar-detail-close').getBoundingClientRect();return {titleCenter:(title.left+title.right)/2,backRight:back.right,titleLeft:title.left};});
   assert.ok(Math.abs(mobileDetailHeader.titleCenter-195)<2&&mobileDetailHeader.backRight<=mobileDetailHeader.titleLeft);
   await shot('mobile-detail');
-  await page.waitForFunction(()=>history.state?.teamxOverlay==='calendar-detail');await page.goBack();await page.locator('#calendar-detail').waitFor({state:'hidden'});
+  await page.locator('#calendar-detail').waitFor();await page.goBack();await page.locator('#calendar-detail').waitFor({state:'hidden'});
   assert.equal(await page.locator('#calendar-date').inputValue(),selectedDate);
   await openTask('编辑后的检查');await action('恢复').click();await waitState('已安排');await close();
   assert.equal(await task('编辑后的检查').locator('button').evaluate(el=>document.activeElement===el),true);

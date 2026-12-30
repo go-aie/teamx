@@ -130,6 +130,31 @@ try {
     const direct = await page.locator("#message-1").elementHandle();
     release(); await ready();
     assert.equal(await direct.evaluate(node => node === document.getElementById("message-1")),true);
+    if (name === "desktop") {
+      // A width change must keep the latest message in view, or the reader's
+      // current row if they have scrolled up. Exercise real text wrapping.
+      const timeline = page.locator("#timeline");
+      const height = await timeline.evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollHeight;
+      });
+      await page.locator("#conversation-details").click();
+      await page.locator("#member-resizer").press("End");
+      const resized = await timeline.evaluate(el => ({
+        height:el.scrollHeight, gap:el.scrollHeight-el.clientHeight-el.scrollTop
+      }));
+      assert.ok(resized.height > height);
+      assert.ok(Math.abs(resized.gap) <= 1);
+      const row = page.locator("#message-6");
+      const top = await row.evaluate(el => {
+        const timeline = document.getElementById("timeline");
+        timeline.scrollTop += el.getBoundingClientRect().top - timeline.getBoundingClientRect().top + 8;
+        return el.getBoundingClientRect().top;
+      });
+      await page.locator("#close-activity").click();
+      await page.locator("#member-rail").waitFor({state:"hidden"});
+      assert.ok(Math.abs(await row.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+    }
     const reading = [];
     for (const seen of [true,false]) {
       seenMentions = true;

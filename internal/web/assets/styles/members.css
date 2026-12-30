@@ -23,7 +23,7 @@
 }
 button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
 .room-members-heading h2 { flex:1; min-width:0; }
-.member-list-toggle { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:44px; padding:0; background:transparent; color:inherit; font:inherit; text-align:left; }
+.member-list-toggle { border-radius:var(--radius-control); display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:44px; padding:0; background:transparent; color:inherit; font:inherit; text-align:left; }
 .member-list-toggle svg { color:var(--muted); transition:transform var(--motion-fast); }
 .member-list-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
 .member-list-toggle:hover { background:var(--surface-hover); }
@@ -122,7 +122,7 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
 .add-form {
   padding:14px 0 20px;
   border-bottom:1px solid var(--line);
-  animation:arrive .15s ease-out;
+  animation:arrive var(--motion-fast) ease-out;
 }
 .add-form label {
   display:block;
