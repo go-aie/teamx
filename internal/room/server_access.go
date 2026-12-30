@@ -707,9 +707,15 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			auth.mu.Unlock()
 			return
 		}
-		if r.URL.Path == "/v1/access/password" {
+		if r.URL.Path == "/v1/access/password" || r.URL.Path == "/v1/access/password/generate" {
 			if !auth.localAccounts() || binding != nil || r.Method != http.MethodPost || auth.spaces == nil {
 				accessError(w, 403, "forbidden")
+				return
+			}
+			if r.URL.Path == "/v1/access/password/generate" {
+				if readLocalInput(w, r, &struct{}{}) {
+					writePasswordCandidate(w, true)
+				}
 				return
 			}
 			auth.changeLocalPassword(w, r, subject)

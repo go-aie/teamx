@@ -85,17 +85,16 @@
 .settings-dialog .access-settings { display:flex; flex-direction:column; min-height:100%; padding-top:24px; padding-bottom:0; }
 .access-settings h3 { margin:0 0 24px; font-size:14px; font-weight:var(--weight-medium); }
 .access-settings form { display:grid; gap:22px; margin:0; }
-#password-form { padding-bottom:24px; }
 .login-account { display:flex; align-items:baseline; gap:12px; margin:0; }
-.login-account dt { flex:none; font-size:var(--font-small); font-weight:var(--weight-medium); }
+.login-account dt,#access-password-label { flex:none; font-size:var(--font-small); font-weight:var(--weight-medium); }
 .login-account dd { margin:0; overflow-wrap:anywhere; }
-#password-form .access-save-actions { justify-content:space-between; flex-wrap:wrap; }
-#password-feedback { margin:0; }
-#password-feedback[data-state="error"] { color:var(--danger); }
+#access-password-label { margin-right:12px; }
+#access-modes[hidden] + .access-section .access-fields { margin-top:0; }
+#access-settings-feedback[data-state="error"] { color:var(--danger); }
 .access-settings label { font-size:var(--font-small); font-weight:var(--weight-medium); }
 .access-settings .access-check { display:flex; align-items:center; gap:8px; font-size:var(--font-body); }
 .access-settings .quiet { margin:6px 0 0; font-size:var(--font-small); line-height:1.6; }
-.access-section + .access-section { border-top:1px solid var(--line); padding-top:20px; }
+.access-section:not([hidden]) + .access-section { border-top:1px solid var(--line); padding-top:20px; }
 .settings-dialog .access-modes { display:block; min-width:0; margin:0; padding:0; border:0; }
 .access-modes legend,.access-section h4 { margin:0 0 14px; padding:0; font-size:var(--font-small); font-weight:var(--weight-medium); }
 .access-settings .access-mode { display:flex; align-items:flex-start; gap:10px; padding:8px 0; cursor:pointer; }

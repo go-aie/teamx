@@ -231,6 +231,22 @@ func (a *serverAccess) confirmToken(token string) bool {
 	return true
 }
 
+// A candidate has no authority until the user confirms and saves it.
+func writePasswordCandidate(w http.ResponseWriter, includePolicy bool) {
+	token, err := randomAccessToken()
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	result := map[string]any{"token": token}
+	if includePolicy {
+		// Local accounts cannot read the deployment's access settings.
+		result["password_policy"] = accessPasswordPolicy
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
 func (a *serverAccess) serveSettings(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -260,13 +276,7 @@ func (a *serverAccess) serveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/access/settings/generate":
-		// An authenticated candidate has no authority until the save below.
-		token, err := randomAccessToken()
-		if err != nil {
-			writeAPIError(w, err)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"token": token})
+		writePasswordCandidate(w, false)
 		return
 	case "/v1/access/settings":
 	default:

@@ -297,8 +297,10 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 						t.Fatal("external account accepted local command")
 					}
 				}
-				if hostedRequest(s, "/v1/access/password", struct{}{}, cookie, "").Code != 403 {
-					t.Fatal("external user allowed to change local password")
+				for _, path := range []string{"/v1/access/password", "/v1/access/password/generate"} {
+					if hostedRequest(s, path, struct{}{}, cookie, "").Code != 403 {
+						t.Fatal("external user allowed to manage local password", path)
+					}
 				}
 				if hostedRequest(s, "/v1/access/login", map[string]string{"token": admin}, cookie, "").Code != 403 {
 					t.Fatal("token login accepted by external deployment")
@@ -366,7 +368,20 @@ func TestLocalPasswordChangeAndRecovery(t *testing.T) {
 	if w := login("alice", alice.Token); w.Code != 200 || !strings.Contains(w.Body.String(), `"local_account":"alice"`) {
 		t.Fatal("initial password login", w.Code)
 	}
-	const password = "New Night Garden!"
+	const generate = "/v1/access/password/generate"
+	if hostedRequest(s, generate, struct{}{}, nil, "").Code != 401 || hostedRequest(s, "/v1/access/settings/generate", struct{}{}, cookie, "").Code != 403 {
+		t.Fatal("password generation bypassed account or deployment restrictions")
+	}
+	response := hostedRequest(s, generate, struct{}{}, cookie, "")
+	var candidate struct {
+		Token  string              `json:"token"`
+		Policy adminPasswordPolicy `json:"password_policy"`
+	}
+	if response.Code != 200 || response.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(response.Body.Bytes(), &candidate) != nil ||
+		!validAccessToken(candidate.Token) || candidate.Token == alice.Token || len(candidate.Policy.CommonPasswords) == 0 || len(candidate.Policy.Sequences) == 0 {
+		t.Fatal("invalid password candidate or policy", response.Code)
+	}
+	password := candidate.Token
 	change := func(cookie *http.Cookie, id, current, next string) *httptest.ResponseRecorder {
 		return hostedRequest(s, "/v1/access/password", map[string]string{"user_id": id, "current_password": current, "new_password": next}, cookie, "")
 	}

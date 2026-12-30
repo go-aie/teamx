@@ -255,31 +255,74 @@ test("an in-flight confirmation cannot submit twice and pagehide clears both cre
   assert.equal(view.el("access-settings-feedback").textContent,"");
 });
 
-test("local password form keeps deployment settings private and clears credentials on exit", async()=>{
-  const calls=[];
+test("local accounts edit a generated or custom password without accessing deployment settings", async()=>{
+  const calls=[], candidate="Blue Garden 2049!";
   const view=await launch(async(path,body)=>{
     calls.push(path);
-    if (body?.current_password==="incorrect") throw Object.assign(new Error(),{code:"incorrect_password"});
+    if (path==="/v1/access/password/generate") return {token:candidate,password_policy:passwordPolicy};
+    if (body.current_password==="incorrect") throw Object.assign(new Error(),{code:"incorrect_password"});
     return {changed:true};
   },"alice");
-  assert.deepEqual(calls,[]);
   const {el}=view;
-  assert.equal(el("login-account-name").textContent,"alice");
-  assert.equal(el("password-username").value,"alice");
-  assert.equal(el("access-settings-form").hidden,true);
-  assert.equal(el("access-settings-footer").hidden,true);
-  el("password-current").value="incorrect";
-  el("password-new").value="New Night Garden!";
-  await el("password-form").emit("submit");
   assert.deepEqual(calls,[]);
-  el("password-repeat").value=el("password-new").value;
-  await el("password-form").emit("submit");
-  assert.equal(el("password-current").value,"");
-  assert.match(el("password-feedback").textContent,/当前密码不正确/);
-  el("password-current").value="initial";
-  await el("password-form").emit("submit");
-  assert.deepEqual(calls,["/v1/access/password","/v1/access/password"]);
+  assert.equal(el("login-account-name").textContent,"alice");
+  for (const id of ["access-username","access-confirm-username"]) assert.equal(el(id).value,"alice");
+  for (const id of ["access-settings-form","access-confirm-form"]) assert.equal(el(id).action,"/v1/access/password");
+  for (const id of ["access-modes","access-login-control","access-connection-fields","access-settings-footer","access-token-fields"]) assert.equal(el(id).hidden,true);
+  assert.equal(el("access-token-summary").hidden,false);
+  await el("access-token-change").emit("click");await settle();
+  assert.equal(el("access-new-token").value,candidate);
+  assert.equal(el("access-password-impact").hidden,false);
+  assert.equal(el("access-settings-footer").hidden,false);
+  el("access-new-token").value="Password2026!";await el("access-new-token").emit("input");
+  assert.match(el("access-token-hint").textContent,/常见密码/);
+  await el("access-settings-form").emit("submit");
+  assert.equal(el("access-confirm-dialog").open,false);
+  el("access-new-token").value="New Night Garden!";await el("access-new-token").emit("input");
+  await el("access-settings-form").emit("submit");
+  assert.deepEqual(calls,["/v1/access/password/generate"]);
+  assert.match(el("access-confirm-message").textContent,/空间将重启/);
+  el("access-current-token").value="incorrect";await el("access-confirm-form").emit("submit");
+  assert.equal(el("access-current-token").value,"");
+  assert.equal(el("access-confirm-dialog").open,true);
+  assert.match(el("access-confirm-feedback").textContent,/当前密码不正确/);
+  el("access-current-token").value="initial";await el("access-confirm-form").emit("submit");
+  assert.deepEqual(calls,["/v1/access/password/generate","/v1/access/password","/v1/access/password"]);
   assert.deepEqual(view.writes.at(-1).body,{user_id:"owner",current_password:"initial",new_password:"New Night Garden!"});
   assert.deepEqual(view.navigation,["/access"]);
-  for(const id of ["password-current","password-new","password-repeat"]) assert.equal(el(id).value,"");
+  for (const id of ["access-current-token","access-new-token"]) assert.equal(el(id).value,"");
+});
+
+test("local accounts can enter a password when generation fails without showing an unverified strength", async()=>{
+  const {el,writes}=await launch(async()=>{throw new Error("offline");},"alice");
+  await el("access-token-change").emit("click");await settle();
+  assert.match(el("access-settings-feedback").textContent,/手动填写/);
+  assert.equal(el("access-settings-save").disabled,true);
+  el("access-new-token").value="New Night Garden!";await el("access-new-token").emit("input");
+  assert.equal(el("access-token-hint").dataset.strength,"");
+  assert.equal(el("access-settings-save").disabled,false);
+  await el("access-settings-form").emit("submit");
+  assert.equal(el("access-confirm-dialog").open,true);
+  assert.equal(writes.length,1);
+});
+
+test("local password errors distinguish editable drafts from changes that require signing in again", async()=>{
+  for (const [code,message] of [["password_unchanged",/不能与当前密码相同/],["credential_changed_settlement_pending",/密码已修改/],["request_timeout",/无法确认修改结果/]]) {
+    const candidate="Blue Garden 2049!";
+    const {el,writes}=await launch(async path=>{
+      if (path.endsWith("/generate")) return {token:candidate,password_policy:passwordPolicy};
+      throw Object.assign(new Error(),{code});
+    },"alice");
+    await el("access-token-change").emit("click");await settle();
+    await el("access-settings-form").emit("submit");
+    el("access-current-token").value="initial";await el("access-confirm-form").emit("submit");
+    assert.equal(el("access-confirm-dialog").open,false);
+    assert.equal(el("access-current-token").value,"");
+    assert.match(el("access-settings-feedback").textContent,message);
+    const editable=code==="password_unchanged";
+    assert.equal(el("access-new-token").value,editable?candidate:"");
+    assert.equal(el("access-settings-login").hidden,editable);
+    assert.equal(el("access-settings-save").disabled,!editable);
+    assert.equal(writes.length,2);
+  }
 });

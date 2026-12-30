@@ -251,7 +251,7 @@ Linux 远程初次配置可使用 SSH 隧道：`ssh -L 8088:127.0.0.1:8088 HOST`
 
 HTTPS 代理可参考包内 `share/teamx/service/Caddyfile.example`。配置 `server.public_base_url` 和明确的 `server.trusted_proxies` IP，保留规范 Host，向 loopback 转发单值 `X-Forwarded-Proto: https`。不支持子路径、别名 origin 或转发 Host。证书续期、防火墙和代理由部署者管理，安装命令不修改它们。
 
-个人版可在「设置 → 安全」点击「修改密码」，选择「随机生成」或自定义至少 12 个字符的访问密码。常见密码和明显连续、重复的组合会被拒绝。请妥善保存新密码。修改密码后，所有浏览器都需要重新登录。重启 Server 后也需重新登录。常驻安装始终要求登录。
+个人版可在「设置 → 安全」点击「修改密码」，复制自动生成的访问密码，或手动填写至少 12 个字符的新密码。常见密码和明显连续、重复的组合会被拒绝。请妥善保存新密码，点击「保存更改」，再输入当前密码确认。修改密码后，所有浏览器都需要重新登录。重启 Server 后也需重新登录。常驻安装始终要求登录。
 
 TeamX 不将访问密码写入 URL 或浏览器持久存储，浏览器只保留 HttpOnly 会话 Cookie。个人版访问密码也是本机管理令牌。人工 CLI 使用 `--token-file FILE` 或 `TEAMX_ADMIN_TOKEN_FILE`，不在 argv 中传 token 值。个人版已有实例凭据丢失时，停服后在部署机以服务账号执行 `teamx access init` 修复，保持原所有者 ID。已有损坏文件需先处理，命令不覆盖它。安装版默认从当前命令的安装登记定位配置，独立二进制请显式指定 `--config <home>/config.toml`。各类访问管理命令见 `teamx access --help`。
 

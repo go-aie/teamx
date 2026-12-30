@@ -1225,34 +1225,24 @@
     </section>
     <section id="access-settings" class="platforms-content access-settings" role="tabpanel" aria-labelledby="settings-tab-security" hidden>
       <h3 id="access-settings-title">访问与安全</h3>
-      <form id="password-form" method="post" action="/v1/access/password" autocomplete="on" hidden>
-        <dl class="login-account"><dt>登录账号</dt><dd id="login-account-name"></dd></dl>
-        <input id="password-username" class="sr-only" name="username" type="text" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
-        <label>当前密码<input id="password-current" class="field-control" type="password" name="current-password" autocomplete="current-password" placeholder="输入当前密码" required></label>
-        <div>
-          <label>新密码<input id="password-new" class="field-control" type="password" name="new-password" autocomplete="new-password" minlength="12" maxlength="256" required aria-describedby="password-hint"></label>
-          <p id="password-hint" class="quiet">12–256 个字符，可用英文字母、数字、空格和符号。首尾不能有空格。</p>
-        </div>
-        <label>确认新密码<input id="password-repeat" class="field-control" type="password" autocomplete="new-password" required></label>
-        <p class="quiet">修改后，运行中的空间将重启。所有设备都需要用账号名和新密码重新登录。</p>
-        <div class="access-save-actions"><p id="password-feedback" class="quiet" role="status"></p><button id="password-save" class="primary" type="submit">修改密码</button></div>
-      </form>
       <form id="access-settings-form" method="post" action="/v1/access/settings" autocomplete="on" hidden>
         <input id="access-username" class="sr-only" name="username" type="text" value="TeamX" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
-        <fieldset class="access-section access-modes">
+        <dl id="access-login-account" class="login-account" hidden><dt>登录账号</dt><dd id="login-account-name"></dd></dl>
+        <fieldset id="access-modes" class="access-section access-modes">
           <legend>访问方式</legend>
           <label class="access-mode"><input id="access-mode-local" name="access-mode" type="radio" value="local" checked><span><span class="access-mode-name">仅本机</span><span class="quiet">只允许当前设备访问</span></span></label>
           <label class="access-mode"><input id="access-mode-lan" name="access-mode" type="radio" value="lan"><span><span class="access-mode-name">局域网</span><span class="quiet">同一网络内通过 IP 和端口访问</span></span></label>
           <label class="access-mode"><input id="access-mode-proxy" name="access-mode" type="radio" value="proxy"><span><span class="access-mode-name">HTTPS 代理</span><span class="quiet">通过 HTTPS 反向代理访问</span></span></label>
         </fieldset>
         <div class="access-section">
-          <label class="access-check"><input id="access-login-enabled" type="checkbox">启用登录验证</label>
+          <label id="access-login-control" class="access-check"><input id="access-login-enabled" type="checkbox">启用登录验证</label>
           <p id="access-login-hint" class="quiet">打开 TeamX 时需要输入访问密码。</p>
-          <div id="access-token-summary" class="access-token-summary access-fields" hidden><span class="quiet">已设置访问密码</span><button id="access-token-change" class="text-button" type="button">修改密码</button></div>
+          <div id="access-token-summary" class="access-token-summary access-fields" hidden><span><span id="access-password-label" hidden>登录密码</span><span id="access-password-status" class="quiet">已设置访问密码</span></span><button id="access-token-change" class="text-button" type="button">修改密码</button></div>
           <div id="access-token-fields" class="access-fields" hidden>
             <div class="access-field-heading"><label for="access-new-token">新密码</label><div class="access-token-actions"><button id="access-token-edit-cancel" class="text-button" type="button" hidden>取消修改</button><button id="access-token-generate" class="text-button" type="button">随机生成</button></div></div>
             <div class="access-token-input"><input id="access-new-token" name="new-password" class="field-control" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength="12" maxlength="256" placeholder="填写至少 12 个字符" aria-describedby="access-token-hint"><button id="access-token-toggle" class="text-button access-token-icon" type="button" title="显示密码" aria-label="显示密码" aria-pressed="false" aria-controls="access-new-token"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="eye-icon"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></g><path class="eye-slash" d="m3 3 18 18"/></svg></button><button id="access-token-copy" class="text-button access-token-icon" type="button" title="复制密码" aria-label="复制密码"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg></button></div>
             <p id="access-token-hint" class="quiet" aria-live="polite">至少 12 个字符，修改后需重新登录。</p>
+            <p id="access-password-impact" class="quiet" hidden>修改后，你正在运行的空间将重启。所有设备都需要用账号名和新密码重新登录。</p>
           </div>
         </div>
         <div id="access-connection-fields" class="access-section" hidden>
@@ -1406,6 +1396,7 @@
     <header class="dialog-header"><h2 id="access-confirm-title">验证更改</h2><button id="access-confirm-close" class="icon-button" type="button" aria-label="关闭验证" title="关闭验证"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="access-confirm-form" class="confirmation-body access-confirm-form" method="post" action="/v1/access/settings" autocomplete="on">
       <p id="access-confirm-message"></p>
+      <input id="access-confirm-username" class="sr-only" name="username" type="text" value="TeamX" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
       <label for="access-current-token">当前密码</label>
       <input id="access-current-token" name="password" class="field-control" type="password" autocomplete="current-password" maxlength="256" required placeholder="输入当前密码">
       <p id="access-confirm-feedback" class="quiet" role="status" aria-live="polite"></p>
