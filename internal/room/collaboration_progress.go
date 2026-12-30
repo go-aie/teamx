@@ -193,29 +193,28 @@ func (m *roomManager) readCollaborationProgress(ctx context.Context, id RoomIden
 	return v, nil
 }
 
-func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, *service, error) {
+// Collect only published local facts. Platform links, tool availability and
+// active runner state belong to the owner and Lead views below.
+func (m *roomManager) localCollaborationProgressLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, error) {
 	v := collaborationProgressView{Tasks: []collaborationTaskView{}, Stale: true}
 	in := collaboration.ProgressInput{}
-	base, runs, err := m.readCollaborationFactsLocked(id)
+	base, facts, err := m.readCollaborationFactsLocked(id)
 	if err != nil {
-		return v, in, nil, err
+		return v, in, err
 	}
 	if base.Scope == nil {
-		return v, in, nil, ErrIdentity
+		return v, in, ErrIdentity
 	}
 	v.collaborationView = base
 	in.Definition = *base.Scope
 	in.Assignments = base.Assignments
 	in.JournalRevision = base.Revision
-	control, err := m.loadCollaborationControl(id)
-	if err != nil {
-		return v, in, nil, err
-	}
+	control := facts.control
 	in.ControlRevision = control.Revision
 	in.DispatchPaused = control.DispatchPaused
 	in.DispatchDisabled = !control.DispatchEnabled
 	in.Paused, in.Ended, in.Stopped = control.Paused, control.Ended, control.Stopped
-	in.Executions = runs
+	in.Executions = facts.runs
 	if d := m.collaborationDispatchers[id]; d != nil {
 		in.Scope = d.observation
 		in.SourceError = d.scopeError
@@ -224,36 +223,41 @@ func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collabo
 		if d.Error != "" {
 			in.DispatchError = "dispatch_failed"
 		}
-		for _, t := range in.Scope.Tasks {
-			if slices.Contains(base.Scope.Tasks, t.Ref) {
-				v.Tasks = append(v.Tasks, m.collaborationTaskProjection(t))
-			}
-		}
-	}
-	in.LeadToolReason = m.collaborationLeadToolReasonLocked(in.Definition)
-	j, err := m.loadCollaborationJournal(id)
-	if err != nil {
-		return v, in, nil, err
 	}
 	state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
 	if err != nil {
-		return v, in, nil, err
+		return v, in, err
 	}
-	questions, err := m.collaborationQuestionsLocked(id, j, state)
+	questions, err := m.collaborationQuestionsLocked(id, facts.journal, state)
 	if err != nil {
-		return v, in, nil, err
+		return v, in, err
 	}
 	v.questions = questions
 	for _, q := range questions {
 		in.Questions = append(in.Questions, collaboration.ProgressQuestion{AssignmentID: q.AssignmentID, Owner: q.QuestionOwner, ObjectRef: q.ObjectRef, UnitRef: q.UnitRef, ID: q.Question.Ref, Seq: q.Question.Seq, Answered: len(q.Question.Answers) > 0})
 	}
+	return v, in, nil
+}
+
+func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, *service, error) {
+	v, in, err := m.localCollaborationProgressLocked(id)
+	if err != nil {
+		return v, in, nil, err
+	}
+	v.addExecutions(in.Executions)
+	for _, t := range in.Scope.Tasks {
+		if slices.Contains(in.Definition.Tasks, t.Ref) {
+			v.Tasks = append(v.Tasks, m.collaborationTaskProjection(t))
+		}
+	}
+	in.LeadToolReason = m.collaborationLeadToolReasonLocked(in.Definition)
 	svc, _ := m.runtimeServiceLocked(id)
-	if svc != nil && !control.Paused && !control.Ended {
+	if svc != nil && !in.Paused && !in.Ended {
 		for i, e := range in.Executions {
 			f := e.FinishReceipts[e.FinishID]
 			pendingReview := len(e.CodeReviews) > 0 && e.CodeReviews[len(e.CodeReviews)-1].State == "pending"
 			if e.PendingID != "" || pendingReview || (f.NativeStarted && !f.Done && !f.Superseded) {
-				if r := svc.collaborationExecution(e.Assignment.ID); r != nil && !slices.Contains(control.Stopped, e.Assignment.Task) {
+				if r := svc.collaborationExecution(e.Assignment.ID); r != nil && !slices.Contains(in.Stopped, e.Assignment.Task) {
 					in.Executions[i] = r.ForDisplay(e)
 				}
 			}

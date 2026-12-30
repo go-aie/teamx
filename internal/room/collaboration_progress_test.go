@@ -80,7 +80,7 @@ func TestCollaborationProgressEightTasksReadOnly(t *testing.T) {
 	close(done)
 	m.collaborationDispatchers = map[RoomIdentity]*collaborationDispatcher{room.RoomIdentity: {observation: observation, cancel: func() {}, done: done}}
 	m.mu.Unlock()
-	// Original files and native read logs are unchanged by either projection.
+	// Original files and native read logs are unchanged by all projections.
 	paths := []string{m.toolBindingsPath(room.RoomIdentity), m.collaborationJournalPath(room.RoomIdentity), m.collaborationExecutionPath(room.RoomIdentity, current.ID), filepath.Join(dir, "queries")}
 	before := map[string][]byte{}
 	for _, path := range paths {
@@ -126,6 +126,56 @@ func TestCollaborationProgressEightTasksReadOnly(t *testing.T) {
 	p := ui.Progress.Tasks[1]
 	if p.AssignmentID != current.ID || p.Attempt != 2 || p.RuntimeState != "unknown" || p.Next.Action != "configure_lead_tool" || p.Delivery.RepeatsAssignmentID != old.ID || p.History[0].Error != "execution_error" || !p.Native.Claimed || p.Native.Checkpoint.Commit != delivery.Commit {
 		t.Fatalf("wrong current/history split: %+v", p)
+	}
+	shared, err := m.readSharedTaskFacts(room.RoomIdentity, observation.ObservedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := shared.preview("live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel := preview.Panel
+	if !reflect.DeepEqual(panel.Counts, ui.Progress.Counts) || panel.Total != ui.Progress.Total ||
+		panel.Tasks[1].Assignee == "" || panel.Tasks[1].Assignee == current.Worker.AgentID ||
+		panel.Tasks[1].Delivery == nil || !panel.Tasks[1].Delivery.VersionVerified ||
+		!reflect.DeepEqual(panel.Tasks[2].BlockedBy, []int{2}) {
+		t.Fatalf("shared progress disagrees with saved facts: %+v", panel)
+	}
+	wire, err := json.Marshal(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"fixture/repo", "same-commit", "author test log", "historical_failure", "native_id", "checkpoint", "claim_ref", current.ID, current.Worker.MembershipID} {
+		if bytes.Contains(wire, []byte(private)) {
+			t.Fatalf("shared preview exposed %q", private)
+		}
+	}
+	if _, err := m.readSharedTaskFacts(scope.Source, observation.ObservedAt); err != ErrIdentity {
+		t.Fatal("source conversation obtained task facts", err)
+	}
+	// A closed Room after restart has no dispatcher cache. A live reader
+	// can use the confirmed text and saved delivery without starting one.
+	m.mu.Lock()
+	loop := m.collaborationDispatchers[room.RoomIdentity]
+	delete(m.collaborationDispatchers, room.RoomIdentity)
+	m.mu.Unlock()
+	cold, err := m.readSharedTaskFacts(room.RoomIdentity, observation.ObservedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable, err := cold.livePanel(preview.live)
+	if err != nil || !unavailable.Stale || !unavailable.ObservedAt.IsZero() ||
+		unavailable.Unclassified != len(preview.live) || unavailable.Total != 0 ||
+		unavailable.Tasks[1].Delivery == nil || unavailable.Tasks[1].Stage != "unknown" {
+		t.Fatal("missing observation lost known facts or claimed progress", unavailable, err)
+	}
+	m.mu.Lock()
+	started := m.collaborationDispatchers[room.RoomIdentity] != nil
+	m.collaborationDispatchers[room.RoomIdentity] = loop
+	m.mu.Unlock()
+	if started {
+		t.Fatal("shared read started a dispatcher")
 	}
 	// Runtime inspection times are independent, as are real source/owner versions.
 	for i := range ui.Progress.Tasks {

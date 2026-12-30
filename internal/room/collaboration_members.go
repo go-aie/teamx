@@ -196,54 +196,64 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 }
 
 func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationView, error) {
-	view, _, err := m.readCollaborationFactsLocked(id)
+	view, facts, err := m.readCollaborationFactsLocked(id)
+	view.addExecutions(facts.runs)
 	return view, err
 }
 
-func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborationView, []collaboration.Execution, error) {
-	var runs []collaboration.Execution
-	req := collaborationMemberRequest{RoomIdentity: id}
-	e, err := m.workspaceRoom(req.RoomIdentity)
+func (v *collaborationView) addExecutions(runs []collaboration.Execution) {
+	for _, run := range runs {
+		v.Executions = append(v.Executions, run.View())
+	}
+}
+
+// Reuse the same journal and control records for progress and question
+// matching. Only callers presenting execution history need full run views.
+type collaborationFacts struct {
+	journal collaborationJournal
+	control collaborationControl
+	runs    []collaboration.Execution
+}
+
+func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborationView, collaborationFacts, error) {
+	var facts collaborationFacts
+	e, err := m.workspaceRoom(id)
 	if err != nil || !e.Selection.Collaboration {
-		return collaborationView{}, nil, ErrIdentity
+		return collaborationView{}, facts, ErrIdentity
 	}
-	j, err := m.loadCollaborationJournal(req.RoomIdentity)
-	if err == nil && !m.roomBusyLocked(req.RoomIdentity) {
-		err = m.checkCollaborationJournalRead(e, j, true)
+	facts.journal, err = m.loadCollaborationJournal(id)
+	if err == nil && !m.roomBusyLocked(id) {
+		err = m.checkCollaborationJournalRead(e, facts.journal, true)
 	}
-	view := j.view()
-	if d := m.collaborationDispatchers[req.RoomIdentity]; d != nil {
+	view := facts.journal.view()
+	if d := m.collaborationDispatchers[id]; d != nil {
 		view.Dispatch = &collaborationDispatchView{ObservedAt: d.ObservedAt, Error: d.Error}
 	}
-	if err == nil {
-		for _, a := range j.Assignments {
-			run, e := m.loadCollaborationExecution(req.RoomIdentity, a.ID)
-			if e == nil {
-				view.Executions = append(view.Executions, run.View())
-				runs = append(runs, run)
-			} else if !errors.Is(e, os.ErrNotExist) {
-				err = e
-				break
-			}
-		}
+	if err != nil {
+		return view, facts, err
 	}
-	if err == nil {
-		var c managedRoomConfig
-		err = readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes)
-		if err == nil && c.Collaboration != nil {
-			definition := c.Collaboration.Definition
-			view.Scope = &definition
-			view.MaxParallelWorkers = definition.MaxParallelWorkers
-			control, controlErr := m.loadCollaborationControl(req.RoomIdentity)
-			if controlErr != nil {
-				return view, runs, controlErr
-			}
-			if control.MaxParallelWorkers != 0 {
-				view.MaxParallelWorkers = control.MaxParallelWorkers
-			}
+	for _, a := range facts.journal.Assignments {
+		run, err := m.loadCollaborationExecution(id, a.ID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return view, facts, err
+		}
+		facts.runs = append(facts.runs, run)
 	}
-	return view, runs, err
+	var c managedRoomConfig
+	err = readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes)
+	if err != nil || c.Collaboration == nil {
+		return view, facts, err
+	}
+	view.Scope = &c.Collaboration.Definition
+	view.MaxParallelWorkers = view.Scope.MaxParallelWorkers
+	facts.control, err = m.loadCollaborationControl(id)
+	if err == nil && facts.control.MaxParallelWorkers != 0 {
+		view.MaxParallelWorkers = facts.control.MaxParallelWorkers
+	}
+	return view, facts, err
 }
 
 // reserve/save runs under the catalog gate; physical cleanup and preparation do

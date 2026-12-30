@@ -1,0 +1,71 @@
+{
+  "version": "fa914a5e6d67b0a23d316be3bb4c92892700e985968b21843a300f2b7c5421a5",
+  "observed_at": "2026-12-30T06:00:00Z",
+  "stale": false,
+  "unclassified": 0,
+  "total": 2,
+  "cancelled": 1,
+  "counts": {
+    "awaiting_acceptance": 1,
+    "waiting_dependencies": 1
+  },
+  "tasks": [
+    {
+      "title": "改进导出体验",
+      "number": 1,
+      "stage": "container"
+    },
+    {
+      "title": "生成报表",
+      "body": "支持按月导出。",
+      "acceptance": "空月份也要包含表头。",
+      "number": 2,
+      "parent": 1,
+      "assignee": "开发者",
+      "stage": "awaiting_acceptance",
+      "blockers": [
+        "waiting_answer"
+      ],
+      "delivery": {
+        "acceptance": "pending"
+      }
+    },
+    {
+      "title": "检查导出结果",
+      "number": 3,
+      "parent": 1,
+      "depends_on": [
+        2
+      ],
+      "blocked_by": [
+        2
+      ],
+      "stage": "waiting_dependencies",
+      "blockers": [
+        "dependency"
+      ]
+    },
+    {
+      "title": "邮件通知",
+      "number": 4,
+      "parent": 1,
+      "stage": "cancelled"
+    },
+    {
+      "title": "最终集成与验证",
+      "number": 5,
+      "integration": true,
+      "parent": 1,
+      "depends_on": [
+        3
+      ],
+      "blocked_by": [
+        3
+      ],
+      "stage": "waiting_dependencies",
+      "blockers": [
+        "dependency"
+      ]
+    }
+  ]
+}
