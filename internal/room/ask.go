@@ -190,7 +190,7 @@ func (s *service) serveAsk(w http.ResponseWriter, r *http.Request, input *inputM
 	v := askView{MemberIdentity: id, askQuestion: q, OperationID: "ask." + op, SourceSeq: source.Seq, SourceAuthor: source.Author, CreatedAt: time.Now().UTC()}
 	if q.Kind == "credential" {
 		if !room.IsDirect || input.credentials == nil {
-			writeAPIError(w, invalidField("credential", "credential requests require a supported direct conversation"))
+			writeAPIError(w, invalidField("credential", "this conversation or backend does not support credential requests; never request a secret in chat"))
 			return
 		}
 		info, err := input.credentials.Credential(r.Context(), q.Credential, "")

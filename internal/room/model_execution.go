@@ -231,7 +231,7 @@ func (e *modelExecution) target(id MemberIdentity, selection modelSelection, ver
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
-	return newModelSessionSnapshot(e.Catalog.Version, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, profile, entry, runtime)
+	return newModelSessionSnapshot(e.Catalog.Version, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, profile, entry, runtime, e.Validations[entry.ID].Result.Web)
 }
 
 // The caller holds e.mu across the catalog, receipt and prepared runtime reads.

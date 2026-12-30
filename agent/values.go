@@ -31,6 +31,13 @@ type ModelConfig struct {
 	// Image input is supported only by the OpenAI Completions adapter.
 	InputModalities []string    `json:"input_modalities,omitempty" toml:"input_modalities"`
 	Compat          ModelCompat `json:"compat,omitzero" toml:"compat"`
+	// Verified optional services frozen with the model for this session.
+	WebTools WebTools `json:"web_tools,omitzero" toml:"-"`
+}
+
+type WebTools struct {
+	Search bool `json:"search"`
+	Fetch  bool `json:"fetch"`
 }
 
 // ModelCompat contains explicit wire dialect choices for this exact model.

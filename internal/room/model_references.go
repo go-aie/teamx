@@ -111,7 +111,7 @@ func (c *modelController) prepareLocked(ctx context.Context, op *modelChangeOper
 		runtime, err := m.config.models.projectValidation(profile, entry, receipt)
 		var target modelSessionSnapshot
 		if err == nil {
-			target, err = newModelSessionSnapshot(next.Version, memberModelReference{ref.MemberIdentity, selection, version}, profile, entry, runtime)
+			target, err = newModelSessionSnapshot(next.Version, memberModelReference{ref.MemberIdentity, selection, version}, profile, entry, runtime, receipt.Result.Web)
 		}
 		if (receiptErr != nil || err != nil) && !changed && receipt.ExecutionRuntime == nil && (receiptErr == nil || errors.Is(receiptErr, os.ErrNotExist)) {
 			// A binding-only change can keep a migrated, normally restorable
@@ -296,7 +296,7 @@ func (c *modelController) changeSelection(ctx context.Context, op *modelChangeOp
 		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup {
 			return ErrInvalid
 		}
-		if err := saveModelValidation(c.service.credentials.dir, probedModelValidation(entry, receipt)); err != nil {
+		if err := c.service.saveProbe(entry, &entry, receipt); err != nil {
 			return err
 		}
 	}

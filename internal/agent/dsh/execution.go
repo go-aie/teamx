@@ -80,11 +80,7 @@ func selectedExecution(opts Options) agent.ExecutionFactory {
 	return nativeExecution{inspect: opts.inspect}
 }
 func executionRequest(opts Options, args []string) agent.ExecutionRequest {
-	var host string
-	if opts.credentialBridge && sandboxCredentials(opts) && (len(args) == 0 || args[len(args)-1] != "--version") {
-		host = searchHost
-	}
-	return agent.ExecutionRequest{CredentialHost: host, BinaryPath: opts.BinaryPath, Args: args, Workspace: opts.Workspace,
+	return agent.ExecutionRequest{BinaryPath: opts.BinaryPath, Args: args, Workspace: opts.Workspace,
 		StateDir: opts.StateDir, Environment: environment(opts), Binding: opts.ExecutionBinding, Endpoints: executionEndpoints(opts), EnvironmentKeys: []string{opts.Model.APIKeyEnv}}
 }
 func executionIdentity(opts Options, policy bool) (*agent.ExecutionIdentity, error) {

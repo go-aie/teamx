@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,7 +198,7 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	if err := CheckResume(opts.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	// Preflight must leave both generations of the old defaults untouched.
+	// Preflight must leave all earlier profiles untouched, including the profile without compaction.
 	home := filepath.Join(opts.StateDir, "home")
 	path := filepath.Join(home, "cordis.patch.yml")
 	current, err := os.ReadFile(path)
@@ -206,7 +207,7 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	}
 	old := s.opts
 	old.Model.ContextWindow, old.Model.MaxTokens = 65536, 4096
-	for _, saved := range [][]map[string]any{baseProfile(old), profile(old)} {
+	for _, saved := range [][]map[string]any{baseProfile(old), modelProfile(old)} {
 		if err := atomicJSON(home, "cordis.patch.yml", saved); err != nil {
 			t.Fatal(err)
 		}
@@ -244,6 +245,50 @@ func TestNormalResumeKeepsMemoryAndRefreshesEnvironment(t *testing.T) {
 	}
 	if _, err := Resume(context.Background(), opts); !errors.Is(err, ErrLocked) {
 		t.Fatal(err)
+	}
+}
+
+func TestResumeRetiresNativeSearchCredential(t *testing.T) {
+	opts := fixtureOptions(t)
+	opts.Model.APIKeyEnv = "OPENAI_API_KEY"
+	opts.Credential = &Credential{Ref: "model", Value: "fixture"}
+	opts.InputBridge = true
+	original := openFixture(t, opts)
+	if err := original.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dir := original.opts.StateDir
+	home := filepath.Join(dir, "home")
+	ref, err := recoveryReference(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref.CredentialBridge = true
+	if err := atomicJSON(dir, "backend.json", ref); err != nil {
+		t.Fatal(err)
+	}
+	old := slices.Insert(modelProfile(original.opts), 3,
+		map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(dir), "member-credentials.yaml")}},
+		map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(home, "credential_bridge.mjs")}}},
+	)
+	if err := atomicJSON(home, "cordis.patch.yml", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckResumeConfig(opts); err != nil {
+		t.Fatal(err)
+	}
+	session, err := Resume(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "cordis.patch.yml"))
+	if err != nil || session.id != original.id || session.reference.CredentialBridge ||
+		bytes.Contains(data, []byte("credential_bridge")) || bytes.Contains(data, []byte("member-credentials")) ||
+		bytes.Contains(data, []byte("web-deepseek-api")) {
+		t.Fatal("unexpected restored session or web configuration", err)
 	}
 }
 

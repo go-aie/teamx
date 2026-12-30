@@ -26,7 +26,6 @@ type turn struct {
 }
 
 type Session struct {
-	credentials    *credentialPipe
 	privateSecrets atomic.Pointer[[]string]
 	opts           Options
 	lock           *os.File
@@ -139,20 +138,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		}
 	}
 	req := executionRequest(opts, append(append([]string(nil), opts.BinaryArgs...), "--profile", "acp"))
-	if opts.credentialBridge {
-		if req.CredentialHost != "" {
-			s.credentials, req.Files, err = openCredentialSocket()
-		} else {
-			s.credentials, req.Files, err = openCredentialPipe()
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
 	s.process, err = selectedExecution(opts).Start(ctx, req, s.disable)
-	for _, f := range req.Files {
-		_ = f.Close()
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -181,16 +167,6 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 	}
 	if init.ProtocolVersion != 1 || len(init.AuthMethods) != 0 {
 		return nil, errors.New("unsupported ACP version or authentication requirement")
-	}
-	if req.CredentialHost != "" {
-		stage = "member credential setup"
-		value, err := readSearchKey(opts.StateDir)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.exchangeCredential(handshakeCtx, value); err != nil {
-			return nil, err
-		}
 	}
 	s.supportsImage = init.AgentCapabilities.PromptCapabilities.Image
 	if len(opts.MCPServers) > 0 && !init.AgentCapabilities.MCPCapabilities.HTTP {
@@ -309,7 +285,7 @@ func open(ctx context.Context, opts Options, resume bool) (openedSession *Sessio
 		artifact = identity
 		artifact.Version = version
 	}
-	ref = reference{CredentialBridge: opts.credentialBridge, Boot: launchBoot(opts), Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
+	ref = reference{Boot: launchBoot(opts), Version: 1, Artifact: artifact, BinaryPath: opts.BinaryPath, BinaryArgs: opts.BinaryArgs, BinarySHA256: hash, AgentInfo: init.AgentInfo, Workspace: opts.Workspace, SessionID: s.id, ConfigSHA256: configDigest(opts), Execution: execution, ScriptSHA256: scripts}
 	if err := atomicJSON(opts.StateDir, "backend.json", ref); err != nil {
 		return nil, err
 	}
@@ -599,9 +575,6 @@ func (s *Session) startCleanup() {
 		s.mu.Unlock()
 		go func() {
 			<-s.openDone
-			if s.credentials != nil {
-				s.credentials.close()
-			}
 			if active != nil {
 				<-active.done
 			}

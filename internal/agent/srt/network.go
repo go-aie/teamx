@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -80,22 +79,7 @@ func (n NetworkConfig) apply(p *policy) {
 	}
 }
 
-// SupportsCredentialChannel does not grant connectivity. Check the deployment's
-// extra web policy, never the set of registered model and callback endpoints.
-func (f *Factory) SupportsCredentialChannel(host string) bool {
-	return domainName.MatchString(host) && (f.network.Policy == "public" ||
-		f.network.Policy == "allowlist" && slices.Contains(f.network.AllowedDomains, host))
-}
-
-// The supervisor consumes its own config on fd 3. Only opted-in sessions
-// map the private socket on fd 4 to fd 3 in the child. Keep both older
-// supervisors unchanged so frozen sessions retain their exact identities.
-var credentialSupervisor = strings.Replace(networkSupervisor, "stdio: 'inherit'", "stdio: ['inherit', 'inherit', 'inherit', 4]", 1)
-
 func (p policy) supervisor() string {
-	if p.credentialHost != "" {
-		return credentialSupervisor
-	}
 	if p.web {
 		return networkSupervisor
 	}

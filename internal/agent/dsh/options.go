@@ -64,7 +64,6 @@ func CleanupSettled(err error) bool {
 type Artifact = agent.Artifact
 
 type Options struct {
-	credentialBridge bool
 	Execution        agent.ExecutionFactory `json:"-"`
 	ExecutionBinding agent.ExecutionBinding `json:"-"`
 	// InputBridge binds each framework tool invocation to an immutable Room turn.
@@ -468,6 +467,13 @@ func validate(opts Options) (Options, error) {
 	return opts, nil
 }
 
+func (m ModelConfig) webBaseURL() string {
+	if m.Protocol != "openai-completions" || m.BaseURL == "" {
+		return ""
+	}
+	return strings.TrimRight(m.BaseURL, "/") + "/tools"
+}
+
 func environment(opts Options) []string {
 	env := map[string]string{}
 	inherited := opts.Environment
@@ -477,6 +483,9 @@ func environment(opts Options) []string {
 	for _, item := range inherited {
 		name, value, _ := strings.Cut(item, "=")
 		if opts.probe != nil && !probeAmbientEnv(name) {
+			continue
+		}
+		if name == "DEEPSEEK_API_KEY" && opts.Model.WebTools.Search && opts.Model.webBaseURL() != "" && name != opts.Model.APIKeyEnv {
 			continue
 		}
 		if !strings.HasPrefix(name, "DSH_") && name != "DEEPSEEK_BASE_URL" && !privateAccessEnv(name) {

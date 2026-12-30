@@ -35,6 +35,14 @@ func TestProbeManagedRuntime(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
+		switch r.URL.Path {
+		case "/v1/tools/search":
+			fmt.Fprint(w, `{"results":[]}`)
+			return
+		case "/v1/tools/fetch":
+			fmt.Fprint(w, `{"content":"Example Domain"}`)
+			return
+		}
 		var req struct {
 			Model string `json:"model"`
 			Tools []struct {
@@ -94,7 +102,7 @@ func TestProbeManagedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%+v: %v", result, err)
 	}
-	if !result.Text || !result.ToolRoundTrip || !result.Cleanup || requests.Load() != 3 {
+	if result.Web.Enabled() != (agent.WebTools{Search: true, Fetch: true}) || !result.Text || !result.ToolRoundTrip || !result.Cleanup || requests.Load() != 3 {
 		t.Fatalf("%+v requests=%d", result, requests.Load())
 	}
 }
@@ -156,6 +164,10 @@ func TestProbeManagedRuntimeRetries(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var requests, successes, failures atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/chat/completions" {
+					w.WriteHeader(404)
+					return
+				}
 				requests.Add(1)
 				if r.Header.Get("Authorization") != "Bearer managed-key" {
 					t.Error("bound credential not used")

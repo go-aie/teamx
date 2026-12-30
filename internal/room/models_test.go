@@ -424,12 +424,49 @@ func TestModelServiceRepairsMissingValidationWithoutChangingExecution(t *testing
 	}
 }
 
+func TestModelWebValidationRefreshIsScopedToEndpointAndKey(t *testing.T) {
+	service, _, _ := modelTestService(t)
+	web := dsh.WebProbe{Search: new(true), Fetch: new(true)}
+	service.probe = func(ctx context.Context, o dsh.Options) (dsh.ProbeResult, error) {
+		r, err := successfulModelProbe(ctx, o)
+		r.Web = web
+		return r, err
+	}
+	entry := modelTestEntry("A")
+	save := func(key string, search, fetch bool) {
+		t.Helper()
+		catalog, err := service.save(t.Context(), modelSave{Entry: entry, APIKey: key, ExpectedVersion: service.snapshot().Version, beforeCommit: func(modelCatalog, modelCatalog) error { return nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry = catalog.Entries[0]
+		var receipt modelValidation
+		path := filepath.Join(filepath.Dir(service.credentials.dir), "model-validations", entry.executionDigest()+".json")
+		if err := readSnapshot(path, &receipt, maxPrivateFileBytes); err != nil {
+			t.Fatal(err)
+		}
+		got := receipt.Result.Web.Enabled()
+		if got.Search != search || got.Fetch != fetch {
+			t.Fatal("unexpected gateway capabilities", got)
+		}
+	}
+	save("first", true, true)
+	web = dsh.WebProbe{Fetch: new(false)}
+	save("", true, false)
+	entry.BaseURL += "/another"
+	web = dsh.WebProbe{Fetch: new(true)}
+	save("", false, true)
+	web = dsh.WebProbe{}
+	save("second", false, false)
+}
+
 func TestModelSessionSnapshotBindsCompleteValidatedTarget(t *testing.T) {
 	catalog := modelTestCatalog()
 	entry := catalog.Entries[0]
 	id := MemberIdentity{RoomIdentity: RoomIdentity{RoomID: "room", RoomInstance: "instance"}, AgentID: "agent", MembershipID: "member"}
 	ref := memberModelReference{MemberIdentity: id, Selection: modelSelection{Mode: "default"}, Version: 1}
 	result, _ := successfulModelProbe(context.Background(), dsh.Options{BinaryPath: "/fixture-dsh"})
+	result.Web.Search = new(true)
 	validation := modelValidation{EntryID: entry.ID, Revision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Result: result}
 	profile := dshProfile{BinaryPath: "/fixture-dsh", Workspace: t.TempDir(), Instructions: "role"}
 	execution := &modelExecution{Catalog: catalog, Validations: map[string]modelValidation{entry.ID: validation}, prepared: map[string]preparedModelRuntime{modelProfileKey(profile): {identity: result.Identity}}}
@@ -437,7 +474,7 @@ func TestModelSessionSnapshotBindsCompleteValidatedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.EntryID != "A" || snapshot.Selection.Mode != "default" || snapshot.Profile.Model.ModelID != "A" || snapshot.CredentialRef != entry.CredentialRef {
+	if !snapshot.Profile.Model.WebTools.Search || snapshot.Profile.Model.WebTools.Fetch || snapshot.EntryID != "A" || snapshot.Selection.Mode != "default" || snapshot.Profile.Model.ModelID != "A" || snapshot.CredentialRef != entry.CredentialRef {
 		t.Fatal(snapshot)
 	}
 	changed := catalog.clone()

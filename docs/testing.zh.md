@@ -129,7 +129,7 @@ JSON 中测试的 `pass` / `fail` 事件包含 `Elapsed`。串行父测试通常
 
 群聊、CLI 和安全升级／重启使用同目录的 `service.mjs group|cli|upgrade NEW_OUTPUT_DIRECTORY`；真实群聊追加 `--real-model` 并提供已有默认模型配置。入口保存编译闭包、安装摘要和日志。最终安装产物和 Linux SRT 需另行验证。
 
-Linux SRT 私信搜索凭据可用 `go test -tags=e2e ./internal/agent/srt -run '^TestInstalledMemberSearchCredential$' -count=1` 验证。将 `TEAMX_SRT_CREDENTIAL_RELEASE` 指向已安装的物理发布目录，以符合 SRT 要求的普通用户运行测试进程。用例使用本地模拟模型和虚构密钥，检查同回合工具刷新、沙箱隔离、会话恢复和轮换。它直接调用成员的凭据接口，未经过浏览器填卡，也不请求真实搜索服务。
+Linux SRT 下的 DSH 网关工具可用 `go test -tags=e2e ./internal/agent/srt -run '^TestInstalledGatewayWebTools$' -count=1` 验证。将 `TEAMX_SRT_WEB_RELEASE` 指向已安装的物理发布目录，使用符合 SRT 要求的普通用户，清空进程能力及其边界集并启用 `no_new_privs`。用例在受限网络下通过真实 DSH 调用本机模拟网关，验证自动识别、搜索、会话恢复、网页抓取和共用模型密钥，并检查恢复时不会重复探测。不会向真实服务发送请求。
 
 执行归属的组件回归和微基准位于 `internal/agent/dsh`。真实 native／SRT 工具、后台 job、内部子任务及故障关闭使用 `internal/agent/srt` 的 `TestLinuxExecutionBoundaries`，需 `e2e && linux`、显式 `TEAMX_EXECUTION_BOUNDARIES=1`、普通 UID 和独立锁定运行时，不调用真实模型。两 Session 的扫描配对测量由 `scripts/execution_observation_compare.py` 显式运行，不进入日常测试。
 

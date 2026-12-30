@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
@@ -189,7 +190,8 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	if input.MakeDefault || next.Default == "" {
 		next.Default = entry.ID
 	}
-	if reflect.DeepEqual(next, current) && input.beforeCommit == nil {
+	unchanged := reflect.DeepEqual(next, current)
+	if unchanged && input.beforeCommit == nil {
 		var receipt modelValidation
 		path := filepath.Join(filepath.Dir(s.credentials.dir), "model-validations", entry.executionDigest()+".json")
 		receiptErr := readSnapshot(path, &receipt, maxPrivateFileBytes)
@@ -231,7 +233,10 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		after, afterErr := next.resolve(modelSelection{Mode: "default"})
 		defaultExecutionChanged = err != nil || afterErr != nil || !before.sameExecution(after)
 	}
-	if executionChanged || defaultExecutionChanged {
+	// An explicit "validate and save" without edits can refresh an old
+	// gateway receipt. A display-name edit alone needs no network request.
+	refresh := unchanged && input.beforeCommit != nil && !input.MakeDefault && entry.Protocol == "openai-completions"
+	if executionChanged || defaultExecutionChanged || refresh {
 		key, err := s.credentials.get(entry.CredentialRef)
 		if err != nil {
 			return current, err
@@ -265,8 +270,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		}
 		// A private receipt is for diagnosis; it is never authority to skip a probe
 		// in a later operation. Its identity includes the exact credential version.
-		record := probedModelValidation(entry, receipt)
-		if err := saveModelValidation(s.credentials.dir, record); err != nil {
+		if err := s.saveProbe(entry, old, receipt); err != nil {
 			return current, err
 		}
 	}
@@ -438,6 +442,26 @@ func (r modelValidation) executionRuntime() (dsh.RuntimeIdentity, error) {
 
 func modelValidationMatches(entry modelEntry, receipt modelValidation) bool {
 	return receipt.ExecutionDigest == entry.executionDigest() && receipt.CredentialRef == entry.CredentialRef && receipt.Result.Text && receipt.Result.ToolRoundTrip && receipt.Result.Cleanup && receipt.Result.Identity.Version != "" && receipt.Result.Identity.Agent != (dsh.Artifact{})
+}
+
+// Keep a confirmed capability through a timeout or a rate limit, only for
+// the same endpoint and immutable key. A definite rejection clears it.
+func (s *modelService) saveProbe(entry modelEntry, old *modelEntry, result dsh.ProbeResult) error {
+	if old != nil && entry.Protocol == "openai-completions" && old.Protocol == entry.Protocol &&
+		old.CredentialRef == entry.CredentialRef && strings.TrimRight(old.BaseURL, "/") == strings.TrimRight(entry.BaseURL, "/") &&
+		(result.Web.Search == nil || result.Web.Fetch == nil) {
+		var prior modelValidation
+		path := filepath.Join(filepath.Dir(s.credentials.dir), "model-validations", old.executionDigest()+".json")
+		if readSnapshot(path, &prior, maxPrivateFileBytes) == nil && modelValidationMatches(*old, prior) {
+			if result.Web.Search == nil {
+				result.Web.Search = prior.Result.Web.Search
+			}
+			if result.Web.Fetch == nil {
+				result.Web.Fetch = prior.Result.Web.Fetch
+			}
+		}
+	}
+	return saveModelValidation(s.credentials.dir, probedModelValidation(entry, result))
 }
 
 func saveModelValidation(dir string, record modelValidation) error {

@@ -438,8 +438,6 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		component.BinaryPath, component.Workspace = p.BinaryPath, p.Workspace
 	}
 	if !b.runner.usesRoomPage() {
-		// Direct gates local credentials and is not part of a persisted Worker binding.
-		component.ExecutionBinding.Direct = b.isDirect
 		component.Execution, component.Environment = b.execution, b.environment
 		component.BinaryArgs, component.Artifact, component.Model = p.BinaryArgs, p.Artifact, p.Model.Clone()
 	}

@@ -52,3 +52,43 @@ assert.equal(requests, 4 * (retries + 1));
 		t.Fatalf("probe contract: %v\n%s", err, output)
 	}
 }
+
+func TestProbeChecksWebIndependentlyWithoutChangingReceipt(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required for the probe plugin contract")
+	}
+	const script = `
+import assert from 'node:assert/strict';
+import {readFile, unlink} from 'node:fs/promises';
+import {apply} from './probe_tool.mjs';
+process.chdir(process.argv[1]);
+process.env.TEST_MODEL_KEY = 'fixture';
+const config = {webBaseURL:'https://gateway.invalid/v1/tools', apiKeyEnv:'TEST_MODEL_KEY', receipt:'receipt'};
+for (const [search, fetch, expected] of [
+  [Response.json({results:[]}), new Response('', {status:404}), {search:true,fetch:false}],
+  [Response.json({results:[{}]}), Response.json({content:'ok'}), {search:false,fetch:true}],
+  [new Response('', {status:429}), new Response('', {status:503}), {search:null,fetch:null}],
+  [new Response('<html>'), Response.redirect('https://other.invalid'), {search:false,fetch:false}],
+]) {
+  let execute;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push([url, options.method, options.redirect, options.headers.Authorization]);
+    return url.endsWith('/search') ? search : fetch;
+  };
+  const tools = {restrict(){}, register(tool){execute = tool.execute}, getAll(){return [{name:'teamx_probe'}]}};
+  apply({provide(){},on(name,fn){if (name === 'agent/created') fn({agent:{ctx:{tools}}})}}, config);
+  assert.equal(await execute(), 'receipt');
+  assert.deepEqual(requests, ['/search','/fetch'].map(path=>[config.webBaseURL+path,'POST','manual','Bearer fixture']));
+  assert.deepEqual(JSON.parse(await readFile('web.json')), expected);
+  await unlink('web.json');
+}
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, "--input-type=module", "-e", script, t.TempDir())
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("web probe contract: %v\n%s", err, output)
+	}
+}

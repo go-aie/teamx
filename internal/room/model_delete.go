@@ -136,7 +136,7 @@ func (c *modelController) deleteModel(ctx context.Context, op *modelChangeOperat
 		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup || receipt.Identity.Version == "" || receipt.Identity.Agent == (dsh.Artifact{}) {
 			return ErrInvalid
 		}
-		if err := saveModelValidation(c.service.credentials.dir, probedModelValidation(replacement, receipt)); err != nil {
+		if err := c.service.saveProbe(replacement, &replacement, receipt); err != nil {
 			return err
 		}
 		if next.Default == entry.ID {

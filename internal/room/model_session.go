@@ -205,7 +205,7 @@ func (b dshBackend) switchModel(opts SessionOptions, from, to string, target mod
 	return installed, nil
 }
 
-func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, profile dshProfile, entry modelEntry, runtime dsh.RuntimeIdentity) (modelSessionSnapshot, error) {
+func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, profile dshProfile, entry modelEntry, runtime dsh.RuntimeIdentity, web dsh.WebProbe) (modelSessionSnapshot, error) {
 	if ref.Version == 0 || validateMemberHeader(formatVersion, ref.MemberIdentity) != nil {
 		return modelSessionSnapshot{}, ErrIdentity
 	}
@@ -223,6 +223,7 @@ func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, pr
 	}
 	profile.managedModel = false // execution snapshots must round-trip through JSON
 	profile.Model = entry.materialize()
+	profile.Model.WebTools = web.Enabled()
 	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: "session.json.dsh", Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalogVersion, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: runtime, Profile: profile}
 	if err := snapshot.validate(ref.MemberIdentity); err != nil {
 		return modelSessionSnapshot{}, err

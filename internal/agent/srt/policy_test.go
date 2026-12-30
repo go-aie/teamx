@@ -130,6 +130,11 @@ func TestSupervisorControlAndEnvironmentArePrivate(t *testing.T) {
 	if _, err := os.Stat(command.Files[0].Name()); !os.IsNotExist(err) {
 		t.Fatal("control file remains addressable", err)
 	}
+	extra := r
+	extra.Files = []*os.File{os.Stdin}
+	if _, err := f.launch(extra, false); err == nil {
+		t.Fatal("unexpected control channel accepted")
+	}
 	for _, name := range []string{"LD_PRELOAD", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "DSH_TEAMX_EXECUTION_PROXY"} {
 		r.EnvironmentKeys = []string{name}
 		if _, err := f.launch(r, false); err == nil {
@@ -294,70 +299,6 @@ func TestWebAccessRejectsAmbiguousGrants(t *testing.T) {
 	for _, host := range []string{"", "*", "*.example.com", "127.0.0.1", "::1", "127.1", "localhost", "a.localhost", "a.execution.invalid", "https://docs.example", "docs.example:8080", "docs.example/path", "a..example", "-a.example", "docs.example.", "K.example"} {
 		if (NetworkConfig{Policy: "allowlist", AllowedDomains: []string{host}}).Validate() == nil {
 			t.Errorf("accepted %q", host)
-		}
-	}
-}
-
-func TestPrivateCredentialChannelRequiresMemberWebGrant(t *testing.T) {
-	f, r := policyFixture(t)
-	f.verified.identity = &agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("test"))}
-	const host = "api.deepseek.com"
-	for _, tc := range []struct {
-		network NetworkConfig
-		allowed bool
-	}{
-		{NetworkConfig{Policy: "restricted"}, false},
-		{NetworkConfig{Policy: "allowlist", AllowedDomains: []string{"docs.example"}}, false},
-		{NetworkConfig{Policy: "allowlist", AllowedDomains: []string{"API.DeepSeek.com"}}, true},
-		{NetworkConfig{Policy: "public"}, true},
-	} {
-		space, err := f.WithNetwork(tc.network)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := r
-		req.Binding.Direct = true
-		before, err := space.Identify(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if old, err := space.Identify(r); err != nil || old != before {
-			t.Fatal("changed existing session identity", err)
-		}
-		req.CredentialHost = host
-		after, err := space.Identify(req)
-		if (err == nil) != tc.allowed {
-			t.Fatal(tc.network, err)
-		}
-		if !tc.allowed {
-			continue
-		}
-		if agent.CheckExecutionCompatibility(&after, &before) == nil {
-			t.Fatal("new channel missing from session identity")
-		}
-		if _, err := space.launch(req, false); err == nil {
-			t.Fatal("missing socket accepted")
-		}
-		req.Files = []*os.File{os.Stdin}
-		cmd, err := space.launch(req, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd.Files[0].Close()
-		if len(cmd.Files) != 2 || cmd.Files[1] != os.Stdin || cmd.Args[2] != credentialSupervisor {
-			t.Fatal("incorrect credential descriptor mapping")
-		}
-		for _, change := range []func(*agent.ExecutionRequest){
-			func(q *agent.ExecutionRequest) { q.Binding.Direct = false },
-			func(q *agent.ExecutionRequest) { q.Binding.Probe = true },
-			func(q *agent.ExecutionRequest) { q.Args = []string{"--version"} },
-			func(q *agent.ExecutionRequest) { q.CredentialHost = "" },
-		} {
-			invalid := req
-			change(&invalid)
-			if _, err := space.launch(invalid, false); err == nil {
-				t.Fatal("unexpected channel accepted")
-			}
 		}
 	}
 }

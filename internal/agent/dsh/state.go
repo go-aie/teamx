@@ -53,7 +53,7 @@ func launchBoot(opts Options) *hostboot.Identity {
 }
 
 type reference struct {
-	CredentialBridge bool                     `json:"credentialBridge,omitempty"`
+	CredentialBridge bool                     `json:"credentialBridge,omitempty"` // Read only for pre-gateway sessions.
 	IdleGroup        int                      `json:"idleGroup,omitempty"`
 	Boot             *hostboot.Identity       `json:"localBoot,omitempty"`
 	Execution        *agent.ExecutionIdentity `json:"execution,omitempty"`
@@ -222,10 +222,6 @@ func CheckResumeConfig(opts Options) error {
 }
 
 func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error {
-	opts.credentialBridge = ref.CredentialBridge
-	if opts.credentialBridge && !supportsCredentials(*opts) {
-		return ErrRecoveryUnsupported
-	}
 	dir := opts.StateDir
 	if opts.ResumeFrozenInstructions {
 		// Both callers hold the original directory lock. Load only this
@@ -271,10 +267,6 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 	patchName := filepath.Join("home", "cordis.patch.yml")
 	files := map[string][]byte{filepath.Join("home", "AGENTS.md"): []byte(opts.Instructions), patchName: append(patch, '\n')}
 	legacyProfile := false
-	if opts.credentialBridge {
-		name, body := credentialModule(*opts)
-		files[name] = body
-	}
 	for name, expected := range files {
 		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
@@ -285,7 +277,7 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 		if readErr == nil && bytes.Equal(data, expected) {
 			continue
 		}
-		if readErr == nil && name == patchName && matchesLegacyProfile(*opts, data) {
+		if readErr == nil && name == patchName && matchesLegacyProfile(*opts, ref.CredentialBridge, data) {
 			legacyProfile = true
 			continue
 		}
@@ -297,25 +289,42 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 	return nil
 }
 
-// Reproduce only profiles originally generated for the same saved options.
-// Both generations (with and without compaction) used the old token defaults.
-func matchesLegacyProfile(opts Options, data []byte) bool {
-	if opts.Model.Protocol != "openai-completions" {
+// Accept only an exact profile previously generated for these options. Resume
+// replaces it before launch, so a retired native plugin is never loaded.
+func matchesLegacyProfile(opts Options, bridge bool, data []byte) bool {
+	matches := func(patches []map[string]any) bool {
+		old, err := json.MarshalIndent(patches, "", "  ")
+		return err == nil && bytes.Equal(data, append(old, '\n'))
+	}
+	if bridge {
+		patches := modelProfile(opts)
+		// SRT channel sessions have a different, incompatible execution policy.
+		if _, native := selectedExecution(opts).(nativeExecution); !native || opts.Model.APIKeyEnv != "OPENAI_API_KEY" || !opts.InputBridge {
+			return false
+		}
+		i := slices.IndexFunc(patches, func(p map[string]any) bool { return p["id"] == "acp" && p["inject"] != nil })
+		if i < 0 {
+			return false
+		}
+		return matches(slices.Insert(patches, i,
+			map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(opts.StateDir), "member-credentials.yaml")}},
+			map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(opts.StateDir, "home", "credential_bridge.mjs")}}},
+		))
+	}
+	if opts.Model.WebTools != (agent.WebTools{}) {
 		return false
 	}
+	if opts.Model.Protocol != "openai-completions" {
+		return matches(modelProfile(opts))
+	}
+	// Older profiles with and without compaction used smaller token defaults.
 	if opts.Model.ContextWindow == 0 {
 		opts.Model.ContextWindow = 65536
 	}
 	if opts.Model.MaxTokens == 0 {
 		opts.Model.MaxTokens = 4096
 	}
-	for _, build := range []func(Options) []map[string]any{profile, baseProfile} {
-		old, err := json.MarshalIndent(build(opts), "", "  ")
-		if err == nil && bytes.Equal(data, append(old, '\n')) {
-			return true
-		}
-	}
-	return false
+	return matches(modelProfile(opts)) || matches(baseProfile(opts))
 }
 
 func readFrozenInstructions(dir string, limit int) (string, error) {
@@ -414,7 +423,6 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 			return nil, ref, err
 		}
 	}
-	opts.credentialBridge = supportsCredentials(*opts)
 	if err := os.WriteFile(filepath.Join(dir, "home", "AGENTS.md"), []byte(opts.Instructions), 0600); err != nil {
 		return nil, ref, err
 	}
@@ -433,12 +441,6 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 			return nil, ref, err
 		}
 	}
-	if opts.credentialBridge {
-		name, body := credentialModule(*opts)
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
-			return nil, ref, err
-		}
-	}
 	if err := atomicJSON(filepath.Join(dir, "home"), "cordis.patch.yml", profile(*opts)); err != nil {
 		return nil, ref, err
 	}
@@ -449,6 +451,37 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 const modelRequestMaxRetries = 5
 
 func profile(opts Options) []map[string]any {
+	patches := modelProfile(opts)
+	if opts.ExecutionBinding.Probe || opts.probe != nil {
+		return patches
+	}
+	m := opts.Model
+	if m.Protocol == "deepseek-messages" {
+		// Never forward a custom Messages endpoint's credential to DeepSeek.
+		switch strings.TrimRight(m.BaseURL, "/") {
+		case "", "https://api.deepseek.com/anthropic", "https://api.deepseek.com/anthropic/v1":
+			return append(patches, map[string]any{"id": "web-search-deepseek", "config": map[string]any{
+				"baseURL": "https://api.deepseek.com/anthropic/v1", "apiKeyEnv": m.APIKeyEnv,
+			}})
+		}
+	}
+	base := m.webBaseURL()
+	if base == "" || m.WebTools == (agent.WebTools{}) {
+		return patches
+	}
+	// DSH prefers its independent Search API on the teamx route.
+	config := map[string]any{}
+	if m.WebTools.Search {
+		config["searchBaseURL"], config["searchApiKeyEnv"] = base, m.APIKeyEnv
+	}
+	if m.WebTools.Fetch {
+		config["fetchBaseURL"], config["fetchApiKeyEnv"] = base, m.APIKeyEnv
+		patches = append(patches, map[string]any{"id": "web", "config": map[string]any{"fetchProvider": "deepseek-fetch-api"}})
+	}
+	return append(patches, map[string]any{"id": "web-deepseek-api", "config": config})
+}
+
+func modelProfile(opts Options) []map[string]any {
 	patches := baseProfile(opts)
 	if opts.Model.Protocol != "openai-completions" {
 		return patches
@@ -476,16 +509,6 @@ func baseProfile(opts Options) []map[string]any {
 			patches = append(patches, map[string]any{"id": id, "disabled": true})
 		}
 	}
-	if opts.credentialBridge {
-		name, _ := credentialModule(opts)
-		if sandboxCredentials(opts) {
-			// A workspace .env must not redirect the member's search key.
-			patches = append(patches, map[string]any{"id": "web-search-deepseek", "config": map[string]any{"baseURL": "https://" + searchHost + "/anthropic/v1"}})
-		} else {
-			patches = append(patches, map[string]any{"id": "credentials", "config": map[string]any{"path": filepath.Join(filepath.Dir(opts.StateDir), "member-credentials.yaml")}})
-		}
-		patches = append(patches, map[string]any{"insert": []map[string]any{{"id": "teamx-credential-bridge", "name": filepath.Join(opts.StateDir, name)}}})
-	}
 	if opts.InputBridge {
 		patches = append(patches,
 			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "teamxInputBridgeReady"}, "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
@@ -493,11 +516,15 @@ func baseProfile(opts Options) []map[string]any {
 		)
 	}
 	if opts.probe != nil {
+		config := map[string]any{"receipt": opts.probe.receipt, "maxRequests": 4 * (modelRequestMaxRetries + 1)}
+		if base := opts.Model.webBaseURL(); base != "" {
+			config["webBaseURL"], config["apiKeyEnv"] = base, opts.Model.APIKeyEnv
+		}
 		patches = append(patches,
 			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "teamxProbeReady"}, "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
 			// Four logical requests, each with the provider's initial attempt and
 			// bounded retries. The probe's time and tool-call limits still apply.
-			map[string]any{"insert": []map[string]any{{"id": "teamx-probe", "name": filepath.Join(opts.StateDir, "probe.mjs"), "config": map[string]any{"receipt": opts.probe.receipt, "maxRequests": 4 * (modelRequestMaxRetries + 1)}}}},
+			map[string]any{"insert": []map[string]any{{"id": "teamx-probe", "name": filepath.Join(opts.StateDir, "probe.mjs"), "config": config}}},
 		)
 	}
 	if opts.Model.Protocol == "deepseek-messages" {

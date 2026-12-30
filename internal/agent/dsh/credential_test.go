@@ -5,9 +5,72 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/go-aie/teamx/agent"
 )
+
+func TestGatewayWebUsesOnlyModelRouteAndCredential(t *testing.T) {
+	opts := Options{
+		Model:       ModelConfig{Protocol: "openai-completions", BaseURL: "https://gateway.example/team/v1/", APIKeyEnv: "MODEL_KEY"},
+		Environment: []string{"DEEPSEEK_API_KEY=unrelated", "MODEL_KEY=fixture"},
+	}
+	opts.Model.WebTools = agent.WebTools{Search: true, Fetch: true}
+	env := strings.Join(environment(opts), "\n")
+	if strings.Contains(env, "unrelated") || !strings.Contains(env, "MODEL_KEY=fixture") {
+		t.Fatal("gateway inherited an unrelated key or lost its model key")
+	}
+	web := func() map[string]any {
+		config := map[string]any{}
+		for _, patch := range profile(opts) {
+			if id, _ := patch["id"].(string); strings.HasPrefix(id, "web") {
+				config[id] = patch["config"]
+			}
+		}
+		return config
+	}
+	const base = "https://gateway.example/team/v1/tools"
+	want := map[string]any{
+		"web": map[string]any{"fetchProvider": "deepseek-fetch-api"},
+		"web-deepseek-api": map[string]any{
+			"searchBaseURL": base, "searchApiKeyEnv": "MODEL_KEY",
+			"fetchBaseURL": base, "fetchApiKeyEnv": "MODEL_KEY",
+		},
+	}
+	if got := web(); !reflect.DeepEqual(got, want) {
+		t.Fatal("wrong web configuration", got)
+	}
+	opts.Model.WebTools.Fetch = false
+	if got := web(); len(got) != 1 || !reflect.DeepEqual(got["web-deepseek-api"], map[string]any{"searchBaseURL": base, "searchApiKeyEnv": "MODEL_KEY"}) {
+		t.Fatal("search-only gateway changed fetch", got)
+	}
+	opts.Model.WebTools = agent.WebTools{Fetch: true}
+	if got := web(); len(got) != 2 || !reflect.DeepEqual(got["web-deepseek-api"], map[string]any{"fetchBaseURL": base, "fetchApiKeyEnv": "MODEL_KEY"}) {
+		t.Fatal("fetch-only gateway changed search", got)
+	}
+	opts.Model.WebTools = agent.WebTools{}
+	if len(web()) != 0 || !strings.Contains(strings.Join(environment(opts), "\n"), "DEEPSEEK_API_KEY=unrelated") {
+		t.Fatal("overrode DSH defaults on an ordinary third-party route")
+	}
+	opts.Model.WebTools = agent.WebTools{Search: true, Fetch: true}
+	opts.ExecutionBinding.Probe = true
+	if len(web()) != 0 {
+		t.Fatal("probe configured web tools")
+	}
+	opts.ExecutionBinding.Probe = false
+	opts.Model.Protocol = "deepseek-messages"
+	if len(web()) != 0 {
+		t.Fatal("overrode native DeepSeek providers")
+	}
+	for _, url := range []string{"", "https://api.deepseek.com/anthropic/"} {
+		opts.Model.BaseURL = url
+		if got := web(); !reflect.DeepEqual(got["web-search-deepseek"], map[string]any{"baseURL": "https://api.deepseek.com/anthropic/v1", "apiKeyEnv": "MODEL_KEY"}) {
+			t.Fatal("missing official search key binding", got)
+		}
+	}
+}
 
 func TestBoundCredentialOverridesAmbientAndRetainsRecoveryVersion(t *testing.T) {
 	for _, ambient := range []string{"", "wrong-host-key"} {
@@ -95,73 +158,5 @@ func TestProbeDiagnosticsAreClassifiedAndRedacted(t *testing.T) {
 		if diagnostic.Code != test.code || strings.Contains(err.Error(), "secret-key") {
 			t.Fatal(test.code, err)
 		}
-	}
-}
-
-func TestCredentialChannelOnlyFillsApprovedReference(t *testing.T) {
-	pipe, child, err := openCredentialPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pipe.close()
-	for _, f := range child {
-		defer f.Close()
-	}
-	session := Session{credentials: pipe}
-	for _, ref := range []string{"OPENAI_API_KEY", "UNREGISTERED"} {
-		if _, err := session.Credential(t.Context(), ref, "fixture-only"); err == nil {
-			t.Fatal("unapproved credential", ref)
-		}
-	}
-	dec := json.NewDecoder(child[0])
-	for _, tc := range []struct {
-		value, reply       string
-		configured, failed bool
-	}{
-		{"", "0", false, false}, {"fixture-only", "1", true, false}, {"", "1", true, false}, {"", "E", false, true},
-	} {
-		if _, err := child[1].WriteString(tc.reply); err != nil {
-			t.Fatal(err)
-		}
-		info, err := session.Credential(t.Context(), "DEEPSEEK_API_KEY", tc.value)
-		if (err != nil) != tc.failed || info.Configured != tc.configured || strings.Contains(info.Label+info.Purpose, "fixture-only") {
-			t.Fatal("incorrect configuration status")
-		}
-		var got string
-		if err := dec.Decode(&got); err != nil || got != tc.value {
-			t.Fatal("out of order credential request", err)
-		}
-	}
-}
-
-func TestSearchKeyFollowsOnlyItsMembership(t *testing.T) {
-	dir := t.TempDir()
-	state := filepath.Join(dir, "generation")
-	if err := saveSearchKey(state, "original"); err != nil {
-		t.Fatal(err)
-	}
-	rotated := filepath.Join(dir, "rotated")
-	if err := saveSearchKey(rotated, "replacement"); err == nil {
-		t.Fatal("overwrote existing key")
-	}
-	if got, err := readSearchKey(rotated); err != nil || got != "original" {
-		t.Fatal("lost key on rotation", err)
-	}
-	other := filepath.Join(t.TempDir(), "generation")
-	if got, err := readSearchKey(other); err != nil || got != "" {
-		t.Fatal("credential crossed membership", err)
-	}
-	path := filepath.Join(dir, searchKeyFile)
-	if err := os.Symlink(path, filepath.Join(filepath.Dir(other), searchKeyFile)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readSearchKey(other); err == nil {
-		t.Fatal("followed linked key")
-	}
-	if err := os.Chmod(path, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readSearchKey(state); err == nil {
-		t.Fatal("accepted non-private key")
 	}
 }

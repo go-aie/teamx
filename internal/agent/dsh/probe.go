@@ -5,11 +5,15 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/agent"
 )
 
 // ProbeVersion records the managed installation used for acceptance. Probe
@@ -23,7 +27,18 @@ var probeTool []byte
 
 type probeOptions struct{ receipt string }
 
+// A nil outcome means the service could not be checked conclusively.
+type WebProbe struct {
+	Search *bool `json:"search,omitempty"`
+	Fetch  *bool `json:"fetch,omitempty"`
+}
+
+func (w WebProbe) Enabled() agent.WebTools {
+	return agent.WebTools{Search: w.Search != nil && *w.Search, Fetch: w.Fetch != nil && *w.Fetch}
+}
+
 type ProbeResult struct {
+	Web           WebProbe        `json:"web,omitzero"`
 	Identity      RuntimeIdentity `json:"identity"`
 	Text          bool            `json:"text"`
 	ToolRoundTrip bool            `json:"tool_round_trip"`
@@ -192,6 +207,13 @@ func Probe(ctx context.Context, launcher Options) (result ProbeResult, err error
 		return result, &ProbeError{"tool", "round_trip_missing"}
 	}
 	result.ToolRoundTrip = true
+	if file, err := os.Open(filepath.Join(opts.Workspace, "web.json")); err == nil {
+		defer file.Close()
+		var web WebProbe
+		if json.NewDecoder(io.LimitReader(file, 128)).Decode(&web) == nil {
+			result.Web = web
+		}
+	}
 	return result, nil
 }
 

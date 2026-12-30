@@ -16,8 +16,9 @@ const askHelp = `Usage: teamx ask --confirm "Question"
 Use teamx send for open-ended questions. Wait for one card at a time, up to
 5 minutes (allow a longer shell timeout). An answered value is a boolean,
 one choice or an array of choices. Required approvals still apply.
-For credentials in direct chat, pass only the name. Never request a secret
-in chat. Only configuration status is returned.
+Only use --credential with a backend that supports the named credential
+in direct chat. DSH does not accept credential cards. Never request a
+secret in chat. Only configuration status is returned.
 
 On cancelled, respect the user's choice. On expired, stop waiting, continue
 independent work and briefly explain in chat what is missing and how to
