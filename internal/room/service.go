@@ -132,6 +132,11 @@ type apiError struct {
 	MissingIndices  []int                        `json:"missing_indices,omitempty"`
 }
 
+// Published as a pair after installation. Readers never touch actor state.
+type roomMessageBoundary struct {
+	latestSeq, clearedThrough uint64
+}
+
 type service struct {
 	asks                     askRegistry
 	isTaskRepository         func(string) bool
@@ -161,6 +166,7 @@ type service struct {
 	platformIdentities        func(context.Context, MemberIdentity) ([]platformHumanIdentity, error)
 	inputAdapters             map[notification.SourceID]notificationAdapter
 	unifiedInputs             bool
+	messageBoundary           *atomic.Pointer[roomMessageBoundary]
 	updates                   *uiUpdateHub
 	updatesDone               chan struct{}
 	updatesStop               sync.Once
@@ -341,7 +347,13 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 	}
 	info := ServiceInfo{RoomIdentity: state.RoomIdentity, ServiceEpoch: epoch}
 	collaborationMode := state.Version == collaborationRoomVersion
+	boundary := new(atomic.Pointer[roomMessageBoundary])
+	publishBoundary := func() {
+		boundary.Store(&roomMessageBoundary{latestSeq: room.state.LatestSeq, clearedThrough: room.state.ClearedThrough})
+	}
+	publishBoundary()
 	room.observeMessages = func() {
+		publishBoundary()
 		updates.mark(roomUIUpdate("messages", info))
 		if collaborationMode {
 			updates.mark(roomUIUpdate("collaboration", info))
@@ -367,7 +379,8 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 		return nil, err
 	}
 	s := &service{collaborationLead: config.collaborationLead, collaborationRun: config.collaborationRun, hostTools: config.hostTools, execution: config.execution, executionResources: config.executionResources, checkWorkspace: config.checkWorkspace, unifiedInputs: state.InputLog != nil, inputAdapters: config.inputAdapters,
-		updates: updates, updatesDone: make(chan struct{}), ownUpdates: config.updates == nil,
+		messageBoundary: boundary,
+		updates:         updates, updatesDone: make(chan struct{}), ownUpdates: config.updates == nil,
 		agentNames:           config.agentNames,
 		access:               config.access,
 		settings:             config.settings,

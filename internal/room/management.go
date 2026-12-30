@@ -314,6 +314,7 @@ type roomManager struct {
 	config                    serviceConfig
 	factory                   func(string, string, serviceConfig) (*service, error)
 	runtimes                  map[RoomIdentity]*roomRuntime
+	shareMessageCounts        map[RoomIdentity]shareMessageCount
 	busy                      bool
 	closing                   bool
 	operationDone             chan struct{}

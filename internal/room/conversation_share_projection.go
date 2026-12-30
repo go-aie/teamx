@@ -55,57 +55,79 @@ type shareMessageQuery struct {
 // The caller owns request admission and authorization, including the final
 // recheck before sending. Reading a closed Room never opens its runtime.
 func (m *roomManager) readShareMessageHistory(id RoomIdentity) (shareMessageHistory, error) {
-	if err := m.store.check(true); err != nil {
+	source, err := m.shareMessageOrigin(id)
+	if err != nil {
 		return shareMessageHistory{}, err
 	}
+	return source.history()
+}
+
+// Even a check that can skip decoding history must verify the catalog,
+// discussion restart and any accepted collaboration deletion.
+type shareMessageOrigin struct {
+	entry     *roomRuntimeSummary
+	dir       string
+	restartID string
+	names     *agentNameRegistry
+}
+
+func (m *roomManager) shareMessageOrigin(id RoomIdentity) (shareMessageOrigin, error) {
+	if err := m.store.check(true); err != nil {
+		return shareMessageOrigin{}, err
+	}
 	catalog := m.catalog.Load()
-	for _, entry := range catalog.rooms {
+	for i := range catalog.rooms {
+		entry := &catalog.rooms[i]
 		if entry.RoomIdentity != id || entry.Status != "ready" {
 			continue
 		}
 		dir := m.roomDir(entry.RoomID)
 		restart, err := readDiscussionRestart(dir, id)
 		if err != nil {
-			return shareMessageHistory{}, err
+			return shareMessageOrigin{}, err
 		}
-		h := shareMessageHistory{title: entry.Name, names: catalog.names}
+		source := shareMessageOrigin{entry: entry, dir: dir, names: catalog.names}
 		if restart != nil {
 			if restart.Status == "running" {
-				return shareMessageHistory{}, ErrBusy
+				return shareMessageOrigin{}, ErrBusy
 			}
-			h.restartID = restart.ID
+			source.restartID = restart.ID
 		}
-		h.room, err = readPublishedRoom(dir, id)
-		if err != nil {
-			return shareMessageHistory{}, err
-		}
-		if h.room.IsDirect != entry.IsDirect || entry.selection.Collaboration != (h.room.Version == collaborationRoomVersion) {
-			return shareMessageHistory{}, ErrIdentity
-		}
-		// Legacy messages can lack a membership. Where both records have
-		// one, the publication must belong to the same generation.
-		for _, receipt := range h.room.FollowupNoticeReceipts {
-			if receipt.Seq > h.room.ClearedThrough {
-				msg := h.room.Messages[receipt.Seq-h.room.ClearedThrough-1]
-				if !msg.ordinary() || msg.AuthorMembershipID != "" && msg.AuthorMembershipID != receipt.MembershipID {
-					return shareMessageHistory{}, ErrInvalid
-				}
-			}
-		}
-		if h.room.Version == collaborationRoomVersion {
+		if entry.selection.Collaboration {
 			control, err := m.loadCollaborationControl(id)
 			if err != nil {
-				return shareMessageHistory{}, err
+				return shareMessageOrigin{}, err
 			}
 			for _, receipt := range control.Receipts {
 				if receipt.Deletion != nil {
-					return shareMessageHistory{}, ErrIdentity
+					return shareMessageOrigin{}, ErrIdentity
 				}
 			}
 		}
-		return h, nil
+		return source, nil
 	}
-	return shareMessageHistory{}, ErrIdentity
+	return shareMessageOrigin{}, ErrIdentity
+}
+
+func (s shareMessageOrigin) history() (shareMessageHistory, error) {
+	room, err := readPublishedRoom(s.dir, s.entry.RoomIdentity)
+	if err != nil {
+		return shareMessageHistory{}, err
+	}
+	if room.IsDirect != s.entry.IsDirect || s.entry.selection.Collaboration != (room.Version == collaborationRoomVersion) {
+		return shareMessageHistory{}, ErrIdentity
+	}
+	// Legacy messages can lack a membership. Where both records have
+	// one, the publication must belong to the same generation.
+	for _, receipt := range room.FollowupNoticeReceipts {
+		if receipt.Seq > room.ClearedThrough {
+			msg := room.Messages[receipt.Seq-room.ClearedThrough-1]
+			if !msg.ordinary() || msg.AuthorMembershipID != "" && msg.AuthorMembershipID != receipt.MembershipID {
+				return shareMessageHistory{}, ErrInvalid
+			}
+		}
+	}
+	return shareMessageHistory{room: room, title: s.entry.Name, names: s.names, restartID: s.restartID}, nil
 }
 
 func (h shareMessageHistory) preview(owner string, now time.Time) (shareMessagePreview, error) {
