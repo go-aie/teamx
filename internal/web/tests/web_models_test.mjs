@@ -83,21 +83,31 @@ test("member model picker names its default and distinguishes applied, pending a
  assert.equal(ui.el("member-model-status").textContent,"未启动");assert.equal(ui.el("member-model-ok").hidden,true);
 });
 
-test("model settings offer the OpenCSG key link on add and replacement, hiding it on reuse",async()=>{
- const api=fixture(),gateway="https://ai.space.opencsg.com/v1";
+test("model settings match the configured key page on add and replacement, hiding it on reuse",async()=>{
+ const api=fixture(),gateway="https://models.example/v1";
  api.models.catalog.entries[0].base_url=gateway;
- api.hook=path=>path==="/v1/access/method"?{method:"external",provider:"opencsg"}:undefined;
+ api.models.model_defaults={base_url:gateway,api_key_url:"https://console.example/keys"};
  const ui=await launch(api);await openSettings(ui);
  const link=ui.el("catalog-key-link"),replace=ui.el("catalog-replace-key");
  await ui.el("model-list").children[0].children[0].emit("click");
  assert.equal(link.hidden,true);
- replace.checked=true;await replace.emit("change");await settle();assert.equal(link.hidden,false);
+ replace.checked=true;await replace.emit("change");assert.equal(link.hidden,false);
+ assert.equal(link.href,api.models.model_defaults.api_key_url);
  replace.checked=false;await replace.emit("change");assert.equal(link.hidden,true);
+ api.hook=path=>{
+  if(path==="/v1/models/change")throw Object.assign(Error("请填写新网关的 API Key。"),{status:400,field:"api_key",code:"request"});
+ };
+ ui.el("catalog-base-url").value="https://other.example/v1";await ui.el("catalog-base-url").emit("input");
+ await ui.el("model-edit-form").emit("submit");await settle();
+ assert.equal(ui.el("catalog-api-key").required,true);
+ assert.equal(link.hidden,true);
+ assert.equal(api.calls.some(call=>call.path.startsWith("/v1/models/operation?")),false);
  await ui.el("model-edit-cancel").emit("click");await ui.el("model-new").emit("click");
  assert.equal(link.hidden,true);
- ui.el("catalog-base-url").value=gateway;await ui.el("catalog-base-url").emit("input");
+ const address=ui.el("catalog-base-url");
+ address.value=gateway;await address.emit("input");
  assert.equal(link.hidden,false);
- ui.el("catalog-protocol").value="deepseek-messages";await ui.el("catalog-protocol").emit("change");
+ address.value="https://other.example/v1";await address.emit("input");
  assert.equal(link.hidden,true);
 });
 

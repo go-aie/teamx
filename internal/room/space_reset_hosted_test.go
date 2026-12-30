@@ -401,6 +401,7 @@ func TestSpaceResetHostedInterruptedPhasesResume(t *testing.T) {
 				t.Fatal(err)
 			}
 			restored := hostedFixture(t, s.assembly.roots.Home)
+			restored.access.config.Deployment.Model = gatewayDefaultsForTest()
 			restored.assembly.factories.hostedResetAccepted = true
 			restored.assembly.config.teamsSource = s.assembly.config.teamsSource
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")

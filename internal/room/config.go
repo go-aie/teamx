@@ -57,6 +57,7 @@ type startupConfig struct {
 		GitLab struct {
 			Enabled bool `toml:"enabled"`
 		} `toml:"gitlab"`
+		Model          *deploymentModel   `toml:"model"`
 		Authentication externalAuthConfig `toml:"authentication"`
 		Execution      struct {
 			Kind     string `toml:"kind"`
@@ -130,6 +131,9 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 		return startupConfig{}, fmt.Errorf("deployment.gitlab requires multi-user mode")
 	}
 	config.path = path
+	if err := config.validateDeploymentModel(); err != nil {
+		return startupConfig{}, err
+	}
 	if err := config.validateDeploymentNetwork(); err != nil {
 		return startupConfig{}, err
 	}

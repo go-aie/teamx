@@ -5,7 +5,7 @@ import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
 import { mountSpaceReset } from "./space-reset.mjs";
 import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
-import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField } from "./model-form.mjs";
+import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, modelAddress } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
 function returnToApp() {
   const hash=location.hash || "";
@@ -16,8 +16,9 @@ let version = 0, requestID, polling = false, configuredKey = false, active = tru
 let setupRead = 0, submitting = false;
 let operator, draftKey, draftReady=false, loginEnabled=true;
 let lastSetupError, localAccount = false;
+let modelDefaults, prefill = {}, editingPreset = false, presetFields;
 const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
-const advancedFields = new Set(["input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
+const advancedFields = new Set(["protocol", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
 let storage; try { storage=spaceStorage(sessionStorage); } catch {}
 function saveDraft() {
   if (!draftKey || !draftReady) return;
@@ -59,6 +60,7 @@ function showSetupError(error) {
   feedback(error.message || "模型验证失败，请检查设置后重试。", "error");
   const id = setupFields[error.field];
   if (id) {
+    if (id === "base-url" || id === "model-id") editPreset();
     if (advancedFields.has(id)) $("model-advanced").open = true;
     if (id === "api-key" && $("key-input").hidden) { $("replace-key").checked = true; keyState(); }
     $(id).setAttribute("aria-invalid", "true");
@@ -69,12 +71,56 @@ function showSetupError(error) {
     target.focus({preventScroll:true}); target.scrollIntoView({block:"center"});
   }
 }
-const setKeyReuse = bindModelKeyField($, request);
+const setKeyReuse = bindModelKeyField($);
 function keyState() {
-  const reuse = configuredKey && !$("replace-key").checked;
-  setKeyReuse(!!reuse);
+  const sameAddress = modelAddress($("base-url").value) === modelAddress(prefill.base_url);
+  const canReuse = configuredKey && sameAddress && $("protocol").value === (prefill.protocol || "openai-completions");
+  $("replace-key-label").hidden = !canReuse;
+  setKeyReuse(!!canReuse && !$("replace-key").checked, modelDefaults);
+  if ($("base-url-field").hidden && $("model-id-field").hidden) {
+    $("setup-intro").textContent = $("key-input").hidden ? "确认模型信息，验证后即可开始对话。" : "填写 API Key，验证后即可开始对话。";
+  } else {
+    $("setup-intro").textContent = "请填写模型服务商提供的连接信息。";
+  }
 }
-function protocolState() { syncModelProtocol($); }
+// A preset's advanced options belong to its gateway, model and protocol.
+function syncPresetOptions() {
+  if (presetFields) {
+    const matches = modelAddress($("base-url").value) === modelAddress(presetFields["base-url"]) &&
+      $("model-id").value.trim() === presetFields["model-id"] && $("protocol").value === presetFields.protocol;
+    if (matches !== presetFields.active) {
+      for (const id of advancedFields) {
+        if (id === "protocol" || !presetFields[id]) continue;
+        const field = $(id);
+        if (field.value === (matches ? "" : presetFields[id])) field.value = matches ? presetFields[id] : "";
+      }
+      presetFields.active = matches;
+    }
+  }
+  syncModelProtocol($);
+}
+function renderPreset() {
+  const defaults = editingPreset ? null : modelDefaults;
+  const address = defaults?.base_url && defaults.base_url === $("base-url").value;
+  const model = defaults?.model_id && defaults.model_id === $("model-id").value;
+  $("model-preset").hidden = !address && !model;
+  $("preset-address-row").hidden = !address;
+  $("preset-model-row").hidden = !model;
+  $("preset-address").textContent = address ? defaults.base_url : "";
+  $("preset-model").textContent = model ? defaults.model_id : "";
+  $("base-url-field").hidden = !!address;
+  $("model-id-field").hidden = !!model;
+  keyState();
+}
+function editPreset() {
+  editingPreset = true;
+  renderPreset();
+}
+$("edit-preset").addEventListener("click", () => {
+  const first = $("base-url-field").hidden ? $("base-url") : $("model-id");
+  editPreset();
+  first.focus();
+});
 function busy(value) {
   for (const el of $("model-form").elements) el.disabled = value;
   $("model-form").setAttribute("aria-busy", String(value));
@@ -147,7 +193,7 @@ async function showSession() {
     mountSpaceReset();
     loginEnabled=session.login_enabled !== false;
     const nextKey=JSON.stringify(["teamx.setup-draft",session.installation_id || location.origin,operator]);
-    if (draftKey !== nextKey) { requestID=undefined; draftReady=false; }
+    if (draftKey !== nextKey) { editingPreset=false; requestID=undefined; draftReady=false; }
     draftKey=nextKey;
   } catch (error) {
     if (generation !== setupRead) return;
@@ -214,10 +260,12 @@ async function showSession() {
   $("setup-title").textContent = state.external_available ? "配置内置 Agent" : "设置模型";
   version = state.version;
   runtimeEpoch = state.runtime_epoch || "";
-  const m = state.model || {};
-  fillModelParameters($, m);
-  configuredKey = state.credential_configured; $("replace-key-label").hidden = !configuredKey;
-  restoreDraft(); draftReady=true; keyState(); protocolState();
+  modelDefaults = state.model_defaults;
+  prefill = state.model || {};
+  fillModelParameters($, prefill);
+  presetFields = modelDefaults?.base_url && modelDefaults.model_id ? {...snapshotModelFields($), active:true} : undefined;
+  configuredKey = state.credential_configured;
+  restoreDraft(); draftReady=true; syncPresetOptions(); renderPreset();
   if (state.writable === false) {showSetupForm();busy(true); $("setup-help").hidden = false; $("save-model").textContent = "需要迁移或部署机修复"; feedback(state.message); return;}
   const draftFeedback = $("feedback").textContent;
   if (!reconcileSetup(state)) void poll();
@@ -244,12 +292,15 @@ async function poll() {
     }
   } finally { polling = false; }
 }
+for (const id of ["base-url", "model-id", "protocol"]) {
+  for (const event of ["input", "change"]) $(id).addEventListener(event, syncPresetOptions);
+}
 for (const id of modelDraftFields) { $(id).addEventListener("input",saveDraft); $(id).addEventListener("change",saveDraft); }
 for (const id of [...modelDraftFields, "api-key", "replace-key"]) for (const event of ["input", "change"]) $(id).addEventListener(event, () => { if (lastSetupError) {clearSetupErrors(); feedback("");} });
 $("reload-model-draft").addEventListener("click",async()=>{
   if (requestID || $("reload-model-draft").disabled) return;
   try {storage?.removeItem(draftKey);} catch {}
-  requestID=undefined;$("reload-model-draft").hidden=true;$("api-key").value="";
+  editingPreset=false;requestID=undefined;$("reload-model-draft").hidden=true;$("api-key").value="";
   feedback("已放弃旧草稿，请按当前配置重新填写。");await showSession();
 });
 $("check-setup-operation").addEventListener("click",async()=>{
@@ -260,8 +311,9 @@ $("check-setup-operation").addEventListener("click",async()=>{
 });
 $("replace-key").addEventListener("change", keyState);
 $("retry-migration").addEventListener("click", async()=>{ $("retry-migration").disabled=true;try{await request("/v1/models/migration/retry",{caller:{kind:"human",id:operator}});feedback("迁移正在继续，完成后可刷新进入对话。");}catch(error){feedback(error.message);}finally{$("retry-migration").disabled=false;} });
-$("protocol").addEventListener("change", protocolState);
-$("model-id").addEventListener("input", protocolState);
+$("base-url").addEventListener("input", keyState);
+$("base-url").addEventListener("change", keyState);
+$("protocol").addEventListener("change", keyState);
 function showPassword(visible) {
   $("token").type = visible ? "text" : "password";
   const button = $("toggle-token");
@@ -336,7 +388,7 @@ $("model-form").addEventListener("submit", async event => {
   clearSetupErrors();
   const data = {request_id:requestID ||= randomUUID(), expected_version:version, runtime_epoch:runtimeEpoch, ...readModelParameters($)};
   saveDraft();
-  if (!configuredKey || $("replace-key").checked) data.api_key = $("api-key").value;
+  if (!$("key-input").hidden) data.api_key = $("api-key").value;
   $("api-key").value = ""; setModelKeyVisible($, false); busy(true);
   feedback(""); $("check-setup-operation").hidden = true;
   try {

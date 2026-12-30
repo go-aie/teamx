@@ -60,10 +60,10 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     $("model-save-actions").hidden=!!defaultReview?.parentElement;
     for (const id of ["model-set-default", "model-delete"]) $(id).disabled=saving || !!entry?.pending_deletion || !!defaultReview?.parentElement || !!lastOperation?.unconfirmed;
   }
-  const setKeyReuse = bindModelKeyField(field, request);
+  const setKeyReuse = bindModelKeyField(field);
   function keyState() {
     const reuse = editor?.entry && data?.entry_states?.[editor.entry.id]?.credential_configured !== false && !field("replace-key").checked;
-    setKeyReuse(!!reuse);
+    setKeyReuse(!!reuse, data?.model_defaults);
   }
   function closeEditor() { clearReview(); field("api-key").value = ""; setModelKeyVisible(field, false); editor = undefined; $("model-edit-form").hidden = true; $("model-list-view").hidden = false; persist(); }
   function returnFromEditor() {
@@ -262,6 +262,13 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       closeEditor(); feedback("");
     } catch(error) {
       if (state.catalog?.service_epoch !== epoch) return;
+      if (error.status === 400 && error.field === "api_key" && editor) {
+        lastOperation = undefined;
+        field("replace-key").checked = true;
+        keyState(); persist(); feedback(error.message);
+        field("api-key").focus();
+        return;
+      }
       try {await request(`/v1/models/operation?id=${encodeURIComponent(requestID)}`); lastOperation = {id:requestID, epoch}; accepted = {id:requestID, epoch}; closeEditor();feedback("已找到原操作，正在读取进度。");}
       catch {if (["request","conflict","identity"].includes(error.code)) lastOperation=undefined; persist(); feedback(`${error.code === "conflict" ? "其他页面或设备已修改模型，草稿与原预期版本保留。" : "提交未确认："}${error.message}。请核对进度后再保存。`);}
     } finally {
@@ -350,6 +357,8 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     field("model-id").addEventListener("input",()=>{$("model-entry-name").placeholder=field("model-id").value || "留空使用模型 ID";syncModelProtocol(field);});
     for (const id of ["model-edit-cancel", "model-edit-back"]) $(id).addEventListener("click", returnFromEditor);
     field("replace-key").addEventListener("change",keyState);
+    field("base-url").addEventListener("input",keyState);
+    field("base-url").addEventListener("change",keyState);
     field("protocol").addEventListener("change",() => syncModelProtocol(field));
     $("model-edit-form").addEventListener("submit",event => {
       event.preventDefault();if (!editor || saving || defaultReview?.parentElement) return;

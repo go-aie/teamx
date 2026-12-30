@@ -5,31 +5,20 @@ export function setModelKeyVisible($, visible) {
   toggle.setAttribute("aria-label", visible ? "隐藏 API Key" : "显示 API Key");
   toggle.setAttribute("aria-pressed", String(visible));
 }
-// The login method is deployment-wide. Look it up only when the link could be useful.
-export function bindModelKeyField($, request) {
+export function modelAddress(value = "") {
+  return value.trim().replace(/\/$/, "");
+}
+export function bindModelKeyField($) {
   $("toggle-key").addEventListener("click", () => setModelKeyVisible($, $("api-key").type !== "text"));
-  let openCSG;
-  function updateLink() {
-    const gateway = $("base-url").value.trim().replace(/\/$/, "") === "https://ai.space.opencsg.com/v1";
-    const eligible = gateway && $("protocol").value === "openai-completions" && !$("key-input").hidden;
-    $("key-link").hidden = !(eligible && openCSG);
-    if (eligible && openCSG === undefined) {
-      openCSG = false;
-      request("/v1/access/method").then(method => {
-        openCSG = method.method === "external" && method.provider === "opencsg";
-        updateLink();
-      }).catch(() => { /* Optional guidance must not block manual setup. */ });
-    }
-  }
-  $("base-url").addEventListener("input", updateLink);
-  $("base-url").addEventListener("change", updateLink);
-  $("protocol").addEventListener("change", updateLink);
-  return function setKeyReuse(reuse) {
+  return function setKeyReuse(reuse, defaults) {
     $("api-key").hidden = reuse; $("api-key").required = !reuse;
     $("key-input").hidden = reuse; setModelKeyVisible($, false);
     if (reuse) $("api-key").value = "";
     $("key-state").textContent = reuse ? "密钥已配置，本次验证将复用。" : "密钥保存在运行 TeamX 的设备上。";
-    updateLink();
+    const link = $("key-link");
+    link.hidden = reuse || !defaults?.api_key_url || !defaults.base_url || modelAddress($("base-url").value) !== modelAddress(defaults.base_url);
+    if (link.hidden) link.removeAttribute("href");
+    else link.href = defaults.api_key_url;
   };
 }
 
@@ -43,7 +32,7 @@ export function fillModelParameters($, model = {}) {
 }
 export function syncModelProtocol($) {
   const completions = $("protocol").value === "openai-completions";
-  $("protocol-help").textContent = completions ? "使用 OpenAI 兼容接口时，保留默认选项。" : "请确认接口支持 DeepSeek Messages。";
+  $("protocol-help").textContent = completions ? "默认使用 OpenAI 兼容接口，仅在服务商要求时修改。" : "请确认接口支持 DeepSeek Messages。";
   $("base-url").placeholder = completions ? "例如 https://api.example.com/v1" : "留空使用默认地址";
   $("developer-compat").hidden = !completions;
   $("protocol-note").hidden = completions;

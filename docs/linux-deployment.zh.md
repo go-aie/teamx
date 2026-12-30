@@ -117,17 +117,41 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 
 域名、端口、OpenCSG IAM 应用和稳定 subject 必须换成实际值，具体要求见 [OpenCSG 登录](opencsg-login.zh.md)。安装前准备服务账号可读的私有 Secret 文件及目录，文件权限为 `0600`；示例放在新 Home 之外以便首次安装读取，此外部凭据需单独备份。subject 来自受保护身份验证，不是昵称。默认仅名单准入；显式开启 `allow_all_authenticated` 后，其他已认证账号也可注册，每人获得独立默认空间。
 
-示例省略了 `hub_origin`，OpenCSG 登录不依赖 Hub 获取 Key。尚未配置模型的空间会预填 `https://ai.space.opencsg.com/v1` 和 `deepseek-v4.1-flash-1017`。已有本人网关 Key 时自动验证，否则用户在模型配置页点击「获取 OpenCSG API Key」，将自己的 Key 粘贴回原页面并验证。文本和工具调用验证通过后初始化助理，失败可在原页面重试。验证和聊天消耗本人额度，已有模型不会被后续登录覆盖。
+### 多用户模型预填
+
+OpenCSG 登录和内置账号都可以使用同一套部署预设。新装时写入 `initial.toml`，已有部署在部署根目录的 `config.toml` 中设置，重启后生效。以下为 Holdtecs 示例。
+
+```toml
+[deployment.model]
+base_url = "https://ai.holdtecs.com/v1"
+model_id = "deepseek-flash"
+api_key_url = "https://ai.holdtecs.com/keys"
+```
+
+三个字段均可省略。首次设置时，已填的接口地址和模型 ID 会显示在摘要中，用户可点击「修改」。只填地址时还需填写模型 ID 和本人密钥。省略整节时由用户自行填写。更改预设不会覆盖空间已保存的模型。个人版请省略此节。
+
+`api_key_url` 是用户查看和创建密钥的 HTTPS 页面，可以和模型接口使用不同域名。首次设置、添加模型或更换密钥时，只有当前接口地址与 `base_url` 匹配，才显示「获取 API Key」。未配置地址或链接时不显示。此节会展示给用户，请勿写入密钥或含凭据的链接。模型服务仍需单独登记 `--srt-endpoint`，例如 `https://ai.holdtecs.com`。
+
+**升级原 OpenCSG 部署**时，如需保留原先的预填和获取密钥入口，请在升级前准备好下列配置，切换到支持此节的版本时加入。只选一组预设。
+
+```toml
+[deployment.model]
+base_url = "https://ai.space.opencsg.com/v1"
+model_id = "deepseek-v4.1-flash-1017"
+api_key_url = "https://opencsg.com/settings/api-keys"
+```
+
+使用 OpenCSG 登录并选择上述网关时，有本人网关 Key 且预填了模型 ID 的空空间会自动验证。其他网关须由用户填写密钥。验证和聊天消耗本人额度。
 
 如需启用[可选的 Hub 自动获取](opencsg-login.zh.md#可选的-hub-自动获取)，请先确认 Hub 接受 IAM 应用的 access token。已启用的部署若要改用手动填写，请备份私有配置，移除 `hub_origin` 后重启服务，保留原有用户、空间和凭据目录。
 
-OpenCSG 内置默认模型使用文本和图片输入、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。它和手动配置的 `openai-completions` 模型共用[上下文窗口与输出上限](agent-runtime.zh.md)的默认值，分别为 `context_window = 1000000` 和 `max_tokens = 32768`。已有模型显式填写的值保持不变。若网关限制更低，请在模型设置中填写实际容量。
+上述 OpenCSG 网关与模型组合使用文本和图片输入、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。它和手动配置的 `openai-completions` 模型共用[上下文窗口与输出上限](agent-runtime.zh.md)的默认值，分别为 `context_window = 1000000` 和 `max_tokens = 32768`。已有模型显式填写的值保持不变。若网关限制更低，请在模型设置中填写实际容量。
 
-个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。OpenCSG 用户已有本人网关 Key 时，新建空间自动验证默认模型。内置账号用户自行设置模型。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
+个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
 
 多个空间同时验证时，会有界等待共享 DSH 验证槽位；仅重试尚未开始执行的 `admission/busy`，不自动重放已进入执行或清理失败的验证。
 
-个人部署使用 `mode = "personal"`，删除整个 `[deployment.authentication]` 节；可省略下面的 SRT 参数以使用默认 native。个人与多用户必须使用各自的新业务根，修改模式不会迁移旧数据。
+个人部署使用 `mode = "personal"`，删除 `[deployment.authentication]` 和 `[deployment.model]` 两节；可省略下面的 SRT 参数以使用默认 native。个人与多用户必须使用各自的新业务根，修改模式不会迁移旧数据。
 
 使用**已校验归档内的安装器**。以下命令中的归档名替换为实际值，且同名 `.sha256` 留在旁边：
 

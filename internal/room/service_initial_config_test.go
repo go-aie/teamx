@@ -128,6 +128,10 @@ func TestServiceInitialConfigSelectsCompositionBeforeIdentityReservation(t *test
 	serviceTestFile(t, input, hostedServiceSeed+`[deployment.network]
 policy = "allowlist"
 allowed_domains = ["docs.example"]
+[deployment.model]
+base_url = "https://models.example/v1"
+model_id = "example"
+api_key_url = "https://console.example/keys"
 `, 0600)
 	seed, err := readServiceInitialConfig(input)
 	if err != nil {
@@ -152,6 +156,9 @@ allowed_domains = ["docs.example"]
 	if err != nil || loaded.Deployment.Network == nil || loaded.Deployment.Network.Policy != "allowlist" ||
 		len(loaded.Deployment.Network.AllowedDomains) != 1 || loaded.Deployment.Network.AllowedDomains[0] != "docs.example" {
 		t.Fatal("installation lost deployment network settings", err)
+	}
+	if loaded.Deployment.Model == nil || *loaded.Deployment.Model != (deploymentModel{BaseURL: "https://models.example/v1", ModelID: "example", APIKeyURL: "https://console.example/keys"}) {
+		t.Fatal("installation lost model settings")
 	}
 	if err := initializeServiceConfig(r, "/published/release", seed); err != nil {
 		t.Fatal("interrupted installation could not resume", err)
@@ -238,6 +245,26 @@ func TestDeploymentNetworkValidation(t *testing.T) {
 		}
 		if _, err := loadStartupConfig(path, true); err == nil || !strings.Contains(err.Error(), "deployment.network") {
 			t.Fatal("invalid deployment config", err)
+		}
+	}
+}
+
+func TestDeploymentModelValidation(t *testing.T) {
+	for _, src := range []string{
+		"[deployment]\nmode='personal'\n[deployment.model]\nmodel_id='example'",
+		hostedServiceSeed + "[deployment.model]\nbase_url='https://name:password@models.example/v1'",
+		hostedServiceSeed + "[deployment.model]\napi_key_url='http://console.example/keys'",
+		hostedServiceSeed + "[deployment.model]\napi_key_url='javascript:alert(1)'",
+		hostedServiceSeed + "[deployment.model]\nmodel_id='   '",
+		hostedServiceSeed + "[deployment.model]\napi_key='not-a-setting'",
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		serviceTestFile(t, path, src, 0600)
+		if _, err := readServiceInitialConfig(path); err == nil {
+			t.Fatal("accepted invalid installation seed")
+		}
+		if _, err := loadStartupConfig(path, true); err == nil {
+			t.Fatal("accepted invalid model config")
 		}
 	}
 }

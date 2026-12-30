@@ -169,25 +169,61 @@ test("external first use submits only the authenticated choice and waits for rea
   assert.deepEqual(ui.navigation,["/"]);
 });
 
-test("first use offers a key only for OpenCSG login and the OpenCSG gateway",async()=>{
-  const gateway="https://ai.space.opencsg.com/v1";
-  for (const provider of ["opencsg","local","token"]) {
-    const api=async path=>{
-      if(path==="/v1/access/session")return {status:200,data:{operator:"tester"}};
-      if(path==="/v1/access/method")return {status:200,data:{method:provider==="opencsg"?"external":"token",provider}};
-      return {status:200,data:{...initial,model:{...initial.model,base_url:gateway}}};
-    };
-    const ui=await launch(api);
-    assert.equal(ui.el("key-link").hidden,provider!=="opencsg");
-    if(provider!=="opencsg")continue;
-    const address=ui.el("base-url");
-    address.value=gateway+".other";await address.emit("input");
-    assert.equal(ui.el("key-link").hidden,true);
-    const restored=await launch(api,ui.saved);
-    assert.equal(restored.el("key-link").hidden,true);
-    restored.el("base-url").value=gateway+"/";await restored.el("base-url").emit("change");await settle();
-    assert.equal(restored.el("key-link").hidden,false);
-  }
+test("deployment presets leave only missing inputs and match the key page after draft recovery",async()=>{
+  const calls=[],defaults={base_url:"https://models.example/v1",model_id:"company-model",api_key_url:"https://console.example/keys"};
+  const api=async path=>{
+    calls.push(path);
+    if(path==="/v1/access/session")return {status:200,data:{operator:"tester"}};
+    return {status:200,data:{...initial,model_defaults:defaults,model:{protocol:"openai-completions",base_url:defaults.base_url,model_id:defaults.model_id,input_modalities:["text","image"],max_tokens:32768}}};
+  };
+  const ui=await launch(api);
+  const link=ui.el("key-link"),address=ui.el("base-url");
+  assert.equal(ui.el("base-url-field").hidden,true);
+  assert.equal(ui.el("model-id-field").hidden,true);
+  assert.equal(ui.el("preset-address").textContent,defaults.base_url);
+  assert.equal(ui.el("preset-model").textContent,defaults.model_id);
+  assert.equal(link.hidden,false);
+  assert.equal(link.href,defaults.api_key_url);
+  await ui.el("edit-preset").emit("click");
+  assert.equal(ui.el("base-url-field").hidden,false);
+  assert.equal(ui.el("model-id-field").hidden,false);
+  assert.equal(address.focused,true);
+  ui.el("max-tokens").value="8192";await ui.el("max-tokens").emit("input");
+  address.value=defaults.base_url+".other";await address.emit("input");
+  assert.equal(link.hidden,true);
+  assert.equal(ui.el("input-modalities").value,"");
+  assert.equal(ui.el("max-tokens").value,"8192");
+  const restored=await launch(api,ui.saved);
+  assert.equal(restored.el("key-link").hidden,true);
+  assert.equal(restored.el("base-url-field").hidden,false);
+  restored.el("base-url").value=defaults.base_url+"/";await restored.el("base-url").emit("change");
+  assert.equal(restored.el("key-link").hidden,false);
+  assert.equal(restored.el("input-modalities").value,"text,image");
+  assert.equal(restored.el("max-tokens").value,"8192");
+  assert.equal(calls.includes("/v1/access/method"),false);
+  delete defaults.model_id;
+  delete defaults.api_key_url;
+  const partial=await launch(api);
+  assert.equal(partial.el("key-link").hidden,true);
+  assert.equal(partial.el("base-url-field").hidden,true);
+  assert.equal(partial.el("model-id-field").hidden,false);
+});
+
+test("setup reveals rejected preset fields and requires a new key when the gateway changes",async()=>{
+  const model={...initial.model,base_url:"https://models.example/v1"};
+  const state={...initial,model,model_defaults:model,credential_configured:true,operation:{status:"failed",field:"base_url",message:"检查地址"}};
+  const api=async path=>({status:200,data:path==="/v1/access/session"?{operator:"tester"}:state});
+  const ui=await launch(api);
+  assert.equal(ui.el("base-url-field").hidden,false);
+  assert.equal(ui.el("base-url").focused,true);
+  assert.equal(ui.el("key-input").hidden,true);
+  ui.el("base-url").value="https://other.example/v1";await ui.el("base-url").emit("input");
+  assert.equal(ui.el("api-key").required,true);
+  assert.equal(ui.el("key-input").hidden,false);
+  state.operation.field="protocol";
+  const protocol=await launch(api);
+  assert.equal(protocol.el("model-advanced").open,true);
+  assert.equal(protocol.el("protocol").focused,true);
 });
 
 test("accepted first-use validation replaces the form with one summary and follows confirmed stages to the app",async()=>{

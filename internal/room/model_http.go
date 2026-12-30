@@ -149,12 +149,13 @@ func (m *roomManager) serveModels(w http.ResponseWriter, r *http.Request) {
 		migration.Files = nil // Targets and private backup paths never enter the response.
 		_ = json.NewEncoder(w).Encode(struct {
 			ServiceEpoch string                `json:"service_epoch"`
+			Defaults     *deploymentModel      `json:"model_defaults,omitempty"`
 			Catalog      modelCatalog          `json:"catalog"`
 			Members      []modelMemberView     `json:"members"`
 			Operations   []any                 `json:"operations"`
 			EntryStates  map[string]entryState `json:"entry_states"`
 			Migration    any                   `json:"migration,omitempty"`
-		}{m.epoch, m.config.models.catalog(), members, operations, states, struct {
+		}{m.epoch, m.config.access.deploymentModel(), m.config.models.catalog(), members, operations, states, struct {
 			Status    string `json:"status"`
 			Rooms     int    `json:"rooms"`
 			Templates int    `json:"templates"`

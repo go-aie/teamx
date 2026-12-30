@@ -40,6 +40,7 @@ func TestOpenCSGGatewayResumesExistingSetupAndKeepsOwnersIsolated(t *testing.T) 
 	c := externalAuthConfig{Provider: "opencsg", Issuer: "https://opencsg.example", ClientID: "teamx-client", AllowAllAuthenticated: true}
 	p := oauthModelProviderFixture{}
 	s := hostedFixtureWithProvider(t, home, c, p)
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	_, alice, space := codeLogin(t, s, "alice")
 	waitSpaceState(t, s, space, "setup_required")
 	// Upgrade an existing IAM user and Space without changing their identity.

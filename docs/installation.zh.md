@@ -191,7 +191,7 @@ bash install.sh --archive /absolute/teamx-archive.tar.gz --execution srt \
 
 目前这条链路用于交付准备。多用户开放仍受执行、平台及真实认证验收门槛控制；包含 SRT 资源不代表已完成 systemd／HTTPS 实机部署或多用户发布验收。
 
-管理员需要在首次初始化前选定 HTTPS／认证组合时，可提供 `--deployment-config /private/initial.toml`。文件须为 `0600`，仅接受 `[server]` 的监听、访问模式、公开地址、可信代理和时区，以及 `[deployment]` 的模式、认证、资源与 GitLab 选择；工作目录、执行程序、环境变量、模型和凭据仍由各自配置入口管理。例如：
+管理员需要在首次初始化前选定 HTTPS／认证组合时，可提供 `--deployment-config /private/initial.toml`。文件须为 `0600`，仅接受 `[server]` 的监听、访问模式、公开地址、可信代理和时区，以及 `[deployment]` 的模式、认证、资源、网络、模型预填与 GitLab 选择。工作目录、执行程序、环境变量、空间模型和凭据仍由各自配置入口管理。
 
 ```toml
 [server]
@@ -227,9 +227,9 @@ allowed_subjects = ["已验证的 OIDC sub"]
 
 全新个人部署使用原生执行时，可以选择「接入外部 Agent」。无需先准备设备或在 Server 填写模型和 API Key。进入「＋ → 新建私信 → 管理设备」，[完成配对](#安装-teamx-worker)并授权成员任务，返回后刷新并选中在线设备。仅使用外部 Agent 时，服务不会启动默认助理或加载团队模板。已有内置模型需要修复、数据待迁移或采用多用户部署时，按原设置页提示处理。
 
-**配置内置 Agent** 时，在网页填写协议、Base URL、模型 ID 和 API Key，点击「验证并开始使用」；真实验证通过后才保存并初始化个人助理，失败不发布模型。默认协议为 `openai-completions`，高级设置按上游能力填写。
+**配置内置 Agent** 时，请填写模型服务商提供的接口地址、模型 ID 和 API Key。默认使用 OpenAI 兼容接口，如需切换协议，请展开「高级设置」。点击「验证并开始使用」，验证通过后才会保存并初始化个人助理。
 
-使用 OpenCSG 登录且尚无本人网关 Key 时，保留预填的网关和模型，点击「[获取 OpenCSG API Key](https://opencsg.com/settings/api-keys)」，在新标签页获取本人的 Key，回到 TeamX 填入并验证。验证和聊天会消耗本人额度。
+多用户部署可由管理员设置[模型预填和密钥链接](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#多用户模型预填)。确认预填的模型与接口地址，按需点击「修改」。如果显示「获取 API Key」，可在新标签页查看或创建本人的密钥，回到 TeamX 粘贴并验证。验证和聊天会消耗本人额度。
 
 API Key 保存在服务端私有凭据库，不回显，后续无需 export；已有有效模型不在每次启动时联网重验。在默认「个人助理」私信直接发送需求；团队协作可用左侧「＋ → 新建房间」选择模板。
 

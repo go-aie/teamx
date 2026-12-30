@@ -13,8 +13,52 @@ import (
 	"github.com/go-aie/teamx/internal/authn/opencsg"
 )
 
+// These public hints never contain an API key or grant access to a model.
+type deploymentModel struct {
+	BaseURL   string `toml:"base_url" json:"base_url,omitempty"`
+	ModelID   string `toml:"model_id" json:"model_id,omitempty"`
+	APIKeyURL string `toml:"api_key_url" json:"api_key_url,omitempty"`
+}
+
+func (c startupConfig) validateDeploymentModel() error {
+	m := c.Deployment.Model
+	if m == nil {
+		return nil
+	}
+	if c.Deployment.Mode != "multi-user" {
+		return errors.New("deployment.model requires multi-user mode")
+	}
+	if m.BaseURL != "" {
+		u, err := url.Parse(m.BaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(m.BaseURL, "?#\\ ") {
+			return errors.New("deployment.model.base_url requires an HTTP(S) base URL without credentials, query or fragment")
+		}
+	}
+	if len(m.ModelID) > 1024 || strings.TrimSpace(m.ModelID) != m.ModelID || strings.ContainsAny(m.ModelID, "\r\n\x00") {
+		return errors.New("invalid deployment.model.model_id")
+	}
+	if m.APIKeyURL != "" {
+		u, err := url.Parse(m.APIKeyURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(m.APIKeyURL, "\\ ") {
+			return errors.New("deployment.model.api_key_url requires an HTTPS URL without credentials")
+		}
+	}
+	return nil
+}
+
+func (a *serverAccess) deploymentModel() *deploymentModel {
+	if a == nil {
+		return nil
+	}
+	return a.authority().config.Deployment.Model
+}
+
 const hostedDefaultModel = "deepseek-v4.1-flash-1017"
 const hostedGatewayBaseURL = "https://ai.space.opencsg.com/v1"
+
+func isHostedGateway(baseURL string) bool {
+	return strings.TrimSuffix(baseURL, "/") == hostedGatewayBaseURL
+}
 
 func hostedDefaultModelParameters() ModelParameters {
 	return ModelParameters{
@@ -177,12 +221,12 @@ func (u *hostedUsers) saveGatewayKey(user, key string) error {
 // existing operation requires explicit retry, including after a restart.
 func (f *firstModelSetup) submitDefaultModel(parameters ModelParameters, key string) {
 	f.mu.Lock()
-	if parameters.ModelID == "" || f.blocked != nil || f.service == nil || len(f.service.snapshot().Entries) != 0 || f.operation != nil && (f.operation.Operation.Status == "validating" || f.operation.Operation.Status == "saved") {
+	if (parameters.ModelID == "" && parameters.BaseURL == "") || f.blocked != nil || f.service == nil || len(f.service.snapshot().Entries) != 0 || f.operation != nil && (f.operation.Operation.Status == "validating" || f.operation.Operation.Status == "saved") {
 		f.mu.Unlock()
 		return
 	}
 	f.prefill, f.prefillKey = parameters.clone(), key
-	if key == "" || f.operation != nil {
+	if key == "" || parameters.ModelID == "" || f.operation != nil {
 		f.mu.Unlock()
 		return
 	}
@@ -235,20 +279,31 @@ func (s *spaceServer) initialSpaceModel(record SpaceRecord) (ModelParameters, st
 	return parameters, credential.Value, nil
 }
 
-// Only the source differs: hosted Spaces use their owner's Gateway key;
-// personal Spaces use their selected, same-owner source Space. A nil signal
-// means the source is read once rather than followed for later key arrival.
+// Deployment hints apply independently of login. Only the OpenCSG gateway
+// can use the owner's provisioned key and follow its later arrival.
 func (a *serverAccess) defaultModelSource() (ModelParameters, string, <-chan struct{}) {
 	authority := a.authority()
 	if authority.users != nil {
-		if authority.config.Deployment.Authentication.local() {
+		m := a.deploymentModel()
+		if m == nil {
 			return ModelParameters{}, "", nil
+		}
+		parameters := ModelParameters{Protocol: "openai-completions", BaseURL: m.BaseURL, ModelID: m.ModelID}
+		if !isHostedGateway(m.BaseURL) {
+			return parameters, "", nil
+		}
+		if m.ModelID == hostedDefaultModel {
+			parameters = hostedDefaultModelParameters()
+			parameters.BaseURL = m.BaseURL
+		}
+		if authority.config.Deployment.Authentication.local() {
+			return parameters, "", nil
 		}
 		key, changed, err := authority.users.gatewayKey(a.space.OwnerUserID)
 		if err != nil {
 			key = ""
 		}
-		return hostedDefaultModelParameters(), key, changed
+		return parameters, key, changed
 	}
 	if authority.spaces != nil {
 		parameters, key, err := authority.spaces.initialSpaceModel(a.identity.Space)

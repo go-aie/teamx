@@ -200,6 +200,14 @@ func (c *modelController) submit(input modelChangeInput, owner string) (any, err
 		}
 		return c.viewLocked(previous), nil
 	}
+	// A provisioned personal key remains bound to the OpenCSG gateway after
+	// first use, even when deployment defaults subsequently change.
+	if input.Kind == "save" && input.APIKey == "" && m.config.access != nil && m.config.access.authority().users != nil && !isHostedGateway(input.Entry.BaseURL) {
+		old, err := m.config.models.catalog().resolve(modelSelection{Mode: "explicit", EntryID: input.Entry.ID})
+		if err == nil && isHostedGateway(old.BaseURL) {
+			return nil, invalidField("api_key", "更换网关时，请选择「更换密钥」并填写新网关的 API Key。")
+		}
+	}
 	if len(c.operations) >= 10000 {
 		return nil, ErrCapacity
 	}

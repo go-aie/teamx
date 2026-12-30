@@ -218,7 +218,7 @@ func newFirstModelSetup(ctx context.Context, config startupConfig, settings *sys
 func (f *firstModelSetup) persist(op *savedSetupOperation) error {
 	return (&snapshotWriter{ops: defaultSnapshotOps()}).save(f.path, op, maxPrivateFileBytes)
 }
-func (f *firstModelSetup) state() any {
+func (f *firstModelSetup) state(defaults *deploymentModel) any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var operation *setupOperation
@@ -231,18 +231,19 @@ func (f *firstModelSetup) state() any {
 		version = f.service.snapshot().Version
 	}
 	return struct {
-		SpaceID              string          `json:"space_id"`
-		RuntimeEpoch         string          `json:"runtime_epoch"`
-		ResetRequestID       string          `json:"reset_request_id"`
-		ExternalAvailable    bool            `json:"external_available,omitempty"`
-		Writable             bool            `json:"writable"`
-		Message              string          `json:"message,omitempty"`
-		SetupRequired        bool            `json:"setup_required"`
-		Version              uint64          `json:"version"`
-		Model                ModelParameters `json:"model"`
-		CredentialConfigured bool            `json:"credential_configured"`
-		Operation            *setupOperation `json:"operation,omitempty"`
-	}{f.spaceID, f.runtimeEpoch, f.resetRequestID, f.external != nil, f.blocked == nil, setupBlockedMessage(f.blocked), !f.externalSaved.Load(), version, f.prefill, f.prefillKey != "", operation}
+		SpaceID              string           `json:"space_id"`
+		RuntimeEpoch         string           `json:"runtime_epoch"`
+		ResetRequestID       string           `json:"reset_request_id"`
+		ExternalAvailable    bool             `json:"external_available,omitempty"`
+		Writable             bool             `json:"writable"`
+		Message              string           `json:"message,omitempty"`
+		SetupRequired        bool             `json:"setup_required"`
+		Version              uint64           `json:"version"`
+		Model                ModelParameters  `json:"model"`
+		Defaults             *deploymentModel `json:"model_defaults,omitempty"`
+		CredentialConfigured bool             `json:"credential_configured"`
+		Operation            *setupOperation  `json:"operation,omitempty"`
+	}{f.spaceID, f.runtimeEpoch, f.resetRequestID, f.external != nil, f.blocked == nil, setupBlockedMessage(f.blocked), !f.externalSaved.Load(), version, f.prefill, defaults, f.prefillKey != "", operation}
 }
 
 func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) {
@@ -260,7 +261,10 @@ func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) 
 	if input.Protocol == "" {
 		input.Protocol = "openai-completions"
 	}
-	if input.APIKey == "" {
+	if input.APIKey == "" && f.prefillKey != "" {
+		if input.Protocol != f.prefill.Protocol || strings.TrimSuffix(input.BaseURL, "/") != strings.TrimSuffix(f.prefill.BaseURL, "/") {
+			return setupOperation{}, invalidField("api_key", "接口地址或协议已更改，请重新填写 API Key。")
+		}
 		input.APIKey = f.prefillKey
 	}
 	if strings.TrimSpace(input.APIKey) == "" {
@@ -397,7 +401,7 @@ func serveSetupRequired(ctx context.Context, listener net.Listener, config start
 				return
 			}
 			if r.URL.Path == "/v1/setup" && r.Method == "GET" {
-				_ = writeJSON(w, setup.state())
+				_ = writeJSON(w, setup.state(access.deploymentModel()))
 				return
 			}
 			if r.URL.Path == "/v1/setup/external" && r.Method == "POST" {

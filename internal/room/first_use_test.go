@@ -175,7 +175,7 @@ func TestFirstModelValidationIsDurableAsyncAndPrivate(t *testing.T) {
 	if err != nil || credential.Value != key {
 		t.Fatal("credential not durable", err)
 	}
-	encoded, _ := json.Marshal(f.state())
+	encoded, _ := json.Marshal(f.state(nil))
 	if strings.Contains(string(encoded), key) || strings.Contains(string(encoded), "api_key_env") {
 		t.Fatal("private details in setup response")
 	}

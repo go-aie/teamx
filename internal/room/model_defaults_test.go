@@ -18,10 +18,15 @@ import (
 	"github.com/go-aie/teamx/internal/authn"
 )
 
+func gatewayDefaultsForTest() *deploymentModel {
+	return &deploymentModel{BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel, APIKeyURL: "https://console.example/keys"}
+}
+
 func hostedGatewayFixture(t *testing.T, home string, admission externalAuthConfig, fail bool) *spaceServer {
 	t.Helper()
 	p := hostedOAuthProviderFixture{}
 	s := hostedFixtureWithProvider(t, home, admission, p)
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	s.configureOAuthModelDefaults(p, &oauthModelGatewayFixture{fail: fail})
 	return s
 }
@@ -68,6 +73,11 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		if err != nil || credential.Value != "gk_quota-for-"+account {
 			t.Fatal("runtime catalog is bound to another quota", err)
 		}
+		changed := entry
+		changed.BaseURL = "https://other.example/v1"
+		if _, err := runtime.manager.modelControl.submit(modelChangeInput{Kind: "save", RequestID: "change-gateway", Entry: changed, ExpectedVersion: models.catalog().Version}, subject.UserID); !errors.Is(err, ErrRequest) {
+			t.Fatal("editing a provisioned model reused its key on another gateway", err)
+		}
 		refs[account] = entry.CredentialRef
 		if account == "bob" {
 			if _, err := models.Credentials.get(refs["alice"]); err == nil {
@@ -75,7 +85,7 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 			}
 		}
 		response := hostedRequest(s, spaceRoute(space)+"/v1/models", nil, cookie, "")
-		if response.Code != 200 || strings.Contains(response.Body.String(), "gk_quota-for-") {
+		if response.Code != 200 || strings.Contains(response.Body.String(), "gk_quota-for-") || !strings.Contains(response.Body.String(), gatewayDefaultsForTest().APIKeyURL) {
 			t.Fatal("model management is unavailable or exposed a key", response.Code)
 		}
 		for _, path := range []string{filepath.Join(home, "users.json"), filepath.Join(runtime.roots.Home, "config.toml")} {
@@ -136,8 +146,17 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 
 func TestHostedGatewayArrivalUsesExistingSetupAndPreservesCustomModels(t *testing.T) {
 	s := hostedFixture(t, t.TempDir())
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	cookie, subject, space := hostedLogin(t, s, "alice")
 	waitSpaceState(t, s, space, "setup_required")
+	w := hostedRequest(s, spaceRoute(space)+"/v1/setup", nil, cookie, "")
+	var setup struct {
+		Model    ModelParameters  `json:"model"`
+		Defaults *deploymentModel `json:"model_defaults"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &setup) != nil || !reflect.DeepEqual(setup.Defaults, gatewayDefaultsForTest()) || !reflect.DeepEqual(setup.Model, hostedDefaultModelParameters()) {
+		t.Fatal("first use lost deployment settings", w.Code)
+	}
 	// This Space already existed before the user's first Gateway key arrived.
 	if err := s.access.users.saveGatewayKey(subject.UserID, "gk_alice-initial"); err != nil {
 		t.Fatal(err)
@@ -176,6 +195,7 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "deployment-key-must-not-be-used")
 	home := t.TempDir()
 	s := hostedFixture(t, home)
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	var fail atomic.Bool
 	var probes atomic.Int32
 	fail.Store(true)
@@ -219,6 +239,7 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = hostedFixture(t, home)
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	s.assembly.config.modelProbe = probe
 	cookie, _, same := hostedLogin(t, s, "alice")
 	if same != space {
@@ -236,6 +257,11 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 		t.Fatal("restart replayed failed automatic setup or lost retry state", w.Code, state, probes.Load())
 	}
 	input := setupModelInput{RequestID: "retry-own-model", ExpectedVersion: state.Version, ModelParameters: ModelParameters{Protocol: "openai-completions", BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel}}
+	changed := input
+	changed.BaseURL = "https://other.example/v1"
+	if w := hostedRequest(s, spaceRoute(space)+"/v1/setup/model", changed, cookie, ""); w.Code != 400 || !strings.Contains(w.Body.String(), `"field":"api_key"`) || probes.Load() != 1 {
+		t.Fatal("changed gateway reused a prefilled key", w.Code)
+	}
 	fail.Store(false)
 	if w := hostedRequest(s, spaceRoute(space)+"/v1/setup/model", input, cookie, ""); w.Code != 202 {
 		t.Fatal("ordinary setup retry unavailable", w.Code)
@@ -258,5 +284,30 @@ func TestHostedMissingGatewayKeyCannotUseDeploymentQuota(t *testing.T) {
 		if cookie.Name == s.access.cookieName() {
 			t.Fatal("missing user credential published a session")
 		}
+	}
+}
+
+func TestDeploymentModelPrefillWithoutGatewayCredential(t *testing.T) {
+	const base = "https://models.example/v1"
+	for _, tc := range []struct {
+		name, provider string
+		model          *deploymentModel
+		want           ModelParameters
+	}{
+		{"absent", "opencsg", nil, ModelParameters{}},
+		{"address", "local", &deploymentModel{BaseURL: base}, ModelParameters{Protocol: "openai-completions", BaseURL: base}},
+		{"model", "local", &deploymentModel{ModelID: "example"}, ModelParameters{Protocol: "openai-completions", ModelID: "example"}},
+		{"other gateway", "opencsg", &deploymentModel{BaseURL: base, ModelID: hostedDefaultModel}, ModelParameters{Protocol: "openai-completions", BaseURL: base, ModelID: hostedDefaultModel}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &serverAccess{users: &hostedUsers{}}
+			a.config.Deployment.Model = tc.model
+			a.config.Deployment.Authentication.Provider = tc.provider
+			f := &firstModelSetup{service: &modelService{document: &configDocument{}}}
+			f.initializeModelDefaults(t.Context(), a)
+			if !reflect.DeepEqual(f.prefill, tc.want) || f.prefillKey != "" || f.operation != nil {
+				t.Fatal("unexpected prefill or automatic validation", f.prefill)
+			}
+		})
 	}
 }

@@ -49,11 +49,16 @@ OpenCSG broker 登录已移除，不接受 `login_origin` 或 `jwt_token`／`jwt
 
 ### 首次配置模型
 
-示例省略了 `hub_origin`。登录只需完成 IAM 认证并通过本地准入检查，不依赖 Hub 获取 Key。已有模型保持不变。空模型目录会预填 OpenCSG 网关 `https://ai.space.opencsg.com/v1` 和模型 `deepseek-v4.1-flash-1017`。已有本人 AI Gateway Key 的用户仍会自动验证默认模型。
+示例省略了 `hub_origin`，登录只需完成 IAM 认证并通过本地准入检查。登录方式不决定预填的网关和模型。要沿用原 OpenCSG 预设，请在部署配置中显式添加以下内容，其他网关见[多用户模型预填](linux-deployment.zh.md#多用户模型预填)。
 
-没有已保存的网关 Key 时，登录后会进入模型配置页。点击 API Key 旁的「[获取 OpenCSG API Key](https://opencsg.com/settings/api-keys)」，在新标签页获取本人的 Key，回到 TeamX 粘贴并点击「验证并开始使用」。验证和聊天消耗本人额度。验证失败可在原页面重试。手动填写的 Key 保存在当前空间的模型凭据库中。
+```toml
+[deployment.model]
+base_url = "https://ai.space.opencsg.com/v1"
+model_id = "deepseek-v4.1-flash-1017"
+api_key_url = "https://opencsg.com/settings/api-keys"
+```
 
-在模型设置中添加模型或选择「更换密钥」时也可使用此链接。仅在使用 OpenCSG 登录、选择默认网关和 `openai-completions` 协议并需要输入 Key 时显示。
+已配置模型的空间保持不变。使用上述配置时，已有本人 AI Gateway Key 的用户会自动验证默认模型。没有密钥时，点击「[获取 API Key](https://opencsg.com/settings/api-keys)」，在新标签页查看或创建本人的 Key，回到 TeamX 粘贴并点击「验证并开始使用」。验证和聊天消耗本人额度。手动填写的 Key 保存在当前空间的模型凭据库中。更换网关时需自行提供该网关的密钥。
 
 ### 可选的 Hub 自动获取
 
