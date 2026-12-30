@@ -49,7 +49,7 @@ OpenCSG broker 登录已移除，不接受 `login_origin` 或 `jwt_token`／`jwt
 
 ### 首次配置模型
 
-示例省略了 `hub_origin`，登录只需完成 IAM 认证并通过本地准入检查。登录方式不决定预填的网关和模型。要沿用原 OpenCSG 预设，请在部署配置中显式添加以下内容，其他网关见[多用户模型预填](linux-deployment.zh.md#多用户模型预填)。
+登录只需完成 IAM 认证并通过本地准入检查。首次准入会预留默认空间 ID。从首页登录后，页面会继续进入个人空间。仅登录、续期或重启不会创建空间或验证模型。登录方式不决定预填的网关和模型。要沿用原 OpenCSG 预设，请在部署配置中显式添加以下内容，其他网关见[多用户模型预填](linux-deployment.zh.md#多用户模型预填)。
 
 ```toml
 [deployment.model]
@@ -58,11 +58,13 @@ model_id = "deepseek-v4.1-flash-1017"
 api_key_url = "https://opencsg.com/settings/api-keys"
 ```
 
-已配置模型的空间保持不变。使用上述配置时，已有本人 AI Gateway Key 的用户会自动验证默认模型。没有密钥时，点击「[获取 API Key](https://opencsg.com/settings/api-keys)」，在新标签页查看或创建本人的 Key，回到 TeamX 粘贴并点击「验证并开始使用」。验证和聊天消耗本人额度。手动填写的 Key 保存在当前空间的模型凭据库中。更换网关时需自行提供该网关的密钥。
+已配置模型的空间保持不变。使用上述配置时，空空间首次设置会用已保存的本人 AI Gateway Key 自动验证默认模型。没有密钥时，点击「[获取 API Key](https://opencsg.com/settings/api-keys)」，在新标签页查看或创建本人的 Key，回到 TeamX 粘贴并点击「验证并开始使用」。验证和聊天消耗本人额度。手动填写的 Key 保存在当前空间的模型凭据库中。更换网关时需自行提供该网关的密钥。
 
 ### 可选的 Hub 自动获取
 
-仅在确认 Hub 接受该 IAM 应用的 access token 后，才在 `[deployment.authentication]` 下设置 `hub_origin = "https://hub.opencsg.com"`。启用后，用户下次登录时，TeamX 核对 IAM userinfo 与已验证 ID token 的 `sub`，检查本地准入和停用状态，优先复用本人私有目录中格式正确的网关 Key。缺少可用的本地 Key 时，TeamX 使用本次授权的 access token 获取该用户个人 namespace 下启用的 `aigateway` 内置 Key，不接受回调中的 namespace 或用户名提示。获取或保存失败会阻止登录。
+仅在确认 Hub 接受该 IAM 应用的 access token 后，才在 `[deployment.authentication]` 下设置 `hub_origin = "https://hub.opencsg.com"`。登录时 TeamX 核对 IAM userinfo 与已验证 ID token 的 `sub`、本地准入和停用状态。Hub 无法访问或缺少模型 Key 均不影响登录。
+
+启用后，仅当部署预填上述网关、用户进入本人空间的首次设置、没有可用的本人 Key 且没有既有验证操作时，页面才发起 `POST /v1/setup/gateway`。宿主使用当前登录会话的有效授权，获取本人 namespace 下启用的 `aigateway` 内置 Key。并发请求共用一次获取，不重复交换授权码。获取或保存失败时可手动填写 Key，或重新登录后再进入设置。验证失败后按页面提示重试，刷新页面不会重复提交验证。
 
 重新登录不会检查已保存 Key 的远端状态或同步 Hub 轮换后的 Key。若 Key 已失效，请在模型设置中更新。会话续期不读取模型 Key，也不验证或修改模型。Room、模型调用和平台授权不使用 IAM token。
 

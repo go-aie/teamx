@@ -27,6 +27,35 @@ type spaceChangeInput struct {
 	ModelSourceSpaceID string `json:"model_source_space_id,omitempty"`
 }
 
+func (s *spaceServer) spaceStateLocked(record SpaceRecord) string {
+	if record.resetting() {
+		return "resetting"
+	}
+	state := record.Status
+	if record.Status == "active" {
+		state = "starting"
+	}
+	if entry := s.entries[record.ID]; entry != nil && record.Status == "active" {
+		entry.mu.RLock()
+		if entry.err != nil {
+			state = "failed"
+		} else if entry.runtime != nil {
+			state = entry.runtime.State()
+			if entry.listener == nil {
+				state = "starting"
+			} else {
+				entry.listener.mu.RLock()
+				if entry.listener.handler == nil {
+					state = "starting"
+				}
+				entry.listener.mu.RUnlock()
+			}
+		}
+		entry.mu.RUnlock()
+	}
+	return state
+}
+
 func (s *spaceServer) serveDirectory(w http.ResponseWriter, r *http.Request) {
 	if web.Serve(w, r) {
 		return
@@ -57,30 +86,9 @@ func (s *spaceServer) serveDirectory(w http.ResponseWriter, r *http.Request) {
 			if record.OwnerUserID != scope.Subject.UserID {
 				continue
 			}
-			state := record.Status
+			state := s.spaceStateLocked(record)
 			lifecycleError := ""
 			lifecycleBusy := false
-			if record.Status == "active" {
-				state = "starting"
-			}
-			if entry := s.entries[record.ID]; entry != nil && record.Status == "active" {
-				entry.mu.RLock()
-				if entry.err != nil {
-					state = "failed"
-				} else if entry.runtime != nil {
-					state = entry.runtime.State()
-					if entry.listener == nil {
-						state = "starting"
-					} else {
-						entry.listener.mu.RLock()
-						if entry.listener.handler == nil {
-							state = "starting"
-						}
-						entry.listener.mu.RUnlock()
-					}
-				}
-				entry.mu.RUnlock()
-			}
 			if entry := s.entries[record.ID]; entry != nil {
 				lifecycleError = entry.lifecycleError
 				lifecycleBusy = entry.lifecycleBusy
@@ -116,9 +124,6 @@ func (s *spaceServer) serveDirectory(w http.ResponseWriter, r *http.Request) {
 					op.Code = "commit_unknown"
 					op.Message = "重置登记结果尚未确定，请重启服务后核对并继续原操作。"
 					spaces[len(spaces)-1].Reset = &op
-				}
-				if record.resetting() {
-					spaces[len(spaces)-1].State = "resetting"
 				}
 			}
 		}
@@ -222,6 +227,10 @@ func (s *spaceServer) create(input spaceChangeInput, subjects ...userSubject) (S
 	if s.closing {
 		s.mu.Unlock()
 		return SpaceRecord{}, ErrClosing
+	}
+	if s.access.users != nil && s.access.users.reservedSpace(input.RequestID) {
+		s.mu.Unlock()
+		return SpaceRecord{}, ErrConflict
 	}
 	for _, record := range s.directory.Spaces {
 		if record.ID == input.RequestID {

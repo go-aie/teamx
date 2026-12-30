@@ -76,8 +76,7 @@ func (c externalAuthConfig) provider() (authn.Provider, error) {
 type externalUser struct {
 	User
 	Identity authn.Identity `json:"external_identity"`
-	// The immutable reservation precedes publishing spaces.json. Retry/restart
-	// completes this exact default Space, never mints a second user or Space.
+	// The reservation survives restarts. Only owner entry publishes it in spaces.json.
 	DefaultSpace     SpaceRecord `json:"default_space"`
 	CredentialDigest string      `json:"token_digest,omitempty"`
 }
@@ -227,6 +226,7 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 	}
 	digests := map[string]bool{u.saved.WebAdminDigest: true}
 	ids, keys := map[string]bool{}, map[[3]string]bool{}
+	reserved := map[string]string{}
 	for _, entry := range u.saved.Users {
 		key := externalIdentityKey(entry.Identity)
 		if u.saved.Source != ([2]string{key[0], key[1]}) {
@@ -236,6 +236,10 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 		if !validOperatorID(entry.ID) || entry.AuthVersion == 0 || !validStatus || ids[entry.ID] || keys[key] || key[0] == "" || key[1] == "" || key[2] == "" || entry.DefaultSpace.OwnerUserID != entry.ID || !validSpaceID(entry.DefaultSpace.ID) {
 			return nil, ErrIdentity
 		}
+		if reserved[entry.DefaultSpace.ID] != "" || entry.DefaultSpace.Roots != hostedSpaceRoots(home, entry.DefaultSpace.ID) {
+			return nil, ErrIdentity
+		}
+		reserved[entry.DefaultSpace.ID] = entry.ID
 		if key[0] == "local" {
 			if (!validAccessToken(entry.CredentialDigest) && passwordSalt(entry.CredentialDigest) == nil) || digests[entry.CredentialDigest] || !validLocalName(key[2]) || key[2] != entry.Identity.DisplayName {
 				return nil, ErrIdentity
@@ -256,6 +260,11 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 	}
 	if err != nil {
 		return nil, err
+	}
+	for _, record := range spaces.Spaces {
+		if owner := reserved[record.ID]; owner != "" && owner != record.OwnerUserID {
+			return nil, ErrIdentity
+		}
 	}
 	if !journal.Completed {
 		journal.Completed = true
@@ -324,6 +333,22 @@ func (u *hostedUsers) reserve(identity authn.Identity, admission externalAuthCon
 	return u.addLocked(identity, "")
 }
 
+func hostedSpaceRoots(home, id string) spaceRoots {
+	root := filepath.Join(home, "spaces", id)
+	return spaceRoots{root, filepath.Join(root, "data"), filepath.Join(root, "teams")}
+}
+
+func (u *hostedUsers) reservedSpace(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, user := range u.saved.Users {
+		if user.DefaultSpace.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (u *hostedUsers) addLocked(identity authn.Identity, digest string) (externalUser, error) {
 	user, err := newOpaqueID()
 	if err != nil {
@@ -333,9 +358,8 @@ func (u *hostedUsers) addLocked(identity authn.Identity, digest string) (externa
 	if err != nil {
 		return externalUser{}, err
 	}
-	home := filepath.Join(u.home, "spaces", space)
 	entry := externalUser{User: User{ID: "owner_" + user, Status: "active", AuthVersion: 1}, Identity: identity, CredentialDigest: digest}
-	entry.DefaultSpace = SpaceRecord{ID: space, OwnerUserID: entry.ID, Name: "默认空间", Status: "active", Version: 1, Roots: spaceRoots{home, filepath.Join(home, "data"), filepath.Join(home, "teams")}}
+	entry.DefaultSpace = SpaceRecord{ID: space, OwnerUserID: entry.ID, Name: "默认空间", Status: "active", Version: 1, Roots: hostedSpaceRoots(u.home, space)}
 	next := u.saved
 	next.Source = [2]string{identity.Provider, identity.Authority}
 	next.Users = append(slices.Clone(next.Users), entry)
@@ -432,8 +456,7 @@ func (s *spaceServer) validateDirectory(directory spaceDirectory) error {
 	seen := map[string]bool{}
 	for _, record := range directory.Spaces {
 		_, ok := s.access.users.user(record.OwnerUserID)
-		home := filepath.Join(s.assembly.roots.Home, "spaces", record.ID)
-		if !ok || seen[record.ID] || !validSpaceID(record.ID) || !validSpaceStatus(record.Status) || record.Version == 0 || !validSpaceName(record.Name) || record.Roots != (spaceRoots{home, filepath.Join(home, "data"), filepath.Join(home, "teams")}) {
+		if !ok || seen[record.ID] || !validSpaceID(record.ID) || !validSpaceStatus(record.Status) || record.Version == 0 || !validSpaceName(record.Name) || record.Roots != hostedSpaceRoots(s.assembly.roots.Home, record.ID) {
 			return ErrIdentity
 		}
 		for _, path := range []string{record.Roots.Home, record.Roots.Data, record.Roots.Teams} {
@@ -488,9 +511,6 @@ func (s *spaceServer) admitExternal(ctx context.Context, w http.ResponseWriter, 
 		return ErrClosing
 	}
 	entry, err := s.access.users.reserve(identity, s.access.config.Deployment.Authentication)
-	if err == nil {
-		err = s.publishDefaultSpaceLocked(entry)
-	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -498,7 +518,7 @@ func (s *spaceServer) admitExternal(ctx context.Context, w http.ResponseWriter, 
 	return s.access.issueHostedSession(w, userSubject{entry.ID, entry.AuthVersion}, externalSessionLifetime, identity.ValidUntil)
 }
 
-// Non-renewable sessions are issued only after the default Space is durable.
+// Recheck the authentication version at the session commit boundary.
 func (a *serverAccess) issueHostedSession(w http.ResponseWriter, subject userSubject, age time.Duration, until time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -538,19 +558,44 @@ func (a *serverAccess) issueHostedSession(w http.ResponseWriter, subject userSub
 	return nil
 }
 
-func (s *spaceServer) publishDefaultSpaceLocked(entry externalUser) error {
+func (s *spaceServer) spaceRecordLocked(id string) (SpaceRecord, bool) {
 	for _, record := range s.directory.Spaces {
-		if record.ID == entry.DefaultSpace.ID {
-			if record.OwnerUserID != entry.ID || record.Roots != entry.DefaultSpace.Roots {
-				return ErrIdentity
-			}
-			return nil
+		if record.ID == id {
+			return record, true
 		}
 	}
-	record := entry.DefaultSpace
-	if entry.Status == "disabled" {
-		record.Status = "suspended"
+	return SpaceRecord{}, false
+}
+
+func (s *spaceServer) enterSpace(r *http.Request, subject userSubject) (string, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing || r.Context().Err() != nil {
+		return "", "", ErrClosing
 	}
+	if !s.access.currentBrowserSubject(r, subject) {
+		return "", "", ErrIdentity
+	}
+	entry, ok := s.access.users.user(subject.UserID)
+	if !ok || entry.Status != "active" || entry.AuthVersion != subject.AuthVersion {
+		return "", "", ErrIdentity
+	}
+	record := entry.DefaultSpace
+	if record.OwnerUserID != entry.ID || record.Roots != hostedSpaceRoots(s.assembly.roots.Home, record.ID) {
+		return "", "", ErrIdentity
+	}
+	if current, published := s.spaceRecordLocked(record.ID); published {
+		if current.OwnerUserID != entry.ID || current.Roots != record.Roots {
+			return "", "", ErrIdentity
+		}
+		record = current
+	} else if err := s.publishDefaultSpaceLocked(record); err != nil {
+		return "", "", err
+	}
+	return record.ID, s.spaceStateLocked(record), nil
+}
+
+func (s *spaceServer) publishDefaultSpaceLocked(record SpaceRecord) error {
 	next := s.directory
 	next.Spaces = append(slices.Clone(next.Spaces), record)
 	if err := s.assembly.config.executionResources.checkSpaces(next.Spaces); err != nil {
@@ -559,20 +604,16 @@ func (s *spaceServer) publishDefaultSpaceLocked(entry externalUser) error {
 	if err := s.validateDirectory(next); err != nil {
 		return err
 	}
-	if s.claims != nil {
-		s.claims.mu.Lock()
-		defer s.claims.mu.Unlock()
-		if err := s.claims.checkNewSpaceLocked(record); err != nil {
-			return err
-		}
+	s.claims.mu.Lock()
+	defer s.claims.mu.Unlock()
+	if err := s.claims.checkNewSpaceLocked(record); err != nil {
+		return err
 	}
 	if err := s.writer.save(filepath.Join(s.assembly.roots.Home, "spaces.json"), next, maxPrivateFileBytes); err != nil {
 		return err
 	}
 	s.directory = next
-	if s.claims != nil {
-		s.claims.directory = next
-		s.startLocked(record, nil, spaceAddress(s.access.activeListen))
-	}
+	s.claims.directory = next
+	s.startLocked(record, nil, spaceAddress(s.access.activeListen))
 	return nil
 }

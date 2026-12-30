@@ -102,7 +102,7 @@ func codeLogin(t *testing.T, s *spaceServer, account string) (*http.Cookie, user
 		t.Fatal("authorization code was not browser-bound")
 	}
 	result := hostedRequest(s, callback.RequestURI(), nil, attempt, "")
-	if result.Header().Get("Location") != "/" {
+	if result.Header().Get("Location") != "/access?sso=ok" {
 		t.Fatal("authorization code callback failed")
 	}
 	var cookie *http.Cookie
@@ -130,6 +130,8 @@ func TestOpenCSGHostCodeLoginPersistsIsolationAndRequiresOwnModel(t *testing.T) 
 	s := hostedFixtureWithProvider(t, home, c, codeProviderFixture{})
 	aliceCookie, alice, aliceSpace := codeLogin(t, s, "alice")
 	bobCookie, bob, bobSpace := codeLogin(t, s, "bob")
+	enterDefaultSpace(t, s, aliceCookie, aliceSpace)
+	enterDefaultSpace(t, s, bobCookie, bobSpace)
 	if alice.UserID == bob.UserID || aliceSpace == bobSpace {
 		t.Fatal("direct OIDC mixed identities or enabled OpenCSG key retrieval")
 	}

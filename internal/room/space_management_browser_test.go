@@ -108,7 +108,8 @@ func TestHostedSpaceManagementBrowser(t *testing.T) {
   for(const space of d.spaces){
    assert.equal(space.owner_user_id,user.owner);assert.equal(space.capabilities.space_management,true);
    assert.equal(space.capabilities.space_model_source,false);assert.equal(space.capabilities.lark,true);
-   for(const feature of ['scion','computer','managed_repositories'])assert.equal(space.capabilities[feature],false);
+   assert.equal(space.capabilities.scion,true);
+   for(const feature of ['computer','managed_repositories'])assert.equal(space.capabilities[feature],false);
   }
   await open();await row(child).locator('[data-action="more"]').click();await row(child).locator('[data-action="rename"]').click();
   await page.locator('#space-name').fill(user.account+' renamed');await page.getByRole('dialog',{name:'修改空间名称',exact:true}).getByRole('button',{name:'保存',exact:true}).click();

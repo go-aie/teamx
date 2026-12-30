@@ -128,7 +128,7 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.SetCookie(w, l.cookie("", -1))
 			target := "/access?sso=" + failureCode
 			if ok {
-				target = "/"
+				target = "/access?sso=ok"
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 		}
@@ -163,8 +163,6 @@ func (l *externalLogin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject := func(stage string, err error) {
 			var failure *authn.Failure
 			switch {
-			case errors.Is(err, errGatewayBootstrap):
-				stage, failureCode = "model_key", "model_key_unavailable"
 			case errors.Is(err, ErrIdentity):
 				stage = "admission"
 			case errors.As(err, &failure):

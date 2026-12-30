@@ -201,7 +201,26 @@ func hostedRequest(s *spaceServer, path string, body any, cookie *http.Cookie, t
 	return w
 }
 
+func enterDefaultSpace(t *testing.T, s *spaceServer, cookie *http.Cookie, id string) {
+	t.Helper()
+	w := hostedRequest(s, "/v1/access/enter-space", struct{}{}, cookie, "")
+	var result struct {
+		ID    string `json:"space_id"`
+		State string `json:"runtime_state"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.ID != id || result.State == "" {
+		t.Fatalf("enter default space: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func hostedLogin(t *testing.T, s *spaceServer, account string) (*http.Cookie, userSubject, string) {
+	t.Helper()
+	cookie, subject, space := hostedSession(t, s, account)
+	enterDefaultSpace(t, s, cookie, space)
+	return cookie, subject, space
+}
+
+func hostedSession(t *testing.T, s *spaceServer, account string) (*http.Cookie, userSubject, string) {
 	t.Helper()
 	start := hostedRequest(s, externalLoginPath, struct{}{}, nil, "")
 	if start.Code != 303 {
@@ -213,7 +232,7 @@ func hostedLogin(t *testing.T, s *spaceServer, account string) (*http.Cookie, us
 	values.Set("code", account)
 	callback.RawQuery = values.Encode()
 	w := hostedRequest(s, callback.RequestURI(), nil, start.Result().Cookies()[0], "")
-	if w.Header().Get("Location") != "/" {
+	if w.Header().Get("Location") != "/access?sso=ok" {
 		t.Fatalf("callback failed: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	var cookie *http.Cookie
@@ -365,11 +384,36 @@ func TestHostedLoginFormKeepsOriginAndCallbackOmitsReferrer(t *testing.T) {
 	}
 }
 
+func requireUnpublishedSpace(t *testing.T, s *spaceServer, cookie *http.Cookie, id string) {
+	t.Helper()
+	if w := hostedRequest(s, "/v1/access/session", nil, cookie, ""); w.Code != 200 || !strings.Contains(w.Body.String(), id) {
+		t.Fatal("missing session reservation", w.Code)
+	}
+	if w := hostedRequest(s, "/", nil, cookie, ""); w.Code != 303 || w.Header().Get("Location") != "/access" {
+		t.Fatal("root navigated to missing Space", w.Code)
+	}
+	if w := hostedRequest(s, "/v1/spaces", nil, cookie, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"spaces":[]`) {
+		t.Fatal("directory exposed reservation as a Space", w.Code)
+	}
+	var directory spaceDirectory
+	if err := readIdentitySnapshot(filepath.Join(s.assembly.roots.Home, "spaces.json"), &directory); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range directory.Spaces {
+		if record.ID == id {
+			t.Fatal("reservation published on disk")
+		}
+	}
+	if _, err := os.Stat(hostedSpaceRoots(s.assembly.roots.Home, id).Home); !errors.Is(err, os.ErrNotExist) || s.entries[id] != nil {
+		t.Fatal("reservation started a runtime or created Space data", err)
+	}
+}
+
 func TestHostedRegistrationRecoveryStableIdentityAndSessions(t *testing.T) {
 	home := t.TempDir()
 	s := hostedFixture(t, home)
-	cookie, subject, space := hostedLogin(t, s, "alice")
-	_, again, same := hostedLogin(t, s, "alice")
+	cookie, subject, space := hostedSession(t, s, "alice")
+	_, again, same := hostedSession(t, s, "alice")
 	if again != subject || same != space {
 		t.Fatal("repeat login changed identity")
 	}
@@ -380,7 +424,7 @@ func TestHostedRegistrationRecoveryStableIdentityAndSessions(t *testing.T) {
 	if w := hostedRequest(restored, "/v1/access/session", nil, cookie, ""); w.Code != 200 {
 		t.Fatalf("restart lost session %d %s", w.Code, w.Body.String())
 	}
-	_, after, afterSpace := hostedLogin(t, restored, "alice")
+	_, after, afterSpace := hostedSession(t, restored, "alice")
 	if after != subject || afterSpace != space {
 		t.Fatal("restart reallocated identity")
 	}
@@ -393,9 +437,34 @@ func TestHostedRegistrationRecoveryStableIdentityAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	recovered := hostedFixture(t, home)
-	_, bob, bSpace := hostedLogin(t, recovered, "bob")
+	requireUnpublishedSpace(t, recovered, cookie, space)
+	bobCookie, bob, bSpace := hostedSession(t, recovered, "bob")
 	if bob.UserID != entry.ID || bSpace != entry.DefaultSpace.ID {
 		t.Fatal("partial registration changed identity")
+	}
+	requireUnpublishedSpace(t, recovered, bobCookie, bSpace)
+	for _, reserved := range []string{space, bSpace} {
+		if w := hostedRequest(recovered, "/v1/spaces", spaceChangeInput{RequestID: reserved, Name: "another"}, cookie, ""); w.Code != 409 {
+			t.Fatal("created over a reservation", w.Code)
+		}
+	}
+	if w := hostedRequest(recovered, "/v1/access/enter-space", map[string]string{"space_id": bSpace}, cookie, ""); w.Code != 400 {
+		t.Fatal("accepted a requested target", w.Code)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			w := hostedRequest(recovered, "/v1/access/enter-space", struct{}{}, bobCookie, "")
+			if w.Code != 200 || !strings.Contains(w.Body.String(), bSpace) {
+				t.Error("concurrent entry failed", w.Code)
+			}
+		})
+	}
+	wg.Wait()
+	runtime := waitSpaceState(t, recovered, bSpace, "setup_required")
+	enterDefaultSpace(t, recovered, bobCookie, bSpace)
+	if len(recovered.directory.Spaces) != 1 || len(recovered.entries) != 1 || waitSpaceState(t, recovered, bSpace, "setup_required") != runtime {
+		t.Fatal("duplicate entry restarted the Space")
 	}
 }
 
@@ -552,5 +621,40 @@ func TestHostedDisableRetainsUnsettledRuntime(t *testing.T) {
 	close(done)
 	if err := s.settleUser(t.Context(), entry.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostedDefaultSpacePublicationUnknownRecoversReservedID(t *testing.T) {
+	home := t.TempDir()
+	s := hostedFixture(t, home)
+	cookie, _, id := hostedSession(t, s, "alice")
+	base := s.writer.ops.rename
+	renames := 0
+	s.writer.ops.rename = func(from, to string) error {
+		renames++
+		if err := base(from, to); err != nil {
+			return err
+		}
+		return errors.New("lost publication receipt")
+	}
+	for range 2 {
+		w := hostedRequest(s, "/v1/access/enter-space", struct{}{}, cookie, "")
+		if w.Code != 503 || !strings.Contains(w.Body.String(), "commit_unknown") {
+			t.Fatal("unknown publication not fenced", w.Code, w.Body.String())
+		}
+	}
+	if renames != 1 || len(s.entries) != 0 || hostedRequest(s, "/v1/access/session", nil, cookie, "").Code != 200 {
+		t.Fatal("uncertain publication retried, started or revoked login")
+	}
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s = hostedFixture(t, home)
+	if len(s.directory.Spaces) != 1 || s.directory.Spaces[0].ID != id {
+		t.Fatal("did not recover original reservation")
+	}
+	enterDefaultSpace(t, s, cookie, id)
+	if len(s.directory.Spaces) != 1 {
+		t.Fatal("duplicated published Space")
 	}
 }

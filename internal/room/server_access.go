@@ -65,6 +65,8 @@ func requestWorkspaceRoot(r *http.Request, info ServiceInfo, caller Caller) stri
 type serverAccess struct {
 	users                 *hostedUsers
 	login                 *externalLogin
+	gateway               oauthGatewaySource
+	gatewayFlights        map[string]*gatewayFlight // guarded by mu
 	localLoginMu          sync.Mutex
 	revoked               atomic.Bool   // fences an archived runtime without mutating its immutable identity
 	control               *serverAccess // shared human authentication; execution credentials remain Space private
@@ -705,6 +707,31 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 			auth.mu.Lock()
 			a.writeSubjectSession(w, subject)
 			auth.mu.Unlock()
+			return
+		}
+		if r.URL.Path == "/v1/access/enter-space" {
+			if !cookieAuth || auth.users == nil || auth.spaces == nil || r.Method != http.MethodPost {
+				accessError(w, 403, "forbidden")
+				return
+			}
+			if r.URL.RawQuery != "" {
+				writeAPIError(w, ErrRequest)
+				return
+			}
+			if !readLocalInput(w, r, &struct{}{}) {
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			id, state, err := auth.spaces.enterSpace(r, subject)
+			if errors.Is(err, ErrCommitUnknown) {
+				accessError(w, 503, "commit_unknown")
+				return
+			}
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			_ = writeJSON(w, map[string]string{"space_id": id, "runtime_state": state})
 			return
 		}
 		if r.URL.Path == "/v1/access/password" || r.URL.Path == "/v1/access/password/generate" {

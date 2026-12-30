@@ -181,21 +181,21 @@ func TestOIDCCodeExchangeVerifiesIdentityAndConsumesAttempt(t *testing.T) {
 	}
 }
 
-func TestOIDCExportsOnlyTheVerifiedUsersAccessToken(t *testing.T) {
-	f := newIssuerFixture(t, "private-client-secret")
+func TestOIDCGrantRequiresVerifiedUserAndSingleCodeExchange(t *testing.T) {
+	f := newRenewalIssuer(t)
 	for _, mode := range []string{"", "foreign-user", "foreign-userinfo", "signature", "nonce"} {
 		t.Run(mode, func(t *testing.T) {
 			f.mode = mode
-			p, values := f.begin(t)
-			id, token, err := p.CompleteWithToken(t.Context(), values)
+			p, login, err := f.login(t)
 			if mode == "" {
-				if err != nil || id.Subject != "stable-user-id" || token != "private-access-token" {
+				if err != nil || login.Identity.Subject != "stable-user-id" || login.Grant.AccessToken != "private-access-token" {
 					t.Fatal("verified token was not available to the host integration", err)
 				}
-			} else if !errors.Is(err, ErrAuthentication) || token != "" || id != (authn.Identity{}) {
+			} else if !errors.Is(err, ErrAuthentication) || login != (authn.Login{}) {
 				t.Fatal("a mismatched or unverified user's token escaped", err)
 			}
-			if _, token, err := p.CompleteWithToken(t.Context(), values); err == nil || token != "" {
+			values := url.Values{"code": {"one-use-code"}, "state": {f.query.Get("state")}}
+			if replay, err := p.CompleteGrant(t.Context(), values); err == nil || replay != (authn.Login{}) {
 				t.Fatal("authorization code was exported twice")
 			}
 		})

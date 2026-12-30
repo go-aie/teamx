@@ -36,6 +36,13 @@ func issueAccount(t *testing.T, s *spaceServer, admin string, input userManageme
 
 func loginAccount(t *testing.T, s *spaceServer, credential localCredential) (*http.Cookie, string) {
 	t.Helper()
+	cookie, id := localSession(t, s, credential)
+	enterDefaultSpace(t, s, cookie, id)
+	return cookie, id
+}
+
+func localSession(t *testing.T, s *spaceServer, credential localCredential) (*http.Cookie, string) {
+	t.Helper()
 	w := hostedRequest(s, "/v1/access/login", map[string]string{"token": credential.Token}, nil, "")
 	var session struct {
 		UserID  string `json:"user_id"`
@@ -79,7 +86,7 @@ func TestLocalAccountReservationAndFirstLoginRecovery(t *testing.T) {
 	if len(s.directory.Spaces) != 0 {
 		t.Fatal("startup published a space without login")
 	}
-	// Lose the browser session write after successfully publishing the Space.
+	// A failed session commit must leave only the reservation.
 	original := s.access.sessionStore.ops
 	s.access.sessionStore.ops.createTemp = func(string, string) (snapshotFile, error) { return nil, errors.New("storage unavailable") }
 	w = hostedRequest(s, "/v1/access/login", map[string]string{"token": alice.Token}, nil, "")
@@ -87,19 +94,51 @@ func TestLocalAccountReservationAndFirstLoginRecovery(t *testing.T) {
 		t.Fatal("interrupted login issued session", w.Code)
 	}
 	s.access.sessionStore.ops = original
-	cookie, id := loginAccount(t, s, alice)
-	if id != entry.DefaultSpace.ID || len(s.directory.Spaces) != 1 || len(s.access.users.saved.Users) != 1 {
-		t.Fatal("login retry duplicated identity or space")
+	cookie, id := localSession(t, s, alice)
+	if id != entry.DefaultSpace.ID || len(s.access.users.saved.Users) != 1 {
+		t.Fatal("login retry duplicated identity or reservation")
+	}
+	for _, origin := range []string{"", "https://other.example"} {
+		r := httptest.NewRequest(http.MethodPost, s.access.public+"/v1/access/enter-space", strings.NewReader("{}"))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Origin", origin)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal("entry without same-origin proof", w.Code)
+		}
+	}
+	requireUnpublishedSpace(t, s, cookie, id)
+	if hostedRequest(s, "/v1/access/logout", struct{}{}, cookie, "").Code != 200 {
+		t.Fatal("logout failed")
+	}
+	cookie, again := localSession(t, s, alice)
+	if again != id {
+		t.Fatal("login changed reservation")
 	}
 	if err := s.closeWithTimeout(); err != nil {
 		t.Fatal(err)
 	}
-	s, _ = localAccountServer(t, home)
-	if hostedRequest(s, "/v1/access/session", nil, cookie, "").Code != 200 {
-		t.Fatal("restart lost session")
+	s, admin = localAccountServer(t, home)
+	requireUnpublishedSpace(t, s, cookie, id)
+	for _, status := range []string{"disabled", "active"} {
+		if w := hostedRequest(s, "/v1/deployment/users", userManagementInput{UserID: alice.ID, Status: status}, nil, admin); w.Code != 200 {
+			t.Fatal(status, w.Code)
+		}
 	}
-	if _, again := loginAccount(t, s, alice); again != id {
-		t.Fatal("restart changed owner")
+	if w := hostedRequest(s, "/v1/access/enter-space", struct{}{}, cookie, ""); w.Code != 401 {
+		t.Fatal("old session entered after reactivation", w.Code)
+	}
+	alice.AuthVersion += 2
+	cookie, again = localSession(t, s, alice)
+	if again != id {
+		t.Fatal("reactivation changed reservation")
+	}
+	requireUnpublishedSpace(t, s, cookie, id)
+	enterDefaultSpace(t, s, cookie, id)
+	if w := hostedRequest(s, "/", nil, cookie, ""); w.Header().Get("Location") != spaceRoute(id)+"/" {
+		t.Fatal("published default did not open")
 	}
 }
 

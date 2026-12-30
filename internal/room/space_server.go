@@ -203,19 +203,7 @@ func openSpaceServer(ctx context.Context, initial *SpaceRuntime, assembly spaceR
 		if err := s.openApplicationCatalogs(); err != nil {
 			return nil, err
 		}
-		// A local reservation is not a login. Leave unpublished Spaces dormant
-		// until their owner presents the token, including across restarts.
-		if !access.config.Deployment.Authentication.local() {
-			access.users.mu.Lock()
-			reserved := append([]externalUser{}, access.users.saved.Users...)
-			access.users.mu.Unlock()
-			for _, entry := range reserved {
-				if err := s.publishDefaultSpaceLocked(entry); err != nil {
-					s.cancel()
-					return nil, err
-				}
-			}
-		}
+		// Only spaces.json publishes work. users.json may contain reservations indefinitely.
 		// The process lock proves no old runtime remains. Complete a disable
 		// interrupted after its durable user fence without opening business.
 		for i, record := range s.directory.Spaces {
@@ -278,7 +266,7 @@ func (s *spaceServer) openHostedLogin() error {
 	if access.renewal != nil {
 		access.login.admitRenewable = s.admitRenewable
 	}
-	return s.configureModelDefaults(provider)
+	return s.configureModelDefaults()
 }
 
 func spaceRoute(id string) string { return "/s/" + id }
@@ -341,6 +329,14 @@ func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			id = s.access.defaultSpace(session.Subject)
+		}
+		if s.access.users != nil && id != "" {
+			s.mu.Lock()
+			_, published := s.spaceRecordLocked(id)
+			s.mu.Unlock()
+			if !published {
+				id = ""
+			}
 		}
 		if id == "" {
 			http.Redirect(w, r, "/access", http.StatusSeeOther)

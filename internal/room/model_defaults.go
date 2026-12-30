@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,82 +69,114 @@ func hostedDefaultModelParameters() ModelParameters {
 	}
 }
 
-// Login supplies the owner's Gateway key; model initialization, validation and
-// subsequent edits all use the ordinary Space model service and catalog.
-func (s *spaceServer) configureModelDefaults(provider authn.Provider) error {
-	if oauth, ok := provider.(oauthIdentityProvider); ok && s.access.config.Deployment.Authentication.HubOrigin != "" {
-		gateway, err := opencsg.NewOAuthGateway(s.access.config.Deployment.Authentication.HubOrigin, nil)
-		if err != nil {
-			return err
-		}
-		s.configureOAuthModelDefaults(oauth, gateway)
+// The deployment owns the Hub adapter. Only first-use setup can ask the
+// browser session owner to use it. No token is copied into the Space.
+func (s *spaceServer) configureModelDefaults() error {
+	origin := s.access.config.Deployment.Authentication.HubOrigin
+	if origin == "" {
+		return nil
 	}
+	gateway, err := opencsg.NewOAuthGateway(origin, nil)
+	if err != nil {
+		return err
+	}
+	s.access.gateway = gateway
 	return nil
-}
-
-type oauthIdentityProvider interface {
-	authn.Provider
-	CompleteWithToken(context.Context, url.Values) (authn.Identity, string, error)
 }
 
 type oauthGatewaySource interface {
 	GatewayAPIKey(context.Context, authn.Identity, string) (string, error)
 }
 
+type gatewayFlight struct {
+	done chan struct{}
+	err  error
+}
+
 var errGatewayBootstrap = errors.New("personal Gateway key unavailable")
 
-type modelBootstrapLogin struct {
-	authn.Provider
-	complete func(context.Context, url.Values) (authn.Identity, error)
+func (a *serverAccess) gatewayAvailable() bool {
+	m := a.deploymentModel()
+	return m != nil && isHostedGateway(m.BaseURL) && a.authority().gateway != nil
 }
 
-func (p modelBootstrapLogin) Complete(ctx context.Context, values url.Values) (authn.Identity, error) {
-	return p.complete(ctx, values)
+// A concurrent tab can join the same owner's lookup, but cannot supply a
+// namespace, credential or alternate destination. Only the initiating session
+// can publish the result, after rechecking the live setup and authorization.
+func (a *serverAccess) prepareGateway(r *http.Request, setup *firstModelSetup) error {
+	auth := a.authority()
+	if !a.gatewayAvailable() || !a.ownsRequest(r) {
+		return ErrIdentity
+	}
+	user := a.space.OwnerUserID
+	auth.mu.Lock()
+	if flight := auth.gatewayFlights[user]; flight != nil {
+		auth.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.err
+		case <-r.Context().Done():
+			return r.Context().Err()
+		}
+	}
+	if auth.gatewayFlights == nil {
+		auth.gatewayFlights = make(map[string]*gatewayFlight)
+	}
+	flight := &gatewayFlight{done: make(chan struct{})}
+	auth.gatewayFlights[user] = flight
+	auth.mu.Unlock()
+
+	flight.err = auth.fetchGatewayKey(r, a, setup)
+	auth.mu.Lock()
+	delete(auth.gatewayFlights, user)
+	close(flight.done)
+	auth.mu.Unlock()
+	return flight.err
 }
 
-func (s *spaceServer) configureOAuthModelDefaults(provider oauthIdentityProvider, gateway oauthGatewaySource) {
-	// Admission binds the verified identity to the local owner before any
-	// credential lookup. The Hub is only needed for initial provisioning.
-	bootstrap := func(ctx context.Context, id authn.Identity, token string) error {
-		entry, err := s.access.users.reserve(id, s.access.config.Deployment.Authentication)
-		if err != nil {
-			return err
-		}
-		if saved, _, err := s.access.users.gatewayKey(entry.ID); err == nil && saved != "" {
-			return nil
-		}
-		key, err := gateway.GatewayAPIKey(ctx, id, token)
-		if err != nil {
-			return errGatewayBootstrap
-		}
-		if err := s.access.users.saveGatewayKey(entry.ID, key); err != nil {
-			return errGatewayBootstrap
-		}
+func (a *serverAccess) fetchGatewayKey(r *http.Request, target *serverAccess, setup *firstModelSetup) error {
+	setup.mu.Lock()
+	needed := setup.needsGatewayLocked()
+	setup.mu.Unlock()
+	if !needed {
 		return nil
 	}
-	if renewable, ok := provider.(authn.RenewableProvider); ok && s.access.renewal != nil {
-		s.access.login.provider = renewableModelBootstrap{RenewableProvider: renewable, complete: func(ctx context.Context, values url.Values) (authn.Login, error) {
-			login, err := renewable.CompleteGrant(ctx, values)
-			if err != nil {
-				return authn.Login{}, err
-			}
-			if err := bootstrap(ctx, login.Identity, login.Grant.AccessToken); err != nil {
-				return authn.Login{}, err
-			}
-			return login, nil
-		}}
-		return
+	user := target.space.OwnerUserID
+	if saved, _, err := a.users.gatewayKey(user); err == nil && saved != "" {
+		return nil
 	}
-	s.access.login.provider = modelBootstrapLogin{Provider: provider, complete: func(ctx context.Context, values url.Values) (authn.Identity, error) {
-		identity, token, err := provider.CompleteWithToken(ctx, values)
-		if err != nil {
-			return authn.Identity{}, err
-		}
-		if err := bootstrap(ctx, identity, token); err != nil {
-			return authn.Identity{}, err
-		}
-		return identity, nil
-	}}
+	if a.renewal == nil {
+		return errGatewayBootstrap
+	}
+	key, err := a.renewal.personalGatewayKey(r, target.subject())
+	if err != nil {
+		return err
+	}
+
+	s := a.spaces
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.spaceRecordLocked(target.space.SpaceID)
+	if !ok || s.closing || record.OwnerUserID != user || record.Status != "active" || record.resetting() || target.revoked.Load() || r.Context().Err() != nil {
+		return ErrIdentity
+	}
+	setup.mu.Lock()
+	defer setup.mu.Unlock()
+	if !setup.needsGatewayLocked() {
+		return nil
+	}
+	if !a.currentBrowserSubject(r, target.subject()) {
+		return ErrIdentity
+	}
+	if err := a.users.saveGatewayKey(user, key); err != nil {
+		return errGatewayBootstrap
+	}
+	return nil
+}
+
+func (f *firstModelSetup) needsGatewayLocked() bool {
+	return f.blocked == nil && f.service != nil && f.ctx.Err() == nil && f.operation == nil &&
+		f.prefillKey == "" && isHostedGateway(f.prefill.BaseURL) && len(f.service.snapshot().Entries) == 0
 }
 
 type hostedGatewayCredential struct {
@@ -164,7 +197,7 @@ func (u *hostedUsers) gatewaySignalLocked(user string) chan struct{} {
 	return u.gatewayChanges[user]
 }
 
-// Read the signal before the key so a concurrent login cannot be missed.
+// Read the signal before the key so a concurrent setup cannot be missed.
 func (u *hostedUsers) gatewayKey(user string) (string, <-chan struct{}, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -221,20 +254,18 @@ func (u *hostedUsers) saveGatewayKey(user, key string) error {
 // existing operation requires explicit retry, including after a restart.
 func (f *firstModelSetup) submitDefaultModel(parameters ModelParameters, key string) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if (parameters.ModelID == "" && parameters.BaseURL == "") || f.blocked != nil || f.service == nil || len(f.service.snapshot().Entries) != 0 || f.operation != nil && (f.operation.Operation.Status == "validating" || f.operation.Operation.Status == "saved") {
-		f.mu.Unlock()
 		return
 	}
 	f.prefill, f.prefillKey = parameters.clone(), key
 	if key == "" || parameters.ModelID == "" || f.operation != nil {
-		f.mu.Unlock()
 		return
 	}
 	id, err := newOpaqueID()
 	input := setupModelInput{RequestID: id, ExpectedVersion: f.service.snapshot().Version, ModelParameters: parameters, APIKey: key}
-	f.mu.Unlock()
 	if err == nil {
-		_, _ = f.submit(input) // Submission/validation failures remain in the setup UI.
+		_, _ = f.submitLocked(input) // Submission/validation failures remain in the setup UI.
 	}
 }
 
@@ -336,15 +367,4 @@ func (f *firstModelSetup) initializeModelDefaults(ctx context.Context, access *s
 			f.submitDefaultModel(parameters, key)
 		}
 	}()
-}
-
-// Only initial login performs model bootstrap; refresh/verify forward directly
-// to the provider and cannot fetch a key or replace the owner's model choices.
-type renewableModelBootstrap struct {
-	authn.RenewableProvider
-	complete func(context.Context, url.Values) (authn.Login, error)
-}
-
-func (p renewableModelBootstrap) CompleteGrant(ctx context.Context, v url.Values) (authn.Login, error) {
-	return p.complete(ctx, v)
 }

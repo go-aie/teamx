@@ -218,7 +218,7 @@ func newFirstModelSetup(ctx context.Context, config startupConfig, settings *sys
 func (f *firstModelSetup) persist(op *savedSetupOperation) error {
 	return (&snapshotWriter{ops: defaultSnapshotOps()}).save(f.path, op, maxPrivateFileBytes)
 }
-func (f *firstModelSetup) state(defaults *deploymentModel) any {
+func (f *firstModelSetup) state(access *serverAccess) any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var operation *setupOperation
@@ -241,14 +241,25 @@ func (f *firstModelSetup) state(defaults *deploymentModel) any {
 		Version              uint64           `json:"version"`
 		Model                ModelParameters  `json:"model"`
 		Defaults             *deploymentModel `json:"model_defaults,omitempty"`
+		GatewayAvailable     bool             `json:"gateway_available,omitempty"`
 		CredentialConfigured bool             `json:"credential_configured"`
 		Operation            *setupOperation  `json:"operation,omitempty"`
-	}{f.spaceID, f.runtimeEpoch, f.resetRequestID, f.external != nil, f.blocked == nil, setupBlockedMessage(f.blocked), !f.externalSaved.Load(), version, f.prefill, defaults, f.prefillKey != "", operation}
+	}{
+		SpaceID: f.spaceID, RuntimeEpoch: f.runtimeEpoch, ResetRequestID: f.resetRequestID,
+		ExternalAvailable: f.external != nil, Writable: f.blocked == nil, Message: setupBlockedMessage(f.blocked),
+		SetupRequired: !f.externalSaved.Load(), Version: version, Model: f.prefill, Defaults: access.deploymentModel(),
+		GatewayAvailable:     access.gatewayAvailable() && f.needsGatewayLocked(),
+		CredentialConfigured: f.prefillKey != "", Operation: operation,
+	}
 }
 
 func (f *firstModelSetup) submit(input setupModelInput) (setupOperation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.submitLocked(input)
+}
+
+func (f *firstModelSetup) submitLocked(input setupModelInput) (setupOperation, error) {
 	if f.blocked != nil {
 		return setupOperation{}, &requestDiagnostic{cause: ErrRequest, Message: setupBlockedMessage(f.blocked)}
 	}
@@ -401,7 +412,34 @@ func serveSetupRequired(ctx context.Context, listener net.Listener, config start
 				return
 			}
 			if r.URL.Path == "/v1/setup" && r.Method == "GET" {
-				_ = writeJSON(w, setup.state(access.deploymentModel()))
+				_ = writeJSON(w, setup.state(access))
+				return
+			}
+			if r.URL.Path == "/v1/setup/gateway" && r.Method == http.MethodPost {
+				var input struct {
+					Caller       Caller `json:"caller"`
+					RuntimeEpoch string `json:"runtime_epoch"`
+				}
+				if !decodeToolRequest(w, r, &input) {
+					return
+				}
+				if input.RuntimeEpoch == "" || input.RuntimeEpoch != setup.runtimeEpoch {
+					writeAPIError(w, ErrIdentity)
+					return
+				}
+				if err := access.prepareGateway(r, setup); err != nil {
+					if errors.Is(err, errGatewayBootstrap) {
+						accessError(w, 503, "model_key_unavailable")
+					} else {
+						writeAPIError(w, err)
+					}
+					return
+				}
+				// The arrival notification may still be queued. Return the same
+				// operation to all tabs even when validation has just started.
+				parameters, key, _ := access.defaultModelSource()
+				setup.submitDefaultModel(parameters, key)
+				_ = writeJSON(w, setup.state(access))
 				return
 			}
 			if r.URL.Path == "/v1/setup/external" && r.Method == "POST" {

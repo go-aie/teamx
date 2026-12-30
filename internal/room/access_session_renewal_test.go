@@ -604,6 +604,7 @@ func TestAccessSessionRenewalFixedLeaseAndArchivedControl(t *testing.T) {
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	cookie, subject, space := codeLogin(t, s, "alice")
+	enterDefaultSpace(t, s, cookie, space)
 	a := s.access
 	r := httptest.NewRequest(http.MethodGet, a.public+"/v1/updates", nil)
 	r.AddCookie(cookie)
@@ -664,33 +665,21 @@ func TestOpenCSGSessionMaxAgeValidation(t *testing.T) {
 	}
 }
 
-type renewableOAuthFixture struct{ *renewableProviderFixture }
-
-func (p renewableOAuthFixture) CompleteWithToken(context.Context, url.Values) (authn.Identity, string, error) {
-	return authn.Identity{}, "", errors.New("legacy token exchange must not be used")
-}
-
-type renewableGatewayFixture struct{ calls atomic.Int32 }
-
-func (g *renewableGatewayFixture) GatewayAPIKey(_ context.Context, id authn.Identity, token string) (string, error) {
-	g.calls.Add(1)
-	if token != "access-"+id.Subject {
-		return "", errors.New("wrong owner's access token")
-	}
-	return "gk_gateway-" + id.Subject, nil
-}
 func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing.T) {
 	p := newRenewableProviderFixture()
-	provider := renewableOAuthFixture{p}
-	s := hostedFixtureWithProvider(t, t.TempDir(), externalAuthConfig{Provider: "opencsg", Issuer: "https://opencsg.example", ClientID: "teamx-client", AllowAllAuthenticated: true}, provider)
-	s.access.now = p.now
-	gateway := &renewableGatewayFixture{}
-	s.configureOAuthModelDefaults(provider, gateway)
-	alice, subject, _ := codeLogin(t, s, "alice")
+	s := renewableHost(t, t.TempDir(), p, "")
+	gateway := &oauthModelGatewayFixture{}
+	s.access.gateway = gateway
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
+	alice, subject, space := codeLogin(t, s, "alice")
+	if gateway.calls.Load() != 0 || len(s.directory.Spaces) != 0 {
+		t.Fatal("login prepared a model")
+	}
+	enterAndPrepareGateway(t, s, alice, space)
 	if p.exchanges.Load() != 1 || gateway.calls.Load() != 1 {
 		t.Fatal("bootstrap repeated authorization code exchange")
 	}
-	if key, _, err := s.access.users.gatewayKey(subject.UserID); err != nil || key != "gk_gateway-alice" {
+	if key, _, err := s.access.users.gatewayKey(subject.UserID); err != nil || key != "gk_quota-for-alice" {
 		t.Fatal("owner key lost", err)
 	}
 	p.advance(16 * time.Minute)
@@ -700,8 +689,9 @@ func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing
 	if p.exchanges.Load() != 1 || gateway.calls.Load() != 1 {
 		t.Fatal("refresh invoked model bootstrap")
 	}
-	bob, bobSubject, _ := codeLogin(t, s, "bob")
-	if key, _, err := s.access.users.gatewayKey(bobSubject.UserID); err != nil || key != "gk_gateway-bob" {
+	bob, bobSubject, bobSpace := codeLogin(t, s, "bob")
+	enterAndPrepareGateway(t, s, bob, bobSpace)
+	if key, _, err := s.access.users.gatewayKey(bobSubject.UserID); err != nil || key != "gk_quota-for-bob" {
 		t.Fatal("another owner's key reused", err)
 	}
 	if sessionFor(t, s, alice).renewal.Grant.Subject == sessionFor(t, s, bob).renewal.Grant.Subject {
@@ -710,7 +700,7 @@ func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing
 	// An existing owner's login must still verify a fresh grant, even when
 	// the Hub can no longer supply a bootstrap key.
 	unavailable := &oauthModelGatewayFixture{fail: true}
-	s.configureOAuthModelDefaults(provider, unavailable)
+	s.access.gateway = unavailable
 	again, owner, _ := codeLogin(t, s, "alice")
 	if owner != subject || p.exchanges.Load() != 3 || sessionFor(t, s, again).renewal.Grant.Subject != "alice" || unavailable.calls.Load() != 0 {
 		t.Fatal("repeat login skipped identity verification or required the Hub again")
@@ -786,6 +776,7 @@ func TestAccessSessionRenewalTemporaryGraceSurvivesRestartWithoutExtension(t *te
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, home, p, "")
 	cookie, subject, space := codeLogin(t, s, "alice")
+	enterDefaultSpace(t, s, cookie, space)
 	extendRenewalAccessToken(t, s, cookie, p.now().Add(2*time.Hour))
 	original := sessionFor(t, s, cookie)
 	deadline := original.renewal.VerifiedUntil.Add(authenticationGrace)

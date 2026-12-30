@@ -332,6 +332,57 @@ func (o *accessSessionRenewal) usableUntil(key [32]byte, s accessSession) time.T
 	return until
 }
 
+// Caller holds a.mu. Check a previously authenticated request again at a
+// local commit boundary without starting a remote refresh under business locks.
+func (o *accessSessionRenewal) currentLocked(key [32]byte) (accessSession, bool) {
+	s, ok := o.a.sessions[key]
+	now := o.a.now()
+	return s, ok && !o.broken && !o.closed && o.ctx.Err() == nil && !o.quarantined[key] && !o.denied[key] &&
+		o.valid(s, now) && now.Before(o.usableUntil(key, s))
+}
+
+// Recheck a browser write after waiting for the directory or a Hub response.
+// Routing hints may outlive a verification deadline and are insufficient here.
+func (a *serverAccess) currentBrowserSubject(r *http.Request, subject userSubject) bool {
+	if a.renewal == nil {
+		current, ok := a.browserSubject(r)
+		return ok && current == subject
+	}
+	cookie, err := r.Cookie(a.cookieName())
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	session, ok := a.renewal.currentLocked(tokenDigest(cookie.Value))
+	return ok && session.Subject == subject
+}
+
+// The current Grant never leaves the session owner. A login code is not
+// available here, and refresh may have replaced the original access token.
+func (o *accessSessionRenewal) personalGatewayKey(r *http.Request, subject userSubject) (string, error) {
+	cookie, err := r.Cookie(o.a.cookieName())
+	if err != nil {
+		return "", ErrIdentity
+	}
+	hash := tokenDigest(cookie.Value)
+	o.a.mu.Lock()
+	session, ok := o.currentLocked(hash)
+	o.a.mu.Unlock()
+	if !ok || session.Subject != subject {
+		return "", ErrIdentity
+	}
+	owner, ok := o.a.users.user(subject.UserID)
+	if !ok {
+		return "", ErrIdentity
+	}
+	key, err := o.a.gateway.GatewayAPIKey(r.Context(), owner.Identity, session.renewal.Grant.AccessToken)
+	if err != nil {
+		return "", errGatewayBootstrap
+	}
+	return key, nil
+}
+
 // authenticate never reads a business body. A canceled waiter cannot cancel a
 // shared refresh, and cannot continue into its handler after the wait completes.
 func (o *accessSessionRenewal) authenticate(ctx context.Context, key [32]byte, waitEarly ...bool) (accessSession, error) {
@@ -394,8 +445,7 @@ func (o *accessSessionRenewal) authenticate(ctx context.Context, key [32]byte, w
 	}
 	if flight.err != nil {
 		a.mu.Lock()
-		current, exists := a.sessions[key]
-		usable := exists && !o.broken && !o.closed && !o.quarantined[key] && !o.denied[key] && o.valid(current, a.now()) && a.now().Before(o.usableUntil(key, current))
+		current, usable := o.currentLocked(key)
 		a.mu.Unlock()
 		if errors.Is(flight.err, errAuthenticationTemporary) && usable {
 			return current, nil
@@ -725,9 +775,6 @@ func (s *spaceServer) admitRenewable(ctx context.Context, w http.ResponseWriter,
 		return ErrClosing
 	}
 	entry, err := s.access.users.reserve(login.Identity, s.access.config.Deployment.Authentication)
-	if err == nil {
-		err = s.publishDefaultSpaceLocked(entry)
-	}
 	s.mu.Unlock()
 	if err != nil {
 		return err

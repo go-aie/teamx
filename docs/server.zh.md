@@ -34,6 +34,14 @@ flowchart TB
 
 实例和 SpaceID 持久保存，空间 runtime epoch 在重建时更新；切换页面不会更新代际。Room、成员及 Session 继续使用各自身份与恢复合同，不能把旧请求换成新身份重发。
 
+### 多用户版的登录与空间入口
+
+内置账号和 OpenCSG 都先取得浏览器会话。账号目录 `users.json` 预留默认 SpaceID 和路径，只有 `spaces.json` 中登记的空间才会启动。登录、续期、读取目录和重启服务不会补建预留空间。已经发布的空间按原有状态启动或恢复。
+
+个人首页用 `GET /v1/spaces` 核对本人目录。会话里的 `space_id` 和目录的 `default_space_id` 可能仍是预留值，此时 `spaces` 可以为空。从首页登录或点击「进入我的空间」后，页面对缺失的默认空间发起同源 `POST /v1/access/enter-space`，请求体为 `{}`。服务端从有效会话确定本人，检查归属、路径和容量，返回 `space_id` 和 `runtime_state`。并发进入沿用同一记录。已有空间保留归档、重置和启动失败等状态。
+
+未收到响应时先核对目录。若返回 `commit_unknown`，管理员应重启服务重新读取目录，再以原 ID 核对并继续。不要另建空间替代。首次设置中的 [OpenCSG 网关凭据准备](opencsg-login.zh.md#可选的-hub-自动获取)与登录分开，读取 `GET /v1/setup` 只返回当前设置状态。
+
 ## 安装根、home 与账号 HOME
 
 Workspace 默认位于 Room 数据目录内，也可按成员引用服务端已有目录。`server.workspace_roots` 控制可选择范围，目录浏览只允许 human 身份；实际 cwd 统一供 DSH、模型执行配置和普通平台工具使用。串行 Room 可共用完全相同的外部目录，同空间跨 Room 绑定拒绝重叠，跨空间目录占用另经统一持久登记校验。目录引用不改变外部文件的所有权与备份生命周期。配置及容器挂载见[可选择的工作目录](installation.zh.md#可选择的工作目录)，恢复与并发边界见 [Workspace 技术参考](reference/workspace.zh.md)。

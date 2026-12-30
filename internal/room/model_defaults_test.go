@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,33 +14,18 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
-	"github.com/go-aie/teamx/internal/authn"
 )
 
 func gatewayDefaultsForTest() *deploymentModel {
 	return &deploymentModel{BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel, APIKeyURL: "https://console.example/keys"}
 }
 
-func hostedGatewayFixture(t *testing.T, home string, admission externalAuthConfig, fail bool) *spaceServer {
-	t.Helper()
-	p := hostedOAuthProviderFixture{}
-	s := hostedFixtureWithProvider(t, home, admission, p)
-	s.access.config.Deployment.Model = gatewayDefaultsForTest()
-	s.configureOAuthModelDefaults(p, &oauthModelGatewayFixture{fail: fail})
-	return s
-}
-
-type hostedOAuthProviderFixture struct{ hostedProviderFixture }
-
-func (p hostedOAuthProviderFixture) CompleteWithToken(ctx context.Context, values url.Values) (authn.Identity, string, error) {
-	id, err := p.Complete(ctx, values)
-	return id, "iam-private-for-" + id.Subject, err
-}
-
 func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "deployment-key-must-not-be-used")
 	home := t.TempDir()
-	s := hostedGatewayFixture(t, home, externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}}, false)
+	s := renewableHost(t, home, newRenewableProviderFixture(), "")
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
+	s.access.gateway = &oauthModelGatewayFixture{}
 	var mu sync.Mutex
 	probed := map[string]int{}
 	s.assembly.config.modelProbe = func(ctx context.Context, opts dsh.Options) (dsh.ProbeResult, error) {
@@ -59,7 +43,8 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 	}
 	refs := map[string]string{}
 	for _, account := range []string{"alice", "bob"} {
-		cookie, subject, space := hostedLogin(t, s, account)
+		cookie, subject, space := codeLogin(t, s, account)
+		enterAndPrepareGateway(t, s, cookie, space)
 		runtime := waitSpaceState(t, s, space, "ready")
 		models := runtime.manager.config.models
 		entry, err := models.catalog().resolve(modelSelection{Mode: "default"})
@@ -100,7 +85,7 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		}
 		// A later login reuses the saved key without replacing user settings
 		// or revalidating an already configured model catalog.
-		_, _, same := hostedLogin(t, s, account)
+		_, _, same := codeLogin(t, s, account)
 		if same != space || !reflect.DeepEqual(models.catalog().Entries, []modelEntry{entry}) {
 			t.Fatal("repeat login changed the user's model settings")
 		}
@@ -128,7 +113,7 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 	if err := s.closeWithTimeout(); err != nil {
 		t.Fatal(err)
 	}
-	restored := hostedFixture(t, home)
+	restored := renewableHost(t, home, newRenewableProviderFixture(), "")
 	for _, record := range restored.directory.Spaces {
 		restored.start(record, nil, spaceAddress("127.0.0.1:8088"))
 		runtime := waitSpaceState(t, restored, record.ID, "ready")
@@ -194,7 +179,7 @@ func TestHostedGatewayArrivalUsesExistingSetupAndPreservesCustomModels(t *testin
 func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "deployment-key-must-not-be-used")
 	home := t.TempDir()
-	s := hostedFixture(t, home)
+	s := renewableHost(t, home, newRenewableProviderFixture(), "")
 	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	var fail atomic.Bool
 	var probes atomic.Int32
@@ -204,22 +189,34 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 		if fail.Load() {
 			return dsh.ProbeResult{}, errors.New("user quota exhausted")
 		}
-		if opts.Credential == nil || opts.Credential.Value != "gk_alice" {
+		if opts.Credential == nil || opts.Credential.Value != "gk_quota-for-alice" {
 			return dsh.ProbeResult{}, errors.New("wrong quota")
 		}
 		return successfulModelProbe(ctx, opts)
 	}
 	s.assembly.config.modelProbe = probe
-	cookie, subject, space := hostedLogin(t, s, "alice")
-	waitSpaceState(t, s, space, "setup_required")
-	if err := s.access.users.saveGatewayKey(subject.UserID, "gk_alice"); err != nil {
-		t.Fatal(err)
+	gateway := &oauthModelGatewayFixture{}
+	s.access.gateway = gateway
+	cookie, subject, space := codeLogin(t, s, "alice")
+	enterDefaultSpace(t, s, cookie, space)
+	runtime := waitSpaceState(t, s, space, "setup_required")
+	var tabs sync.WaitGroup
+	for range 2 {
+		tabs.Go(func() {
+			if w := requestGateway(s, cookie, subject.UserID, runtime); w.Code != 200 || !strings.Contains(w.Body.String(), "operation_id") {
+				t.Error("concurrent setup lost the validation operation", w.Code)
+			}
+		})
+	}
+	tabs.Wait()
+	if gateway.calls.Load() != 1 {
+		t.Fatal("concurrent tabs fetched multiple credentials")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		w := hostedRequest(s, spaceRoute(space)+"/v1/setup", nil, cookie, "")
 		if w.Code == 200 && strings.Contains(w.Body.String(), `"status":"failed"`) {
-			if !strings.Contains(w.Body.String(), hostedDefaultModel) || strings.Contains(w.Body.String(), "gk_alice") {
+			if !strings.Contains(w.Body.String(), hostedDefaultModel) || strings.Contains(w.Body.String(), "gk_quota-for-alice") {
 				t.Fatal("setup lost the default or leaked the key")
 			}
 			break
@@ -238,10 +235,10 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 	if err := s.closeWithTimeout(); err != nil {
 		t.Fatal(err)
 	}
-	s = hostedFixture(t, home)
+	s = renewableHost(t, home, newRenewableProviderFixture(), "")
 	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	s.assembly.config.modelProbe = probe
-	cookie, _, same := hostedLogin(t, s, "alice")
+	cookie, _, same := codeLogin(t, s, "alice")
 	if same != space {
 		t.Fatal("restart changed the Space")
 	}
@@ -274,16 +271,14 @@ func TestHostedDefaultValidationFailureStaysInSetupAndCanRetry(t *testing.T) {
 
 func TestHostedMissingGatewayKeyCannotUseDeploymentQuota(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "deployment-key-must-not-be-used")
-	s := hostedGatewayFixture(t, t.TempDir(), externalAuthConfig{Provider: "fixture", AllowAllAuthenticated: true}, true)
-	callback, cookie := beginLogin(t, s.access.login)
-	w := callbackLogin(s.access.login, callback, cookie)
-	if w.Header().Get("Location") != "/access?sso=model_key_unavailable" || len(s.directory.Spaces) != 0 {
-		t.Fatal("missing user credential provisioned a model or authenticated a fallback")
-	}
-	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == s.access.cookieName() {
-			t.Fatal("missing user credential published a session")
-		}
+	s := hostedFixtureWithProvider(t, t.TempDir(), externalAuthConfig{Provider: "opencsg", Issuer: "https://opencsg.example", ClientID: "teamx-client", AllowAllAuthenticated: true, HubOrigin: "https://hub.example"}, codeProviderFixture{})
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
+	cookie, subject, space := codeLogin(t, s, "alice")
+	enterDefaultSpace(t, s, cookie, space)
+	runtime := waitSpaceState(t, s, space, "setup_required")
+	w := requestGateway(s, cookie, subject.UserID, runtime)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "model_key_unavailable") || runtime.State() != "setup_required" {
+		t.Fatal("identity-only provider supplied a fallback credential", w.Code)
 	}
 }
 

@@ -7,9 +7,9 @@ import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
 import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, modelAddress } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
-function returnToApp() {
+function returnToApp(path = spaceURL("/")) {
   const hash=location.hash || "";
-  location.replace(spaceURL("/") + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) || parseCollaborationLink(hash) ? hash : ""));
+  location.replace(path + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) || parseCollaborationLink(hash) ? hash : ""));
 }
 let runtimeEpoch = "";
 let version = 0, requestID, polling = false, configuredKey = false, active = true;
@@ -187,13 +187,73 @@ function reconcileSetup(state) {
   else if (!lastSetupError) feedback(wasUnconfirmed ? "上次提交未被受理，请重新填写密钥后重试。" : "");
   return !pending;
 }
+// Only a login started from this tab's personal entry carries intent through
+// SSO. A session check, including one resumed from another tab, is read-only.
+const personalLogin = "teamx.personal-login";
+let enteringSpace = false, gatewayAttempt;
+function resumedPersonalLogin() {
+  try {
+    const until = Number(sessionStorage.getItem(personalLogin));
+    sessionStorage.removeItem(personalLogin);
+    return location.search === "?sso=ok" && until > Date.now();
+  } catch { return false; }
+}
+async function personalSpace(enter) {
+  if (enteringSpace) return;
+  enteringSpace = true;
+  $("login").hidden = true; $("logout").hidden = false; $("model").hidden = true;
+  $("personal-space").hidden = false; $("enter-space").disabled = true;
+  document.title = "TeamX · 我的空间";
+  const directory = () => request("/v1/spaces");
+  const published = view => view.spaces.some(space => space.id === view.default_space_id);
+  try {
+    if (!enter) return;
+    const view = await directory();
+    if (!published(view)) {
+      feedback("正在准备你的空间…");
+      try {
+        const result = await request("/v1/access/enter-space", {});
+        if (result.space_id !== view.default_space_id) throw Error();
+      } catch (error) {
+        // A lost response may have published the reservation. Never replay a
+        // write on reconnect, and never navigate to an unconfirmed Space.
+        const latest = await directory();
+        if (latest.default_space_id !== view.default_space_id || !published(latest)) throw error;
+      }
+    }
+    returnToApp(`/s/${view.default_space_id}/`);
+  } catch (error) {
+    if (error.status === 401) { location.replace("/access"); return; }
+    feedback(error.code === "busy" ? "空间容量已满，请联系管理员后重试。" :
+      error.code === "commit_unknown" ? "空间创建结果待确认，请联系管理员重启服务后再进入。" :
+      "暂时无法确认空间状态，请稍后重新进入。", "error");
+  } finally {
+    enteringSpace = false; $("enter-space").disabled = false;
+  }
+}
+$("enter-space").addEventListener("click", () => personalSpace(true));
+
+async function prepareGateway(state) {
+  if (gatewayAttempt?.epoch !== state.runtime_epoch) {
+    feedback("正在获取你的 AI Gateway Key…");
+    gatewayAttempt = {epoch:state.runtime_epoch, result:request("/v1/setup/gateway", {
+      caller:{kind:"human", id:operator}, runtime_epoch:state.runtime_epoch
+    }).catch(() => null)};
+  }
+  return gatewayAttempt.result;
+}
 async function showSession() {
-  if (submitting) return;
+  if (submitting || enteringSpace || document.prerendering) return;
   const generation = ++setupRead;
   try {
     const session=await request("/v1/access/session");
     if (generation !== setupRead) return;
+    const enter = resumedPersonalLogin();
     if (sessionController?.restore(session)) return;
+    if (session.deployment_managed && location.pathname === "/access") {
+      await personalSpace(enter);
+      return;
+    }
     operator=session.operator;
     await mountSpacePicker({switchOnlyIn:$("access-header")});
     mountSpaceReset();
@@ -208,7 +268,7 @@ async function showSession() {
     document.title = "TeamX · 登录";
     const entering = $("login").hidden || $("login-form").hidden;
     $("space-menu")?.hidePopover();
-    $("login").hidden=false; $("logout").hidden=true; $("model").hidden=true; $("api-key").value="";
+    $("personal-space").hidden=true; $("login").hidden=false; $("logout").hidden=true; $("model").hidden=true; $("api-key").value="";
     try {
       const method=await request("/v1/access/method");
       if (generation !== setupRead) return;
@@ -236,7 +296,6 @@ async function showSession() {
       if (sso) {
         if (location.search === "?sso=session_capacity_reached") { $("login-feedback").textContent="登录会话容量已满，请退出其他设备的登录后重试，或联系部署管理员。"; $("login-feedback").hidden=false; }
         if (location.search === "?sso=session_storage_unavailable") { $("login-feedback").textContent="暂时无法保存登录，请稍后重试或联系部署管理员。"; $("login-feedback").hidden=false; }
-        if (location.search === "?sso=model_key_unavailable") { $("login-feedback").textContent="无法获取或保存你的 AI Gateway Key，登录未完成。请稍后重试，或联系部署管理员检查 Hub 配置。"; $("login-feedback").hidden=false; }
         if (location.search === "?sso=failed") { $("login-feedback").textContent="登录未完成或当前账号未获准使用，请重试或联系部署管理员。"; $("login-feedback").hidden=false; }
         return;
       }
@@ -261,6 +320,13 @@ async function showSession() {
   if (generation !== setupRead) return;
   if (!state.setup_required) { returnToApp(); return; }
   if (state.migration) {$("model").hidden=true;$("retry-migration").hidden=false;$("retry-migration").disabled=state.migration.running;feedback(`${state.message} 已处理 ${state.migration.completed} / ${state.migration.total}。`);return;}
+  if (state.gateway_available && !state.operation && !state.credential_configured && !requestID && !draftReady) {
+    const prepared = await prepareGateway(state);
+    if (generation !== setupRead) return;
+    state = prepared || await request("/v1/setup");
+    if (generation !== setupRead) return;
+    if (!state.setup_required) { returnToApp(); return; }
+  }
   $("model").hidden = false;
   settingDefaultModel = !state.external_available && state.writable && !state.credential_configured;
   $("setup-title").textContent = state.external_available ? "配置内置 Agent" : settingDefaultModel ? "设置默认模型" : "设置模型";
@@ -276,6 +342,9 @@ async function showSession() {
   const draftFeedback = $("feedback").textContent;
   if (!reconcileSetup(state)) void poll();
   else if (!state.operation && !$("reload-model-draft").hidden) feedback(draftFeedback);
+  else if (state.gateway_available && gatewayAttempt?.epoch === state.runtime_epoch && !state.operation) {
+    feedback("无法自动获取你的 AI Gateway Key。请手动填写，或重新登录后再试。", "error");
+  }
 }
 async function poll() {
   if (polling) return;
@@ -336,6 +405,7 @@ $("sso-login-form").addEventListener("submit", async event => {
   button.disabled = true; $("login-feedback").hidden = true;
   try {
     const result = await request("/v1/access/sso/login", {});
+    try { sessionStorage.setItem(personalLogin, String(Date.now() + 5 * 60 * 1000)); } catch {}
     location.assign(result.login_url);
   } catch (error) {
     $("login-feedback").textContent = error.status ? error.message : "暂时无法连接，请稍后重试。";
@@ -356,7 +426,10 @@ $("login-form").addEventListener("submit", async event => {
     const session = await request("/v1/access/login", name ? {name, password} : {token:password.trim()});
     // Local accounts can start in another user's old URL. Enter through the
     // authenticated default route, which also handles a still-starting Space.
-    if (session.deployment_managed) { location.replace("/"); return; }
+    if (session.deployment_managed) {
+      if (!sessionController?.restore(session)) await personalSpace(true);
+      return;
+    }
     feedback(""); await showSession();
   } catch (error) {
     if ($("login").hidden) feedback(error.message);
@@ -417,6 +490,7 @@ $("model-form").addEventListener("submit", async event => {
 $("logout").addEventListener("click", async () => {$("api-key").value = ""; try {await request("/v1/access/logout", {}); location.replace(spaceURL("/access"));} catch(error) {feedback(error.message);} });
 addEventListener("pagehide", () => {saveDraft();active = false; $("api-key").value = ""; setModelKeyVisible($, false); $("token").value = ""; showPassword(false);});
 function resume() { if (!document.hidden && navigator.onLine !== false) {active=true;void showSession().catch(error=>feedback(error.message));} }
+document.addEventListener("prerenderingchange",resume);
 addEventListener("pageshow",resume); addEventListener("online",resume);
 addEventListener("offline",()=>{ if (requestID) showSetupProgress("unknown"); });
 document.addEventListener("visibilitychange",() => { if(document.hidden) saveDraft(); else resume(); });

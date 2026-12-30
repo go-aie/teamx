@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,19 @@ import (
 
 func hostedResetFixture(t *testing.T) *spaceServer {
 	t.Helper()
-	s := hostedGatewayFixture(t, t.TempDir(), externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}}, false)
+	s := hostedFixture(t, t.TempDir())
+	s.access.config.Deployment.Model = gatewayDefaultsForTest()
+	// Reset starts with an existing owner credential, independently of Hub access.
+	for _, account := range []string{"alice", "bob"} {
+		id, _ := (hostedProviderFixture{}).Complete(t.Context(), url.Values{"code": {account}})
+		user, err := s.access.users.reserve(id, s.access.config.Deployment.Authentication)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.access.users.saveGatewayKey(user.ID, "gk_quota-for-"+account); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s.assembly.factories.hostedResetAccepted = true // private acceptance only
 	return s
 }

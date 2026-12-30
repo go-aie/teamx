@@ -105,17 +105,7 @@ func (s *SSO) Complete(ctx context.Context, values url.Values) (authn.Identity, 
 	return identity, err
 }
 
-// CompleteWithToken additionally checks userinfo subject equality. The caller
-// can use this token during the same login to obtain the owner's credentials.
-func (s *SSO) CompleteWithToken(ctx context.Context, values url.Values) (authn.Identity, string, error) {
-	id, token, _, err := s.complete(ctx, values, true)
-	if err != nil {
-		return authn.Identity{}, "", err
-	}
-	return id, token.AccessToken, nil
-}
-
-func (s *SSO) complete(ctx context.Context, values url.Values, exportToken bool) (authn.Identity, *oauth2.Token, attempt, error) {
+func (s *SSO) complete(ctx context.Context, values url.Values, verifyUserInfo bool) (authn.Identity, *oauth2.Token, attempt, error) {
 	if len(values["state"]) != 1 {
 		return authn.Identity{}, nil, attempt{}, ErrAuthentication
 	}
@@ -173,11 +163,10 @@ func (s *SSO) complete(ctx context.Context, values url.Values, exportToken bool)
 		name = claims.Username
 	}
 	identity := authn.Identity{Provider: "opencsg", Authority: s.issuer, Subject: id.Subject, DisplayName: name, ValidUntil: id.Expiry}
-	if !exportToken {
+	if !verifyUserInfo {
 		return identity, token, a, nil
 	}
-	// Bind the access token to the verified ID token before a model credential
-	// integration can use it. The host decides whether a private grant is saved.
+	// Bind the access token to the verified identity before issuing a Grant.
 	if metadata.UserInfo != s.issuer+"/api/userinfo" {
 		return authn.Identity{}, nil, attempt{}, fmt.Errorf("%w: userinfo endpoint rejected", ErrAuthentication)
 	}

@@ -106,20 +106,12 @@ func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request) {
 		accessError(w, 503, "login_unavailable")
 		return
 	}
-	// Never hold the session lock while entering the Space directory. Check the
-	// same version both before publication and at the final session commit.
-	s := a.spaces
 	subject := userSubject{entry.ID, entry.AuthVersion}
-	s.mu.Lock()
-	if s.closing || r.Context().Err() != nil || a.authorizeSubject(subject) != nil {
-		s.mu.Unlock()
+	a.spaces.mu.Lock()
+	closing := a.spaces.closing
+	a.spaces.mu.Unlock()
+	if closing || r.Context().Err() != nil {
 		accessError(w, 403, "login_unavailable")
-		return
-	}
-	err := s.publishDefaultSpaceLocked(entry)
-	s.mu.Unlock()
-	if err != nil {
-		writeAPIError(w, err)
 		return
 	}
 	age, err := a.config.Deployment.Authentication.sessionMaxAge()

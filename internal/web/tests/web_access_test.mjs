@@ -57,6 +57,8 @@ test("local account login enters the authenticated default Space without saving 
   const ui=await launch(async(path,body)=>{
     if(path==="/v1/access/method")return {status:200,data:{method:"token",provider:"local"}};
     if(path==="/v1/access/login"){writes.push(body);return {status:200,data:{deployment_managed:true}};}
+    if(path==="/v1/spaces")return {status:200,data:{default_space_id:"mine",spaces:[]}};
+    if(path==="/v1/access/enter-space"){writes.push(body);return {status:200,data:{space_id:"mine"}};}
     return {status:401,data:{}};
   });
   assert.equal(ui.el("login-form").hidden,false);
@@ -65,10 +67,10 @@ test("local account login enters the authenticated default Space without saving 
   assert.equal(ui.el("login-name-label").hidden,false);
   ui.el("token").value="user-token";
   await ui.el("login-form").emit("submit");
-  assert.deepEqual(writes,[{token:"user-token"}]);
+  assert.deepEqual(writes,[{token:"user-token"},{}]);
   assert.equal(ui.el("token").value,"");
   assert.equal(ui.saved.size,0);
-  assert.deepEqual(ui.navigation,["/"]);
+  assert.deepEqual(ui.navigation,["/s/mine/"]);
 });
 
 test("named local login submits the password only with its account and clears the form secret",async()=>{
@@ -112,11 +114,45 @@ test("external authentication can replace the provider without changing the logi
 });
 
 
-test("OpenCSG distinguishes personal model key failures from admission failures",async()=>{
-  const ui=await launch(async path=>path==="/v1/access/method" ? {status:200,data:{method:"external",provider:"opencsg"}} : {status:401,data:{}},new Map(),"","?sso=model_key_unavailable");
-  assert.equal(ui.el("login-feedback").hidden,false);
-  assert.match(ui.el("login-feedback").textContent,/AI Gateway Key/);
-  assert.doesNotMatch(ui.el("login-feedback").textContent,/未获准/);
+test("a reservation requires an explicit entry and reconciles lost responses without replay", async()=>{
+  let writes=0;
+  const ui=await launch(async path=>{
+    if(path==="/v1/access/session")return {status:200,data:{deployment_managed:true,space_id:"mine"}};
+    if(path==="/v1/spaces")return {status:200,data:{default_space_id:"mine",spaces:writes===2?[{id:"mine"}]:[]}};
+    if(path==="/v1/access/enter-space"){
+      if(++writes===1)return {status:409,data:{code:"busy"}};
+      throw Error("lost receipt");
+    }
+    throw Error(path);
+  },new Map(),"","?sso=ok");
+  await ui.foreground();
+  assert.equal(writes,0);
+  assert.equal(ui.el("enter-space").hidden,false);
+  assert.equal(ui.el("personal-space").hidden,false);
+  await ui.el("enter-space").emit("click");
+  assert.match(ui.el("feedback").textContent,/容量/);
+  assert.equal(ui.el("login").hidden,true);
+  await ui.foreground();
+  assert.equal(writes,1);
+  assert.deepEqual(ui.navigation,[]);
+  await ui.el("enter-space").emit("click");
+  assert.equal(writes,2);
+  assert.deepEqual(ui.navigation,["/s/mine/"]);
+});
+
+test("Gateway failure keeps manual setup available without retrying on foreground", async()=>{
+  const writes=[];
+  const ui=await launch(async (path,body)=>{
+    if(path==="/v1/access/session")return {status:200,data:{operator:"tester",installation_id:"instance"}};
+    if(path==="/v1/setup")return {status:200,data:{...initial,runtime_epoch:"epoch",gateway_available:true}};
+    writes.push({path,body});
+    return {status:503,data:{code:"model_key_unavailable"}};
+  });
+  await ui.foreground();
+  assert.deepEqual(writes,[{path:"/v1/setup/gateway",body:{caller:{kind:"human",id:"tester"},runtime_epoch:"epoch"}}]);
+  assert.equal(ui.el("model").hidden,false);
+  assert.equal(ui.el("save-model").disabled,false);
+  assert.match(ui.el("feedback").textContent,/AI Gateway Key.*手动/);
 });
 
 async function launch(api, saved = new Map(), hash = "", search = "") {
