@@ -253,6 +253,45 @@ func serviceTestArchive(t *testing.T, root string, extra ...*tar.Header) (string
 	return name, digest
 }
 
+func TestServiceArchiveChecksDSHInventoryForSRT(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("managed SRT package")
+	}
+	root := serviceTestRelease(t, "dev-test")
+	inventory := func(name string) string {
+		dir := filepath.Join(root, "runtime", name)
+		serviceTestFile(t, filepath.Join(dir, "index.js"), "original", 0644)
+		items, err := serviceInventory(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := serviceHash(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	m := deliveryTestManifest(t, root)
+	m["execution_runtimes"] = map[string]any{"srt": map[string]string{"runtime_sha256": inventory("srt")}}
+	m["dependencies"] = map[string]any{"dsh": map[string]string{"runtime_sha256": inventory("dsh")}}
+	if err := writeServiceJSON(filepath.Join(root, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	serviceTestChecksums(t, root)
+	if _, err := verifyServiceRelease(root); err != nil {
+		t.Fatal(err)
+	}
+	serviceTestFile(t, filepath.Join(root, "runtime/dsh/index.js"), "replaced", 0644)
+	serviceTestChecksums(t, root)
+	if _, err := verifyServiceRelease(root); err == nil || !strings.Contains(err.Error(), "DSH runtime inventory") {
+		t.Fatal("accepted stale DSH inventory", err)
+	}
+}
+
 func TestServiceArchivePublicationAndValidation(t *testing.T) {
 	root := t.TempDir()
 	root, _ = filepath.EvalSymlinks(root)

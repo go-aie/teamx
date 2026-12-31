@@ -262,7 +262,13 @@ func (c *modelController) checkTargetRuntime(ctx context.Context, target modelSe
 	if err := target.checkRouting(c.service.launcher.Routing); err != nil {
 		return err
 	}
-	actual, err := c.inspect(ctx, dsh.Options{Execution: c.service.launcher.Execution, ExecutionBinding: c.service.launcher.ExecutionBinding, BinaryPath: target.Profile.BinaryPath, BinaryArgs: target.Profile.BinaryArgs, Artifact: target.Profile.Artifact})
+	opts := dsh.Options{Execution: c.service.launcher.Execution, ExecutionBinding: c.service.launcher.ExecutionBinding, BinaryPath: target.Profile.BinaryPath, BinaryArgs: target.Profile.BinaryArgs, Artifact: target.Profile.Artifact}
+	if c.manager != nil {
+		if err := c.manager.config.models.bindGeneration(target, &opts); err != nil {
+			return err
+		}
+	}
+	actual, err := c.inspect(ctx, opts)
 	if err != nil {
 		return err
 	}

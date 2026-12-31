@@ -69,7 +69,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	var profile string
 	var rollback bool
 	if action == "inspect" {
-		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "按本程序检查 SRT 兼容性并列出不兼容引用；只读且包含暂停／归档空间")
+		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "按本程序所在发行包只读检查 SRT 执行身份和跟随 current 的模型回执，包含暂停和归档空间")
 	}
 	initialConfigPath := new(string)
 	keepReleases, keepBackups := new(int), new(int)

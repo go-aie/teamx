@@ -18,6 +18,7 @@ import (
 const Contract = "delivery/v1"
 
 type Dependency struct {
+	RuntimeSHA256         string `json:"runtime_sha256,omitempty"`
 	Version               string `json:"version"`
 	ExpectedVersion       string `json:"expected_version"`
 	ExpectedVersionPrefix string `json:"expected_version_prefix"`

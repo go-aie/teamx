@@ -368,7 +368,7 @@ sudo "$root/current/bin/teamx" service status --server-root "$root"
 
 ### 常规升级和备份
 
-已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级无需改写旧 Room、模型验证记录或 Session，也不会自动更换 DSH。恢复仍检查原成员、目录、端点和运行时兼容性。
+已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级保留旧 Room、模型验证记录和 Session。固定到物理 release 的 Space 继续使用原 DSH，配置为 `current/bin/dsh` 的启动路径会随版本切换。恢复仍检查原成员、目录、端点和运行时兼容性。
 
 飞书平台程序随接收调用的控制面绑定到物理 release，升级不再要求连接中记录的历史 executable 与新 release 相同。原连接和 Space 私有凭据保持原样；管理员覆盖使用服务启动环境的 `TEAMX_LARK_BIN` 绝对路径，修改后需重启。完整安装中的程序缺失不会选择 PATH 中的其他版本。旧 Space／Session 的 DSH、执行描述及 release 留存规则继续独立生效。
 
@@ -402,11 +402,18 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 受管执行描述仅接受格式 2，当前 Session 和 pending 目标使用已验证的兼容身份。升级准备不再拆分旧描述、加载旧摘要映射或补写模型收据；`--execution-baseline-backup` 参数已移除。新建会话、正常恢复和仅宿主库内容更新继续使用统一兼容判断，固定程序、库路径与权限检查保持。
 
-使用受信任的**目标版本**运行 `teamx service inspect --server-root /opt/teamx --execution-compatibility`。首次采用这项检查时用新包安装器升级，旧 CLI 不含新的预检逻辑。检查涵盖模型目录正在使用的收据、当前 Session、pending 和未决目标，包括暂停及可恢复归档空间。
+在 Linux SRT 部署上，使用受信任的**完整候选包**运行 `sudo "$candidate/bin/teamx" service inspect --server-root /opt/teamx --execution-compatibility`。检查会读取该程序所在包的清单、启动文件和运行时。用现网 `current/bin/teamx` 执行只能检查现网版本。首次采用这项检查时用新包安装器升级，旧 CLI 不含新的预检逻辑。检查涵盖模型目录正在使用的收据、当前 Session、pending 和未决目标，包括暂停及可恢复归档空间。
 
 - `checked_identities` 统计对照该程序内置 supervisor、当前宿主基线与保留描述检查的 SRT 引用数。同一成员可能有多条引用。
-- `incompatible_dependencies` 按空间、物理版本和文件定位冲突。升级前和停服锁内都由目标程序复核。目标程序无法确认兼容，或仍有冲突时，保留原版本选择。
+- `target_dsh` 是候选包声明的 DSH 版本。`checked_model_targets` 单独统计通过原身份检查后，又按 `current/bin/dsh` 核对过的可选模型回执。固定使用历史 release 的 Space 不计入此数。若受管 Room 的启动路径或参数会与 Space 分离，检查直接报出对应配置文件。
+- `incompatible_dependencies` 按空间、物理版本和文件定位冲突。候选 DSH 无法复用回执时，`model_id`、`validated_dsh` 和 `reason` 标明受影响的模型、验证时的 DSH 版本和冲突原因。升级前和停服锁内都由目标程序复核。目标程序无法确认兼容，或仍有冲突时，保留原版本选择。
 - `legacy_dependencies` 和 `legacy_descriptors` 列出缺少兼容身份的引用和未迁移的描述。损坏或无法判定的数据阻断检查。
+
+**切换 `current` 时，已有会话和新会话分别选择 DSH。** 以下规则适用于 Linux amd64 的受管 SRT 部署，普通升级与产品迁移使用同一套检查。
+
+- 已有会话和已冻结的待执行目标继续使用快照记录的物理 DSH 和原 SRT 环境，按当前部署授权核验。原程序或描述丢失时拒绝续接。请保留仍被引用的 release。
+- 跟随 `current/bin/dsh` 的 Space 在新建会话或正常换代时使用候选包。除了固定依赖相容的同版升级，目前支持已核对的官方 DSH `0.2.3-alpha.4` → `0.4.0-rc.2`。两端发行包的 DSH 文件清单摘要、启动器、参数、ACP 身份和其余执行依赖必须符合兼容条件。模型配置、凭据引用和路由验证继续独立检查。满足条件的模型无需重新验证，无需重置会话。原回执保持不变，新一代快照记录实际使用的新版运行时。
+- 未确认的版本、反向变更或自定义构建不会自动取得跨版兼容资格。若报告 `DSH runtime/dsh changed`，先保留当前服务，选择兼容的候选包，或在隔离副本中安排目标版本的模型重验和会话换代验证。模型重验可能产生费用，需事先取得授权。不要改写回执摘要、复制其他空间的回执或强行切换 `current`。
 
 预检不启动模型。实际启动仍要核验程序和库、成员策略以及 ACP 身份。已核实的 Node 24.22.2 固定产物可识别仅扩展 Node 26 允许列表前的 supervisor 摘要，原收据和冻结快照不变。其他冲突先在隔离副本核对差异。有必要时通过模型管理重新验证对应模型，单独核对旧 Session 能否续接。无法续接时保留原版本和备份，结清未决操作，再由用户决定是否换代。不要手改摘要或批量清空会话。
 
@@ -414,7 +421,7 @@ sudo /usr/local/bin/teamx service upgrade --server-root /opt/teamx \
 
 未迁移数据须先通过保留的、支持阶段 2 适配的过渡版本维护：在隔离的原绝对路径环境恢复同实例一致备份，核验旧基线并完成身份维护，再生成新一致备份供当前版本恢复。不要在隔离环境重复执行生产业务，不降级宿主库，也不为清零而修改 Stop、暂停、未知动作或正常关闭证明。迁移前的一致备份与过渡安装包须保留。复验见[安装后会话恢复](testing.zh.md#安装后会话恢复)。
 
-已有 Space 继续使用固定物理 release；新 Space 使用当前 release。程序留存仍保护配置、归档 Space、Room 和冻结 Session 的引用，不能把旧映射退场当作删除 release 的授权。正常关闭、执行结清、ACP 握手、policy、用户意图及动作结果门禁保持，pending 仍按原授权懒创建，不重放历史失败工作。
+已固定到物理 release 的 Space 保持原选择。新 Space 使用当前 release。程序留存仍保护配置、归档 Space、Room 和冻结 Session 的引用，不能把旧映射退场当作删除 release 的授权。正常关闭、执行结清、ACP 握手、policy、用户意图及动作结果门禁保持，pending 仍按原授权懒创建，不重放历史失败工作。
 
 旧的逐文件清单备份（版本 1）和包含完整程序的流式归档备份（版本 2）仍可校验和恢复，旧清单保留 512 MiB 有界读取上限。使用新包内安装器才能采用程序／数据分离备份；直接调用旧 CLI 仍使用旧版本逻辑。恢复继续要求相同实例、相同绝对路径，并保留恢复前数据及已有版本。
 

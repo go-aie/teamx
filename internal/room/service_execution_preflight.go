@@ -9,6 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+
+	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/srt"
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 var errExecutionMaintenanceRequired = errors.New("unmigrated execution identities: use the retained transition version in an isolated original-path environment, perform identity maintenance, and create a new consistent backup; see docs/linux-deployment.zh.md")
@@ -19,9 +24,85 @@ func checkExecutionInventory(inventory serviceExecutionInventory) error {
 	}
 	if len(inventory.Incompatible) > 0 {
 		first := inventory.Incompatible[0]
+		if first.ModelID != "" {
+			return fmt.Errorf("Space %s 的模型 %s 在 %s 上验证时使用 DSH %s，current/bin/dsh 将使用 DSH %s，无法沿用回执 %q（%s）。请保留原版本，在隔离副本核对目标运行时和模型验证，详见 docs/linux-deployment.zh.md", first.Space, first.ModelID, first.Release, first.ValidatedDSH, inventory.TargetDSH, first.Object, first.Reason)
+		}
 		return fmt.Errorf("SRT 执行环境不兼容，涉及 %d 条引用，首项 Space %s，版本 %s，文件 %q。请用目标版本 service inspect --execution-compatibility 查看完整清单，在隔离副本重新验证受影响的模型并单独核对旧 Session，保留原数据", len(inventory.Incompatible), first.Space, first.Release, first.Object)
 	}
 	return nil
+}
+
+type serviceModelTarget struct {
+	config                  srt.Config
+	version, launcherSHA256 string
+}
+
+type serviceModelProbe struct {
+	id      string
+	runtime agent.RuntimeIdentity
+	args    []string
+}
+
+// Both upgrade entry points invoke the candidate's own bin/teamx. The manual
+// inspector can also run from an unpacked bundle outside the installation.
+func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInventory, error) {
+	if r.Execution != "srt" {
+		return serviceExecutionDependenciesAt(r, r.Home, "", nil)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return serviceExecutionInventory{}, err
+	}
+	return inspectServiceRelease(r, filepath.Dir(filepath.Dir(exe)))
+}
+
+func inspectServiceRelease(r serviceRegistration, release string) (serviceExecutionInventory, error) {
+	config, err := serviceExecutionConfig(r, release)
+	if err != nil {
+		return serviceExecutionInventory{}, err
+	}
+	manifest, err := delivery.Read(release)
+	if err != nil {
+		return serviceExecutionInventory{}, err
+	}
+	launcher, err := srt.DigestPath(filepath.Join(release, "bin/dsh"))
+	if err != nil {
+		return serviceExecutionInventory{}, err
+	}
+	version := manifest.Dependencies["dsh"].ExpectedVersion
+	if version == "" {
+		return serviceExecutionInventory{}, errors.New("candidate manifest is missing the DSH version")
+	}
+	target := serviceModelTarget{config: config, version: version, launcherSHA256: launcher}
+	return serviceExecutionDependenciesAt(r, r.Home, "", &target)
+}
+
+// A new generation uses the Room launcher under the Space's SRT factory.
+// Paths that resolve to the same binary today can diverge when current moves.
+func (t serviceModelTarget) matchesRoom(current string, space, room *teamRuntime) bool {
+	if space == nil || room == nil || !room.ManagedModels || (space.DSH.BinaryPath != current && room.DSH.BinaryPath != current) {
+		return true
+	}
+	selected := func(binary string) string {
+		if binary == current {
+			return filepath.Join(filepath.Dir(filepath.Dir(t.config.Runtime.Path)), "bin/dsh")
+		}
+		return binary
+	}
+	return selected(room.DSH.BinaryPath) == selected(space.DSH.BinaryPath) && slices.Equal(room.DSH.BinaryArgs, space.DSH.BinaryArgs)
+}
+
+// The original descriptor must reproduce the probe first. Compare the
+// candidate at that original location just as prepareModelUpgrades does.
+// No program or script named by a receipt is executed during maintenance.
+func (t serviceModelTarget) check(probe serviceModelProbe, previous srt.Config, projected agent.ExecutionIdentity, original string) error {
+	if probe.runtime.BinaryPath != filepath.Join(original, "bin/dsh") || previous.Runtime.Path != filepath.Join(original, "runtime/srt") ||
+		!slices.Equal(previous.Endpoints, t.config.Endpoints) || !slices.Equal(previous.PrivateRoots, t.config.PrivateRoots) {
+		return errors.New("model receipt differs from the managed release or deployment authority")
+	}
+	actual := agent.RuntimeIdentity{BinaryPath: probe.runtime.BinaryPath, BinarySHA256: t.launcherSHA256,
+		BinaryArgs: append([]string(nil), probe.args...), Version: t.version}
+	return srt.CheckModelUpgrade(t.config, previous, projected, actual, probe.runtime)
 }
 
 func checkServiceExecutionReferences(r serviceRegistration) error {
@@ -82,7 +163,7 @@ func verifyServiceRecovery(ctx context.Context, source string, r serviceRegistra
 	} else if _, err := verifyServiceBackupContext(ctx, source, r); err != nil {
 		return b, err
 	}
-	inventory, err := serviceExecutionDependenciesAt(r, stagedHome, b.Current)
+	inventory, err := serviceExecutionDependenciesAt(r, stagedHome, b.Current, nil)
 	if err != nil {
 		return b, err
 	}

@@ -92,7 +92,7 @@ func TestExecutionInventoryHandlesSettledOpenWithoutBackend(t *testing.T) {
 				}
 				before[entry.Name()] = string(data)
 			}
-			inventory, err := serviceExecutionDependencies(r)
+			inventory, err := serviceExecutionDependenciesAt(r, r.Home, "", nil)
 			if mode == "settled" || mode == "legacy-model" {
 				if err != nil {
 					t.Fatal(err)
@@ -196,7 +196,7 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 	}
 	// Removed memberships have no authority even if their old reference remains.
 	serviceTestFile(t, filepath.Join(r.Home, "data/agents/retired/session.json"), `{"obsolete":"audit"}`, 0600)
-	inventory, err := serviceExecutionDependencies(r)
+	inventory, err := serviceExecutionDependenciesAt(r, r.Home, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 	if err := writeServiceJSON(filepath.Join(r.Home, "spaces.json"), spaceDirectory{Version: 1, Spaces: []SpaceRecord{{ID: "archived", Status: "archived", Roots: spaceRoots{Home: r.Home}}}}); err != nil {
 		t.Fatal(err)
 	}
-	inventory, err = serviceExecutionDependencies(r)
+	inventory, err = serviceExecutionDependenciesAt(r, r.Home, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestExecutionDependenciesExcludeAuditAndReportArchivedReceipts(t *testing.T
 	}
 	// Corrupt present data is a blocker, never treated as a missing receipt.
 	serviceTestFile(t, filepath.Join(r.Home, "model-validations", entry.executionDigest()+".json"), "{", 0600)
-	if _, err := serviceExecutionDependencies(r); err == nil {
+	if _, err := serviceExecutionDependenciesAt(r, r.Home, "", nil); err == nil {
 		t.Fatal("corrupt reference omitted")
 	}
 }

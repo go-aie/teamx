@@ -33,8 +33,9 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	protectSRTDeploymentRoots(&current, deployment)
-	host := srt.New(current)
+	protected := current
+	protectSRTDeploymentRoots(&protected, deployment)
+	host := srt.New(protected)
 	if err := host.Check(t.Context()); err != nil {
 		t.Fatal("current execution prerequisites", err)
 	}
@@ -55,6 +56,11 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 			if err != nil {
 				t.Fatal("retained execution prerequisites", err)
 			}
+		}
+		scoped := factory.ForSpace(record.OwnerUserID, record.ID).(*srt.Factory)
+		var models modelExecution
+		if space.Runtime != nil {
+			models.prepareGenerationRuntime(t.Context(), deployment, current, scoped, cli, space.Runtime.DSH.BinaryPath)
 		}
 		paths, err := filepath.Glob(filepath.Join(record.Roots.Data, "rooms/*/agents/*/session.json"))
 		if err != nil {
@@ -77,7 +83,12 @@ func TestInstalledSpaceExecutionRetainsModelRuntime(t *testing.T) {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-			actual, err := dsh.InspectRuntime(ctx, dsh.Options{BinaryPath: frozen.Profile.BinaryPath, BinaryArgs: frozen.Profile.BinaryArgs, Execution: factory.ForSpace(record.OwnerUserID, record.ID), ExecutionBinding: agent.ExecutionBinding{UserID: record.OwnerUserID, SpaceID: record.ID}})
+			opts := dsh.Options{BinaryPath: frozen.Profile.BinaryPath, BinaryArgs: frozen.Profile.BinaryArgs, Execution: scoped, ExecutionBinding: agent.ExecutionBinding{UserID: record.OwnerUserID, SpaceID: record.ID}}
+			if err := models.bindGeneration(frozen, &opts); err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			actual, err := dsh.InspectRuntime(ctx, opts)
 			cancel()
 			if err != nil {
 				t.Fatal("retained runtime could not start", err)

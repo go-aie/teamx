@@ -105,20 +105,23 @@ func verifyServiceRelease(dir string) (string, error) {
 	}
 	// Compare the packaged runtime digest in the original traversal order.
 	// The full inventory below independently checks each file on disk.
-	if record := manifest.ExecutionRuntimes.SRT; record != nil {
+	matchesRuntime := func(prefix, want string) bool {
 		var items []serviceAsset
 		for _, item := range expected {
-			if path, ok := strings.CutPrefix(item.Path, "runtime/srt/"); ok {
+			if path, ok := strings.CutPrefix(item.Path, prefix); ok {
 				item.Path = path
 				items = append(items, item)
 			}
 		}
 		raw, err := json.Marshal(items)
-		if err != nil {
-			return "", err
-		}
-		if manifest.Target != "linux-amd64" || len(items) == 0 || fmt.Sprintf("%x", sha256.Sum256(raw)) != record.RuntimeSHA256 {
+		return err == nil && len(items) > 0 && fmt.Sprintf("%x", sha256.Sum256(raw)) == want
+	}
+	if record := manifest.ExecutionRuntimes.SRT; record != nil {
+		if manifest.Target != "linux-amd64" || !matchesRuntime("runtime/srt/", record.RuntimeSHA256) {
 			return "", errors.New("SRT runtime inventory digest mismatch")
+		}
+		if sum := manifest.Dependencies["dsh"].RuntimeSHA256; sum != "" && !matchesRuntime("runtime/dsh/", sum) {
+			return "", errors.New("DSH runtime inventory digest mismatch")
 		}
 	}
 	// The Node packager emits directory traversal order. Compare by path so

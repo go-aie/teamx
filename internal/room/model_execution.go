@@ -10,12 +10,16 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 // Published catalog and admission gates shared with managed services. Each
 // generation retains an immutable execution snapshot across catalog changes.
 type modelExecution struct {
+	// Only a managed deployment can resolve the original physical launcher
+	// of a frozen generation after the current symlink moves.
+	retained    func(string) (agent.ExecutionFactory, error)
 	routing     modelrouting.Plugin
 	mu          sync.RWMutex
 	prepareMu   sync.Mutex
@@ -28,7 +32,7 @@ type modelExecution struct {
 
 type preparedModelRuntime struct {
 	identity dsh.RuntimeIdentity
-	previous map[string]agent.ExecutionIdentity
+	previous map[string]srt.ModelUpgrade
 	err      error
 }
 
@@ -96,11 +100,11 @@ func (e *modelExecution) projectValidationLocked(profile dshProfile, entry model
 	}
 	actual := agent.RuntimeIdentity(prepared.identity)
 	if previous, ok := prepared.previous[expected.BinaryPath]; ok {
-		// Compare the current launcher bytes, arguments and version against
-		// the probe in its original location. Only the new identity is frozen.
-		actual.BinaryPath, actual.Execution = expected.BinaryPath, &previous
+		err = previous.Check(actual, agent.RuntimeIdentity(expected))
+	} else {
+		err = agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(expected))
 	}
-	if err := agent.CheckRuntimeCompatibility(actual, agent.RuntimeIdentity(expected)); err != nil {
+	if err != nil {
 		return dsh.RuntimeIdentity{}, errors.Join(errModelExecutionUnavailable, err)
 	}
 	current := cloneModelRuntime(prepared.identity)

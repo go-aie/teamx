@@ -84,7 +84,8 @@ func TestInstalledRetainedRuntimeServiceCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	cli := filepath.Join(filepath.Dir(filepath.Dir(c.Runtime.Path)), "bin/teamx")
-	retained, err := f.WithRetainedRuntime(ctx, archived, cli)
+	scoped := f.ForSpace("user", "space").(*Factory)
+	retained, err := scoped.WithRetainedRuntime(ctx, archived, cli)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestInstalledRetainedRuntimeServiceCLI(t *testing.T) {
 		if (require('fs').existsSync(require('path').join(require('path').dirname(cli), 'dsh'))) throw Error('sibling exposed')
 		process.stdout.write(require('child_process').execFileSync(cli, ['platforms', 'skill', '--help']))
 	`}
-	proc, err := retained.ForSpace("user", "space").Start(ctx, request, func(error) { cancel() })
+	proc, err := retained.Start(ctx, request, func(error) { cancel() })
 	if proc != nil {
 		defer proc.Stop(time.Second)
 	}

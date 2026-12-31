@@ -14,7 +14,7 @@ var inputBridgePlugin []byte
 
 // Packaged launchers are recognized by exact bytes, not shell parsing or PATH
 // searches. Keep this digest aligned with packaging/dsh-launcher.
-const runningInputPackagedLauncherSHA256 = "6085bdc3c9b65b8d56be0259c15828e58757c135e5fbc55595a9c0e7a1ae99ac"
+const PackagedLauncherSHA256 = "6085bdc3c9b65b8d56be0259c15828e58757c135e5fbc55595a9c0e7a1ae99ac"
 
 // RunningInputEntry recognizes only verified DSH installations.
 // Unknown layouts/versions keep ordinary Inbox delivery and scheduling.
@@ -46,7 +46,7 @@ func runningInputInstallation(opts Options) (string, string) {
 			return "", ""
 		}
 		digest := sha256.Sum256(launcher)
-		if hex.EncodeToString(digest[:]) != runningInputPackagedLauncherSHA256 {
+		if hex.EncodeToString(digest[:]) != PackagedLauncherSHA256 {
 			return "", ""
 		}
 		entry = filepath.Join(filepath.Dir(filepath.Dir(entry)), "runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")

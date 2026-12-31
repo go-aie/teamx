@@ -82,7 +82,7 @@ func configKey(c Config) string {
 }
 
 // WithRetainedRuntime selects an archived deployment descriptor. It verifies each exact
-// configuration once, before Space activation, rather than once per Agent.
+// configuration once, before its first use by any Space or frozen generation.
 func (f *Factory) WithRetainedRuntime(ctx context.Context, c Config, cli string) (*Factory, error) {
 	if err := f.checkServiceCLI(cli); err != nil {
 		return nil, err
@@ -101,6 +101,9 @@ func (f *Factory) WithRetainedRuntime(ctx context.Context, c Config, cli string)
 	}
 	// Do not mutate the shared verification cache or the frozen descriptor.
 	bound := *next
+	// A frozen generation may be selected after ForSpace. Keep the caller's
+	// original scope on the copy, never on the shared release cache.
+	bound.user, bound.space = f.user, f.space
 	bound.serviceCLI = cli
 	bound.network = f.network
 	return &bound, nil

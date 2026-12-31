@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
 func TestCompatibilityDigestAndPolicyPreserveLibraryBoundary(t *testing.T) {
@@ -111,7 +112,7 @@ func TestModelUpgradeRequiresSameRuntimeAcrossManagedReleases(t *testing.T) {
 		selected, _ := f.runtimeIdentity()
 		actual := agent.RuntimeIdentity{BinaryPath: launcher, Execution: &selected}
 		proof, err := f.ProjectModelUpgrade(actual, old)
-		if err != nil || agent.CheckExecutionCompatibility(&proof, &original) != nil || agent.CheckExecutionCompatibility(&selected, &original) == nil {
+		if err != nil || agent.CheckExecutionCompatibility(&proof.Original, &original) != nil || agent.CheckExecutionCompatibility(&selected, &original) == nil {
 			t.Fatal("model upgrade must preserve strict Session compatibility", err)
 		}
 		selected.PolicySHA256 = digest([]byte("bound Session"))
@@ -139,6 +140,38 @@ func TestModelUpgradeRequiresSameRuntimeAcrossManagedReleases(t *testing.T) {
 		change(&other)
 		if checkModelUpgrade(launcher, current, other) == nil {
 			t.Fatal("different runtime accepted", other)
+		}
+	}
+}
+
+func TestModelUpgradeOnlyProjectsReviewedCatalogProbe(t *testing.T) {
+	previous := agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("old")), CompatibilitySHA256: digest([]byte("old programs"))}
+	current := agent.ExecutionIdentity{Kind: "srt", Version: Version, RuntimeSHA256: digest([]byte("new")), CompatibilitySHA256: digest([]byte("new programs"))}
+	proof := ModelUpgrade{Original: previous, changedDSH: true}
+	expected := agent.RuntimeIdentity{BinaryPath: "/app/releases/old/bin/dsh", BinarySHA256: dsh.PackagedLauncherSHA256, Agent: agent.Artifact{Source: "deepseek-harness-acp", Version: "0.0.1"}, Version: "0.2.3-alpha.4", Execution: &previous}
+	actual := agent.RuntimeIdentity{BinaryPath: "/app/releases/new/bin/dsh", BinarySHA256: dsh.PackagedLauncherSHA256, Version: "0.4.0-rc.2", Execution: &current}
+	if err := proof.Check(actual, expected); err != nil || agent.CheckRuntimeCompatibility(actual, expected) == nil {
+		t.Fatal("projection must be specific to the catalog", err)
+	}
+	for _, change := range []func(*agent.RuntimeIdentity, *agent.RuntimeIdentity){
+		func(a, b *agent.RuntimeIdentity) { a.Version, b.Version = b.Version, a.Version },
+		func(a, b *agent.RuntimeIdentity) { a.Version = "0.4.0" },
+		func(a, b *agent.RuntimeIdentity) {
+			a.BinarySHA256 = digest([]byte("custom"))
+			b.BinarySHA256 = a.BinarySHA256
+		},
+		func(a, b *agent.RuntimeIdentity) { a.BinaryArgs = []string{"--custom"}; b.BinaryArgs = a.BinaryArgs },
+		func(a, b *agent.RuntimeIdentity) { b.Agent.Version = "other" },
+		func(a, b *agent.RuntimeIdentity) {
+			id := previous
+			id.PolicySHA256 = digest([]byte("policy"))
+			b.Execution = &id
+		},
+	} {
+		a, b := actual, expected
+		change(&a, &b)
+		if proof.Check(a, b) == nil {
+			t.Fatalf("unexpected projection %+v / %+v", a, b)
 		}
 	}
 }

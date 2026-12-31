@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/agent/srt"
 )
 
 type failedRuntimeInspectionFactory struct {
@@ -399,7 +400,7 @@ func TestEnableContinuesFailedModelRotationAcrossUpgrade(t *testing.T) {
 		t.Fatal("offline recovery bypassed model validation")
 	}
 	// Simulate startup publishing the verified old descriptor for this launcher.
-	prepared.previous = map[string]agent.ExecutionIdentity{original.BinaryPath: *original.Execution}
+	prepared.previous = map[string]srt.ModelUpgrade{original.BinaryPath: {Original: *original.Execution}}
 	// A valid old execution digest alone cannot authorize another DSH launcher.
 	prepared.identity.BinarySHA256 = strings.Repeat("f", 64)
 	models.prepared[key] = prepared

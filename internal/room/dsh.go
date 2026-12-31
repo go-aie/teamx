@@ -448,6 +448,9 @@ func (b dshBackend) componentOptions(opts SessionOptions, ref sessionReference) 
 		component.MCPServers = append([]dsh.MCPHTTPServer{mcpHTTPConfiguration(toolEnv["TEAMX_ENDPOINT"], "")}, component.MCPServers...)
 	}
 	if b.model != nil {
+		if err := b.models.bindGeneration(*b.model, &component); err != nil {
+			return component, err
+		}
 		component.Credential, err = b.credentials.get(b.model.CredentialRef)
 		if err != nil {
 			return dsh.Options{}, err

@@ -1,12 +1,14 @@
 package room
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/agent/srt"
 )
 
@@ -86,6 +88,7 @@ func (r *SpaceRuntime) prepareModelUpgrades(models *modelExecution) {
 	if err != nil {
 		return
 	}
+	models.prepareGenerationRuntime(r.ctx, deployment, current, factory, r.config.cliPath, r.startup.Runtime.DSH.BinaryPath)
 	for key, prepared := range models.prepared {
 		id := prepared.identity
 		if prepared.err != nil || id.Execution == nil || id.Execution.PolicySHA256 != "" || id.BinarySHA256 == "" {
@@ -108,10 +111,65 @@ func (r *SpaceRuntime) prepareModelUpgrades(models *modelExecution) {
 				continue
 			}
 			if prepared.previous == nil {
-				prepared.previous = make(map[string]agent.ExecutionIdentity)
+				prepared.previous = make(map[string]srt.ModelUpgrade)
 			}
 			prepared.previous[old.BinaryPath] = proof
 		}
 		models.prepared[key] = prepared
 	}
+}
+
+// Only a Space following the service symlink can change releases on upgrade.
+// Bind the deployment once, but verify a retained release only when needed.
+func (e *modelExecution) prepareGenerationRuntime(ctx context.Context, deployment startupConfig, current srt.Config, factory *srt.Factory, cliPath, launcher string) {
+	release := filepath.Dir(filepath.Dir(current.Runtime.Path))
+	root := filepath.Dir(filepath.Dir(release))
+	if filepath.Base(filepath.Dir(release)) != "releases" || current.Runtime.Path != filepath.Join(release, "runtime/srt") || launcher != filepath.Join(root, "current/bin/dsh") {
+		return
+	}
+	e.retained = func(binary string) (agent.ExecutionFactory, error) {
+		if binary == filepath.Join(release, "bin/dsh") {
+			return nil, nil
+		}
+		previous, err := retainedExecutionConfig(deployment, current, binary)
+		if err != nil {
+			return nil, err
+		}
+		if previous == nil {
+			return nil, ErrIdentity
+		}
+		cli, err := spaceCLIPath(cliPath)
+		if err != nil {
+			return nil, err
+		}
+		return factory.WithRetainedRuntime(ctx, *previous, cli)
+	}
+}
+
+// Bind only the per-open options. Keeping the backend's Space factory intact
+// lets a later rotation select the newly verified catalog runtime.
+func (e *modelExecution) bindGeneration(target modelSessionSnapshot, opts *dsh.Options) error {
+	if e == nil || e.retained == nil || target.Legacy {
+		return nil
+	}
+	id := target.Runtime
+	if id.Execution == nil || id.Execution.Kind != "srt" || id.Execution.PolicySHA256 != "" {
+		return errModelExecutionUnavailable
+	}
+	release := filepath.Dir(filepath.Dir(id.BinaryPath))
+	root := filepath.Dir(filepath.Dir(release))
+	if !filepath.IsAbs(id.BinaryPath) || filepath.Base(filepath.Dir(release)) != "releases" ||
+		id.BinaryPath != filepath.Join(release, "bin/dsh") || !slices.Equal(opts.BinaryArgs, id.BinaryArgs) ||
+		(opts.BinaryPath != id.BinaryPath && opts.BinaryPath != filepath.Join(root, "current/bin/dsh")) {
+		return errModelExecutionUnavailable
+	}
+	selected, err := e.retained(id.BinaryPath)
+	if err != nil {
+		return errors.Join(errModelExecutionUnavailable, err)
+	}
+	if selected != nil {
+		opts.Execution = selected
+	}
+	opts.BinaryPath = id.BinaryPath
+	return nil
 }

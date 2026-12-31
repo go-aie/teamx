@@ -224,3 +224,40 @@ func TestModelRuntimeCorruptReceiptDoesNotTriggerAnotherProbe(t *testing.T) {
 		t.Fatal("mismatched execution runtime was repaired implicitly", err)
 	}
 }
+
+func TestModelRuntimeBindsOnlyFrozenGeneration(t *testing.T) {
+	const old = "/app/releases/old/bin/dsh"
+	const next = "/app/releases/new/bin/dsh"
+	type execution struct{ agent.ExecutionFactory }
+	retained, current := &execution{}, &execution{}
+	models := modelExecution{retained: func(binary string) (agent.ExecutionFactory, error) {
+		switch binary {
+		case old:
+			return retained, nil
+		case next:
+			return nil, nil
+		default:
+			return nil, os.ErrNotExist
+		}
+	}}
+	target := modelSessionSnapshot{Runtime: dsh.RuntimeIdentity{BinaryPath: old, Execution: &agent.ExecutionIdentity{Kind: "srt"}}}
+	base := dsh.Options{BinaryPath: "/app/current/bin/dsh", Execution: current}
+	restored := base
+	if err := models.bindGeneration(target, &restored); err != nil || restored.BinaryPath != old || restored.Execution != retained {
+		t.Fatal("frozen generation did not select its original deployment", err)
+	}
+	target.Runtime.BinaryPath = next
+	rotated := base
+	if err := models.bindGeneration(target, &rotated); err != nil || rotated.BinaryPath != next || rotated.Execution != current {
+		t.Fatal("new generation inherited old runtime", err)
+	}
+	target.Runtime.BinaryPath = "/app/releases/missing/bin/dsh"
+	if err := models.bindGeneration(target, &base); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("missing release allowed fallback", err)
+	}
+	target.Runtime.BinaryPath = old
+	base.BinaryPath = next
+	if err := models.bindGeneration(target, &base); !errors.Is(err, errModelExecutionUnavailable) {
+		t.Fatal("replaced explicit pin", err)
+	}
+}

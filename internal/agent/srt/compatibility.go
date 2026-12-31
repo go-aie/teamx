@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 // One startup observation validates protected paths while hashing the actual
@@ -116,41 +118,107 @@ func ProjectCompatibility(c Config) (agent.ExecutionIdentity, error) {
 	return id, nil
 }
 
-// ProjectModelUpgrade reconstructs the old, path-bound identity for a model
-// probe only. The selected release already passed full startup verification.
-// A probe measures bin/dsh separately, so unrelated binaries in bin may change.
+// ModelUpgrade is only a projection for catalog probes. It cannot be used as
+// an execution identity for a frozen generation or an existing backend.
+type ModelUpgrade struct {
+	Original   agent.ExecutionIdentity
+	changedDSH bool
+}
+
+// Check compares the launcher at the original location. Only the reviewed
+// transition may differ in CLI version. ACP is checked again at session open.
+func (p ModelUpgrade) Check(actual, expected agent.RuntimeIdentity) error {
+	actual.BinaryPath, actual.Execution = expected.BinaryPath, &p.Original
+	if p.changedDSH {
+		if expected.Version != priorDSH || actual.Version != nextDSH ||
+			actual.BinarySHA256 != dsh.PackagedLauncherSHA256 || len(actual.BinaryArgs) != 0 || len(actual.ScriptSHA256) != 0 ||
+			expected.Agent != (agent.Artifact{Source: "deepseek-harness-acp", Version: "0.0.1"}) {
+			return errors.New("unsupported DSH model validation transition")
+		}
+		actual.Version = expected.Version
+	}
+	return agent.CheckRuntimeCompatibility(actual, expected)
+}
+
+// ProjectModelUpgrade is called only after verifying the selected release.
 // Session resume still requires the original program tree and bound policy.
-func (f *Factory) ProjectModelUpgrade(launcher agent.RuntimeIdentity, previous Config) (agent.ExecutionIdentity, error) {
+func (f *Factory) ProjectModelUpgrade(launcher agent.RuntimeIdentity, previous Config) (ModelUpgrade, error) {
 	verified, err := f.runtimeIdentity()
 	if err != nil {
-		return agent.ExecutionIdentity{}, err
+		return ModelUpgrade{}, err
 	}
 	if launcher.Execution == nil || *launcher.Execution != verified || verified.PolicySHA256 != "" {
-		return agent.ExecutionIdentity{}, errors.New("model launcher differs from the verified SRT runtime")
+		return ModelUpgrade{}, errors.New("model launcher differs from the verified SRT runtime")
 	}
 	if err := checkModelUpgrade(launcher.BinaryPath, f.config, previous); err != nil {
-		return agent.ExecutionIdentity{}, err
+		return ModelUpgrade{}, err
 	}
-	return ProjectCompatibility(previous)
+	original, err := ProjectCompatibility(previous)
+	if err != nil {
+		return ModelUpgrade{}, err
+	}
+	return ModelUpgrade{Original: original, changedDSH: f.config.ReadOnly[1].SHA256 != previous.ReadOnly[1].SHA256}, nil
 }
 
 func checkModelUpgrade(binary string, current, previous Config) error {
 	release := filepath.Dir(filepath.Dir(current.Runtime.Path))
 	old := filepath.Dir(filepath.Dir(previous.Runtime.Path))
 	if filepath.Base(filepath.Dir(release)) != "releases" || filepath.Dir(old) != filepath.Dir(release) || old == release ||
-		binary != filepath.Join(release, "bin/dsh") || current.SchemaVersion != 2 ||
+		binary != filepath.Join(release, "bin/dsh") {
+		return errors.New("expected two managed SRT releases")
+	}
+	return checkModelPrograms(current, previous)
+}
+
+// CheckModelUpgrade also works for an unpacked candidate outside releases/.
+// Its result is diagnostic only and cannot publish a launcher proof.
+func CheckModelUpgrade(current, previous Config, projected agent.ExecutionIdentity, actual, expected agent.RuntimeIdentity) error {
+	if err := checkModelPrograms(current, previous); err != nil {
+		return err
+	}
+	p := ModelUpgrade{Original: projected, changedDSH: current.ReadOnly[1].SHA256 != previous.ReadOnly[1].SHA256}
+	return p.Check(actual, expected)
+}
+
+// Directional and deliberately independent of ProbeVersion. New releases
+// need their own validation of ACP, text, tool receipts and cleanup.
+const (
+	priorDSH = "0.2.3-alpha.4"
+	nextDSH  = "0.4.0-rc.2"
+)
+
+// The installer verifies runtime_sha256 over the package inventory. This
+// digest is portable across filesystems, unlike the live SRT tree digest.
+func packagedDSH(release, version, inventory string) bool {
+	m, err := delivery.Read(release)
+	d := m.Dependencies["dsh"]
+	return err == nil && m.SchemaVersion == 1 && m.Target == "linux-amd64" && m.ServiceArchive() &&
+		d.Version == version && d.ExpectedVersion == version && d.RuntimeSHA256 == inventory
+}
+
+func checkModelPrograms(current, previous Config) error {
+	release := filepath.Dir(filepath.Dir(current.Runtime.Path))
+	old := filepath.Dir(filepath.Dir(previous.Runtime.Path))
+	if current.SchemaVersion != 2 ||
 		current.Runtime.Path != filepath.Join(release, "runtime/srt") || current.Node.Path != filepath.Join(release, "runtime/node/bin/node") ||
 		len(current.ReadOnly) != 2 || len(previous.ReadOnly) != 2 ||
 		current.ReadOnly[0].Path != filepath.Join(release, "bin") || current.ReadOnly[1].Path != filepath.Join(release, "runtime/dsh") {
 		return errors.New("expected two managed SRT releases")
 	}
-	// Compare the old descriptor with the verified programs at their original
-	// locations. The original bin digest must still reproduce the saved probe.
+	if previous.ReadOnly[1].SHA256 != current.ReadOnly[1].SHA256 {
+		if !packagedDSH(old, priorDSH, "7ba17b33928ffc0a56550ae02010d0b7af3dc4e4bd3aa76e66a6ae05377226d9") ||
+			!packagedDSH(release, nextDSH, "5e82fee9b19fdc8f44b50634a6999c04df201d11178b85c1d35e7a86f04d9c5d") {
+			return errors.New("DSH runtime/dsh changed without a reviewed model validation transition")
+		}
+	}
+	// Installer and startup verify the actual candidate tree. Reconstruct
+	// the original descriptor for the receipt only. bin/dsh is checked
+	// separately, so unrelated programs under bin may change.
 	current.Node.Path = filepath.Join(old, "runtime/node/bin/node")
 	current.Runtime.Path = filepath.Join(old, "runtime/srt")
 	current.ReadOnly = []Artifact{
 		{Path: filepath.Join(old, "bin"), SHA256: previous.ReadOnly[0].SHA256},
-		{Path: filepath.Join(old, "runtime/dsh"), SHA256: current.ReadOnly[1].SHA256},
+		{Path: filepath.Join(old, "runtime/dsh"), SHA256: previous.ReadOnly[1].SHA256},
 	}
 	return checkInstalledComposition(previous, current)
 }

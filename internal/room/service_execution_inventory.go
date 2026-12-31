@@ -5,6 +5,7 @@ package room
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,22 +25,23 @@ type serviceExecutionDependency struct {
 	Status        string `json:"status"`
 	Release       string `json:"release"`
 	RuntimeSHA256 string `json:"runtime_sha256"`
+	ModelID       string `json:"model_id,omitempty"`
+	ValidatedDSH  string `json:"validated_dsh,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 }
 type serviceExecutionInventory struct {
-	Checked           int                          `json:"checked_identities"`
-	Incompatible      []serviceExecutionDependency `json:"incompatible_dependencies"`
-	Dependencies      []serviceExecutionDependency `json:"legacy_dependencies"`
-	Descriptors       []string                     `json:"descriptors"`
-	LegacyDescriptors []string                     `json:"legacy_descriptors"`
-}
-
-func serviceExecutionDependencies(r serviceRegistration) (serviceExecutionInventory, error) {
-	return serviceExecutionDependenciesAt(r, r.Home, "")
+	Checked             int                          `json:"checked_identities"`
+	CheckedModelTargets int                          `json:"checked_model_targets"`
+	TargetDSH           string                       `json:"target_dsh,omitempty"`
+	Incompatible        []serviceExecutionDependency `json:"incompatible_dependencies"`
+	Dependencies        []serviceExecutionDependency `json:"legacy_dependencies"`
+	Descriptors         []string                     `json:"descriptors"`
+	LegacyDescriptors   []string                     `json:"legacy_descriptors"`
 }
 
 // A verified backup is inspected through its private staged Home. Persisted
 // absolute paths retain their original meaning, without consulting live data.
-func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRelease string) (serviceExecutionInventory, error) {
+func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRelease string, target *serviceModelTarget) (serviceExecutionInventory, error) {
 	originalHome := r.Home
 	r.Home = homePath
 	locate := func(name string) (string, error) {
@@ -62,6 +64,12 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		identity   agent.ExecutionIdentity
 	}
 	references := make(map[string][]reference)
+	// Only catalog receipts can be reused for a new generation. Never project
+	// a frozen Session or a pending operation onto the candidate release.
+	models := make(map[string]serviceModelProbe)
+	if target != nil {
+		inventory.TargetDSH = target.version
+	}
 	type home struct{ path, space, status string }
 	homes := []home{{r.Home, "deployment", "active"}}
 	var directory spaceDirectory
@@ -200,7 +208,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 						if err = descriptor(release); err != nil {
 							return err
 						}
-						dependency := serviceExecutionDependency{object, h.space, h.status, release, id.RuntimeSHA256}
+						dependency := serviceExecutionDependency{Object: object, Space: h.space, Status: h.status, Release: release, RuntimeSHA256: id.RuntimeSHA256}
 						if id.CompatibilitySHA256 == "" {
 							inventory.Dependencies = append(inventory.Dependencies, dependency)
 						} else if currentRelease == "" {
@@ -281,6 +289,8 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 			}
 			return defaultBackendFactory.CheckReset(dir)
 		}
+		currentLauncher := filepath.Join(r.Root, "current/bin/dsh")
+		followsCurrent := c.Runtime != nil && c.Runtime.DSH.BinaryPath == currentLauncher
 		if c.Models != nil {
 			for _, entry := range c.Models.Entries {
 				name := filepath.Join(h.path, "model-validations", entry.executionDigest()+".json")
@@ -299,12 +309,25 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 				if !modelValidationMatches(entry, receipt) {
 					return inventory, errors.New("invalid model receipt during maintenance")
 				}
+				checkTarget := target != nil && followsCurrent && !entry.PendingDeletion
 				if receipt.ExecutionRuntime != nil {
-					if _, err := receipt.executionRuntime(); err != nil {
+					runtime, err := receipt.executionRuntime()
+					if err != nil {
 						return inventory, err
+					}
+					if checkTarget {
+						if runtime.Execution == nil || runtime.Execution.Kind != "srt" {
+							return inventory, fmt.Errorf("Space %s 的模型 %s 缺少 SRT 验证身份，文件 %q", h.space, entry.ID, name)
+						}
+						models[name] = serviceModelProbe{id: entry.ID, runtime: agent.RuntimeIdentity(runtime), args: c.Runtime.DSH.BinaryArgs}
 					}
 					v = map[string]any{"execution_runtime": v["execution_runtime"]}
 				} else {
+					// Preserve legacy reporting for unprepared SRT identities.
+					id := receipt.Result.Identity.Execution
+					if checkTarget && (id == nil || id.Kind != "srt" || id.CompatibilitySHA256 != "") {
+						return inventory, fmt.Errorf("Space %s 的模型 %s 缺少 SRT execution_runtime，文件 %q", h.space, entry.ID, name)
+					}
 					v = map[string]any{"result": v["result"]}
 				}
 				if err := collect(v, name); err != nil {
@@ -325,6 +348,12 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		}
 		if !pathWithin(r.Home, dataRoot) {
 			return inventory, errors.New("external data root cannot be maintained")
+		}
+		checkRoom := func(room *teamRuntime, object string) error {
+			if target != nil && !target.matchesRoom(currentLauncher, c.Runtime, room) {
+				return fmt.Errorf("Space %s 与 Room %q 的 DSH 启动路径或参数在切换 current 后不一致，请核对受管模型配置", h.space, object)
+			}
+			return nil
 		}
 		// The index contains authorized creation/workspace targets. Completed
 		// workspace operations no longer retain executable compatibility branches.
@@ -347,6 +376,9 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 				}
 				indexedRooms[record.RoomID] = true
 				if record.Initialization != nil {
+					if err := checkRoom(record.Initialization.Config.Runtime, indexPath+"#"+record.RoomID); err != nil {
+						return inventory, err
+					}
 					for _, resource := range record.Initialization.Resources {
 						if strings.HasSuffix(resource.Path, ".model.json") {
 							var value any
@@ -395,7 +427,22 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 				if err := state.validateRoomHeader(); err != nil {
 					return inventory, err
 				}
-				if err := scan(filepath.Join(roomDir, "room-config.json"), true); err != nil {
+				roomConfigPath := filepath.Join(roomDir, "room-config.json")
+				config, err := read(roomConfigPath, true)
+				if err != nil {
+					return inventory, err
+				}
+				if target != nil && config["runtime"] != nil {
+					var launcher teamRuntime
+					b, _ := json.Marshal(config["runtime"])
+					if err := json.Unmarshal(b, &launcher); err != nil {
+						return inventory, err
+					}
+					if err := checkRoom(&launcher, roomConfigPath); err != nil {
+						return inventory, err
+					}
+				}
+				if err := collect(config, roomConfigPath); err != nil {
 					return inventory, err
 				}
 				for _, member := range state.Members {
@@ -466,8 +513,17 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 			expected := ref.identity
 			expected.PolicySHA256 = ""
 			inventory.Checked++
-			if agent.CheckExecutionCompatibility(&actual, &expected) != nil {
-				inventory.Incompatible = append(inventory.Incompatible, ref.dependency)
+			dep := ref.dependency
+			if err := agent.CheckExecutionCompatibility(&actual, &expected); err != nil {
+				dep.Reason = err.Error()
+			} else if probe, ok := models[dep.Object]; ok {
+				inventory.CheckedModelTargets++
+				if err := target.check(probe, c, actual, filepath.Join(r.Root, "releases", dep.Release)); err != nil {
+					dep.ModelID, dep.ValidatedDSH, dep.Reason = probe.id, probe.runtime.Version, err.Error()
+				}
+			}
+			if dep.Reason != "" {
+				inventory.Incompatible = append(inventory.Incompatible, dep)
 			}
 		}
 	}

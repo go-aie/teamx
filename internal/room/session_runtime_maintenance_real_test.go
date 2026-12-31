@@ -19,10 +19,14 @@ func TestInstalledExecutionMaintenancePreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkServiceExecutionReferences(r); err != nil {
+	release, err := filepath.EvalSymlinks(filepath.Join(root, "current"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := serviceExecutionDependencies(r)
+	inventory, err := inspectServiceRelease(r, release)
+	if err == nil {
+		err = checkExecutionInventory(inventory)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
