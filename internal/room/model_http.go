@@ -6,7 +6,24 @@ import (
 	"net/http"
 	"path/filepath"
 	"sort"
+
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
+
+// Expose only the form's match conditions and choices, never provider code.
+type modelRoutingView struct {
+	Protocol string                 `json:"protocol"`
+	ModelID  string                 `json:"model_id"`
+	BaseURL  string                 `json:"base_url"`
+	Profiles []modelrouting.Profile `json:"profiles"`
+}
+
+func modelRoutingOptions(p modelrouting.Plugin) *modelRoutingView {
+	if p.ID == "" {
+		return nil
+	}
+	return &modelRoutingView{Protocol: p.Protocol, ModelID: p.ModelID, BaseURL: p.BaseURL, Profiles: p.Profiles}
+}
 
 type modelMemberView struct {
 	MemberIdentity
@@ -24,6 +41,7 @@ type modelActualView struct {
 	Generation      string `json:"generation"`
 	Pending         bool   `json:"pending"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	AutoProfile     string `json:"auto_profile,omitempty"`
 }
 
 func (c *modelController) memberViewLocked(ref memberModelReference) modelMemberView {
@@ -31,9 +49,13 @@ func (c *modelController) memberViewLocked(ref memberModelReference) modelMember
 	v := modelMemberView{MemberIdentity: ref.MemberIdentity, Selection: ref.Selection, Version: ref.Version, TargetEntryID: entry.ID, TargetRevision: entry.Revision, OperationID: c.manager.config.models.gate(ref.MemberIdentity)}
 	path := filepath.Join(c.manager.roomDir(ref.RoomID), "agents", ref.MembershipID, "session.json")
 	if reference, _, err := readSessionReference(path, ref.MemberIdentity); err == nil && reference.Directory != "" {
-		var frozen modelSessionSnapshot
-		if readSnapshot(filepath.Join(filepath.Dir(path), reference.Directory+".model.json"), &frozen, maxPrivateFileBytes) == nil && frozen.validate(ref.MemberIdentity) == nil {
-			v.Actual = &modelActualView{frozen.EntryID, frozen.EntryRevision, frozen.Profile.Model.ModelID, reference.Directory, reference.Pending, frozen.Profile.Model.ReasoningEffort}
+		snapshot := filepath.Join(filepath.Dir(path), reference.Directory+".model.json")
+		if frozen, err := readModelSessionSnapshot(snapshot, ref.MemberIdentity, reference.Directory); err == nil {
+			model := frozen.Profile.Model
+			v.Actual = &modelActualView{
+				EntryID: frozen.EntryID, Revision: frozen.EntryRevision, Generation: reference.Directory, Pending: reference.Pending,
+				ModelID: model.ModelID, ReasoningEffort: model.ReasoningEffort, AutoProfile: model.AutoProfile,
+			}
 		}
 	}
 	return v
@@ -155,12 +177,13 @@ func (m *roomManager) serveModels(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(struct {
 			ServiceEpoch string                `json:"service_epoch"`
 			Defaults     *deploymentModel      `json:"model_defaults,omitempty"`
+			Routing      *modelRoutingView     `json:"model_routing,omitempty"`
 			Catalog      modelCatalog          `json:"catalog"`
 			Members      []modelMemberView     `json:"members"`
 			Operations   []any                 `json:"operations"`
 			EntryStates  map[string]entryState `json:"entry_states"`
 			Migration    any                   `json:"migration,omitempty"`
-		}{m.epoch, m.config.access.deploymentModel(), m.config.models.catalog(), members, operations, states, struct {
+		}{m.epoch, m.config.access.deploymentModel(), modelRoutingOptions(c.service.launcher.Routing), m.config.models.catalog(), members, operations, states, struct {
 			Status    string `json:"status"`
 			Rooms     int    `json:"rooms"`
 			Templates int    `json:"templates"`

@@ -134,6 +134,19 @@ Web 探测请求未携带路由头。测试关闭 Room 和回环服务，临时�
 
 [产品验收脚本](../build/delivery_matrix.py)提供更完整的归档矩阵。此次未执行完整矩阵、Linux SRT、服务安装与迁移或真实网关调用。
 
+## C2 共享模型表单与诊断
+
+**2026-12-31，macOS arm64。** 首次设置和在线编辑共用服务端的 `model_routing`。模型列表中的目标档位来自目录，成员当前档位来自校验过的 Session 快照。两者都不代表网关最终选中的模型。
+
+- [接口](../internal/room/model_routing_test.go)和[首次设置](../internal/room/first_use_test.go)覆盖无扩展时省略能力、拒绝显式档位、限制客户端输入和延迟加载。未选档时，[DSH 配置测试](../internal/agent/dsh/routing_test.go)分别在有、无扩展的条件下核对私有目录和内置 Provider 注册。
+- [首次设置页](../internal/web/tests/web_access_test.mjs)和[模型管理页](../internal/web/tests/web_models_test.mjs)覆盖按条件显示、草稿与版本、字段错误、缺能力时保留原值及明确清除、成员切换中的目标与当前档位。复跑用 `node --test internal/web/tests/web_access_test.mjs internal/web/tests/web_models_test.mjs`。
+- 从 `38f89486` 加本阶段修改，按[产品配方](../build/recipe/platform-delivery.json)分别构建 standard 和 opencsg 本机程序。在独立 Home 启动后，用 Chromium 填入托管网关和 `auto`。standard 的首次设置响应省略能力，页面隐藏控件。opencsg 显示「不指定」「经济」「均衡」「高质量」。这两次只检查表单，未提交。
+- 另用临时浏览器测试装配运行 TeamX HTTP 服务、Chromium（390 × 844、1280 × 840）、Node 26.13.1、DSH 0.4.0-rc.2 和回环模拟网关。无扩展和有扩展但未选档各完成 3 次探针推理，均未发送路由头。显式选档路径从首次设置均衡、在线改高质量到明确清除，依次完成 3、3、3 次探针推理。改档和清除均按操作 ID 确认完成。待应用时的两档对照使用模拟读取结果，成员执行另由 Room 用例验证。
+- 改档完成后，保留同一 Home，去掉扩展再启动。模型列表和编辑器均保留 `quality`，普通改名被拦截，直接向服务端提交原档位也被拒绝。明确选择「不指定」后重新验证并完成应用。
+- 初次模拟启动器未通过在线切换时的运行环境校验。换用真实 DSH 后，曾在操作刚受理或成员尚未应用时提前结束测试，出现探针取消或重启后原操作待重试。修正浏览器脚本，逐次读取原操作直至完成后复跑通过。未在该中断样本上执行重试。
+
+- [真实 Room 用例](../internal/room/model_routing_runtime_test.go)复跑 B 的 16 次模拟推理，并核对首次设置和启用后的能力一致、首次工具回合后与轮换重启后的 Session 分别为均衡和高质量。未调用真实网关，未验证 Linux 归档、迁移或真实业务效果。
+
 ## A0 观测插件的历史记录
 
 **该插件已淘汰。** 现有 DSH 在自动跟随重定向时会把档位、Session ID 和 Turn ID 一起转发。插件可以按 URL 筛选响应，无法控制下一跳的发送。这个结论仅适用于实验中的候选插件和运行时组合。TeamX 日常执行未加载该插件。

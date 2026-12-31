@@ -71,6 +71,7 @@ type firstModelSetup struct {
 	blocked                               error
 	mu                                    sync.Mutex
 	service                               *modelService
+	routing                               *modelRoutingView
 	prefill                               ModelParameters
 	prefillKey                            string
 	path                                  string
@@ -90,7 +91,7 @@ func newFirstUse(ctx context.Context, config startupConfig, settings *systemSett
 		!errors.Is(err, os.ErrNotExist) || checkFirstModelHome(config, protected...) != nil {
 		return newFirstModelSetup(ctx, config, settings, probe, protected...)
 	}
-	f := &firstModelSetup{external: settings.configDocument, path: path, saved: make(chan struct{}, 1), ctx: ctx}
+	f := &firstModelSetup{routing: modelRoutingOptions(config.routing), external: settings.configDocument, path: path, saved: make(chan struct{}, 1), ctx: ctx}
 	if config.Models != nil {
 		f.version = config.Models.Version
 	}
@@ -157,7 +158,7 @@ func newFirstModelSetup(ctx context.Context, config startupConfig, settings *sys
 		if config.Runtime != nil {
 			prefill = parametersFromLegacyModel(config.Runtime.Model)
 		}
-		return &firstModelSetup{blocked: err, prefill: prefill, saved: make(chan struct{}, 1)}, nil
+		return &firstModelSetup{routing: modelRoutingOptions(config.routing), blocked: err, prefill: prefill, saved: make(chan struct{}, 1)}, nil
 	}
 	var prefill ModelParameters
 	var key string
@@ -191,7 +192,7 @@ func newFirstModelSetup(ctx context.Context, config startupConfig, settings *sys
 			key = credential.Value
 		}
 	}
-	f := &firstModelSetup{service: s, prefill: prefill, prefillKey: key, path: filepath.Join(filepath.Dir(config.path), "model-setup.json"), saved: make(chan struct{}, 1), ctx: ctx}
+	f := &firstModelSetup{routing: modelRoutingOptions(config.routing), service: s, prefill: prefill, prefillKey: key, path: filepath.Join(filepath.Dir(config.path), "model-setup.json"), saved: make(chan struct{}, 1), ctx: ctx}
 	var op savedSetupOperation
 	if err := readSnapshot(f.path, &op, maxPrivateFileBytes); err == nil {
 		if !safeMembershipID(op.Operation.ID) || op.Digest == "" {
@@ -231,23 +232,24 @@ func (f *firstModelSetup) state(access *serverAccess) any {
 		version = f.service.snapshot().Version
 	}
 	return struct {
-		SpaceID              string           `json:"space_id"`
-		RuntimeEpoch         string           `json:"runtime_epoch"`
-		ResetRequestID       string           `json:"reset_request_id"`
-		ExternalAvailable    bool             `json:"external_available,omitempty"`
-		Writable             bool             `json:"writable"`
-		Message              string           `json:"message,omitempty"`
-		SetupRequired        bool             `json:"setup_required"`
-		Version              uint64           `json:"version"`
-		Model                ModelParameters  `json:"model"`
-		Defaults             *deploymentModel `json:"model_defaults,omitempty"`
-		GatewayAvailable     bool             `json:"gateway_available,omitempty"`
-		CredentialConfigured bool             `json:"credential_configured"`
-		Operation            *setupOperation  `json:"operation,omitempty"`
+		SpaceID              string            `json:"space_id"`
+		RuntimeEpoch         string            `json:"runtime_epoch"`
+		ResetRequestID       string            `json:"reset_request_id"`
+		ExternalAvailable    bool              `json:"external_available,omitempty"`
+		Writable             bool              `json:"writable"`
+		Message              string            `json:"message,omitempty"`
+		SetupRequired        bool              `json:"setup_required"`
+		Version              uint64            `json:"version"`
+		Model                ModelParameters   `json:"model"`
+		Defaults             *deploymentModel  `json:"model_defaults,omitempty"`
+		Routing              *modelRoutingView `json:"model_routing,omitempty"`
+		GatewayAvailable     bool              `json:"gateway_available,omitempty"`
+		CredentialConfigured bool              `json:"credential_configured"`
+		Operation            *setupOperation   `json:"operation,omitempty"`
 	}{
 		SpaceID: f.spaceID, RuntimeEpoch: f.runtimeEpoch, ResetRequestID: f.resetRequestID,
 		ExternalAvailable: f.external != nil, Writable: f.blocked == nil, Message: setupBlockedMessage(f.blocked),
-		SetupRequired: !f.externalSaved.Load(), Version: version, Model: f.prefill, Defaults: access.deploymentModel(),
+		SetupRequired: !f.externalSaved.Load(), Version: version, Model: f.prefill, Defaults: access.deploymentModel(), Routing: f.routing,
 		GatewayAvailable:     access.gatewayAvailable() && f.needsGatewayLocked(),
 		CredentialConfigured: f.prefillKey != "", Operation: operation,
 	}

@@ -578,3 +578,68 @@ test("enabling this Mac refreshes the open member profile without a target write
  assert.equal(ui.el("member-target-summary").textContent,"未启用");
  assert.equal(api.calls.some(c=>c.path==="/v1/members/computer"),false);
 });
+
+const routing={protocol:"openai-completions",model_id:"auto",base_url:"https://models.example/v1",
+ profiles:[{value:"economy",label:"经济"},{value:"balanced",label:"均衡"},{value:"quality",label:"高质量"}]};
+
+test("online routing uses the server target and drops invalidated choices before persisting the draft",async()=>{
+ const api=fixture(),saved=new Map();
+ api.models.model_routing=routing;
+ const ui=await launch(api,saved);await openSettings(ui);await ui.el("model-new").emit("click");
+ const select=ui.el("catalog-auto-profile"),field=ui.el("catalog-auto-profile-field");
+ const edit=async(id,value)=>{const input=ui.el("catalog-"+id);input.value=value;await input.emit("input");};
+ await edit("model-id","auto");await edit("base-url",routing.base_url+"//");
+ assert.equal(field.hidden,true);
+ await edit("base-url",routing.base_url+"/");assert.equal(field.hidden,false);assert.equal(select.value,"");
+ for(const [id,value] of [["model-id","Auto"],["base-url","https://other.example/v1"]]){
+  select.value="economy";await select.emit("change");await edit(id,value);
+  assert.equal(field.hidden,true);assert.equal(select.value,"");
+  await edit(id,id==="model-id"?"auto":routing.base_url);assert.equal(select.value,"");
+ }
+ await edit("auto-profile","quality");
+ const restored=await launch(api,saved);await openSettings(restored);
+ assert.equal(restored.el("catalog-auto-profile").value,"quality");
+ api.hook=path=>{if(path==="/v1/models/change")throw Object.assign(Error("请核对档位"),{status:400,code:"request",field:"auto_profile"});};
+ restored.el("catalog-api-key").value="test-key";await restored.el("model-edit-form").emit("submit");await settle();
+ const sent=api.calls.find(c=>c.path==="/v1/models/change").body;
+ assert.equal(sent.entry.auto_profile,"quality");assert.equal(sent.expected_version,1);
+ assert.equal(restored.document.activeElement,restored.el("catalog-auto-profile"));
+ assert.equal(restored.el("catalog-auto-profile-error").textContent,"请核对档位");
+ assert.equal(api.calls.some(c=>c.path.startsWith("/v1/models/operation?")),false);
+});
+
+test("an unavailable saved profile survives ordinary edits until explicitly cleared",async()=>{
+ const api=fixture(),saved=new Map();
+ Object.assign(api.models.catalog.entries[0],{model_id:"auto",base_url:routing.base_url,auto_profile:"balanced"});
+ const ui=await launch(api,saved);await openSettings(ui);
+ assert.match(textOf(ui.el("model-list")),/balanced.*不可用/);
+ await ui.el("model-list").children[0].children[0].emit("click");
+ await ui.el("model-entry-name").emit("input");
+ const restored=await launch(api,saved);await openSettings(restored);
+ const select=restored.el("catalog-auto-profile");
+ assert.equal(select.value,"balanced");assert.equal(restored.el("catalog-auto-profile-field").hidden,false);
+ assert.match(restored.el("catalog-auto-profile-help").textContent,/清除/);
+ await restored.el("model-edit-form").emit("submit");await settle();
+ assert.equal(api.calls.some(c=>c.path==="/v1/models/change"),false);
+ select.value="";await select.emit("change");assert.equal(restored.el("catalog-auto-profile-field").hidden,true);
+ await restored.el("model-edit-form").emit("submit");await settle();
+ const sent=api.calls.find(c=>c.path==="/v1/models/change").body;
+ assert.equal("auto_profile" in sent.entry,false);assert.equal("api_key" in sent,false);
+});
+
+test("model usage and member details distinguish target and frozen routing during rotation",async()=>{
+ const api=fixture(),member=api.models.members[0];
+ api.models.model_routing=routing;
+ Object.assign(api.models.catalog.entries[0],{model_id:"auto",base_url:routing.base_url,auto_profile:"quality"});
+ Object.assign(member.actual,{model_id:"auto",auto_profile:"balanced"});
+ member.operation_id="changing";
+ const ui=await launch(api);await openMember(ui);
+ assert.match(ui.el("member-model-target").textContent,/路由档位 高质量/);
+ assert.match(ui.el("member-model-actual").textContent,/路由档位 均衡/);
+ assert.equal(ui.el("member-model-status").textContent,"应用中");
+ await ui.el("close-activity").emit("click");await openSettings(ui);
+ const list=()=>textOf(ui.el("model-list"));
+ assert.match(list(),/目标路由档位 高质量/);assert.match(list(),/当前 Session auto · 路由档位 均衡 · 等待应用/);
+ member.actual.auto_profile="quality";ui.invalidate("models");await ui.clock.advance(2000);
+ assert.match(list(),/当前 Session auto · 路由档位 高质量/);
+});

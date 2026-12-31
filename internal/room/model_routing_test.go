@@ -2,7 +2,9 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -60,6 +62,62 @@ func TestModelRoutingSelection(t *testing.T) {
 		if err := dsh.CheckRouting(base.materialize(), plugin); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestModelRoutingFormOptions(t *testing.T) {
+	selected, err := extension.Compose(opencsg.Extension())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, c, _ := onlineModelManagerWithEntries(t, "auto")
+	defer c.cancel()
+	for _, plugin := range []modelrouting.Plugin{{}, extensions.Routing(selected)} {
+		config := freshAccessConfig(t, t.TempDir())
+		config.routing = plugin
+		setup, err := newFirstUse(t.Context(), config, newSystemSettings(config), &serverAccess{identity: &personalRegistration{}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := json.Marshal(setup.state(nil))
+		if err != nil || setup.service != nil {
+			t.Fatal("reading options must not open the launcher", err)
+		}
+		c.service.launcher.Routing = plugin
+		online := managerHTTP(m, "/v1/models", nil)
+		var want any
+		if plugin.ID != "" {
+			var choices []any
+			for _, p := range plugin.Profiles {
+				choices = append(choices, map[string]any{"label": p.Label, "value": p.Value})
+			}
+			want = map[string]any{"protocol": plugin.Protocol, "base_url": plugin.BaseURL, "model_id": plugin.ModelID, "profiles": choices}
+		}
+		for _, data := range [][]byte{first, online.Body.Bytes()} {
+			var fields map[string]any
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got, present := fields["model_routing"]; present != (want != nil) || !reflect.DeepEqual(got, want) {
+				t.Fatal("unexpected public routing options")
+			}
+		}
+	}
+	entry := map[string]any{"id": "auto", "name": "auto", "protocol": "openai-completions", "model_id": "auto", "base_url": hostedGatewayBaseURL, "auto_profile": "balanced"}
+	input := map[string]any{"caller": humanCaller, "service_epoch": m.epoch, "request_id": "route-check", "kind": "save", "expected_version": c.service.snapshot().Version, "entry": entry}
+	for _, field := range []string{"headers", "plugin", "target", "model_routing"} {
+		entry[field] = "override"
+		response := managerHTTP(m, "/v1/models/change", input)
+		delete(entry, field)
+		if response.Code != http.StatusBadRequest || len(c.operations) != 0 {
+			t.Fatal("accepted private routing input", field)
+		}
+	}
+	c.service.launcher.Routing = modelrouting.Plugin{}
+	response := managerHTTP(m, "/v1/models/change", input)
+	var diagnostic apiError
+	if response.Code != http.StatusBadRequest || json.Unmarshal(response.Body.Bytes(), &diagnostic) != nil || diagnostic.Field != "auto_profile" || len(c.operations) != 0 {
+		t.Fatal("unavailable route admitted or missing field diagnostic", response.Body.String())
 	}
 }
 

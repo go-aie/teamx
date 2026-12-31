@@ -22,12 +22,59 @@ export function bindModelKeyField($) {
   };
 }
 
+export function matchesModelRouting(model, routing) {
+  return !!routing && model.protocol === routing.protocol && model.model_id === routing.model_id &&
+    modelAddress(model.base_url) === routing.base_url;
+}
+
+export function bindModelRouting($, Option, capability) {
+  const select = $("auto-profile");
+  // A saved or restored unsupported value needs an explicit decision. Only
+  // discard a valid choice when the user edits its matching connection.
+  function sync(value = select.value, targetChanged = false) {
+    const routing = capability();
+    const matches = matchesModelRouting(modelTarget($), routing);
+    const profiles = matches ? routing.profiles : [];
+    if (targetChanged && !matches && routing?.profiles.some(p => p.value === value)) value = "";
+    const unavailable = !!value && !profiles.some(p => p.value === value);
+    $("auto-profile-field").hidden = !matches && !value;
+    if (!matches && !value) {
+      select.replaceChildren();
+      select.value = "";
+      return true;
+    }
+    const choices = [new Option("不指定", ""), ...profiles.map(p => new Option(p.label, p.value))];
+    if (unavailable) choices.push(new Option(value + "（不可用）", value));
+    select.replaceChildren(...choices);
+    select.value = value;
+    const help = $("auto-profile-help");
+    if (unavailable) {
+      help.textContent = profiles.length
+        ? "当前版本不支持原档位。请改选可用档位，或选择「不指定」清除。"
+        : "当前版本或连接不支持原档位。选择「不指定」清除档位后才能保存。";
+    } else {
+      help.textContent = "不指定时沿用原请求。选档后，网关可在每轮重新选择模型。账号是否支持所选档位，以验证结果为准。";
+    }
+    return !unavailable;
+  }
+  for (const id of ["base-url", "model-id", "protocol"]) {
+    for (const event of ["input", "change"]) $(id).addEventListener(event, () => sync(select.value, true));
+  }
+  select.addEventListener("change", () => sync());
+  return sync;
+}
+
+function modelTarget($) {
+  return {protocol:$("protocol").value, base_url:$("base-url").value.trim(), model_id:$("model-id").value.trim()};
+}
+
 // Preserve omission versus explicit false in optional model parameters.
-export function fillModelParameters($, model = {}) {
+export function fillModelParameters($, model = {}, syncRouting) {
   $("protocol").value = model.protocol || "openai-completions";
   for (const [id, key] of [["base-url","base_url"],["model-id","model_id"],["context-window","context_window"],["max-tokens","max_tokens"],["reasoning-effort","reasoning_effort"]]) $(id).value = model[key] || "";
   $("input-modalities").value = (model.input_modalities || []).join(",");
   $("developer-role").value = model.compat?.supports_developer_role === undefined ? "" : String(model.compat.supports_developer_role);
+  syncRouting?.(model.auto_profile || "");
   syncModelProtocol($);
 }
 export function syncModelProtocol($) {
@@ -41,7 +88,8 @@ export function syncModelProtocol($) {
   for (const option of $("reasoning-effort").options || []) option.disabled = deepseek && ["minimal", "medium", "xhigh"].includes(option.value);
 }
 export function readModelParameters($) {
-  const model = {protocol:$("protocol").value, base_url:$("base-url").value.trim(), model_id:$("model-id").value.trim()};
+  const model = modelTarget($);
+  if ($("auto-profile").value) model.auto_profile = $("auto-profile").value;
   if ($("input-modalities").value) model.input_modalities = $("input-modalities").value.split(",");
   if ($("context-window").value) model.context_window = Number($("context-window").value);
   if ($("max-tokens").value) model.max_tokens = Number($("max-tokens").value);
@@ -51,7 +99,7 @@ export function readModelParameters($) {
 }
 
 // Explicit allowlist: API keys and arbitrary form fields never enter a draft.
-export const modelDraftFields = ["protocol", "base-url", "model-id", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"];
+export const modelDraftFields = ["protocol", "base-url", "model-id", "auto-profile", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"];
 export function snapshotModelFields($) {
   const fields = Object.fromEntries(modelDraftFields.map(id => [id, $(id).value]));
   try {
@@ -60,7 +108,8 @@ export function snapshotModelFields($) {
   } catch { if (/[?#@]/.test(fields["base-url"])) fields["base-url"] = ""; }
   return fields;
 }
-export function restoreModelFields($, fields) {
-  for (const id of modelDraftFields) if (typeof fields?.[id] === "string") $(id).value = fields[id];
+export function restoreModelFields($, fields, syncRouting) {
+  for (const id of modelDraftFields) if (id !== "auto-profile" && typeof fields?.[id] === "string") $(id).value = fields[id];
+  syncRouting(typeof fields?.["auto-profile"] === "string" ? fields["auto-profile"] : $("auto-profile").value);
   syncModelProtocol($);
 }

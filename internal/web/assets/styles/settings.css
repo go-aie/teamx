@@ -182,6 +182,7 @@
 .model-row { overflow-wrap:anywhere; border-bottom:1px solid var(--line); transition:background var(--motion-fast); }
 .model-row:has(.model-row-main:enabled):hover { background:var(--surface-hover); }
 .model-row-main { display:flex; align-items:center; justify-content:space-between; gap:16px; width:100%; min-width:0; padding:18px 8px; color:var(--text); background:transparent; text-align:left; }
+.model-fields .field-error { margin:0; color:var(--danger); font-size:var(--font-small); }
 .model-row-content { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .model-row-chevron { flex:none; color:var(--muted); font-size:var(--font-small); }
 .model-row-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }

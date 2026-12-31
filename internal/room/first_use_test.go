@@ -201,6 +201,7 @@ func TestFirstModelInvalidParametersIdentifyFieldWithoutStartingValidation(t *te
 	}{
 		{"deepseek completions reasoning", "reasoning_effort", "minimal", func(p *ModelParameters) { p.ModelID = "deepseek-v4.1-flash-1017"; p.ReasoningEffort = "minimal" }},
 		{"deepseek messages reasoning", "reasoning_effort", "DeepSeek", func(p *ModelParameters) { p.Protocol = "deepseek-messages"; p.ReasoningEffort = "medium" }},
+		{"unavailable routing", "auto_profile", "未启用自动路由", func(p *ModelParameters) { p.AutoProfile = "balanced" }},
 		{"missing URL", "base_url", "需要填写", func(p *ModelParameters) { p.BaseURL = "" }},
 		{"private URL", "base_url", "接口地址", func(p *ModelParameters) { p.BaseURL = "https://model.invalid/v1?key=private-url-secret" }},
 		{"missing model", "model_id", "模型 ID", func(p *ModelParameters) { p.ModelID = "" }},
@@ -220,7 +221,7 @@ func TestFirstModelInvalidParametersIdentifyFieldWithoutStartingValidation(t *te
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := &firstModelSetup{service: &modelService{launcher: dsh.Options{BinaryPath: "/fixture/dsh"}}}
+			f := &firstModelSetup{service: &modelService{document: &configDocument{}, launcher: dsh.Options{BinaryPath: "/fixture/dsh"}}}
 			input := setupModelInput{RequestID: "field-check", APIKey: "private-fixture-key", ModelParameters: ModelParameters{Protocol: "openai-completions", BaseURL: "https://model.invalid/v1", ModelID: "fixture-model"}}
 			test.change(&input.ModelParameters)
 			_, err := f.submit(input)

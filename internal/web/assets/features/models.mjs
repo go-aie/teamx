@@ -3,7 +3,7 @@ import { agentName } from "../agent-names.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
-import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField } from "../model-form.mjs";
+import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, bindModelRouting, matchesModelRouting } from "../model-form.mjs";
 import { createMemberModelPicker } from "../member-model-picker.mjs";
 
 export function createModels({env, runtime, openSettings, onMemberStatus}) {
@@ -46,6 +46,23 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const imported = entry.id === "daily" && ["原默认模型", "默认模型"].includes(entry.name) || /^imported-\d+$/.test(entry.id) && /^导入模型 \d+$/.test(entry.name);
     return !entry.name || imported ? entry.model_id : entry.name;
   }
+  function profileName(value) {
+    if (!value) return "不指定";
+    return data.model_routing?.profiles.find(p => p.value === value)?.label || value + "（当前版本不可用）";
+  }
+  function targetProfile(entry) {
+    return entry && (entry.auto_profile || matchesModelRouting(entry, data.model_routing)) ? profileName(entry.auto_profile) : "";
+  }
+  function choiceName(entry) {
+    const profile = targetProfile(entry);
+    return modelName(entry) + (profile ? " · " + profile : "");
+  }
+  function sessionModel(actual, target) {
+    if (!actual) return "尚未启动";
+    const showProfile = actual.auto_profile || (targetProfile(target) && actual.model_id === target.model_id);
+    const profile = showProfile ? " · 路由档位 " + profileName(actual.auto_profile) : "";
+    return actual.model_id + profile + (actual.pending ? "（待启动）" : "");
+  }
   function userName(user) {
     const room = state.catalog?.rooms?.find(room => room.room_id === user.room_id && room.room_instance === user.room_instance);
     const member = room?.members?.find(member => member.id === user.agent_id);
@@ -73,6 +90,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     $("model-save").disabled = disabled;
     for (const id of ["model-set-default", "model-delete"]) $(id).disabled=disabled || !!entry?.pending_deletion || !!defaultReview?.parentElement;
   }
+  const syncRouting = bindModelRouting(field, Option, () => data?.model_routing);
   const setKeyReuse = bindModelKeyField(field);
   function keyState() {
     const reuse = editor?.entry && data?.entry_states?.[editor.entry.id]?.credential_configured !== false && !field("replace-key").checked;
@@ -86,6 +104,10 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     if (!back?.restore($("model-new"))) $("model-new").focus({preventScroll:true});
     runtime.navigationChanged();
   }
+  function clearRoutingError() {
+    field("auto-profile").removeAttribute("aria-invalid");
+    field("auto-profile-error").hidden = true;
+  }
   function openEditor(entry, draft) {
     if (saving || !data) return;
     if (lastOperation?.unconfirmed && !draft) {feedback("请先读取原操作进度，再决定是否开始新的编辑。");return;}
@@ -95,12 +117,13 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     editor = {entry, version:draft?.expected_version ?? data.catalog.version, id:draft?.id || entry?.id || `model-${randomUUID(crypto).replaceAll("-", "").slice(0,16)}`};
     $("model-edit-title").textContent = entry ? "编辑模型" : "添加模型";
     $("model-entry-name").value = entry && modelName(entry) !== entry.model_id ? modelName(entry) : "";
-    fillModelParameters(field, entry); field("api-key").value = ""; field("replace-key").checked = data.entry_states?.[entry?.id]?.credential_configured === false;
+    clearRoutingError();
+    fillModelParameters(field, entry, syncRouting); field("api-key").value = ""; field("replace-key").checked = data.entry_states?.[entry?.id]?.credential_configured === false;
     field("replace-key-label").hidden = !entry;
     const users = data.members.filter(m => m.target_entry_id === entry?.id).length;
     $("model-impact").textContent = entry && users ? `更改连接或模型参数后，${users} 个 Agent 将在当前回合结束后重置私有上下文。仅改名或重新验证不会重置。` : "";
     if (draft) {
-      $("model-entry-name").value = draft.name || ""; restoreModelFields(field,draft.fields); field("replace-key").checked=!!draft.replace_key;
+      $("model-entry-name").value = draft.name || ""; restoreModelFields(field,draft.fields,syncRouting); field("replace-key").checked=!!draft.replace_key;
       feedback("已恢复未保存的表单，请重新填写所需密钥。");
     }
     $("model-entry-name").placeholder=field("model-id").value || "留空使用模型 ID";
@@ -126,7 +149,9 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     try {
       const next = await request("/v1/models");
       if (!current() || generation !== read || state.catalog?.service_epoch !== epoch || next.service_epoch && next.service_epoch !== epoch) return;
+      const routingChanged = JSON.stringify(next.model_routing) !== JSON.stringify(data?.model_routing);
       data = next; restore();
+      if (editor && routingChanged) syncRouting();
       if (lastOperation?.id && !data.operations.some(op=>op.id===lastOperation.id)) {
         const originalID=lastOperation.id;
         try {
@@ -168,17 +193,19 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const rooms = state.catalog?.rooms?.map(room=>[room.room_id,room.room_instance,room.name,room.members]);
     const pending = awaitingCatalog();
     $("model-new").disabled = pending;
-    const listKey=JSON.stringify([pending,data.catalog,data.entry_states,rooms,data.members.map(m=>[m.room_id,m.room_instance,m.agent_id,m.target_entry_id,m.selection,m.operation_id])]);
+    const listKey=JSON.stringify([pending,data.catalog,data.model_routing,data.entry_states,rooms,data.members.map(m=>[m.room_id,m.room_instance,m.agent_id,m.target_entry_id,m.selection,m.operation_id,m.actual?.auto_profile,m.actual?.model_id,m.actual?.pending])]);
     if (listKey !== listRenderKey) $("model-list").replaceChildren(...data.catalog.entries.map(entry => {
       const row = document.createElement("section"); row.className = "model-row";
       const status = data.entry_states?.[entry.id], name=modelName(entry);
-      const main = button("", () => openEditor(entry)); main.className = "model-row-main"; main.setAttribute("aria-label", `编辑模型 ${name}`);
+      const main = button("", () => openEditor(entry)); main.className = "model-row-main"; main.setAttribute("aria-label", `编辑模型 ${choiceName(entry)}`);
       const content=text("span", "", "model-row-content"), title=text("span", "", "model-row-title");
       title.append(text("strong", name));
       if (entry.id === data.catalog.default) title.append(text("span", "默认", "model-default-badge"));
       if (entry.pending_deletion) title.append(text("span", "待删除", "model-state"));
       content.append(title);
       if (name !== entry.model_id) content.append(text("span", entry.model_id, "model-id"));
+      const profile = targetProfile(entry);
+      if (profile) content.append(text("span", "目标路由档位 " + profile, "model-id"));
       const chevron = createNavigationIcon(document); chevron.classList.add("model-row-chevron");
       main.append(content, chevron); main.disabled=pending || !!entry.pending_deletion;
       row.append(main);
@@ -187,7 +214,10 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
       const details = document.createElement("details"); details.className = "model-users";
       details.append(text("summary", users.length ? `${users.length} 个 Agent 使用` : "模板引用"));
       details.addEventListener("click", event=>event.stopPropagation?.());
-      for (const user of users) details.append(text("p", `${userName(user)} · ${user.selection.mode === "default" ? "跟随默认" : "固定使用"}${user.operation_id ? " · 等待应用" : ""}`, "quiet"));
+      for (const user of users) {
+        const session = profile || user.actual?.auto_profile ? " · 当前 Session " + sessionModel(user.actual, entry) : "";
+        details.append(text("p", `${userName(user)} · ${user.selection.mode === "default" ? "跟随默认" : "固定使用"}${session}${user.operation_id ? " · 等待应用" : ""}`, "quiet"));
+      }
       for (const template of status?.templates || []) details.append(text("p", `模板：${template}（删除前须修正）`, "quiet"));
       if (users.length || status?.templates?.length) row.append(details);
       if (entry.pending_deletion) row.append(text("p", "引用替换尚未完成，请查看下方进度并重试。", "quiet"));
@@ -239,7 +269,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const entry=editor.entry, expectedVersion=editor.version;
     const followers=data.members.filter(member=>member.selection.mode==="default").length;
     const review=document.createElement("div"); review.id="model-default-confirm"; defaultReview=review;
-    review.append(text("p", `将已保存的 ${modelName(entry)} 设为默认，影响 ${followers} 个 Agent；配置变化时将重置私有上下文。`),
+    review.append(text("p", `将已保存的 ${choiceName(entry)} 设为默认，影响 ${followers} 个 Agent；配置变化时将重置私有上下文。`),
       button("验证并设为默认",()=>{clearReview();void submit({kind:"default",entry_id:entry.id,expected_version:expectedVersion});}),
       button("取消",()=>{clearReview();renderEditorActions();$("model-set-default").focus();}));
     $("model-action-review").append(review); renderEditorActions();
@@ -253,13 +283,13 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const users=data.members.filter(m=>m.target_entry_id===entry.id || m.selection.mode==="explicit" && m.selection.entry_id===entry.id);
     const used=entry.id===data.catalog.default || users.length>0;
     const replacements=data.catalog.entries.filter(e=>e.id!==entry.id && !e.pending_deletion);
-    review.append(text("p", `删除 ${modelName(entry)}，影响 ${users.length} 个 Agent（含未打开的会话）。使用默认者保持默认；固定引用者改为固定使用替代模型。实际模型变化会重置私有上下文。`));
+    review.append(text("p", `删除 ${choiceName(entry)}，影响 ${users.length} 个 Agent（含未打开的会话）。使用默认者保持默认；固定引用者改为固定使用替代模型。实际模型变化会重置私有上下文。`));
     for (const user of users) review.append(text("p", `${userName(user)}${user.operation_id ? " · 有未完成操作，请先处理" : ""}`, "quiet"));
     if (templates.length) review.append(text("p", `请先修正模板引用：${templates.join("、")}`));
     else if (used && !replacements.length) review.append(text("p", "请先新增替代模型，不能删除唯一默认模型。"));
     else {
       const select=document.createElement("select"); select.id="model-delete-replacement"; select.className="field-control"; select.setAttribute("aria-label","替代模型");
-      if (used) {select.append(...replacements.map(e=>new Option(modelName(e),e.id)));select.value=replacements.find(e=>e.id===data.catalog.default)?.id || replacements[0].id;review.append(text("p","替代模型："),select);}
+      if (used) {select.append(...replacements.map(e=>new Option(choiceName(e),e.id)));select.value=replacements.find(e=>e.id===data.catalog.default)?.id || replacements[0].id;review.append(text("p","替代模型："),select);}
       review.append(button(used ? "验证并删除、替换引用" : "确认删除",()=>{const replacement_id=used?select.value:"";clearReview();void submit({kind:"delete",entry_id:entry.id,replacement_id,expected_version:version});}));
     }
     review.append(button("取消",()=>{clearReview();renderEditorActions();$("model-delete").focus();}));
@@ -292,6 +322,15 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
         editor.conflict = true;
         lastOperation = undefined;
         persist();
+        return;
+      }
+      if (error.status === 400 && error.field === "auto_profile" && editor) {
+        lastOperation = undefined;
+        persist();
+        field("auto-profile").setAttribute("aria-invalid", "true");
+        field("auto-profile-error").textContent = error.message;
+        field("auto-profile-error").hidden = false;
+        field("auto-profile").focus();
         return;
       }
       if (error.status === 400 && error.field === "api_key" && editor) {
@@ -351,7 +390,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const actual = member.actual;
     const error = v.error || (operation?.status === "failed" ? operation.message || "模型应用失败" : "");
     const status = error ? `模型切换失败：${error}` : pending ? operation?.status === "validating" ? "正在验证模型" : "正在应用模型，等待当前回合结束" : actual?.pending ? "模型已应用，待下一次工作启动" : actual ? "模型已生效" : "模型尚未启动";
-    const detail = `${status}${actual ? `；当前 Session：${actual.model_id}` : ""}。点击查看模型详情。`;
+    const detail = `${status}${actual ? `；当前 Session：${sessionModel(actual, targetEntry)}` : ""}。点击查看模型详情。`;
     const progress = $("member-model-progress"); progress.dataset.state = error ? "error" : pending ? "busy" : actual && !actual.pending ? "ready" : "idle"; progress.title = detail; progress.setAttribute("aria-label", detail);
     progress.hidden = !error && !pending;
     onMemberStatus({state:progress.dataset.state,detail});
@@ -363,10 +402,11 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const modelValue = v.pendingSelection ?? (member.selection.mode === "default" ? "default" : member.selection.entry_id);
     const displayedEntry = modelValue === "default" ? defaultEntry : entries.find(entry => entry.id === modelValue);
     memberPicker.render({efforts, selected:v.pendingReasoning ?? member.selection.reasoning_effort ?? "", defaultEffort:targetEntry?.reasoning_effort || "", disabled:!!pending || saving || !!v.reasoningSaving,
-      models:[{value:"default", name:`跟随默认 · ${defaultEntry ? modelName(defaultEntry) : "未设置"}`}, ...entries.map(entry => ({value:entry.id, name:modelName(entry)}))],
-      modelValue, modelName:displayedEntry ? modelName(displayedEntry) : "尚未选择", modelInherited:modelValue === "default", notice:error || pending ? status : ""});
-    $("member-model-target").textContent = `目标模型：${target ? `${modelName(target)}${modelName(target) !== target.model_id ? `（${target.model_id}）` : ""}` : targetID || "尚未选择"}`;
-    $("member-model-actual").textContent = actual ? `当前 Session：${actual.model_id}${actual.pending ? "（待启动）" : ""}；推理强度：${actual.reasoning_effort || "提供方默认"}` : "当前 Session：尚未启动";
+      models:[{value:"default", name:`跟随默认 · ${defaultEntry ? choiceName(defaultEntry) : "未设置"}`}, ...entries.map(entry => ({value:entry.id, name:choiceName(entry)}))],
+      modelValue, modelName:displayedEntry ? choiceName(displayedEntry) : "尚未选择", modelInherited:modelValue === "default", notice:error || pending ? status : ""});
+    const profile = targetProfile(target);
+    $("member-model-target").textContent = `目标模型：${target ? `${modelName(target)}${modelName(target) !== target.model_id ? `（${target.model_id}）` : ""}` : targetID || "尚未选择"}${profile ? " · 路由档位 " + profile : ""}`;
+    $("member-model-actual").textContent = `当前 Session：${sessionModel(actual, target)}${actual ? "；推理强度：" + (actual.reasoning_effort || "提供方默认") : ""}`;
     $("member-model-retry").hidden = !(operation?.status === "failed" && operation.committed);
     v.operation = operation;
   }
@@ -378,6 +418,9 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
   function mount() {
     memberPicker.mount();
     memberComputer.mount();
+    for (const id of ["protocol", "base-url", "model-id", "auto-profile"]) {
+      for (const event of ["input", "change"]) field(id).addEventListener(event,clearRoutingError);
+    }
     for (const id of modelDraftFields) {
       field(id).addEventListener("input",persist); field(id).addEventListener("change",persist);
     }
@@ -395,6 +438,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     field("protocol").addEventListener("change",() => syncModelProtocol(field));
     $("model-edit-form").addEventListener("submit",event => {
       event.preventDefault();if (!editor || saving || staleEditor() || defaultReview?.parentElement) return;
+      if (!syncRouting()) { field("auto-profile").focus(); return; }
       const parameters=readModelParameters(field);
       const entry = {id:editor.id,name:$("model-entry-name").value.trim() || parameters.model_id,...parameters};
       const input = {kind:"save",entry,expected_version:editor.version};

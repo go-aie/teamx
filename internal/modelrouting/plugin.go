@@ -12,7 +12,10 @@ const HostedGateway = "https://ai.space.opencsg.com/v1"
 // MatchBase also governs reuse of hosted credentials. Allow one trailing slash only.
 func MatchBase(base, want string) bool { return strings.TrimSuffix(base, "/") == want }
 
-type Profile struct{ Value, Label string }
+type Profile struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
 
 // Plugin is trusted program data. No fields are sourced from a model entry.
 type Plugin struct {

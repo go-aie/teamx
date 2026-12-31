@@ -62,6 +62,12 @@
       <input id="model-id" class="field-control" placeholder="输入服务商提供的模型 ID" required maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="model-id-error">
       <p id="model-id-error" class="field-error" hidden></p>
     </div>
+    <div class="setup-field" id="auto-profile-field" hidden>
+      <label for="auto-profile">自动路由</label>
+      <select id="auto-profile" class="field-control" aria-describedby="auto-profile-help auto-profile-error"></select>
+      <p id="auto-profile-help" class="field-hint"></p>
+      <p id="auto-profile-error" class="field-error" hidden></p>
+    </div>
     <div class="setup-field">
       <div class="model-key-heading"><label for="api-key">API Key</label><a id="key-link" target="_blank" rel="noopener noreferrer" hidden>获取 API Key <span aria-hidden="true">↗</span></a></div>
       <div id="key-input" class="field-action-input model-key-input">

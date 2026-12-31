@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,12 +49,13 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	info, stop := startTestServer(t, []string{"--home", home, "--setup-model"}, serverOptions{deployment: &deployment})
 	client := serverTestCLI(t, home, info.Endpoint)
 	var setup struct {
-		RuntimeEpoch string          `json:"runtime_epoch"`
-		Required     bool            `json:"setup_required"`
-		Operation    *setupOperation `json:"operation"`
+		Routing      *modelRoutingView `json:"model_routing"`
+		RuntimeEpoch string            `json:"runtime_epoch"`
+		Required     bool              `json:"setup_required"`
+		Operation    *setupOperation   `json:"operation"`
 	}
-	if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil || !setup.Required {
-		t.Fatal("missing first-use setup", err)
+	if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil || !setup.Required || !reflect.DeepEqual(setup.Routing, modelRoutingOptions(plugin)) {
+		t.Fatal("missing first-use routing options", err)
 	}
 	input := setupModelInput{RequestID: "routed-first-use", RuntimeEpoch: setup.RuntimeEpoch, APIKey: "local-test", ModelParameters: ModelParameters{Protocol: plugin.Protocol, ModelID: "auto", BaseURL: plugin.BaseURL, AutoProfile: "balanced"}}
 	var operation setupOperation
@@ -79,12 +81,13 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 		}
 	}
 	var models struct {
-		Catalog modelCatalog `json:"catalog"`
+		Routing *modelRoutingView `json:"model_routing"`
+		Catalog modelCatalog      `json:"catalog"`
 		States  map[string]struct {
 			Validated bool `json:"validated"`
 		} `json:"entry_states"`
 	}
-	if err := client.request(ctx, "/v1/models", nil, &models); err != nil || !models.States["daily"].Validated {
+	if err := client.request(ctx, "/v1/models", nil, &models); err != nil || !models.States["daily"].Validated || !reflect.DeepEqual(models.Routing, setup.Routing) {
 		t.Fatal("routing proof lost on Space activation", err)
 	}
 	stop()
@@ -116,6 +119,23 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	room := createDirectConversation(t, m, directSelection("routed-member"))
 	member := modelMember(t, m, room)
 	svc := openRoomOK(t, m, room, "routed-open")
+	checkProfile := func(want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		m.serveModels(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+		var view struct {
+			Members []modelMemberView `json:"members"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range view.Members {
+			if v.MemberIdentity == member && v.Actual != nil && v.Actual.AutoProfile == want {
+				return
+			}
+		}
+		t.Fatalf("missing frozen profile %s", want)
+	}
 	post := func(n uint64) MemberStatus {
 		managedPost(t, m, svc, fmt.Sprintf("routed-%d", n))
 		return waitMember(t, ctx, svc.target(member.MembershipID), member, func(s MemberStatus) bool { return !s.Active && (s.Agent.TurnNumber >= n || s.Paused) })
@@ -123,6 +143,7 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	if status := post(1); status.Paused || requests.Load() != 5 {
 		t.Fatal("tool turn failed")
 	}
+	checkProfile("balanced")
 	entry.AutoProfile = "economy"
 	failed := modelChange(t, m.modelControl, modelChangeInput{Kind: "save", Entry: entry})
 	if failed.Committed || !strings.Contains(failed.Message, "重定向") || m.config.models.catalog().Entries[0].AutoProfile != "balanced" {
@@ -151,6 +172,7 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	}
 	m = restart()
 	svc = openRoomOK(t, m, room, "routed-reopen")
+	checkProfile("quality")
 	failedTurn := post(3)
 	if !failedTurn.Paused || failedTurn.Agent.Turn == nil || !strings.Contains(failedTurn.Agent.Turn.Error, "redirect rejected") || requests.Load() != 12 {
 		t.Fatal("member redirect not reported or request replayed")

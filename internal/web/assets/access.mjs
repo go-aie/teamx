@@ -5,7 +5,7 @@ import { spaceURL, spaceStorage, mountSpacePicker, enterPersonalSpace, personalS
 import { mountSpaceReset } from "./space-reset.mjs";
 import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
-import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, modelAddress } from "./model-form.mjs";
+import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, bindModelRouting, modelAddress } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
 // Restore only header geometry within this history entry. Forms and actions
 // stay hidden until the current session has been checked.
@@ -26,9 +26,10 @@ let version = 0, requestID, polling = false, configuredKey = false, active = tru
 let setupRead = 0, submitting = false;
 let operator, draftKey, draftReady=false, loginEnabled=true;
 let lastSetupError, localAccount = false, settingDefaultModel = false;
-let modelDefaults, prefill = {}, editingPreset = false, presetFields;
-const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
+let modelDefaults, modelRouting, prefill = {}, editingPreset = false, presetFields;
+const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",auto_profile:"auto-profile",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
 const advancedFields = new Set(["protocol", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
+const syncRouting = bindModelRouting($, Option, () => modelRouting);
 let storage; try { storage=spaceStorage(sessionStorage); } catch {}
 function saveDraft() {
   if (!draftKey || !draftReady) return;
@@ -37,8 +38,11 @@ function saveDraft() {
 function restoreDraft(versionKnown = true) {
   let draft; try { draft=JSON.parse(storage?.getItem(draftKey)); } catch { return; }
   if (!draft || !Number.isSafeInteger(draft.version)) return;
-  if (versionKnown && draft.version !== version) { $("reload-model-draft").hidden=false; feedback("配置已在其他页面更改，草稿与原预期版本保留，请核对后再保存。"); }
-  version=draft.version; restoreModelFields($,draft.fields);
+  if (versionKnown && draft.version !== version) {
+    $("reload-model-draft").hidden=false;
+    feedback("模型配置已更新。请保留需要的修改，放弃旧草稿后重新填写。");
+  }
+  version=draft.version; restoreModelFields($,draft.fields,syncRouting);
   if (typeof draft.request_id === "string") requestID=draft.request_id;
 }
 async function request(path, data) {
@@ -141,6 +145,7 @@ function busy(value) {
   for (const el of $("model-form").elements) el.disabled = value;
   $("model-form").setAttribute("aria-busy", String(value));
   $("reload-model-draft").disabled = value;
+  $("save-model").disabled = value || !$("reload-model-draft").hidden;
   $("setup-external").disabled = value;
   $("save-model").textContent = value ? "正在提交…" : "验证并开始使用";
 }
@@ -190,6 +195,8 @@ function reconcileSetup(state) {
   requestID = pending ? operation.operation_id || requestID : undefined;
   saveDraft();
   if (pending) { showSetupProgress(operation.status === "saved" ? "preparing" : "validating"); return false; }
+  modelRouting = state.model_routing;
+  syncRouting();
   $("external-setup").hidden = !state.external_available;
   busy(false); showSetupForm();
   if (operation?.status === "failed") showSetupError(operation);
@@ -258,7 +265,10 @@ async function showSession() {
     mountSpaceReset();
     loginEnabled=session.login_enabled !== false;
     const nextKey=JSON.stringify(["teamx.setup-draft",session.installation_id || location.origin,operator]);
-    if (draftKey !== nextKey) { editingPreset=false; requestID=undefined; draftReady=false; }
+    if (draftKey !== nextKey) {
+      editingPreset=false; requestID=undefined; draftReady=false;
+      modelRouting=undefined; $("auto-profile-field").hidden=true; $("reload-model-draft").hidden=true;
+    }
     draftKey=nextKey;
   } catch (error) {
     if (generation !== setupRead) return;
@@ -313,6 +323,7 @@ async function showSession() {
   catch (error) {
     if (generation !== setupRead) return;
     restoreDraft(false); keyState();
+    $("auto-profile-field").hidden = true;
     if (requestID) {
       $("model").hidden = false; document.title = "TeamX · 设置模型"; draftReady = true;
       showSetupProgress("unknown"); void poll(); return;
@@ -335,8 +346,9 @@ async function showSession() {
   version = state.version;
   runtimeEpoch = state.runtime_epoch || "";
   modelDefaults = state.model_defaults;
+  modelRouting = state.model_routing;
   prefill = state.model || {};
-  fillModelParameters($, prefill);
+  fillModelParameters($, prefill, syncRouting);
   presetFields = modelDefaults?.base_url && modelDefaults.model_id ? {...snapshotModelFields($), active:true} : undefined;
   configuredKey = state.credential_configured;
   restoreDraft(); draftReady=true; syncPresetOptions(); renderPreset();
@@ -466,6 +478,7 @@ $("setup-external").addEventListener("click", async () => {
 $("model-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (requestID || $("save-model").disabled) return;
+  if (!syncRouting()) { $("auto-profile").focus(); return; }
   ++setupRead; submitting=true; $("check-setup-operation").disabled=true;
   clearSetupErrors();
   const data = {request_id:requestID ||= randomUUID(), expected_version:version, runtime_epoch:runtimeEpoch, ...readModelParameters($)};

@@ -12,12 +12,41 @@ import (
 	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
+func fixtureRouting(model ModelConfig) modelrouting.Plugin {
+	return modelrouting.Plugin{
+		ID: "fixture", Ready: "fixtureReady", Source: "// provider",
+		Protocol: model.Protocol, BaseURL: model.BaseURL, ModelID: model.ModelID,
+		Profiles: []modelrouting.Profile{{Value: "balanced"}},
+	}
+}
+
+func TestRoutingUnspecifiedKeepsBuiltinProvider(t *testing.T) {
+	opts := fixtureOptions(t)
+	opts.Model.ModelID = "auto"
+	opts.Credential = &Credential{Ref: "local", Value: "local-key"}
+	for _, plugin := range []modelrouting.Plugin{{}, fixtureRouting(opts.Model)} {
+		opts.Routing, opts.StateDir = plugin, t.TempDir()
+		lock, _, err := prepare(&opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock.Close()
+		if _, err := os.Stat(opts.routingPath()); !os.IsNotExist(err) {
+			t.Fatal("unselected provider created a plugin file", err)
+		}
+		data, err := os.ReadFile(filepath.Join(opts.StateDir, "home", "cordis.patch.yml"))
+		if err != nil || !bytes.Contains(data, []byte("llm-pi-ai")) || bytes.Contains(data, []byte("fixtureReady")) || bytes.Contains(data, []byte(opts.routingPath())) {
+			t.Fatal("unselected provider changed registration", err)
+		}
+	}
+}
+
 func TestRoutingResumeRequiresFrozenProvider(t *testing.T) {
 	opts := fixtureOptions(t)
 	opts.Credential = &Credential{Ref: "local", Value: "local-key"}
 	opts.InputBridge = true
 	plain, digest := profile(opts), configDigest(opts)
-	opts.Routing = modelrouting.Plugin{ID: "fixture", Ready: "fixtureReady", Source: "// provider", Protocol: opts.Model.Protocol, BaseURL: opts.Model.BaseURL, ModelID: opts.Model.ModelID, Profiles: []modelrouting.Profile{{Value: "balanced"}}}
+	opts.Routing = fixtureRouting(opts.Model)
 	if !reflect.DeepEqual(plain, profile(opts)) || digest != configDigest(opts) {
 		t.Fatal("unselected provider changed the old Session")
 	}

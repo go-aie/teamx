@@ -174,6 +174,7 @@ test("Gateway failure keeps manual setup available without retrying on foregroun
 async function launch(api, saved = new Map(), hash = "", search = "") {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id, {
     value:"",hidden:false,disabled:false,listeners:{},attributes:{},
+    replaceChildren(...options){ this.options = options; },
     addEventListener(name,fn){(this.listeners[name] ||= []).push(fn);},
     setAttribute(name,value){this.attributes[name]=value;},removeAttribute(name){delete this.attributes[name];},focus(){this.focused=true;this.focusCount=(this.focusCount || 0)+1;document.activeElement=this;},scrollIntoView(){this.scrolled=true;},
     async emit(name){for(const fn of this.listeners[name] || []) await fn({preventDefault(){}});}
@@ -190,7 +191,7 @@ async function launch(api, saved = new Map(), hash = "", search = "") {
   vm.runInNewContext(source, {enterPersonalSpace,personalSpaceError,createSessionController,temporaryAuthentication,authenticationMessage,parseRoomLink,parseCollaborationLink,
     installSessionController: options => { controller = createSessionController({...options,setTimer:fn=>timers.push(fn),clearTimer:()=>{}}); controller.start(false); return controller; },
     observeAuthentication:(...args)=>controller?.observe(...args),beforeAuthenticatedRequest:(...args)=>controller?.beforeRequest(...args),...modelForm,randomUUID,URL,crypto:webcrypto, spaceURL:path=>path,spaceStorage:storage=>storage,mountSpacePicker:()=>{},mountSpaceReset:()=>{},
-    document,navigator:{onLine:true},
+    document,Option:function(text,value){this.textContent=text;this.value=value;},navigator:{onLine:true},
     location:{origin:"http://fixture",pathname:"/access",hash,search,replace:path=>navigation.push(path),assign:path=>navigation.push(path)},addEventListener(){},
     sessionStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     setTimeout:fn=>timers.push(fn),
@@ -487,4 +488,53 @@ test("share login accepts only a canonical time-limited fragment and clears it o
   Object.defineProperty(globalThis,"sessionStorage",{get(){throw Error("blocked")}});
   assert.equal(rememberShare(fragment),false);
   assert.equal(resumeShare(),"");
+});
+
+test("first use waits for routing options, preserves the preset and restores an explicit draft without its key", async()=>{
+  const model={...initial.model,base_url:"https://gateway.example/v1"};
+  const routing={...model,model_id:"auto",profiles:[{value:"balanced",label:"均衡"},{value:"quality",label:"高质量"}]};
+  const state={...initial,model,model_defaults:model,model_routing:routing};
+  const writes=[];
+  const api=async(path,body)=>{
+    if(path==="/v1/access/session")return {status:200,data:{operator:"tester"}};
+    if(path==="/v1/setup/model"){
+      writes.push(body);
+      return {status:400,data:{code:"request",field:"auto_profile",message:"档位不可用"}};
+    }
+    return {status:200,data:state};
+  };
+  const ui=await launch(api);
+  assert.equal(ui.el("preset-model").textContent,model.model_id);
+  assert.equal(ui.el("auto-profile-field").hidden,true);
+  await ui.el("edit-preset").emit("click");
+  ui.el("model-id").value="auto";await ui.el("model-id").emit("input");
+  assert.equal(ui.el("auto-profile-field").hidden,false);
+  assert.deepEqual(ui.el("auto-profile").options.map(p=>p.textContent),["不指定","均衡","高质量"]);
+  assert.equal(ui.el("auto-profile").value,"");
+  ui.el("api-key").value="private-draft-key";
+  ui.el("auto-profile").value="balanced";await ui.el("auto-profile").emit("change");
+  assert.doesNotMatch(JSON.stringify([...ui.saved]),/private-draft-key/);
+  let finish;
+  const restored=await launch(path=>path==="/v1/setup" ? new Promise(resolve=>{finish=resolve;}) : api(path),ui.saved);
+  assert.equal(restored.el("auto-profile-field").hidden,true);
+  finish({status:200,data:state});await settle();
+  assert.equal(restored.el("auto-profile").value,"balanced");
+  assert.equal(restored.el("api-key").value,"");
+  const stale=await launch(path=>path==="/v1/setup" ? {status:200,data:{...state,version:1}} : api(path),new Map(ui.saved));
+  assert.equal(stale.el("auto-profile").value,"balanced");
+  assert.equal(stale.el("save-model").disabled,true);
+  await stale.el("reload-model-draft").emit("click");
+  assert.equal(stale.el("auto-profile-field").hidden,true);
+  assert.equal(stale.el("save-model").disabled,false);
+  ui.el("api-key").value="local-key";await ui.el("model-form").emit("submit");
+  assert.equal(writes[0].auto_profile,"balanced");
+  assert.equal(ui.el("auto-profile").focused,true);
+  assert.equal(ui.el("auto-profile-error").textContent,"档位不可用");
+  ui.el("protocol").value="deepseek-messages";await ui.el("protocol").emit("change");
+  assert.equal(ui.el("auto-profile-field").hidden,true);
+  assert.equal(ui.el("auto-profile-error").hidden,true);
+  ui.el("protocol").value=model.protocol;await ui.el("protocol").emit("change");
+  assert.equal(ui.el("auto-profile").value,"");
+  await ui.el("model-form").emit("submit");
+  assert.equal("auto_profile" in writes[1],false);
 });
