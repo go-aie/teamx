@@ -67,3 +67,33 @@
   .reader-title button { padding-inline:6px; min-height:40px; }
   .reader-long summary { min-height:36px; }
 }
+
+.shared-file-ref .quiet { font-size:var(--font-small); }
+button.shared-file-link {
+  display:inline; padding:0; min-height:0; color:var(--accent); font:inherit; text-align:left;
+  white-space:normal; background:none; border:none; text-decoration:underline; text-underline-offset:3px;
+}
+.shared-file-host { display:flex; min-width:0; min-height:0; }
+.shared-file-host > .conversation-reader { flex:1; }
+dialog.shared-file {
+  position:relative; inset:auto; margin:0; padding:0; width:min(52%, 800px); height:100dvh;
+  max-height:100%; max-width:none; flex:none; color:var(--text); background:var(--surface);
+  border:0; border-left:1px solid var(--line); overflow:hidden; overflow-wrap:anywhere;
+}
+.shared-file[open] { display:flex; flex-direction:column; }
+.shared-file:modal { position:fixed; inset:0; width:100%; max-height:100dvh; border:0; }
+.shared-file header { display:flex; align-items:center; gap:6px; padding:10px 14px 4px; }
+.shared-file header h2 { flex:1; min-width:0; font-size:var(--font-heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0; }
+.shared-file header button { flex:none; padding-inline:6px; color:var(--accent); }
+.shared-file > .quiet { padding:0 20px 10px; border-bottom:1px solid var(--line); }
+.shared-file article.message-text { min-height:0; overflow:auto; overscroll-behavior:contain; flex:1; padding:20px max(20px, (100% - 880px) / 2); line-height:1.75; }
+.shared-file-zoom { display:block; max-width:100%; background:none; cursor:zoom-in; padding:0; }
+.shared-file-zoom img { display:block; max-width:100%; }
+.shared-file-zoom.original, .shared-file-zoom.original img { max-width:none; cursor:zoom-out; }
+@media(max-width:640px) {
+  .shared-file header button { min-height:44px; }
+  .shared-file article.message-text { padding:16px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .shared-file:modal { animation:shared-drawer-enter var(--motion-enter); }
+}

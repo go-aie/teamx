@@ -3,6 +3,7 @@
 package room
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -315,7 +316,9 @@ func appendSharedDiscussion(t *testing.T, m *roomManager, room roomSummary, owne
 	for _, message := range messages {
 		h.LatestSeq++
 		h.Revision++
-		message.Author = Author{Kind: "human", ID: owner}
+		if message.Author.Kind == "" {
+			message.Author = Author{Kind: "human", ID: owner}
+		}
 		message.Seq, message.CreatedAt, message.ClientMessageID = h.LatestSeq, time.Now().UTC(), message.Text
 		h.Messages = append(h.Messages, message)
 	}
@@ -635,4 +638,177 @@ func TestConversationShareHostedTasks(t *testing.T) {
 	fragment = discussion.Fragment
 	get("messages", 200)
 	get("tasks", 404)
+}
+
+func shareDeliveryFixture(t *testing.T, m *roomManager, room roomSummary) (string, RoomMessage) {
+	t.Helper()
+	config, _ := readManagedRoom(t, m, room)
+	member := config.Members[0]
+	root := resolveMemberWorkspace(m.roomDir(room.RoomID), *config.Workspace, member).Directory
+	writeFileFixture(t, filepath.Join(root, "private", "月度任务单.md"), []byte("# 已核对版本\n\n![图](https://images.invalid/p.png) [另一份](other.md)"))
+	var word bytes.Buffer
+	archive := zip.NewWriter(&word)
+	for name, part := range map[string]string{
+		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+		"_rels/.rels":         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+		"word/document.xml":   `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>月度任务单</w:t></w:r></w:p></w:body></w:document>`,
+	} {
+		w, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFileFixture(t, filepath.Join(root, "private", "月度任务单.docx"), word.Bytes())
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, RoomMessage{Author: Author{Kind: "agent", ID: member.AgentID}, AuthorMembershipID: member.MembershipID, WorkspaceRootID: workspaceRootID(room.RoomIdentity, member.MembershipID, real), Text: "[月度任务单](private/月度任务单.md)"}
+}
+
+func TestConversationShareDelivery(t *testing.T) {
+	home := t.TempDir()
+	s := hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	owner, alice, space := hostedLogin(t, s, "alice")
+	reader, _, reserved := hostedSession(t, s, "bob")
+	m := hostedGitLabReady(t, s, space, owner)
+	m.mu.Lock()
+	room, err := m.create(roomSelection{CreateID: "delivery", TeamID: "sample", Name: "交付"})
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, msg := shareDeliveryFixture(t, m, room)
+	latest := msg
+	latest.Text = "更新 [月度任务单](./private/月度任务单.md) [Word](private/月度任务单.docx) [未找到](missing.md) [受保护](.git/config.txt) [网页](report.html)"
+	appendSharedDiscussion(t, m, room, alice.UserID, msg, latest)
+	req := shareOwnerRequest{ServiceInfo{room.RoomIdentity, m.epoch}, Caller{Author: Author{Kind: "human", ID: alice.UserID}}}
+	post := func(endpoint string, in any, status int, out any) *httptest.ResponseRecorder {
+		t.Helper()
+		w := hostedRequest(s, spaceRoute(space)+"/v1/rooms/share/"+endpoint, in, owner, "")
+		if w.Code != status || out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s: got %d, want %d", endpoint, w.Code, status)
+		}
+		return w
+	}
+	get := func(fragment, endpoint string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("GET", s.access.public+"/v1/share/"+endpoint, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set(shareHeader, fragment)
+		r.AddCookie(reader)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("read: got %d want %d", w.Code, status)
+		}
+		return w
+	}
+	preview := sharePreviewRequest{shareOwnerRequest: req, Audience: "authenticated_link", Mode: "live", Limit: new(1)}
+	var page sharePageResponse
+	post("preview", preview, 200, &page)
+	if !page.HasFiles || !page.HasOlder {
+		t.Fatal("no candidates")
+	}
+	preview.Boundary, preview.ListFiles, preview.Limit = page.Boundary, true, nil
+	var listing sharePageResponse
+	post("preview", preview, 200, &listing)
+	files := listing.Candidates
+	if len(files) != 5 || len(files[0].Messages) != 2 || files[0].Reason != "" || files[1].Reason != "" || files[2].Reason == "" || files[3].Reason == "" || files[4].Reason == "" {
+		t.Fatal(files)
+	}
+	preview.ListFiles = false
+	preview.FileIDs = []string{files[0].Candidate}
+	var checked sharePageResponse
+	post("preview", preview, 200, &checked)
+	if checked.FilesDigest == "" {
+		t.Fatal(checked.Candidates)
+	}
+	preview.FilesDigest, preview.Candidate = checked.FilesDigest, files[0].Candidate
+	verified := post("file-preview", preview, 200, nil).Body.String()
+	if _, err := os.Stat(m.shares.copiesPath()); !os.IsNotExist(err) {
+		t.Fatal("preview wrote copies", err)
+	}
+	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "create", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: preview.Audience, Mode: preview.Mode, ValidDays: 7}, Boundary: page.Boundary, shareFileSelection: preview.shareFileSelection}
+	var first, created shareOwnerView
+	post("apply", issue, 200, &first)
+	oldRoute := "files?id=" + first.Grant.Files[0].ID
+	get(first.Fragment, oldRoute, 200)
+	issue.Action, issue.RequestID = "replace", "reissue"
+	issue.ExpectedRevision, issue.ShareID, issue.ReviewedFiles = &first.Revision, first.Grant.ShareID, true
+	post("apply", issue, 200, &created)
+	get(first.Fragment, oldRoute, 404)
+	get(created.Fragment, oldRoute, 404)
+	if _, err := os.Stat(filepath.Join(m.shares.copiesPath(), first.Grant.ShareID)); !os.IsNotExist(err) {
+		t.Fatal("superseded copies retained", err)
+	}
+	file := created.Grant.Files[0]
+	route := "files?id=" + file.ID
+	read := func() {
+		w := get(created.Fragment, route, 200)
+		if w.Body.String() != verified || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal("wrong file response")
+		}
+	}
+	read()
+	get(created.Fragment, route+"&path=other", 400)
+	get(created.Fragment, "files?id="+strings.Repeat("a", 32), 404)
+	next := msg
+	next.Text = "稍后 " + msg.Text
+	appendSharedDiscussion(t, m, room, alice.UserID, next)
+	w := get(created.Fragment, "messages", 200)
+	var visitor sharePageResponse
+	if json.Unmarshal(w.Body.Bytes(), &visitor) != nil || len(visitor.Messages) != 3 || strings.Contains(w.Body.String(), "private/") || strings.Contains(w.Body.String(), file.Source) || strings.Contains(w.Body.String(), file.Candidate) || strings.Count(w.Body.String(), file.ID) != 2 || visitor.Messages[2].Links[0].File != nil {
+		t.Fatal("unexpected exposure or missing links")
+	}
+	md := filepath.Join(root, "private", "月度任务单.md")
+	writeFileFixture(t, md, []byte("changed"))
+	post("file-preview", preview, 409, nil)
+	replace := issue
+	replace.Action, replace.ExpectedRevision, replace.ShareID, replace.RequestID, replace.ReviewedFiles = "replace", &created.Revision, created.Grant.ShareID, "replace", true
+	post("apply", replace, 409, nil)
+	read()
+	if err := os.Remove(md); err != nil {
+		t.Fatal(err)
+	}
+	var retry shareOwnerView
+	post("apply", issue, 200, &retry)
+	if retry.Fragment != "" || retry.Revision != created.Revision {
+		t.Fatal("replayed publication")
+	}
+	read()
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s = hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	s.start(spaceRecordForTest(t, s, space), nil, spaceAddress(strings.TrimPrefix(s.access.internal, "http://")))
+	m = waitSpaceState(t, s, space, "ready").manager
+	req.ServiceEpoch = m.epoch
+	read()
+	if _, err := os.Stat(hostedSpaceRoots(home, reserved).Home); !os.IsNotExist(err) {
+		t.Fatal("visitor space initialized", err)
+	}
+	copyPath := filepath.Join(m.shares.copiesPath(), created.Grant.ShareID, file.ID)
+	writeFileFixture(t, copyPath, bytes.Repeat([]byte("x"), len(verified)))
+	get(created.Fragment, route, 503)
+	get(created.Fragment, "messages", 200)
+	stop := shareApplyRequest{shareOwnerRequest: req, Action: "stop", ExpectedRevision: &created.Revision, ShareID: created.Grant.ShareID, RequestID: "stop"}
+	writeFileFixture(t, copyPath, []byte(verified))
+	inFlight := httptest.NewRequest("GET", s.access.public+"/v1/share/"+route, nil)
+	inFlight.RemoteAddr = "127.0.0.1:1234"
+	inFlight.Header.Set(shareHeader, created.Fragment)
+	inFlight.AddCookie(reader)
+	stopDuringShareRead(t, s, m, inFlight, func() { post("apply", stop, 200, nil) })
+	get(created.Fragment, route, 404)
+	if _, err := os.Stat(copyPath); !os.IsNotExist(err) {
+		t.Fatal("copy retained", err)
+	}
 }

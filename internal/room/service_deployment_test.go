@@ -337,6 +337,8 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 	r := serviceTestRegistration(t)
 	grants := filepath.Join(hostedSpaceRoots(r.Home, strings.Repeat("a", 32)).Data, conversationShareFilename)
 	serviceTestFile(t, grants, "previous authorization", 0600)
+	copies := filepath.Join(filepath.Dir(grants), shareCopiesDir)
+	serviceTestFile(t, filepath.Join(copies, "version", "document"), "private copy", 0600)
 	files := map[string]string{
 		"auth/admin-token":                        "synthetic-admin-token",
 		"auth/opencsg-client-secret":              "synthetic-opencsg-secret",
@@ -352,6 +354,7 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 		"teams/takeout-dinner/prompts/xiaolin.md": "user template edit",
 	}
 	files["data/room/workspace/conversation-shares.json"] = "workspace file"
+	files["data/room/workspace/conversation-share-files/report.md"] = "original"
 	for name, value := range files {
 		serviceTestFile(t, filepath.Join(r.Home, name), value, 0600)
 	}
@@ -386,6 +389,9 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 	releaseLock()
 	if _, err := os.Stat(grants); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("restored old authorization", err)
+	}
+	if _, err := os.Stat(copies); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("restored old copies", err)
 	}
 	for name, value := range files {
 		b, err := os.ReadFile(filepath.Join(r.Home, name))

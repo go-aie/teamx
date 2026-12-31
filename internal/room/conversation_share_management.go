@@ -1,6 +1,7 @@
 package room
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -41,7 +42,7 @@ func (p shareMessagePreview) snapshot() conversationSharePreview {
 }
 
 func (g conversationShareAccess) projection(owner string) shareMessagePreview {
-	p := shareMessagePreview{room: g.RoomIdentity, owner: owner, clearedThrough: g.ClearedThrough, throughSeq: g.ThroughSeq, restartID: g.RestartID, asOf: g.AsOf, title: g.Title, names: make(map[MemberIdentity]string, len(g.MemberNames))}
+	p := shareMessagePreview{files: g.Files, room: g.RoomIdentity, owner: owner, clearedThrough: g.ClearedThrough, throughSeq: g.ThroughSeq, restartID: g.RestartID, asOf: g.AsOf, title: g.Title, names: make(map[MemberIdentity]string, len(g.MemberNames))}
 	for _, m := range g.MemberNames {
 		p.names[MemberIdentity{RoomIdentity: g.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}] = m.Name
 	}
@@ -53,13 +54,19 @@ func (h shareMessageHistory) source() conversationShareSource {
 }
 
 type sharePageResponse struct {
-	Title        string           `json:"title"`
-	Mode         string           `json:"mode"`
-	AsOf         time.Time        `json:"as_of"`
-	IncludeTasks bool             `json:"include_tasks"`
-	ExpiresAt    time.Time        `json:"expires_at,omitzero"`
-	Boundary     *shareBoundary   `json:"boundary,omitempty"`
-	Tasks        *sharedTaskPanel `json:"tasks,omitempty"`
+	Title        string               `json:"title"`
+	Mode         string               `json:"mode"`
+	AsOf         time.Time            `json:"as_of"`
+	IncludeTasks bool                 `json:"include_tasks"`
+	ExpiresAt    time.Time            `json:"expires_at,omitzero"`
+	Boundary     *shareBoundary       `json:"boundary,omitempty"`
+	Tasks        *sharedTaskPanel     `json:"tasks,omitempty"`
+	HasFiles     bool                 `json:"has_files,omitempty"`
+	FileLimit    bool                 `json:"file_scan_limit,omitempty"`
+	Candidates   []shareFileCandidate `json:"candidates,omitempty"`
+	FilesDigest  string               `json:"files_digest,omitempty"`
+	previewFile  shareFileView
+	content      []byte
 	shareMessagePage
 }
 
@@ -69,6 +76,9 @@ type shareOwnerRequest struct {
 }
 
 type sharePreviewRequest struct {
+	shareFileSelection
+	ListFiles bool   `json:"list_files,omitempty"`
+	Candidate string `json:"candidate_id,omitempty"`
 	shareOwnerRequest
 	Audience     string         `json:"audience"`
 	Mode         string         `json:"mode"`
@@ -82,6 +92,8 @@ type sharePreviewRequest struct {
 }
 
 type shareApplyRequest struct {
+	shareFileSelection
+	ReviewedFiles bool `json:"reviewed_files,omitempty"`
 	shareOwnerRequest
 	RequestID        string  `json:"request_id"`
 	ExpectedRevision *uint64 `json:"expected_revision"`
@@ -100,7 +112,8 @@ type shareOwnerView struct {
 	Fragment    string          `json:"fragment,omitempty"`
 }
 type shareGrantView struct {
-	ShareID string `json:"share_id"`
+	Files   []shareFileInfo `json:"files,omitempty"`
+	ShareID string          `json:"share_id"`
 	conversationShareOptions
 	Title      string    `json:"title"`
 	AsOf       time.Time `json:"as_of"`
@@ -125,7 +138,7 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 	var input any = &state
 	req := &state
 	switch r.URL.Path {
-	case "/v1/rooms/share/preview":
+	case "/v1/rooms/share/preview", "/v1/rooms/share/file-preview":
 		input, req = &preview, &preview.shareOwnerRequest
 	case "/v1/rooms/share/apply":
 		input, req = &apply, &apply.shareOwnerRequest
@@ -157,17 +170,47 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 		accessError(w, 403, "sharing_disabled")
 		return
 	}
+	// Hold admission until the response or publication releases its buffers.
+	if preview.ListFiles || len(preview.FileIDs) > 0 || len(apply.FileIDs) > 0 {
+		select {
+		case m.shares.fileReads <- struct{}{}:
+			defer func() { <-m.shares.fileReads }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			accessError(w, 429, "too_many_readers")
+			return
+		}
+	}
 	var result any
 	var err error
 	switch input {
 	case &preview:
-		result, err = m.previewShare(owner, preview)
+		isFile := r.URL.Path == "/v1/rooms/share/file-preview"
+		if isFile != (preview.Candidate != "") || isFile && (preview.FilesDigest == "" || !slices.Contains(preview.FileIDs, preview.Candidate)) {
+			err = ErrRequest
+			break
+		}
+		var page sharePageResponse
+		page, err = m.previewShare(r.Context(), owner, preview)
+		if err == nil && isFile {
+			if subject, ok := a.browserSubject(r); !ok || subject != scope.Subject || !a.ownsRequest(r) || !a.sharingEnabled() {
+				accessError(w, 403, "identity_mismatch")
+				return
+			}
+			if r.Context().Err() != nil {
+				return
+			}
+			serveShareFile(w, page.previewFile, page.content)
+			return
+		}
+		result = page
 	case &apply:
 		result, err = m.applyShare(r, owner, apply)
 	default:
 		var current conversationShareState
 		current, err = m.shares.state(owner, id)
 		if err == nil {
+			m.shares.collectCopies()
 			view := current.view()
 			if current.Grant != nil {
 				src, e := m.currentShareSource(id)
@@ -178,6 +221,12 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, errShareCopyFailed):
+			accessError(w, 503, "share_copy_failed")
+		case errors.Is(err, errShareFilesChanged):
+			accessError(w, 409, "share_files_changed")
+		case errors.Is(err, errShareFilesLimit), errors.Is(err, errShareScanLimit):
+			accessError(w, 413, "share_files_too_large")
 		case errors.Is(err, errShareTasksLimit):
 			accessError(w, 413, "share_tasks_too_large")
 		case errors.Is(err, errShareTasksUnavailable):
@@ -203,12 +252,15 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 func (s conversationShareState) view() shareOwnerView {
 	v := shareOwnerView{conversationShareReceipt: s.conversationShareReceipt, Expired: s.Expired, AuthChanged: s.AuthChanged}
 	if g := s.Grant; g != nil {
-		v.Grant = &shareGrantView{g.ShareID, g.conversationShareOptions, g.Title, g.AsOf, g.ExpiresAt, g.ThroughSeq}
+		v.Grant = &shareGrantView{ShareID: g.ShareID, conversationShareOptions: g.conversationShareOptions, Title: g.Title, AsOf: g.AsOf, ExpiresAt: g.ExpiresAt, ThroughSeq: g.ThroughSeq}
+		for _, file := range g.Files {
+			v.Grant.Files = append(v.Grant.Files, file.shareFileInfo)
+		}
 	}
 	return v
 }
 
-func (m *roomManager) previewShare(scope conversationShareScope, in sharePreviewRequest) (sharePageResponse, error) {
+func (m *roomManager) previewShare(ctx context.Context, scope conversationShareScope, in sharePreviewRequest) (sharePageResponse, error) {
 	var out sharePageResponse
 	q := shareMessageQuery{Before: in.Before, After: in.After, Around: in.Around, Through: in.Through}
 	if in.Limit != nil {
@@ -232,6 +284,34 @@ func (m *roomManager) previewShare(scope conversationShareScope, in sharePreview
 	out = sharePageResponse{Title: p.title, Mode: in.Mode, AsOf: p.asOf, Boundary: &b, IncludeTasks: in.IncludeTasks}
 	if tasks != nil {
 		out.Tasks = &tasks.Panel
+	}
+	p.fileBoundary = b.Digest
+	if in.ListFiles || len(in.FileIDs) > 0 || in.FilesDigest != "" {
+		if in.Boundary == nil || in.Before != nil || in.After != nil || in.Around != nil || in.Through != nil || in.Limit != nil {
+			return out, ErrRequest
+		}
+		checked, err := m.checkShareFiles(ctx, h, p, b, in.shareFileSelection, in.ListFiles)
+		if err != nil {
+			return out, err
+		}
+		if in.Candidate != "" {
+			for i, f := range checked.files {
+				if f.Candidate == in.Candidate {
+					out.previewFile, out.content = f.shareFileView, checked.data[i]
+					return out, nil
+				}
+			}
+			return out, errShareFilesChanged
+		}
+		out.Candidates, out.FilesDigest = checked.candidates, checked.digest
+		return out, nil
+	}
+	if in.Boundary == nil {
+		files, scanErr := h.fileCandidates(ctx, p, b.Digest)
+		if scanErr != nil && !errors.Is(scanErr, errShareScanLimit) {
+			return out, scanErr
+		}
+		out.HasFiles, out.FileLimit = len(files) > 0, scanErr != nil
 	}
 	out.shareMessagePage, err = h.page(p, q)
 	return out, err
@@ -292,7 +372,14 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 	if in.ExpectedRevision == nil || !safeMembershipID(in.RequestID) {
 		return empty, ErrRequest
 	}
-	change := conversationShareChange{RoomIdentity: in.RoomIdentity, RequestID: in.RequestID, ExpectedRevision: *in.ExpectedRevision, Action: in.Action, ShareID: in.ShareID, conversationShareOptions: in.conversationShareOptions}
+	if err := in.shareFileSelection.validate(); err != nil {
+		return empty, err
+	}
+	if len(in.FileIDs) > 0 && (in.FilesDigest == "" || in.Action == "stop") {
+		return empty, ErrRequest
+	}
+	defer m.shares.collectCopies()
+	change := conversationShareChange{shareFileSelection: in.shareFileSelection, RoomIdentity: in.RoomIdentity, RequestID: in.RequestID, ExpectedRevision: *in.ExpectedRevision, Action: in.Action, ShareID: in.ShareID, conversationShareOptions: in.conversationShareOptions}
 	var src conversationShareSource
 	switch in.Action {
 	case "stop":
@@ -324,6 +411,9 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 			}
 			change.Preview, change.Tasks = &g.conversationSharePreview, g.Tasks
 		} else {
+			if current.Grant != nil && len(current.Grant.Files) > 0 && !in.ReviewedFiles {
+				return empty, errShareFilesChanged
+			}
 			if current.Revision != change.ExpectedRevision {
 				return empty, ErrConflict
 			}
@@ -343,6 +433,22 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 				change.Tasks = tasks.grant()
 			} else if page.Through == 0 {
 				return empty, ErrRequest
+			}
+			if len(in.FileIDs) > 0 {
+				checked, err := m.checkShareFiles(r.Context(), h, p, *in.Boundary, in.shareFileSelection, false)
+				if err != nil {
+					return empty, err
+				}
+				m.shares.copiesMu.Lock()
+				defer m.shares.copiesMu.Unlock()
+				change.preparedID, err = m.shares.prepareCopies(r.Context(), checked)
+				if errors.Is(err, errShareFilesLimit) {
+					return empty, err
+				}
+				if err != nil {
+					return empty, errors.Join(errShareCopyFailed, err)
+				}
+				change.files = checked.files
 			}
 			snapshot := p.snapshot()
 			change.Preview = &snapshot

@@ -93,8 +93,11 @@ type conversationShareChange struct {
 	Action           string `json:"action"`
 	ShareID          string `json:"share_id,omitempty"`
 	conversationShareOptions
-	Preview *conversationSharePreview `json:"preview,omitempty"`
-	Tasks   *sharedTaskGrant          `json:"tasks,omitempty"`
+	shareFileSelection
+	preparedID string
+	files      []sharedFile
+	Preview    *conversationSharePreview `json:"preview,omitempty"`
+	Tasks      *sharedTaskGrant          `json:"tasks,omitempty"`
 }
 
 type conversationShareGrant struct {
@@ -105,11 +108,18 @@ type conversationShareGrant struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	conversationShareOptions
 	conversationSharePreview
-	Tasks *sharedTaskGrant `json:"tasks,omitempty"`
+	Tasks       *sharedTaskGrant `json:"tasks,omitempty"`
+	FilesDigest string           `json:"files_digest,omitempty"`
+	Files       []sharedFile     `json:"files,omitempty"`
 }
 
 func (g conversationShareGrant) clone() conversationShareGrant {
 	g.MemberNames = slices.Clone(g.MemberNames)
+	g.Files = slices.Clone(g.Files)
+	for i := range g.Files {
+		g.Files[i].Refs = slices.Clone(g.Files[i].Refs)
+		g.Files[i].Messages = slices.Clone(g.Files[i].Messages)
+	}
 	return g
 }
 
@@ -164,6 +174,8 @@ type conversationShareAccess struct {
 // One store under the manager's existing Data directory lock. Neither the
 // Room store nor manager.mu participates in share commits or recovery.
 type conversationShareStore struct {
+	fileReads    chan struct{}
+	copiesMu     sync.Mutex
 	readers      chan struct{}
 	publications map[RoomIdentity]sharePublication
 	mu           sync.Mutex
@@ -181,7 +193,7 @@ type conversationShareStore struct {
 
 func newConversationShareStore(dir string, root conversationShareRoot, catalog func() *roomsCatalogSnapshot) *conversationShareStore {
 	s := &conversationShareStore{
-		readers: make(chan struct{}, 4), path: filepath.Join(dir, conversationShareFilename), root: root,
+		fileReads: make(chan struct{}, 2), readers: make(chan struct{}, 4), path: filepath.Join(dir, conversationShareFilename), root: root,
 		catalog: catalog, now: time.Now, ops: defaultSnapshotOps(),
 	}
 	// This store never creates or restores a missing Space directory.
@@ -229,6 +241,9 @@ func (g conversationShareGrant) validate() error {
 		g.RestartID != "" && !validRestartID(g.RestartID) ||
 		!validText(g.Title) || len(g.Title) > 256 || !validAgentName(g.SharerName) {
 		return ErrInvalid
+	}
+	if err := g.validateFiles(); err != nil {
+		return err
 	}
 	if g.Tasks != nil {
 		if err := g.Tasks.validate(g.Mode); err != nil {
@@ -420,7 +435,7 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 			return empty, "", ErrConflict
 		}
 	case "replace", "stop":
-		if change.Action == "stop" && (change.Tasks != nil || change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
+		if change.Action == "stop" && (len(change.FileIDs) > 0 || change.FilesDigest != "" || change.Tasks != nil || change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
 			return empty, "", ErrRequest
 		}
 		if current.Grant == nil || change.ShareID != current.Grant.ShareID {
@@ -477,12 +492,19 @@ func (change conversationShareChange) grant(scope conversationShareScope, src co
 	if change.RoomIdentity != src.RoomIdentity || !change.Preview.matches(src) {
 		return nil, ErrConflict
 	}
-	id, err := newOpaqueID()
-	if err != nil {
-		return nil, err
+	id := change.preparedID
+	if len(change.FileIDs) != len(change.files) || (len(change.files) == 0) != (id == "") {
+		return nil, ErrRequest
+	}
+	if id == "" {
+		var err error
+		id, err = newOpaqueID()
+		if err != nil {
+			return nil, err
+		}
 	}
 	g := &conversationShareGrant{
-		ShareID: id, AuthVersion: scope.AuthVersion, ContentVersion: shareContentVersion,
+		Files: change.files, FilesDigest: change.FilesDigest, ShareID: id, AuthVersion: scope.AuthVersion, ContentVersion: shareContentVersion,
 		CreatedAt: now, ExpiresAt: now.AddDate(0, 0, change.ValidDays),
 		conversationShareOptions: change.conversationShareOptions,
 		conversationSharePreview: *change.Preview, Tasks: change.Tasks,
@@ -500,8 +522,8 @@ func (s *conversationShareStore) commit(record conversationShareRecord, rooms ma
 	next := conversationShareFile{Version: conversationShareVersion, conversationShareRoot: s.root}
 	for _, old := range s.file.Records {
 		if _, keep := rooms[old.RoomIdentity]; keep && old.RoomIdentity != record.RoomIdentity {
-			if old.Grant != nil && old.Grant.IncludeTasks && !s.now().Before(old.Grant.ExpiresAt) {
-				// Preserve the revision and last request, without keeping expired task text.
+			if old.Grant != nil && (old.Grant.IncludeTasks || len(old.Grant.Files) > 0) && !s.now().Before(old.Grant.ExpiresAt) {
+				// Preserve the revision and last request, without keeping expired tasks or file metadata.
 				old.Expired, old.Grant, old.TokenDigest = true, nil, ""
 			}
 			next.Records = append(next.Records, old)

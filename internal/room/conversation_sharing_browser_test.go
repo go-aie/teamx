@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -56,6 +57,12 @@ func TestConversationSharingBrowser(t *testing.T) {
 		for i := range messages {
 			messages[i].Text = fmt.Sprintf("讨论记录 %d", i+1)
 		}
+		root, first := shareDeliveryFixture(t, m, room)
+		writeFileFixture(t, filepath.Join(root, "private", "图表.png"), attachmentTestPNG(t, false))
+		latest := first
+		latest.Text = "修订 " + first.Text + " [Word](private/月度任务单.docx) [图表](private/图表.png)"
+		messages = append([]RoomMessage{first}, messages...)
+		messages = append(messages[:len(messages)-1], latest, messages[len(messages)-1])
 		appendSharedDiscussion(t, m, room, owner, messages...)
 		m.mu.Lock()
 		group, err := m.create(roomSelection{CreateID: "updates", TeamID: "sample", Name: "项目进展"})
@@ -70,7 +77,9 @@ func TestConversationSharingBrowser(t *testing.T) {
 		appendSharedDiscussion(t, m, group, owner, messages...)
 		collab := sharedCollaborationRoom(t, m, group.RoomIdentity)
 		if s == local {
-			appendSharedDiscussion(t, m, collab, owner, RoomMessage{Text: "请核对导出结果"})
+			_, delivery := shareDeliveryFixture(t, m, collab)
+			delivery.Text = "请核对导出结果\n\n" + delivery.Text
+			appendSharedDiscussion(t, m, collab, owner, delivery)
 		}
 		publishSharedTasks(m, collab.RoomIdentity, nil)
 		// Separate fixture control for the test driver. Neither browser has an

@@ -216,10 +216,11 @@ function makeMarkdown(options = {}) {
       },
       blockquote(token) {
         // Quoted material never borrows the native message's file source.
-        const fileLinks = options.workspaceFiles;
+        const fileLinks = options.workspaceFiles, shared = options.shareLinks;
+        options.shareLinks = null;
         options.workspaceFiles = false;
         try { return Renderer.prototype.blockquote.call(this, token); }
-        finally { options.workspaceFiles = fileLinks; }
+        finally { options.workspaceFiles = fileLinks; options.shareLinks = shared; }
       },
       html({ text }) {
         // Only attribute-free formatting tags are accepted from message HTML.
@@ -232,6 +233,9 @@ function makeMarkdown(options = {}) {
       link({ href, tokens, title }) {
         const literal = list => list.map(token=>token.type==="roomMention" ? {type:"text",raw:token.raw,text:options.roomMentionTokens[token.index].raw} : token.tokens ? {...token,tokens:literal(token.tokens)} : token);
         const label = this.parser.parseInline(options.roomMentionTokens ? literal(tokens) : tokens);
+        if (options.shareLinks?.has(href)) {
+          return `<span class="shared-file-ref" data-marker="${escapeHTML(href)}">${label}</span>`;
+        }
         if (options.openRoom && parseRoomLink(href)) return `<a href="${escapeHTML(href)}" class="room-receipt-link">${label}</a>`;
         if (options.openCalendar && /^#calendar\/task\/task_[a-f0-9]{32}$/.test(href)) return `<a href="${href}" class="calendar-receipt-link">${label}</a>`;
         if (options.workspaceDocument) {

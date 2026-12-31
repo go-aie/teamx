@@ -14,7 +14,7 @@ export async function request(path, payload, fetcher = globalThis.fetch, timeout
     const response = await fetcher(spaceURL(path), { method: payload ? "POST" : "GET", cache: "no-store",
       headers: payload ? { "Content-Type": "application/json" } : {},
       body: payload ? JSON.stringify(payload) : undefined, signal: controller.signal });
-    const result = await response.json();
+    const result = response.ok && path === "/v1/rooms/share/file-preview" ? await response.arrayBuffer() : await response.json();
     observeAuthentication(response.status, result, path);
     if (!response.ok) {
       if (response.status === 401 && globalThis.location?.pathname !== "/access") {

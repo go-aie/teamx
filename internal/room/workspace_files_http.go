@@ -43,7 +43,11 @@ func (m *roomManager) workspaceFilesSnapshot(r *http.Request) (workspaceFileSnap
 		return workspaceFileSnapshot{}, err
 	}
 	seq, _ := strconv.ParseUint(r.URL.Query().Get("message_seq"), 10, 64)
-	if seq <= room.ClearedThrough || seq > room.LatestSeq {
+	return snapshot.withReference(room, seq)
+}
+
+func (snapshot workspaceFileSnapshot) withReference(room RoomSnapshot, seq uint64) (workspaceFileSnapshot, error) {
+	if room.RoomIdentity != snapshot.id || seq <= room.ClearedThrough || seq > room.LatestSeq {
 		return workspaceFileSnapshot{}, fileError("reference_unavailable")
 	}
 	message := room.Messages[seq-room.ClearedThrough-1]
@@ -64,16 +68,20 @@ func (m *roomManager) workspaceFilesSnapshot(r *http.Request) (workspaceFileSnap
 }
 
 func (m *roomManager) workspaceFilesConfigSnapshot(r *http.Request) (workspaceFileSnapshot, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	q := r.URL.Query()
-	if m.closing {
-		return workspaceFileSnapshot{}, ErrClosing
-	}
 	if q.Get("service_epoch") != m.epoch || q.Get("caller_id") != requestOperator(r) || !validText(q.Get("caller_id")) {
 		return workspaceFileSnapshot{}, ErrIdentity
 	}
 	id := RoomIdentity{RoomID: q.Get("room_id"), RoomInstance: q.Get("room_instance")}
+	return m.workspaceFilesForRoom(id)
+}
+
+func (m *roomManager) workspaceFilesForRoom(id RoomIdentity) (workspaceFileSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return workspaceFileSnapshot{}, ErrClosing
+	}
 	entry, err := m.workspaceRoom(id)
 	if err != nil || entry.Status != "ready" {
 		return workspaceFileSnapshot{}, ErrIdentity
@@ -456,7 +464,11 @@ func sameWorkspaceFileBinding(a, b workspaceFileSnapshot, membership string) boo
 func (m *roomManager) admitWorkspaceFile(r *http.Request, source workspaceFileSource, root *workspaceFileRoot, p string, info os.FileInfo) error {
 	// Recheck only this member's effective source. Unrelated platform changes,
 	// member additions and directory changes must not invalidate the read.
-	latest, err := m.workspaceFilesSnapshot(r)
+	return admitWorkspaceFile(func() (workspaceFileSnapshot, error) { return m.workspaceFilesSnapshot(r) }, source, root, p, info)
+}
+
+func admitWorkspaceFile(snapshot func() (workspaceFileSnapshot, error), source workspaceFileSource, root *workspaceFileRoot, p string, info os.FileInfo) error {
+	latest, err := snapshot()
 	if err != nil {
 		return err
 	}
@@ -495,7 +507,7 @@ func (m *roomManager) admitWorkspaceFile(r *http.Request, source workspaceFileSo
 	}
 	// Filesystem rechecks above may be slow. The final admission is a
 	// fresh configuration snapshot, with no subsequent filesystem IO.
-	admitted, err := m.workspaceFilesSnapshot(r)
+	admitted, err := snapshot()
 	if err != nil {
 		return err
 	}

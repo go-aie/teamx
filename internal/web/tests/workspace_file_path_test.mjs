@@ -1,19 +1,13 @@
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {workspaceFilePath} from "../assets/workspace-file-path.mjs";
 import {markdownHTML} from "../assets/markdown.mjs";
 
 test('file URLs decode once and normalize relative paths within the workspace root',()=>{
- for(const [href,base,want] of [
-  ['docs/示例.md','','docs/示例.md'],['./docs/a/../result.md','','docs/result.md'],
-  ['docs/%E4%B8%AD%E6%96%87%20file.md','','docs/中文 file.md'],
-  ['docs/%252e%252e/result.md','','docs/%2e%2e/result.md'],
-  ['docs/%23part%3F.md','','docs/#part?.md'],['../images/demo.png','docs','images/demo.png'],
- ])assert.equal(workspaceFilePath(href,base),want,href);
- for(const href of ['../secret','a/../../secret','%2e%2e/secret','/absolute','%2fabsolute','//host/a','file:a',
-  'https://example.org/a','custom:x','C:/file','a\\b','a%5cb','a%00b','a%0ab','%zz','doc.md?q=x','doc.md#title','#title','']){
-  assert.equal(workspaceFilePath(href),null,href);
- }
+ const sample = JSON.parse(readFileSync(new URL("../../room/testdata/workspace_message_paths.json", import.meta.url)));
+ for(const [href,want] of Object.entries(sample)) assert.equal(workspaceFilePath(href),want,href);
+ assert.equal(workspaceFilePath('../images/demo.png','docs'),'images/demo.png');
 });
 
 test('native explicit and reference links opt in while quotes, code and images keep their original rules',()=>{
@@ -25,6 +19,8 @@ test('native explicit and reference links opt in while quotes, code and images k
  assert.ok(html.includes('href="https://example.org/"'));
  assert.ok(!html.includes('<img'));
  assert.ok(!markdownHTML(source).includes('workspace-file-link'));
+ const entities=markdownHTML('[file](a&copy;b&amp;c&#065;&#38;amp;.md)',{workspaceFiles:true});
+ assert.ok(entities.includes('data-file-path="a&amp;copy;b&amp;cA&amp;amp;.md"'));
  const escaped=markdownHTML('[x](docs/%22%3E%3Cimg%20onerror=alert(1)%3E.md)',{workspaceFiles:true});
  assert.ok(!escaped.includes('<img'));assert.ok(escaped.includes('&quot;&gt;&lt;img'));
 });

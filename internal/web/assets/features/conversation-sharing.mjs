@@ -1,3 +1,4 @@
+import { createFileSelection, fileSummary } from "./share-file-selection.mjs";
 import { addDialogClose } from "../dialogs.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { spaceCapabilities } from "../space-context.mjs";
@@ -20,11 +21,16 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   let target, roomName, current, reader, opener, pending, lastHint, busy = false;
   const post = (path, data, signal) => request("/v1/rooms/share/" + path, {...target, ...data}, undefined, 30000, signal);
 
+  const selection = createFileSelection({$, post, options, reader:() => reader,
+    refresh:valid => { $("share-apply").disabled = busy || !reader?.boundary || !valid; }});
+
   function feedback(text = "") {
     $("share-feedback").textContent = text;
     $("share-feedback").hidden = !text;
   }
   function reset() {
+    selection.reset();
+    $("share-delivered").textContent = "";
     reader?.destroy();
     reader = null;
     $("share-link").value = "";
@@ -56,12 +62,13 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     $("share-apply").textContent = replacing ? "确认重新生成" : "生成链接";
     $("share-options").hidden = $("share-preview").hidden = false;
     reader = mountConversationReader($("share-preview"), {
-      preview:true, navigationChanged:runtime.navigationChanged,
+      preview:true, readFile:selection.read, navigationChanged:runtime.navigationChanged,
       read:(query, signal) => post("preview", {...options(), ...query}, signal),
       changed:snapshot => {
         if (snapshot) title(action, snapshot.title);
         showExpiry(snapshot?.boundary);
-        $("share-apply").disabled = busy || !snapshot?.boundary;
+        selection.update(snapshot, current?.grant?.files);
+        $("share-apply").disabled = busy || !snapshot?.boundary || !selection.valid();
       }
     });
     void reader.load();
@@ -84,6 +91,11 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     $("share-state").textContent = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "已分享";
     const range = grant.mode === "live" ? "持续更新" : "截至 " + format(grant.as_of);
     $("share-range").textContent = (grant.include_tasks ? "包含任务与进展" : "仅消息") + "，" + range;
+    $("share-delivered").hidden = !grant.files?.length;
+    if (grant.files?.length) {
+      $("share-range").textContent = (grant.include_tasks ? "消息、任务与进展" : "消息") + "和 " + grant.files.length + " 份文件，" + range;
+      $("share-delivered").textContent = "分享时版本\n" + fileSummary(grant.files);
+    }
     $("share-end").textContent = format(grant.expires_at);
     $("share-replace").hidden = !enabled();
     $("share-help").textContent = enabled() ? "链接仅在生成时显示。重新生成后，原链接将失效。" :
@@ -129,14 +141,16 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   }
 
   async function apply(stop) {
-    if (busy || !current || !stop && !reader?.boundary) return;
+    if (busy || !current || !stop && (!reader?.boundary || !selection.valid())) return;
     const identity = target, view = current;
     if (stop && !await confirmAction({title:"停止分享？", message:"原链接将失效。会话和正在进行的工作不受影响。", confirmLabel:"停止分享"})) return;
+    const message = !stop && selection.confirmation();
+    if (message && !await confirmAction({title:"核对交付文件", message, confirmLabel:$("share-apply").textContent, danger:false})) return;
     if (identity !== target || view !== current) return;
     const action = stop ? "stop" : current.grant ? "replace" : "create";
     pending = {action, request_id:randomUUID(), expected_revision:current.revision};
     if (current.grant) pending.share_id = current.grant.share_id;
-    if (!stop) Object.assign(pending, options(), {valid_days:Number($("share-days").value), boundary:reader.boundary});
+    if (!stop) Object.assign(pending, options(), selection.payload(), {valid_days:Number($("share-days").value), boundary:reader.boundary});
     busy = true;
     reset();
     feedback(stop ? "正在停止分享…" : "正在生成链接…");
@@ -148,9 +162,12 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     } catch (error) {
       // A transport failure may follow a committed write. Never issue another
       // secret or report a successful stop from the client-side intent alone.
-      if (error.status >= 400 && error.status < 500) {
+      if (error.status >= 400 && error.status < 500 || error.code === "share_copy_failed") {
         pending = null;
-        const reason = error.status === 409 ? "分享状态或预览已变化，操作未生效。请重新预览。" :
+        const reason = error.code === "share_copy_failed" ? "无法保存文件副本，操作未生效。请检查存储空间后重试。" :
+          error.code === "share_files_changed" ? "文件已变化，请重新预览。操作未生效。" :
+          error.code === "share_files_too_large" ? "文件容量不足，请减少所选文件或停止其他分享。操作未生效。" :
+          error.status === 409 ? "分享状态或预览已变化，操作未生效。请重新预览。" :
           error.status === 413 ? "分享内容超过容量上限，操作未生效。请减少分享内容或停止其他分享。" : "操作未生效，请核对分享状态。";
         await inspect(reason);
       } else await inspect();

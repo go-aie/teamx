@@ -147,6 +147,7 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 	if config.access.authority().users != nil {
 		root := config.access.shareRoot(config.access.identity.Space)
 		manager.shares = newConversationShareStore(dir, root, manager.catalog.Load)
+		manager.shares.collectCopies()
 	}
 	if r.workerRouter != nil {
 		r.privateWorkers, err = r.workerRouter.attach(config.access, manager.store.dir)
@@ -267,11 +268,24 @@ func (r *SpaceRuntime) serveManager(ctx context.Context, listener net.Listener, 
 		return err
 	}
 	fmt.Fprintf(stderr, "Room UI: %s/\nRoom catalog: %s/v1/rooms\nData directory: %s\nTeams directory: %s\n", info.Endpoint, info.Endpoint, info.DataDir, info.TeamsDir)
-	select {
-	case <-ctx.Done():
-	case err = <-done:
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
+	var sweep <-chan time.Time
+	if manager.shares != nil {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		sweep = ticker.C
+	}
+serving:
+	for {
+		select {
+		case <-sweep:
+			manager.shares.collectCopies()
+		case <-ctx.Done():
+			break serving
+		case err = <-done:
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+			break serving
 		}
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)

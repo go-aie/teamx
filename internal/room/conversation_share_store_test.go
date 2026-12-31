@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -257,6 +258,7 @@ func TestConversationShareCommitRecovery(t *testing.T) {
 	for _, fault := range []string{"before-rename", "after-rename", "directory-sync", "damaged"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newShareStoreFixture(t)
+			f.prepareDelivery(t, &f.create, "first")
 			state, token := f.issue(t)
 			access, err := f.lookup(f.scope, token)
 			if err != nil {
@@ -264,6 +266,7 @@ func TestConversationShareCommitRecovery(t *testing.T) {
 			}
 			replace := f.create
 			replace.RequestID, replace.Action, replace.ShareID, replace.ExpectedRevision = "next", "replace", state.Grant.ShareID, 1
+			f.prepareDelivery(t, &replace, "updated")
 			ops := f.ops
 			if fault == "directory-sync" {
 				f.ops.syncDir = func(string) error { return io.ErrClosedPipe }
@@ -281,6 +284,10 @@ func TestConversationShareCommitRecovery(t *testing.T) {
 				t.Fatal("ambiguous replacement", err)
 			}
 			f.ops = ops
+			f.collectCopies()
+			if dirs, err := os.ReadDir(f.copiesPath()); err != nil || len(dirs) != 2 {
+				t.Fatal("lost a possible commit", err)
+			}
 			if _, err := f.lookup(f.scope, token); !errors.Is(err, errShareUnavailable) || f.recheck(f.scope, access, f.source) == nil {
 				t.Fatal("visitor admitted during unknown commit", err)
 			}
@@ -302,6 +309,13 @@ func TestConversationShareCommitRecovery(t *testing.T) {
 			old := fault == "before-rename"
 			if err != nil || (got.Revision == 1) != old || (f.recheck(f.scope, access, f.source) == nil) != old {
 				t.Fatal("recovered wrong snapshot", got.Revision, err)
+			}
+			f.collectCopies()
+			if dirs, err := os.ReadDir(f.copiesPath()); err != nil || len(dirs) != 1 || dirs[0].Name() != got.Grant.ShareID {
+				t.Fatal("wrong version collected", err)
+			}
+			if old {
+				f.prepareDelivery(t, &replace, "updated")
 			}
 			got, secret, err := f.apply(f.scope, replace, f.source)
 			if err != nil || got.Revision != 2 || (secret != "") != old {
@@ -510,5 +524,85 @@ func TestConversationShareTaskGrantRecovery(t *testing.T) {
 				t.Fatal("retained expired task data", err)
 			}
 		})
+	}
+}
+
+func (f *shareStoreFixture) prepareDelivery(t *testing.T, change *conversationShareChange, body string) {
+	t.Helper()
+	data := []byte(body)
+	digest := sharedFileDigest(data)
+	file := sharedFile{shareFileInfo: shareFileInfo{shareFileView: shareFileView{Name: "summary.txt", Kind: "text", Mtime: f.clock, Size: int64(len(data))}, Candidate: digest, Source: digest, Path: "summary.txt", Version: digest}, Refs: []shareFileRef{{Seq: 2, Number: 1, Link: 1}}, Digest: digest}
+	checked := checkedShareFiles{files: []sharedFile{file}, data: [][]byte{data}}
+	id, err := f.prepareCopies(t.Context(), checked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change.files, change.preparedID, change.FileIDs, change.FilesDigest = checked.files, id, []string{digest}, digest
+}
+
+func TestConversationShareCopyLifecycle(t *testing.T) {
+	f := newShareStoreFixture(t)
+	f.prepareDelivery(t, &f.create, "immutable")
+	state, token := f.issue(t)
+	dir := f.copiesPath()
+	id := state.Grant.Files[0].ID
+	tmp, err := os.MkdirTemp(dir, ".prepare-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reopen()
+	f.collectCopies()
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Fatal("orphan retained", err)
+	}
+	access, err := f.lookup(f.scope, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := f.readCopy(t.Context(), access.conversationShareGrant, id)
+	if err != nil || string(data) != "immutable" {
+		t.Fatal("lost copy on recovery", err)
+	}
+	other := filepath.Join(dir, "reserved")
+	if err := os.WriteFile(other, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(other, maxSpaceShareBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.prepareCopies(t.Context(), checkedShareFiles{files: f.create.files}); !errors.Is(err, errShareFilesLimit) {
+		t.Fatal("space limit", err)
+	}
+	f.clock = access.ExpiresAt
+	f.collectCopies()
+	if _, err := os.Stat(filepath.Join(dir, access.ShareID)); !os.IsNotExist(err) {
+		t.Fatal("expired copy retained")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("unexpected removal", err)
+	}
+}
+
+func TestShareFileTypes(t *testing.T) {
+	for name, want := range map[string]string{"a.docx": "download", "a.xlsx": "download", "a.pptx": "download", "a.pdf": "download", "a.txt": "text", "a.MD": "markdown", "a.jpg": "image", "a.webp": "image", "a.html": "", "a.svg": "", "a.zip": ""} {
+		if got := sharedFileKind(name); got != want {
+			t.Error(name, got)
+		}
+	}
+	f := shareFileCandidate{}
+	for _, data := range [][]byte{[]byte("<html>"), {0, 1}, bytes.Repeat([]byte("a"), workspaceFileTextBytes+1)} {
+		f.Kind = "text"
+		if err := f.checkContent(t.Context(), data); err != nil || f.Kind != "download" {
+			t.Fatal(f.Kind, err)
+		}
+	}
+	f.Name, f.Kind = "image.png", "image"
+	png := attachmentTestPNG(t, false)
+	if err := f.checkContent(t.Context(), png); err != nil {
+		t.Fatal(err)
+	}
+	f.Name = "image.jpg"
+	if f.checkContent(t.Context(), png) == nil {
+		t.Fatal("mislabeled image")
 	}
 }

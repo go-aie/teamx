@@ -178,7 +178,8 @@ function open() {
     root.replaceChildren(message);
     return;
   }
-  reader = mountConversationReader(root, {read, login, enterSpace, changed, onError:failed, onTaskOpen, navigationChanged:navigation.sync});
+  const readFile = async (file, signal) => (await get("files?id=" + encodeURIComponent(file.file_id), signal)).arrayBuffer();
+  reader = mountConversationReader(root, {read, readFile, login, enterSpace, changed, onError:failed, onTaskOpen, navigationChanged:navigation.sync});
   void verify();
 }
 

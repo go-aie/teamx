@@ -827,6 +827,7 @@
         <input id="share-link" class="field-control" aria-label="分享链接" readonly autocomplete="off">
         <div class="form-actions"><a id="share-open" class="secondary-button" target="_blank" rel="noopener noreferrer">打开查看</a><button id="share-copy" class="primary" type="button">复制链接</button></div>
       </div>
+      <p id="share-delivered" hidden></p>
       <p class="quiet" id="share-help"></p>
       <div class="form-actions">
         <button id="share-stop" type="button" class="text-button danger-button">停止分享</button>
@@ -834,6 +835,11 @@
       </div>
     </div>
     <div id="share-preview" hidden></div>
+    <section id="share-files" hidden>
+      <label><input id="share-include-files" type="checkbox">包含交付文件<span id="share-file-count"></span></label>
+      <div id="share-file-list" hidden></div>
+      <div id="share-file-note" class="quiet" role="status"></div>
+    </section>
     <footer id="share-options" hidden>
       <label id="share-task-option" hidden><input type="checkbox" id="share-tasks"> 包含任务与进展</label>
       <label id="share-scope">范围 <select id="share-mode" class="field-control"><option value="snapshot">截至当前消息</option><option value="live">持续更新</option></select></label>

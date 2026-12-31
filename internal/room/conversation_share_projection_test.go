@@ -356,3 +356,49 @@ func TestShareMessageEncodedPageBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestShareWorkspaceLinks(t *testing.T) {
+	raw, err := os.ReadFile("testdata/workspace_message_paths.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample map[string]string
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		t.Fatal(err)
+	}
+	for href, want := range sample {
+		if got := shareWorkspacePath([]byte(href)); got != want {
+			t.Error(href, got)
+		}
+	}
+	if got := shareWorkspacePath([]byte("a&copy;b&amp;c&#065;&#38;amp;.md")); got != "a&copy;b&cA&amp;.md" {
+		t.Fatal(got)
+	}
+	body := "[报告](docs/报告.md) [修订][ref]\n\n[ref]: docs/报告.md\n\n> [引用](docs/quoted.md)\n\n![图](docs/image.png) [外链](https://example.org/a)\n\n`[代码](docs/code.md)`\n\n```md\n[代码块](docs/fenced.md)\n```"
+	var paths []string
+	got, n := shareLinks(body, func(p string, _ int, _ string) { paths = append(paths, p) })
+	if n != 2 || !reflect.DeepEqual(paths, []string{"docs/报告.md", "docs/报告.md"}) || strings.Contains(got, "docs/报告") || strings.Contains(got, "docs/quoted") || !strings.Contains(got, "docs/fenced.md") || !strings.Contains(got, "https://example.org/a") {
+		t.Fatal(got, paths)
+	}
+	h := shareMessageHistory{room: historyRoom(5, "")}
+	for i := range h.room.Messages {
+		m := &h.room.Messages[i]
+		m.Text = "[报告](docs/报告.md)"
+		m.Author, m.AuthorMembershipID, m.WorkspaceRootID = Author{Kind: "agent", ID: "A"}, "one", "root"
+	}
+	h.room.Messages[2].AuthorMembershipID = "another"
+	h.room.Messages[3].WorkspaceRootID = "changed"
+	h.room.Messages[4].Author = humanCaller.Author
+	p, err := h.preview("user", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := h.fileCandidates(t.Context(), p, "preview")
+	if err != nil || len(files) != 3 || len(files[0].Refs) != 2 {
+		t.Fatal(files, err)
+	}
+	h.room.Messages[0].Text = strings.Repeat("[a](a.md) ", maxShareLinks+1)
+	if files, err = h.fileCandidates(t.Context(), p, "preview"); !errors.Is(err, errShareScanLimit) || len(files) > 0 {
+		t.Fatal("partial scan", err)
+	}
+}

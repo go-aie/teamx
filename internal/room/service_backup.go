@@ -484,20 +484,26 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 	if err := copyServiceTree(filepath.Join(source, "home"), newHome); err != nil {
 		return err
 	}
-	if err := filepath.WalkDir(newHome, func(name string, _ fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(newHome, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		// A backup may precede a revocation. Strip only hosted grant files
 		// from the staged copy, never the backup or a user's workspace.
-		if filepath.Base(name) == conversationShareFilename {
+		if entry.Name() == conversationShareFilename || entry.Name() == shareCopiesDir {
 			data := filepath.Dir(name)
 			id := filepath.Base(filepath.Dir(data))
 			if validSpaceID(id) && data == hostedSpaceRoots(newHome, id).Data {
-				if err := os.Remove(name); err != nil {
+				if err := os.RemoveAll(name); err != nil {
 					return err
 				}
-				return syncDirectory(data)
+				if err := syncDirectory(data); err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
 			}
 		}
 		return os.Lchown(name, r.UID, r.GID)

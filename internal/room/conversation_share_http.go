@@ -46,6 +46,7 @@ func (s *spaceServer) shareRuntime(id string) (*SpaceRuntime, *spaceHTTPListener
 type shareReadQuery struct {
 	shareMessageQuery
 	knownVersion string
+	fileID       string
 }
 
 func shareQuery(path, raw string) (shareReadQuery, error) {
@@ -56,6 +57,13 @@ func shareQuery(path, raw string) (shareReadQuery, error) {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
 		return q, ErrRequest
+	}
+	if path == "/v1/share/files" {
+		if len(values) != 1 || len(values["id"]) != 1 || !validSpaceID(values.Get("id")) {
+			return q, ErrRequest
+		}
+		q.fileID = values.Get("id")
+		return q, nil
 	}
 	for key, items := range values {
 		if len(items) != 1 {
@@ -190,7 +198,10 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var data []byte
+	var file shareFileView
 	switch {
+	case q.fileID != "":
+		file, data, err = store.readCopy(ctx, access.conversationShareGrant, q.fileID)
 	case r.URL.Path == "/v1/share/tasks":
 		data, err = rt.manager.sharedTasks(access, q.knownVersion)
 	case r.URL.Path == "/v1/share/messages":
@@ -209,7 +220,8 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 	// Revalidate after encoding. In particular, renewal can wait for an
 	// identity provider, so sample the publication again *after* that wait.
 	tasksUnavailable := errors.Is(err, errShareTasksUnavailable)
-	if err == nil || tasksUnavailable {
+	fileUnavailable := errors.Is(err, errShareFileUnavailable)
+	if err == nil || tasksUnavailable || fileUnavailable {
 		owner, ok := revalidate()
 		if !ok {
 			return
@@ -233,6 +245,10 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 		accessError(w, 503, "share_temporarily_unavailable")
 	case tasksUnavailable:
 		accessError(w, 503, "share_tasks_unavailable")
+	case fileUnavailable:
+		accessError(w, 503, "share_file_unavailable")
+	case q.fileID != "":
+		serveShareFile(w, file, data)
 	case data == nil:
 		w.WriteHeader(http.StatusNoContent)
 	default:

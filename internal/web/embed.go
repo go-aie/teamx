@@ -42,6 +42,7 @@ import "embed"
 //go:embed assets/features/computer-settings.mjs
 //go:embed assets/features/connections.mjs
 //go:embed assets/features/conversation-reader.mjs
+//go:embed assets/features/conversation-share-files.mjs
 //go:embed assets/features/conversation-share-tasks.mjs
 //go:embed assets/features/conversation-sharing.mjs
 //go:embed assets/features/conversation-tools.mjs
@@ -109,6 +110,7 @@ import "embed"
 //go:embed assets/features/scion-settings.mjs
 //go:embed assets/features/scion-workspace.mjs
 //go:embed assets/features/settings.mjs
+//go:embed assets/features/share-file-selection.mjs
 //go:embed assets/features/task-panel.mjs
 //go:embed assets/features/task-sets.mjs
 //go:embed assets/features/user-menu.mjs

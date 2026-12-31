@@ -82,6 +82,18 @@ export function sharedTaskView(panel) {
   return {tasks, progress, byNumber, summary, containerRows:true, includeCancelled:true};
 }
 
+// Changing sidebar width reflows the discussion. Keep the first visible
+// message in place, or stay pinned to the end for a reader following along.
+export function retainDiscussion(timeline, change) {
+  const bottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <= 1;
+  const top = timeline.getBoundingClientRect().top;
+  const anchor = !bottom && [...timeline.querySelectorAll(".message")].find(el => el.getBoundingClientRect().bottom > top);
+  const offset = anchor && anchor.getBoundingClientRect().top - top;
+  change();
+  if (bottom) timeline.scrollTop = timeline.scrollHeight;
+  else if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top - offset;
+}
+
 // Mount only after the host has established task access. The host owns the
 // request cycle and must destroy this instance when the grant changes.
 export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigationChanged}) {
@@ -148,21 +160,10 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   }
   setExpanded(false);
 
-  // Changing sidebar width reflows the discussion. Keep the first visible
-  // message in place, or stay pinned to the end for a reader following along.
-  function retainDiscussion(change) {
-    const bottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <= 1;
-    const top = timeline.getBoundingClientRect().top;
-    const anchor = !bottom && [...timeline.querySelectorAll(".message")].find(el => el.getBoundingClientRect().bottom > top);
-    const offset = anchor && anchor.getBoundingClientRect().top - top;
-    change();
-    if (bottom) timeline.scrollTop = timeline.scrollHeight;
-    else if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top - offset;
-  }
   function show() {
     const narrow = host.clientWidth < 840;
     if (drawer.open && drawer.matches(":modal") === narrow) return;
-    retainDiscussion(() => {
+    retainDiscussion(timeline, () => {
       if (drawer.open) drawer.close();
       expand.hidden = narrow;
       if (narrow) drawer.showModal();
@@ -173,7 +174,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   observer.observe(host);
   function toggle() {
     if (drawer.open) {
-      retainDiscussion(() => drawer.close());
+      retainDiscussion(timeline, () => drawer.close());
       trigger.focus({preventScroll:true});
     } else {
       show();
@@ -291,14 +292,14 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   observation.textContent = "正在读取任务…";
   trigger.addEventListener("click", toggle);
   close.addEventListener("click", toggle);
-  expand.addEventListener("click", () => retainDiscussion(() => setExpanded(!drawer.classList.contains("expanded"))));
+  expand.addEventListener("click", () => retainDiscussion(timeline, () => setExpanded(!drawer.classList.contains("expanded"))));
   back.addEventListener("click", goBack);
   drawer.addEventListener("cancel", event => { event.preventDefault(); goBack(); });
   drawer.addEventListener("keydown", event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); goBack(); }
   });
   return {
-    update, back:goBack,
+    update, back:goBack, close() { if (drawer.open) toggle(); },
     get layer() { return drawer.open ? {id:"shared-tasks-" + path.length, close:goBack} : null; },
     unavailable() {
       observation.textContent = "任务进展暂不可用，稍后将自动重试。";
@@ -309,7 +310,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
       if (destroyed) return;
       destroyed = true;
       observer.disconnect();
-      if (drawer.open) retainDiscussion(() => drawer.close());
+      if (drawer.open) retainDiscussion(timeline, () => drawer.close());
       panel.reset();
       view = null;
       path.length = 0;

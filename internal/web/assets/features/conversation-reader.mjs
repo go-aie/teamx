@@ -1,12 +1,15 @@
+import { mountSharedFile } from "./conversation-share-files.mjs";
 import { mountSharedTasks } from "./conversation-share-tasks.mjs";
 import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
 import { renderMessageBody } from "../markdown.mjs";
 import { createDateFormatter } from "../time.mjs";
 
-function renderText(body, message) {
+function renderText(body, message, bindFile) {
   const doc = body.ownerDocument;
   const text = message.text;
-  renderMessageBody(body, text, "", {shareOrigin:doc.location.origin});
+  const shareLinks = new Map(message.links?.map(item => [item.marker, item]));
+  renderMessageBody(body, text, "", {shareOrigin:doc.location.origin, shareLinks});
+  for (const slot of body.querySelectorAll(".shared-file-ref")) bindFile(slot, shareLinks.get(slot.dataset.marker));
   for (const kind of message.attachments || []) {
     const note = doc.createElement("p");
     note.className = "quiet";
@@ -47,7 +50,7 @@ function renderText(body, message) {
 // The host supplies read(query, signal) and owns authentication, revalidation
 // and navigation. Call load() for a new snapshot, clear() before rechecking
 // access, and fail(status) on denial. Only a nonempty preview can be confirmed.
-export function mountConversationReader(root, {read, preview = false, enterSpace, login, changed = () => {}, onError, onTaskOpen, navigationChanged}) {
+export function mountConversationReader(root, {read, readFile, preview = false, enterSpace, login, changed = () => {}, onError, onTaskOpen, navigationChanged}) {
   const document = root.ownerDocument;
   const formatDate = createDateFormatter();
   const reader = document.createElement("section");
@@ -88,6 +91,43 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   const jump = find(".reader-new");
   const [older, newer] = timeline.querySelectorAll(".history-control button");
   let snapshot, view, bookmark, pending, destroyed = false;
+  const files = readFile && mountSharedFile(root, {timeline, read:readFile, preview, denied:onError || fail, navigationChanged});
+  let selected = new Map();
+  function bindFile(slot, link) {
+    const label = document.createElement("span");
+    label.append(...slot.childNodes);
+    function update() {
+      const file = link.file || selected.get(link.candidate);
+      if (file && files) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "shared-file-link";
+        button.title = file.name;
+        button.append(label);
+        if (!label.textContent.trim()) button.textContent = file.name;
+        button.onclick = () => openFile(file, button);
+        slot.replaceChildren(button);
+      } else {
+        const note = document.createElement("span");
+        note.className = "quiet";
+        note.textContent = "（文件未分享）";
+        slot.replaceChildren(label, note);
+      }
+    }
+    if (preview) slot.refreshFile = update;
+    update();
+  }
+  function openFile(file, opener) {
+    snapshot?.tasks?.close();
+    void files.open(file, opener);
+  }
+  function selectFiles(items) {
+    files?.close();
+    selected = new Map(items.map(item => [item.candidate_id,item]));
+    for (const list of new Set([view?.list,bookmark?.view.list])) {
+      for (const slot of list?.querySelectorAll(".shared-file-ref") || []) slot.refreshFile?.();
+    }
+  }
   if (preview) {
     start.addEventListener("click", () => follow(1, start));
     find("#share-refresh").addEventListener("click", load);
@@ -119,12 +159,14 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   }
 
   function cancel() {
+    files?.close();
     pending?.abort();
     setPending(null);
   }
 
   function clear() {
     cancel();
+    selected.clear();
     snapshot?.tasks?.destroy();
     snapshot = view = bookmark = null;
     messages.replaceChildren();
@@ -162,9 +204,9 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       lines.push(count, "截至 " + formatDate(page.as_of, {dateStyle:"short", timeStyle:"short"}));
       start.hidden = page.through < 2;
       warning.hidden = !page.through && !page.include_tasks;
-      let scope = page.include_tasks ? "仅分享本次预览的消息和任务进展，不含附件。" : "仅分享本次预览的消息，不含附件和后续消息。";
+      let scope = page.include_tasks ? "仅分享本次预览的消息和任务进展，不含聊天附件。" : "仅分享本次预览的消息，不含聊天附件和后续消息。";
       if (live) {
-        scope = "之后你和成员发送的消息也会分享，直到到期或停止。附件不分享。";
+        scope = "之后你和成员发送的消息也会分享，直到到期或停止。聊天附件不分享。";
         if (page.include_tasks) scope += "现有任务的负责人、依赖、状态和交付进展也会更新。新增任务和文字修改不会分享。";
       }
       find(".reader-scope").textContent = scope;
@@ -181,7 +223,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     if (page.include_tasks) {
       if (preview && !page.tasks?.tasks?.length) throw new Error("Missing task preview");
       const toolbar = preview ? find(".reader-task-count") : range;
-      snapshot.tasks = mountSharedTasks(root, {toolbar, timeline, onOpenChange:onTaskOpen, navigationChanged});
+      snapshot.tasks = mountSharedTasks(root, {toolbar, timeline, onOpenChange:open => { if (open) files?.close(); onTaskOpen?.(open); }, navigationChanged});
       if (preview) {
         snapshot.tasks.update(page.tasks);
         const count = document.createElement("span");
@@ -266,7 +308,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       let excerpt;
       const row = messageRow(document, {
         name, avatar:{kind, id:name, name}, at, formatDate,
-        renderBody:body => { excerpt = renderText(body, message); },
+        renderBody:body => { excerpt = renderText(body, message, bindFile); },
         follow:visibleReply && (event => follow(reply_to, event.currentTarget)),
       });
       row.classList.add("message-history");
@@ -352,7 +394,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       const page = await read(params, controller.signal);
       if (pending !== controller) return;
       if (!snapshot) {
-        snapshot = {title:page.title, through:page.through, live:!preview && page.mode === "live",
+        snapshot = {hasFiles:page.has_files, fileLimit:page.file_scan_limit, title:page.title, through:page.through, live:!preview && page.mode === "live",
           expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
         showHeader(page);
         if (!page.through) {
@@ -391,9 +433,9 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   });
   clear();
   return {
-    load, clear, fail, cancel, catchUp,
+    load, clear, fail, cancel, catchUp, openFile, selectFiles,
     get boundary() { return snapshot?.through || snapshot?.tasks ? snapshot.boundary : undefined; },
-    get taskLayer() { return snapshot?.tasks?.layer; },
+    get taskLayer() { return files?.layer || snapshot?.tasks?.layer; },
     destroy() { destroyed = true; clear(); reader.remove(); },
   };
 }

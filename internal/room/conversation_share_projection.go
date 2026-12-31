@@ -26,17 +26,20 @@ type shareMessagePreview struct {
 	asOf           time.Time
 	title          string
 	names          map[MemberIdentity]string
+	fileBoundary   string
+	files          []sharedFile
 }
 
 type shareMessage struct {
-	Number           int       `json:"number"`
-	Kind             string    `json:"kind"`
-	Name             string    `json:"name"`
-	Text             string    `json:"text"`
-	At               time.Time `json:"at"`
-	ReplyTo          int       `json:"reply_to,omitempty"`
-	ReplyUnavailable bool      `json:"reply_unavailable,omitempty"`
-	Attachments      []string  `json:"attachments,omitempty"`
+	Number           int             `json:"number"`
+	Kind             string          `json:"kind"`
+	Name             string          `json:"name"`
+	Text             string          `json:"text"`
+	At               time.Time       `json:"at"`
+	ReplyTo          int             `json:"reply_to,omitempty"`
+	ReplyUnavailable bool            `json:"reply_unavailable,omitempty"`
+	Links            []shareFileLink `json:"links,omitempty"`
+	Attachments      []string        `json:"attachments,omitempty"`
 }
 
 type shareMessagePage struct {
@@ -315,6 +318,7 @@ func (h shareMessageHistory) page(p shareMessagePreview, q shareMessageQuery) (s
 		if err != nil {
 			return shareMessagePage{}, err
 		}
+		p.projectLinks(m, &msg)
 		data, err := json.Marshal(msg)
 		if err != nil {
 			return shareMessagePage{}, err

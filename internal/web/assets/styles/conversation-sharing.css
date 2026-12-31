@@ -79,3 +79,23 @@
   #share-days,#share-mode { font-size:var(--font-body); }
   #share-expiry { flex:1 1 74px; }
 }
+
+#share-files {
+  flex:none; max-height:min(30dvh, 260px); overflow:auto; overscroll-behavior:contain;
+  padding:10px 24px; border-top:1px solid var(--line); overflow-wrap:anywhere;
+}
+#share-files label { display:flex; gap:8px; align-items:center; cursor:pointer; min-width:0; }
+#share-files input { accent-color:var(--accent); flex:none; width:16px; height:16px; margin:0; }
+#share-file-list > div { display:flex; align-items:center; gap:8px; padding:6px 0 6px 24px; }
+#share-file-list small { display:block; color:var(--muted); font-size:var(--font-small); }
+#share-file-list button { margin-left:auto; color:var(--accent); flex:none; }
+#share-file-note:not(:empty) { margin-top:4px; }
+#share-delivered { white-space:pre-line; overflow-wrap:anywhere; }
+#share-summary { overflow:auto; }
+#share-dialog:has(.shared-file-host) { width:min(1100px,96vw); }
+@media(max-width:640px) {
+  #share-files { padding:6px 14px; }
+  #share-files label { min-height:36px; }
+  #share-file-list > div { padding-left:8px; }
+  #share-dialog:has(.shared-file-host) { width:100%; }
+}
