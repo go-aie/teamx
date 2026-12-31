@@ -6,7 +6,7 @@
 | --- | --- |
 | 会话与执行 | [计划修订](#普通私信中的计划修订与启动)、[外部成员](#外部成员)、[History](#agent-history-生产入口)、[工作续办](#agent-输入工作续办) |
 | 平台接入与交付 | [GitLab OAuth](reference/gitlab-oauth.zh.md)、[图片](gitlab-image-acceptance.zh.md)、[引用与跟进](#稳定引用与对象跟进)、[飞书](#飞书真实验收)、[Gmail](#gmail-通知)、[Scion](#scion-真实验收)、[协作界面](#scion-协作界面) |
-| 服务与客户端 | [安装后恢复](#安装后会话恢复)、[Space 重置](#space-重置)、[页面更新](#web-更新通知与自动读取)、[共享电脑](#共享电脑)、[平台组合](#平台组合验证) |
+| 服务与客户端 | [安装后恢复](#安装后会话恢复)、[Space 重置](#space-重置)、[只读分享](#登录后只读分享)、[页面更新](#web-更新通知与自动读取)、[共享电脑](#共享电脑)、[平台组合](#平台组合验证) |
 
 ## 日常入口
 
@@ -515,6 +515,19 @@ go test -race ./internal/app/collaboration ./internal/room -run '^(TestExecution
 Review 探针另需 `TEAMX_SCION_TEST_REVIEW_HEAD`，或显式设置 `TEAMX_SCION_TEST_REVIEW_PREPARE=1` 准备合成版本。单任务真实编码／恢复入口为 `TestCollaborationRecoveryRealCoding`（`-tags=collaboration_real`），独立受 `TEAMX_SCION_TEST_CODING_RECOVERY=1` 控制；需要准确隔离仓库、私有凭据、模型配置及全新 `TEAMX_DSH_OUTPUT`，会发布任务分支，不作为普通回归执行。公共时间线浏览器夹具的可选截图目录使用 `TEAMX_COLLABORATION_SCREENSHOTS_DIR`。
 
 协作发起的正常库／空库／中断恢复组合入口为 `TestCollaborationLaunchBrowser` 与 `TestCollaborationLaunchRealDSH`（均为 `-tags=e2e`，独立 opt-in）。前者使用真实 Chromium 和受控执行后端，后者用同一模型独立执行两种仓库状态各三次；平台均为模拟 Scion，不访问真实 Hub。浏览器使用 `TEAMX_COLLABORATION_LAUNCH_BROWSER_OUTPUT`，模型使用 `TEAMX_COLLABORATION_LAUNCH_MODEL_CONFIG` 与 `TEAMX_COLLABORATION_LAUNCH_OUTPUT`，分别提供全新的绝对输出目录。
+
+## 登录后只读分享
+
+在仓库根目录执行。首条命令覆盖授权、消息、任务和登录续期。其余命令需要 Playwright 和 Chromium，分别验证独立阅读组件，以及内置账号和模拟 OpenCSG 从登录回到原分享、查看任务和首次进入个人空间的流程。
+
+```sh
+go test -race -tags=integration ./internal/room -run '^Test(ConversationShare|ShareMessage|SharedTask|AccessSessionRenewal|OpenCSGLogin|OpenCSGRenewal|LocalAccountReservation)' -count=1
+node internal/web/tests/conversation_reader_browser.mjs
+node internal/web/tests/conversation_share_tasks_browser.mjs
+TEAMX_SPACE_IDENTITY_BROWSER=1 go test -tags=e2e ./internal/room -count=1 -timeout=4m -v -run 'Test(ConversationSharing|PersonalSpaceIdentitySetup|HostedSpaceEntry)Browser$'
+```
+
+[Linux 安装包](linux-deployment.zh.md)升级前先保留一条仅含消息的协作分享。升级后核对原链接仍能读消息、不能读任务。再分别验证固定面板重启后不变、持续面板在无新消息时能更新评审状态、换链和撤销后旧链接失效。单独记录浏览器视口、登录方式和外部服务是否实测，验收记录中不要保存链接、凭据或私密会话正文。
 
 ## Web 更新通知与自动读取
 

@@ -211,6 +211,18 @@ async function visit(browser, site, external) {
   assert.equal(await page.locator(".message").count(),external ? 0 : 1);
   let release;
   if (!external) {
+    // A burst of readers can throttle just the task request. The next poll
+    // must clear the warning even when the underlying progress hasn't changed.
+    await page.route("**/share/tasks?known_version=*", route =>
+      route.fulfill({status:429,json:{code:"too_many_readers"}}), {times:1});
+    const warning = page.getByText(/任务进展暂不可用，稍后将自动重试/);
+    await page.clock.fastForward(10000);
+    await warning.waitFor();
+    assert.ok(await page.getByText("请核对导出结果").isVisible());
+    assert.match(await detail.innerText(), /生成报表/);
+    await page.clock.fastForward(10000);
+    await warning.waitFor({state:"hidden"});
+    assert.match(await detail.innerText(), /生成报表/);
     await page.locator(".shared-tasks [aria-label='关闭任务面板']").click();
     const before = taskRequests;
     const checked = page.waitForResponse(r => r.url().includes("/v1/share/check?"));
