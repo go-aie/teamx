@@ -97,6 +97,7 @@ TEAMX_TASK_SETS_BROWSER=1 go test -tags=e2e ./internal/room \
 - 容量上限和 fresh-open 恢复用例在并行验证中出现过超时，保留串行及原超时。共享父夹具的子用例保持串行。
 - 本地飞书 CLI 夹具使用独立 `ClientFactory`，保留队列、取消、容量及身份校验，但不等待模拟远端请求的生产限流间隔。真实验收和正式服务使用进程级生产队列；FIFO、间隔、冷却与取消由 `internal/platform/lark/budget_test.go` 专门验证。
 - 快照目录初始化按目录和父目录身份复用，避免每次写入前重复同步；每次提交仍执行文件同步和重命名后的目录同步。目录或父目录被替换、初始化失败时不会复用旧证据。
+- macOS 无标签核心测试中，Room、Manager 和 Service 的[组件夹具](../internal/room/snapshot_fixture_darwin_test.go)用 `MkdirAll` 准备临时目录，快照文件和替换后的目录使用普通 `fsync`。这些测试验证写入、重开和恢复，不验证断电持久性。直接用 `OpenStore` 测试提交边界时保留生产同步方式。用 `-tags=integration` 可让同一批组件测试也走生产同步路径。
 - Store 关闭时显式释放文件锁，避免并发 fork 尚未 exec 的子进程通过继承描述符短暂保留旧锁；核心测试通过复制描述符稳定验证这一边界。
 - CLI 夹具复用正在运行的测试二进制，保留构建标签和 race 检测，避免嵌套编译；需要正式 CLI 的本地测试共享一次生产构建，loopback 测试无需预先准备二进制。仅短 CLI 子进程取消 race 检测器默认的退出等待，其他 race 选项保留。
 - Python 协议夹具仅使用标准库，以 `python3 -S` 启动，避免加载用户 site 配置。

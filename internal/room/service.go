@@ -231,17 +231,19 @@ type service struct {
 }
 
 func newConfiguredService(dir, roomID string, config serviceConfig) (*service, error) {
-	return startConfiguredService(dir, roomID, config, func(s *service, state RoomSnapshot) error {
-		if err := s.loadMembers(state); err != nil {
-			return err
-		}
-		return s.attachMembers(state)
-	})
+	return startConfiguredService(dir, roomID, config, defaultSnapshotOps(), (*service).assembleMembers)
+}
+
+func (s *service) assembleMembers(state RoomSnapshot) error {
+	if err := s.loadMembers(state); err != nil {
+		return err
+	}
+	return s.attachMembers(state)
 }
 
 // startConfiguredService establishes resource ownership before assembling members. The
 // assembly callback also lets in-package tests inject deterministic Backends.
-func startConfiguredService(dir, roomID string, config serviceConfig, assemble func(*service, RoomSnapshot) error) (_ *service, err error) {
+func startConfiguredService(dir, roomID string, config serviceConfig, ops snapshotOps, assemble func(*service, RoomSnapshot) error) (_ *service, err error) {
 	if config.access != nil {
 		if _, err := config.access.authorizeSpace(config.access.subject(), config.access.space.SpaceID); err != nil {
 			return nil, err
@@ -293,6 +295,7 @@ func startConfiguredService(dir, roomID string, config serviceConfig, assemble f
 			_ = store.Close()
 		}
 	}()
+	store.ops = ops
 	store.notificationAdapters = config.inputCapabilities
 	store.attachmentStorage().limits = attachmentLimits(config.imageMaterials)
 	state, err := store.LoadRoom()

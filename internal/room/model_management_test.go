@@ -23,34 +23,44 @@ func onlineModelManager(t *testing.T) (*roomManager, *modelController, startupCo
 	return onlineModelManagerWithEntries(t, "A", "B", "C")
 }
 
-func onlineModelManagerWithEntries(t *testing.T, entries ...string) (*roomManager, *modelController, startupConfig) {
+// Start from an already validated catalog. Each manager owns private key files
+// and matching receipts. Model service tests cover the initial save protocol.
+func onlineModelManagerWithEntries(t *testing.T, first string, rest ...string) (*roomManager, *modelController, startupConfig) {
 	t.Helper()
-	service, settings, initial := modelTestService(t)
-	service.launcher.BinaryPath = os.Args[0]
-	for _, id := range entries {
-		entry := modelTestEntry(id)
-		entry.CredentialRef = ""
-		if _, err := service.save(context.Background(), modelSave{Entry: entry, APIKey: "key-" + id, ExpectedVersion: service.snapshot().Version}); err != nil {
+	home := t.TempDir()
+	catalog := modelCatalog{SchemaVersion: 1, Default: first}
+	probe, err := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range append([]string{first}, rest...) {
+		ref, err := newOpaqueID()
+		if err != nil {
 			t.Fatal(err)
 		}
+		entry := modelTestEntry(id)
+		entry.CredentialRef = "cred-" + ref
+		writeFileFixture(t, filepath.Join(home, "model-credentials", entry.CredentialRef), []byte("key-"+id))
+		receipt := probedModelValidation(entry, probe)
+		data, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFileFixture(t, filepath.Join(home, "model-validations", receipt.ExecutionDigest+".json"), data)
+		catalog.Entries = append(catalog.Entries, entry)
+		catalog.Version++
 	}
-	file, err := os.OpenFile(initial.path, os.O_APPEND|os.O_WRONLY, 0600)
+	source, err := patchModelCatalog([]byte(modelTestConfig+"\n[runtime.dsh]\nbinary_path = '"+os.Args[0]+"'\n"), catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = file.WriteString("\n[runtime.dsh]\nbinary_path = '" + os.Args[0] + "'\n")
-	_ = file.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := loadStartupConfig(initial.path, true)
+	config, err := loadStartupConfig(writeStartupConfig(t, home, string(source)), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config.Runtime.ManagedModels = true
-	m := directTestManager(t, filepath.Join(filepath.Dir(initial.path), "data"), config.Runtime)
+	m := directTestManager(t, filepath.Join(home, "data"), config.Runtime)
 	m.settings = newSystemSettings(config)
-	_ = settings
 	execution, err := loadFixtureModelExecution(config)
 	if err != nil {
 		t.Fatal(err)

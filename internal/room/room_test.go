@@ -60,6 +60,7 @@ func openRoomHarness(t *testing.T, dir string, id RoomIdentity, timeout time.Dur
 		cancel()
 		t.Fatal(err)
 	}
+	store.ops = fixtureSnapshotOps()
 	h := &roomHarness{store: store, id: id, ctx: ctx}
 	t.Cleanup(func() {
 		defer cancel()

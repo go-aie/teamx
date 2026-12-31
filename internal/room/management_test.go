@@ -45,6 +45,7 @@ func testManagerWithCatalog(t *testing.T, dir string, profiles map[string]dshPro
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.store.ops = fixtureSnapshotOps()
 	m.factory = newService
 	m.teams = map[string]teamDefinition{}
 	if profiles != nil {

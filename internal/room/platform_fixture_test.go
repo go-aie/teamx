@@ -52,6 +52,7 @@ func newRoomManager(dir string, maxTurns uint64) (*roomManager, error) {
 func openRoomManager(dir string, maxTurns uint64, upgrade *inputUpgradeOptions) (*roomManager, error) {
 	m, err := openRoomManagerWithCatalog(dir, maxTurns, upgrade, defaultPlatformCatalog())
 	if m != nil {
+		m.store.ops = fixtureSnapshotOps()
 		m.factory = newService
 	}
 	return m, err
@@ -62,6 +63,7 @@ func newTeamRoomManager(dir, teams string, maxTurns uint64, defaults *teamRuntim
 func openTeamRoomManager(dir, teams string, maxTurns uint64, defaults *teamRuntime, upgrade *inputUpgradeOptions) (*roomManager, error) {
 	m, err := openTeamRoomManagerWithCatalog(dir, teams, maxTurns, defaults, upgrade, defaultPlatformCatalog())
 	if m != nil {
+		m.store.ops = fixtureSnapshotOps()
 		m.factory = newService
 	}
 	return m, err
@@ -83,10 +85,10 @@ func fixtureServiceConfig(c serviceConfig) serviceConfig {
 	return c
 }
 func newService(dir, roomID string, c serviceConfig) (*service, error) {
-	return newConfiguredService(dir, roomID, fixtureServiceConfig(c))
+	return startService(dir, roomID, c, (*service).assembleMembers)
 }
 func startService(dir, roomID string, c serviceConfig, assemble func(*service, RoomSnapshot) error) (*service, error) {
-	return startConfiguredService(dir, roomID, fixtureServiceConfig(c), assemble)
+	return startConfiguredService(dir, roomID, fixtureServiceConfig(c), fixtureSnapshotOps(), assemble)
 }
 func runServer(ctx context.Context, args []string, out, stderr io.Writer, options serverOptions) error {
 	if options.platformCatalog == nil {

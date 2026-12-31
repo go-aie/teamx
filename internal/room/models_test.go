@@ -28,10 +28,13 @@ func modelTestCatalog() modelCatalog {
 func successfulModelProbe(_ context.Context, opts dsh.Options) (dsh.ProbeResult, error) {
 	return dsh.ProbeResult{Identity: dsh.RuntimeIdentity{BinaryPath: opts.BinaryPath, BinaryArgs: append([]string(nil), opts.BinaryArgs...), Version: dsh.ProbeVersion, Agent: dsh.Artifact{Source: "fixture", Version: "1"}}, Text: true, ToolRoundTrip: true, Cleanup: true}, nil
 }
+
+const modelTestConfig = "# preserve\n[server]\ntime_zone = 'Asia/Shanghai' # keep\n[env]\nUNRELATED = 'never change'\n"
+
 func modelTestService(t *testing.T) (*modelService, *systemSettings, startupConfig) {
 	t.Helper()
 	home := t.TempDir()
-	path := writeStartupConfig(t, home, "# preserve\n[server]\ntime_zone = 'Asia/Shanghai' # keep\n[env]\nUNRELATED = 'never change'\n")
+	path := writeStartupConfig(t, home, modelTestConfig)
 	config, err := loadStartupConfig(path, true)
 	if err != nil {
 		t.Fatal(err)
