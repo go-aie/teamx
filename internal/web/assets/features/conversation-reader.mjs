@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 import { mountSharedFile } from "./conversation-share-files.mjs";
 import { mountSharedTasks } from "./conversation-share-tasks.mjs";
 import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
@@ -69,6 +70,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
         <button type="button" class="text-button button-compact" id="share-start" hidden>回到开头</button>
         <button type="button" class="text-button button-compact" id="share-refresh">刷新预览</button>
       </div>
+      <span class="reader-refresh-error quiet" role="status" hidden>刷新失败，仍显示上次预览。请刷新成功后再生成链接。</span>
       <div class="reader-warning quiet" hidden>
         <p>链接可转发，登录本站后即可查看。<span class="reader-scope"></span></p>
         <p>请检查敏感信息，已复制或截图的内容无法收回。</p>
@@ -134,7 +136,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
   }
   if (preview) {
     start.addEventListener("click", () => follow(1, start));
-    find("#share-refresh").addEventListener("click", load);
+    find("#share-refresh").addEventListener("click", () => request({}, null, true));
   }
   let enter;
   if (!preview && enterSpace) {
@@ -148,18 +150,26 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
   }
 
   function status(text, canRetry = false, signIn = false) {
+    empty.classList.remove("loading");
     wrap.hidden = true;
     empty.hidden = false;
     find(".empty h2").textContent = text;
     retry.hidden = !canRetry;
     retry.textContent = signIn ? "登录后查看" : "重试";
-    retry.onclick = signIn ? login : load;
+    retry.onclick = signIn ? login : () => {
+      // Keep the centered error and its button in place while retrying.
+      reset();
+      return request({});
+    };
   }
 
   function setPending(controller) {
     pending = controller;
-    older.disabled = newer.disabled = !!controller;
-    if (start) start.disabled = !!controller;
+    retry.disabled = older.disabled = newer.disabled = !!controller;
+    if (start) {
+      start.disabled = find("#share-refresh").disabled = !!controller;
+      back.disabled = !!controller && !!snapshot?.stale;
+    }
     timeline.setAttribute("aria-busy", String(!!controller));
   }
 
@@ -169,15 +179,19 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     setPending(null);
   }
 
-  function clear() {
+  function reset() {
     cancel();
+    discardSnapshot();
+  }
+
+  function discardSnapshot() {
     selected.clear();
     snapshot?.tasks?.destroy();
     snapshot = view = bookmark = null;
     messages.replaceChildren();
     back.hidden = jump.hidden = true;
     if (preview) {
-      start.hidden = warning.hidden = true;
+      start.hidden = warning.hidden = find(".reader-refresh-error").hidden = true;
       find(".reader-task-count").replaceChildren();
     } else {
       title.textContent = "会话分享";
@@ -185,12 +199,17 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     }
     range.replaceChildren();
     if (enter) enter.hidden = true;
-    status("正在读取会话…");
     changed();
   }
 
+  function clear() {
+    reset();
+    status("正在读取会话…");
+    empty.classList.add("loading");
+  }
+
   function fail(code, reason) {
-    clear();
+    reset();
     if (code === 401 && login) status("登录本站即可阅读，无需设置模型。", true, true);
     else if (code === 401) status("请重新登录后查看。", true);
     else if (code === 404) status("此分享已不可用，请联系分享者。", true);
@@ -270,7 +289,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
   }
 
   function goBack() {
-    if (!bookmark) return;
+    if (!bookmark || back.disabled) return;
     cancel();
     const {view:original, opener, top, scroll} = bookmark;
     bookmark = null;
@@ -389,15 +408,44 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     }
   }
 
-  async function request(query, opener) {
+  function readingPosition(page) {
+    if (!view || (!view.newer && atBottom()) || !page.through ||
+        page.boundary?.restart_id !== snapshot.boundary?.restart_id ||
+        page.boundary?.cleared_through !== snapshot.boundary?.cleared_through) return;
+    const top = timeline.getBoundingClientRect().top;
+    const row = [...messages.querySelectorAll(".message")].find(el => el.getBoundingClientRect().bottom > top);
+    if (!row || Number(row.dataset.number) > page.through) return;
+    return {number:Number(row.dataset.number), offset:row.getBoundingClientRect().top - top,
+      expanded:[...messages.querySelectorAll(".reader-long[open]")].map(el => Number(el.closest(".message").dataset.number))};
+  }
+
+  async function request(query, opener, refresh = false) {
     if (destroyed || pending) return;
+    // The old preview stays readable, but cannot authorize a new link.
+    if (refresh && snapshot) {
+      snapshot.stale = true;
+      changed(snapshot);
+    }
     const controller = new AbortController();
     setPending(controller);
     try {
-      const params = snapshot ? {...query, through:snapshot.through} : {};
-      if (snapshot?.boundary) params.boundary = snapshot.boundary;
-      const page = await read(params, controller.signal);
+      const params = !refresh && snapshot ? {...query, through:snapshot.through} : {};
+      if (!refresh && snapshot?.boundary) params.boundary = snapshot.boundary;
+      let page = await read(params, controller.signal);
       if (pending !== controller) return;
+      let position;
+      if (refresh && snapshot) {
+        position = readingPosition(page);
+        // A fresh preview starts at the tail. Only read another page if the
+        // previous reading position is outside it, using the new boundary.
+        if (position && page.messages[0]?.number > position.number) {
+          const around = await read({around:position.number, through:page.through, boundary:page.boundary}, controller.signal);
+          if (pending !== controller) return;
+          page = {...page, messages:around.messages, has_older:around.has_older, has_newer:around.has_newer};
+        }
+        files?.close();
+        discardSnapshot();
+      }
       if (!snapshot) {
         snapshot = {hasFiles:page.has_files, fileLimit:page.file_scan_limit, title:page.title, through:page.through, live:!preview && page.mode === "live",
           expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
@@ -412,9 +460,20 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
         }
       }
       appendPage(page, query, opener);
+      if (position) {
+        for (const number of position.expanded) {
+          const detail = view.rows.get(number)?.element.querySelector(".reader-long");
+          if (detail) detail.open = true;
+        }
+        const anchor = view.rows.get(position.number)?.element;
+        if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top - position.offset;
+      }
       changed(snapshot);
     } catch (error) {
-      if (pending === controller) (onError || fail)(error?.status, error?.code);
+      if (pending !== controller) return;
+      if (refresh && snapshot?.stale && transientReadFailure(error)) {
+        find(".reader-refresh-error").hidden = false;
+      } else (onError || fail)(error?.status, error?.code);
     } finally {
       if (pending === controller) setPending(null);
     }
@@ -439,7 +498,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
   clear();
   return {
     load, clear, fail, cancel, catchUp, openFile, selectFiles,
-    get boundary() { return snapshot?.through || snapshot?.tasks ? snapshot.boundary : undefined; },
+    get boundary() { return !snapshot?.stale && (snapshot?.through || snapshot?.tasks) ? snapshot.boundary : undefined; },
     get taskLayer() { return files?.layer || snapshot?.tasks?.layer; },
     destroy() { destroyed = true; clear(); reader.remove(); },
   };

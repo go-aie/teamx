@@ -53,26 +53,27 @@ export function createGmailLabelFilter({document,value,onChange}) {
  function choice(label,key,selected){
   const row=node("label",null,"gmail-label-choice"),input=node("input"),text=node("span");input.type="checkbox";input.checked=selected;input.dataset.labelId=label.id;input.dataset.filterGroup=key;
   text.textContent=label.unavailable ? `标签不可用：${label.id}` : name(label);row.title=label.id;row.append(input,text);
-  input.dataset.unavailable=String(!selected && (loading || !labels || draft[key].length>=100 || draft[key==="include_any" ? "exclude_any" : "include_any"].includes(label.id)));input.disabled=disabled || input.dataset.unavailable==="true";
+  input.dataset.unavailable=String(!selected && (loading || !!failure || !labels || draft[key].length>=100 || draft[key==="include_any" ? "exclude_any" : "include_any"].includes(label.id)));input.disabled=disabled || input.dataset.unavailable==="true";
   input.addEventListener("change",()=>{if(input.disabled)return;draft[key]=input.checked ? [...draft[key],label.id] : draft[key].filter(id=>id!==label.id);changed({id:label.id,key});});return row;
  }
  function render(){
   const directory=new Map((labels || []).map(label=>[label.id,label]));
   clear.dataset.unavailable=String(!(draft.include_any.length || draft.exclude_any.length));clear.disabled=disabled || clear.dataset.unavailable==="true";
-  notice.textContent=loading ? "正在读取标签…" : failure || (!labels ? "展开后读取当前账号标签。" : "仅筛选收件箱新邮件，不影响已接收的邮件。");
-  const missing=labels && draft.exclude_any.some(id=>!directory.has(id));warning.textContent=missing ? "排除标签已失效，相关邮件可能被接收，请检查规则。" : "";warning.hidden=!missing;
+  notice.textContent=loading && !labels ? "正在读取标签…" : failure || (!labels ? "展开后读取当前账号标签。" : "仅筛选收件箱新邮件，不影响已接收的邮件。");
+  const verified=labels && !loading && !failure;
+  const missing=verified && draft.exclude_any.some(id=>!directory.has(id));warning.textContent=missing ? "排除标签已失效，相关邮件可能被接收，请检查规则。" : "";warning.hidden=!missing;
   for(const {key,selected,summary,search,options} of sections){
-   search.dataset.unavailable=String(!labels);search.disabled=disabled || !labels;summary.setAttribute("aria-disabled",String(disabled));
+   search.dataset.unavailable=String(!verified);search.disabled=disabled || !verified;summary.setAttribute("aria-disabled",String(disabled));
    summary.textContent=draft[key].length ? `已选 ${draft[key].length} 个标签 · 编辑` : "选择标签";
    selected.replaceChildren(...draft[key].map(id=>{
-    const label=directory.get(id),display=label ? name(label) : labels ? `标签不可用：${id}` : id,button=node("button",null,"gmail-label-chip");
+    const label=directory.get(id),display=label ? name(label) : verified ? `标签不可用：${id}` : id,button=node("button",null,"gmail-label-chip");
     button.type="button";button.title=display+"（"+id+"）";button.setAttribute("aria-label",`移除${key==="include_any" ? "只接收" : "排除"}标签：${display}`);button.disabled=disabled;
     const title=node("span",display),remove=node("span","×");remove.setAttribute("aria-hidden","true");button.append(title,remove);
     button.addEventListener("click",()=>{if(button.disabled)return;draft[key]=draft[key].filter(value=>value!==id);changed();summary.focus();});return button;
    }));
    const query=search.value.toLocaleLowerCase(),available=(labels || []).filter(selectable).filter(label=>!draft[key].includes(label.id) && (label.name.toLocaleLowerCase().includes(query) || name(label).toLocaleLowerCase().includes(query)));
    const scroll=options.scrollTop;
-   const rows=draft[key].map(id=>choice(directory.get(id) || {id,name:id,unavailable:!!labels},key,true));
+   const rows=draft[key].map(id=>choice(directory.get(id) || {id,name:id,unavailable:!!verified},key,true));
    for(const [title,match] of [["分类",label=>label.type==="system" && categories.has(label.id)],["状态",label=>label.type==="system" && statuses.has(label.id)],["自定义",label=>label.type==="user"]]){
     const matches=available.filter(match).sort((a,b)=>name(a).localeCompare(name(b))),group=node("div");group.append(node("p",title,"gmail-label-group-title"));
     group.append(...matches.slice(0,100).map(label=>choice(label,key,false)));
@@ -86,5 +87,5 @@ export function createGmailLabelFilter({document,value,onChange}) {
  }
  clear.addEventListener("click",()=>{if(!clear.disabled){draft=copy();changed();}});
  render();
- return {element,toolbar,value:()=>copy(draft),summary:()=>gmailLabelFilterSummary(draft,labels || []),setValue(value){if(JSON.stringify(draft)!==JSON.stringify(copy(value))){draft=copy(value);render();}},setDirectory(value,{pending=false,error=""}={}){labels=value;loading=pending;failure=error;render();},setDisabled(value){if(disabled!==value){disabled=value;render();}}};
+ return {element,toolbar,value:()=>copy(draft),summary:()=>gmailLabelFilterSummary(draft,labels || []),setValue(value){if(JSON.stringify(draft)!==JSON.stringify(copy(value))){draft=copy(value);render();}},setDirectory(value=labels,{pending=false,error=""}={}){labels=value;loading=pending;failure=error;render();},setDisabled(value){if(disabled!==value){disabled=value;render();}}};
 }

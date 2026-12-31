@@ -91,7 +91,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     status.hidden = true; status.textContent = ""; status.title = ""; status.dataset.kind = "status";
     connectionsUI.renderPlatformReferences();
     if (active) { $("connection-scion-account").textContent = connectionsUI.platforms.repositoryLogout ? "正在退出登录…" : "正在登录并核验账号…"; return; }
-    if (connectionsUI.platforms.detecting) { $("connection-scion-account").textContent = "正在检测账号…"; return; }
+    if (connectionsUI.platforms.detecting && !selected) { $("connection-scion-account").textContent = "正在检测账号…"; return; }
     $("connection-scion-account").textContent = selected ? `已识别账号 · ${selected.username}` : !$("connection-url").value.trim() ? "填写实例地址后自动检测账号。" : connectionsUI.platforms.repositoryDiscovery ? connectionsUI.platforms.repositoryDiscovery.profiles.length ? "请选择账号，或点击登录。" : "尚未登录，请点击登录。" : "请刷新账号以完成检测。";
     if (!selected) return;
     const item = connectionsUI.platforms.selected, validation = item?.validation;
@@ -124,7 +124,10 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
     clearScionConfirmation(); renderScionPATLink();
     const version = ++connectionsUI.platforms.formVersion, url = $("connection-url").value.trim();
     const selected = $("connection-scion-profile").value;
-    connectionsUI.platforms.repositoryDiscovery = null;
+    const previous = connectionsUI.platforms.repositoryDiscovery;
+    if (!previous || previous.origin !== url || !managedProgram() && previous.executable !== $("connection-scion-executable").value.trim()) {
+      connectionsUI.platforms.repositoryDiscovery = null;
+    }
     if (!url) { renderScionAccount(); return; }
     connectionsUI.platforms.detecting = true; renderScionAccount();
     try {
@@ -136,6 +139,7 @@ export function createScionConnection({ env, runtime, connectionsUI, settingsUI,
       connectionsUI.connectionFeedback(data.unavailable ? "部分账号不可用，请刷新或使用 PAT 登录。" : "");
     } catch (error) {
       if (version !== connectionsUI.platforms.formVersion) return;
+      connectionsUI.platforms.repositoryDiscovery = null;
       if (["cli_unavailable", "cli_version_mismatch"].includes(error.code)) $("connection-scion-advanced").open = true;
       connectionsUI.connectionFeedback(connectionsUI.connectionValidationErrors[error.code] || (error.code === "request" ? "请填写有效的 HTTPS 实例地址和 CLI 路径。" : "账号检测失败，请核对程序或网络后刷新。"), "error");
     } finally {

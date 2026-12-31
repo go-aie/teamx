@@ -5,7 +5,7 @@ import { createActivityReader, sameService } from "../client.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { createNavigationIcon, createStateIcon } from "../icons.mjs";
 import { captureReturnView } from "../view-return.mjs";
-import { beginRead, readState } from "../read-state.mjs";
+import { beginRead, readState, transientReadFailure } from "../read-state.mjs";
 import { isSessionRecovering as recovering, isExecutionPending, isWorkBlocked, memberExecutionFailed as runtimeFailed, memberAttentionReason, memberExecutionMessage, memberExecutionDiagnostic } from "../member-execution.mjs";
 
 // Member inspection, private activity, CLI tools and platform summaries.
@@ -1087,20 +1087,24 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("removal-reconcile").disabled = !rosterReady(room);
     if (state.managed) {
       toggle.disabled = !rosterReady(room);
-      $("invite-submit").disabled = !rosterReady(room) || !invitation?.selected;
-      $("invite-refresh").disabled = rosterSaving;
+      $("invite-assistant").disabled = !!invitation?.loading || !!invitation?.failed;
+      $("invite-submit").disabled = !rosterReady(room) || !invitation?.selected || $("invite-assistant").disabled;
+      $("invite-refresh").disabled = rosterSaving || !!invitation?.loading;
     }
   }
 
   async function loadInvitation() {
     const room = assistantRoom();
     if (!rosterReady(room)) return;
-    const read = invitation = { view:runtime.viewVersion, version:room.roster_version, choices:[] };
+    const previous = invitation;
+    const read = invitation = { view:runtime.viewVersion, version:room.roster_version, choices:[], loading:true };
     $("invite-form").hidden = false;
     $("toggle-add").setAttribute("aria-expanded","true");
     notice("roster-feedback","");
-    runtime.setSelectOptions("invite-assistant",[new Option("正在读取助理…","")],"");
-    $("invite-destination").textContent = "";
+    if (!previous) {
+      runtime.setSelectOptions("invite-assistant",[new Option("正在读取助理…","")],"");
+      $("invite-destination").textContent = "";
+    }
     renderRosterControls();
     try {
       const choices = await request("/v1/rooms/assistants");
@@ -1113,10 +1117,27 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
         option.disabled = !c.source;
         return option;
       });
-      runtime.setSelectOptions("invite-assistant",[new Option(options.length ? "选择助理" : "暂无可邀请的助理",""),...options],"");
-      $("invite-assistant").focus();
+      // Keep a choice only if the source revision and displayed destination still match.
+      const choice = previous?.choices[$("invite-assistant").value];
+      const index = choice?.source ? read.choices.findIndex(c => JSON.stringify(c) === JSON.stringify(choice)) : -1;
+      runtime.setSelectOptions("invite-assistant",[new Option(options.length ? "选择助理" : "暂无可邀请的助理",""),...options],index < 0 ? "" : String(index));
+      read.selected = read.choices[index]?.source;
+      if (!read.selected) $("invite-destination").textContent = "";
     } catch (error) {
-      if (invitation === read) notice("roster-feedback","未能读取助理，请刷新列表。"+error.message);
+      if (invitation !== read || !currentView(read.view)) return;
+      read.failed = true;
+      if (previous && transientReadFailure(error)) read.choices = previous.choices;
+      else {
+        runtime.setSelectOptions("invite-assistant",[new Option("未能读取助理","")],"");
+        $("invite-destination").textContent = "";
+      }
+      notice("roster-feedback","未能读取助理，请刷新列表。"+error.message);
+    } finally {
+      if (invitation === read) {
+        read.loading = false;
+        renderRosterControls();
+        if (!previous && invitation === read) $("invite-assistant").focus();
+      }
     }
   }
 

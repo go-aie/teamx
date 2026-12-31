@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 import { spaceURL } from "../space-context.mjs";
 import {
   documentContent, documentControls, downloadDetail, fileMetadata, fileSize,
@@ -226,6 +227,11 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     if (!visible.length) { const empty = document.createElement("p"); empty.className = "files-empty"; empty.textContent = filter ? listing.truncated ? "已返回的条目中没有匹配项，可输入相对路径定位。" : "当前目录没有匹配项，试试其他名称。" : "此目录没有可展示的文件。"; body.append(empty); }
   }
   const hasSourceMode = () => ["markdown","html"].includes(preview?.preview_kind);
+  function renderBusy() {
+    $("files-refresh").disabled = loading || !state.managed || !state.info;
+    $("files-refresh").setAttribute("aria-busy", String(loading));
+    $("files-body").setAttribute("aria-busy", String(loading));
+  }
   function render() {
     $("files-page").hidden = !opened;
     if (!opened) return;
@@ -245,8 +251,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     }
     const downloadOnly = preview?.preview_kind === "unsupported" && !!target;
     controls(sourceMode,downloadOnly ? null : target,html);
-    $("files-refresh").disabled = !state.managed || !state.info;
-    $("files-refresh").setAttribute("aria-busy",String(loading));
+    renderBusy();
     $("files-error").textContent = error; $("files-error").hidden = !error;
     const hasMetadata = preview && !["pending","failed"].includes(preview.preview_kind);
     $("files-status").textContent = loading ? "正在读取…" : hasMetadata ? fileMetadata(preview) : "";
@@ -256,7 +261,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     $("files-truncated").hidden = !listing?.truncated || !!preview;
     unbindImages();
     const body = $("files-body"), position = {top:body.scrollTop,left:body.scrollLeft}; body.replaceChildren();
-    body.setAttribute("aria-busy",String(loading)); body.setAttribute("aria-label",preview ? `文件预览：${preview.name}` : "目录内容");
+    body.setAttribute("aria-label",preview ? `文件预览：${preview.name}` : "目录内容");
     if (preview) {
       if (html && !sourceMode) {
         const frame = document.createElement("iframe");
@@ -405,21 +410,31 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       loading = false; error = errors[err.code] || err.message; render();
     }
   }
-  async function readDirectory(path, {focus = false, focusPath = null} = {}) {
+  async function readDirectory(path, {focus = false, focusPath = null, refresh = false} = {}) {
     if (!source || state.suspended || document.hidden) return;
     saveDirectory();
     const saved = directoryViews.get(path);
-    history = []; const read = begin(); preview = null; listing = null; directory = path; loading = true; error = "";
-    listScroll = saved?.scroll || 0; filter = saved?.filter || ""; focusedPath = focusPath ?? saved?.focusedPath ?? "";
-    $("files-filter").value = filter;
-    $("files-locate-path").value = path; render();
+    history = []; const read = begin(); loading = true; error = "";
+    if (refresh) renderBusy();
+    else {
+      preview = null; listing = null; directory = path;
+      listScroll = saved?.scroll || 0; filter = saved?.filter || ""; focusedPath = focusPath ?? saved?.focusedPath ?? "";
+      $("files-filter").value = filter;
+      $("files-locate-path").value = path; render();
+    }
     try {
       const q = query(path); q.set("show_hidden",String($("files-hidden").checked));
       const data = await request("/v1/workspace/files?"+q, undefined, undefined, 10000, read.signal);
       if (!read.current()) return;
-      listing = data; directory = data.path || ""; loading = false; render(); $("files-body").scrollTop = listScroll;
+      listing = data; directory = data.path || ""; loading = false; render();
+      if (!refresh) $("files-body").scrollTop = listScroll;
       if (focus) focusEntry(focusedPath);
-    } catch (err) { await failure(err,read); if (read.current()) { loading = false; render(); } }
+    } catch (err) {
+      await failure(err,read);
+      if (!read.current()) return;
+      if (!transientReadFailure(err)) listing = null;
+      loading = false; render();
+    }
   }
   async function readPreview(path, {refresh = false, fragment = "", restore = null, previous = null} = {}) {
     if ((!source && messageSeq === null) || state.suspended || document.hidden) return;
@@ -427,30 +442,40 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
     if (!preview) { saveDirectory(); listScroll = $("files-body").scrollTop; }
     closeOptions(); pathEditing = false;
     const navigating = !!previous || !!restore && !refresh;
-    const read = begin(navigating); loading = true; error = "";
-    if (!navigating) preview = {path,name:path.split("/").at(-1),preview_kind:"pending"};
-    render();
+    const read = begin(navigating || refresh); loading = true; error = "";
+    if (refresh) renderBusy();
+    else {
+      if (!navigating) preview = {path,name:path.split("/").at(-1),preview_kind:"pending"};
+      render();
+    }
     try {
       const data = await request("/v1/workspace/files/preview?"+query(path), undefined, undefined, 10000, read.signal);
       if (!read.current()) return;
       if (messageSeq !== null && data.source) source = {...data.source};
       limits = data.limits || limits;
-      if (navigating) clearResources();
+      if (navigating || refresh) clearResources();
       if (previous) remember(previous);
       if (restore && !refresh) history.pop();
       sourceMode = restore?.sourceMode ?? (refresh && sourceMode);
       preview = data; loading = false;
       render();
       if (restore) restorePosition(restore);
-      else {
+      else if (!refresh) {
         $("files-body").scrollLeft = 0;
         scrollDocument($("files-body"),fragment,showError);
-        if (!refresh) focusNavigation();
+        focusNavigation();
       }
     } catch (err) {
       await failure(err,read);
       if (!read.current()) return;
-      if (!navigating && preview) preview.preview_kind = "failed";
+      if (refresh && transientReadFailure(err)) {
+        loading = false; renderBusy(); showError(error);
+        return;
+      }
+      if (!navigating && preview) {
+        clearResources();
+        preview = {path,name:preview.name,preview_kind:"failed"};
+      }
       loading = false; render();
       if (previous) restorePosition(previous);
     }
@@ -615,7 +640,7 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       else if (event.key === "ArrowRight" && entries[index]?.dataset.kind === "directory") { event.preventDefault(); focusedPath = entries[index].dataset.path; void navigateDirectory(focusedPath); }
     });
     $("files-expand").addEventListener("click",layoutUI.toggleAuxiliaryExpanded);
-    $("files-refresh").addEventListener("click",() => messageSeq !== null && preview ? readPreview(preview.path,{refresh:true}) : source ? preview ? readPreview(preview.path,{refresh:true}) : readDirectory(directory) : readSources({choose:false}));
+    $("files-refresh").addEventListener("click",() => preview ? readPreview(preview.path,{refresh:true}) : source ? readDirectory(directory,{refresh:true}) : readSources({choose:false}));
     $("files-filter").addEventListener("input",() => { filter = $("files-filter").value; render(); });
     $("files-hidden").addEventListener("change",() => { closeOptions(); $("files-options-toggle").focus(); return readDirectory(directory); });
     $("files-source").addEventListener("change",() => {

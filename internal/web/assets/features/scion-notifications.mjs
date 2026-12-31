@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 import {randomUUID} from "../random-id.mjs";
 import {scionWorkspaceHelp,scionWorkspaceStatus,canRetryScionWorkspace} from "./scion-workspace.mjs";
 // Scion's first delivery exposes only open Issue creation, using the shared editor.
@@ -64,34 +65,42 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     $("scion-repository-search").disabled=busy || !ready;
     $("scion-repository-options").replaceChildren(...[...dir.repositories.values()].map(repo=>{
       const label=document.createElement("label"),input=document.createElement("input"),text=document.createElement("span"),name=document.createElement("span"),description=document.createElement("small");
-      label.className="gitlab-project-option";input.type="radio";input.name="scion-repository";input.value=repo.name;input.checked=s.draft.repository===repo.name;input.disabled=busy || !ready;
+      label.className="gitlab-project-option";input.type="radio";input.name="scion-repository";input.value=repo.name;input.checked=s.draft.repository===repo.name;input.disabled=busy || !ready || dir.loading;
       name.textContent=repo.name;description.textContent=repo.description;text.append(name,description);label.append(input,text);
       input.addEventListener("change",()=>{
-        if(active()!==ws || ws.repositorySource!==s || directory(ws,s)!==dir || s.busy || s.view.subscription_id)return;
+        if(input.disabled || active()!==ws || ws.repositorySource!==s || directory(ws,s)!==dir || s.busy || s.view.subscription_id)return;
         $("scion-repository").value=repo.name;$("scion-repository-picker").open=false;edit();$("scion-repository-summary").focus();
       });return label;
     }));
-    $("scion-repository-status").textContent=!ready ? "请先验证 Scion 连接。" : dir.error || (dir.loading || dir.timer ? "正在读取仓库…" : !dir.loaded ? "展开后加载可访问的仓库。" : `${dir.repositories.size ? `已加载 ${dir.repositories.size} 个匹配仓库。` : "没有匹配的仓库。"}${dir.truncated ? `列表尚未读全，${dir.next ? "可加载更多或" : "请"}输入组织/仓库前缀缩小范围。` : ""}`);
+    $("scion-repository-status").textContent=!ready ? "请先验证 Scion 连接。" : dir.error || (!dir.loaded && (dir.loading || dir.timer) ? "正在读取仓库…" : !dir.loaded ? "展开后加载可访问的仓库。" : `${dir.repositories.size ? `已加载 ${dir.repositories.size} 个匹配仓库。` : "没有匹配的仓库。"}${dir.truncated ? `列表尚未读全，${dir.next ? "可加载更多或" : "请"}输入组织/仓库前缀缩小范围。` : ""}`);
     $("scion-repository-more").hidden=!dir.next;$("scion-repository-more").disabled=busy || !ready || dir.loading || !!dir.timer;
     $("scion-repository-refresh").disabled=busy || !ready || dir.loading || !!dir.timer;
   }
   async function loadRepositories(reset=false) {
     const ws=active(),s=ws?.repositorySource;if(!s || s.busy || roomsUI.managementBusy() || s.view.subscription_id || !ws.notificationsConnected || !$("scion-repository-picker").open)return;
-    let dir=directory(ws,s);if(dir.connection?.validation?.status!=="valid")return;
-    if(reset)dir=s.directory={...dir,repositories:new Map(),loaded:false,loading:false,next:"",error:""};
-    if(dir.loading || dir.timer || dir.loaded && !dir.next)return;
+    const dir=directory(ws,s);if(dir.connection?.validation?.status!=="valid")return;
+    if(dir.loading || dir.timer || !reset && dir.loaded && !dir.next)return;
     const generation=readGeneration; searches.add(dir);
-    const token=dir.loaded ? dir.next : dir.readToken || "",epoch=state.catalog?.service_epoch,current=()=>generation===readGeneration && active()===ws && ws.repositorySource===s && directory(ws,s)===dir && state.catalog?.service_epoch===epoch && !s.view.subscription_id;
+    const token=!reset && dir.loaded ? dir.next : dir.readToken || "",epoch=state.catalog?.service_epoch,current=()=>generation===readGeneration && active()===ws && ws.repositorySource===s && directory(ws,s)===dir && state.catalog?.service_epoch===epoch && !s.view.subscription_id;
     const controller=dir.controller=new AbortController();
     dir.loading=true;dir.error="";showRepositories(ws,s,false,false);
     try {
       const page=await request("/v1/platform/scion/repositories",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:dir.connection.id,platform_version:dir.connection.version,target:s.draft.target,query:dir.query,page_token:token},undefined,35000,controller.signal);
       if(!current())return;
       if(!Array.isArray(page.repositories) || typeof page.truncated!=="boolean" || page.repositories.some(r=>typeof r.name!=="string" || typeof r.description!=="string"))throw Error("invalid repositories");
+      if(reset)dir.repositories.clear();
       for(const repo of page.repositories)dir.repositories.set(repo.name,repo);
       dir.loaded=true;dir.readToken=token;dir.next=page.next_page_token || "";dir.truncated=page.truncated;
-    }catch(error){if(current())dir.error=error.code==="conflict" ? "连接已变化，请重新读取设置后重试。" : "仓库列表读取失败，可刷新重试；已选仓库保留。";}
-    finally{dir.loading=false;dir.controller=null;searches.delete(dir);if(current())show();}
+    }catch(error){
+      if(!current())return;
+      if(!transientReadFailure(error)){dir.repositories.clear();dir.loaded=false;dir.next=dir.readToken="";}
+      dir.error=error.code==="conflict" ? "连接已变化，请重新读取设置后重试。" : "仓库列表读取失败，可刷新重试；已选仓库保留。";}
+    finally{
+      if(dir.controller===controller){
+        dir.loading=false;dir.controller=null;searches.delete(dir);
+        if(current())show();
+      }
+    }
   }
   function show() {
     const ws=active(),s=ws?.repositorySource,panel=$("notification-panel-workitems"),visible=ws?.notificationChannel==="workitems" && ws.allPlatforms?.some(p=>p.id===ws.notificationPlatformID && p.provider==="scion") && !!s && s.key===ws.notificationScope && !ws.notificationHistory;

@@ -44,6 +44,7 @@ test("Gmail missing IDs stay selected, failure never asserts deletion, and pause
  assert.match(text(ui.el("gmail-notification-filter")),/标签不可用：gone-include/);assert.match(text(ui.el("gmail-notification-filter")),/排除标签已失效，相关邮件可能被接收/);
  const original=api.hook;let finish;api.hook=(path,body)=>path.endsWith("gmail-labels") ? new Promise(resolve=>{finish=resolve;}) : original(path,body);
  await ui.el("gmail-label-refresh").emit("click");await ui.refresh();
+ assert.equal(choice(ui,"include_any","work").disabled,true);
  assert.equal(ui.el("gmail-label-refresh").disabled,true,"observation cannot reenable native loading controls");assert.equal(inputs(ui).find(input=>input.type==="search").disabled,true);
  assert.doesNotMatch(text(ui.el("gmail-notification-filter")),/标签不可用：|排除标签已失效/);
  assert.equal(ui.el("notification-polling-enabled").disabled,false);ui.el("notification-polling-enabled").checked=false;await ui.el("notification-polling-enabled").emit("change");await save(ui);

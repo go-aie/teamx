@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 import {createGmailLabelFilter,createGmailLabelRefresh,gmailLabelFilterSummary} from "./gmail-label-filter.mjs";
 // Gmail owns its fixed INBOX semantics and recovery copy. The common polling
 // editor retains writes, observation, versions and replacement fences.
@@ -25,7 +26,7 @@ export function createGmailNotificationPresentation({document,settingsUI,config,
  let releaseTime=null,currentView=view,disposed=false,loaded=false,loading=false,busy=false,requestID=0;
  async function load(){
   if(disposed || !current() || loading || busy)return;
-  const id=++requestID;loading=true;refresh.dataset.unavailable="true";refresh.disabled=true;editor.setDirectory(null,{pending:true});
+  const id=++requestID;loading=true;refresh.dataset.unavailable="true";refresh.disabled=true;editor.setDirectory(undefined,{pending:true});
   try{
    const result=await loadAccountQuery("gmail-labels");
    if(disposed || !current() || id!==requestID)return;
@@ -35,7 +36,7 @@ export function createGmailNotificationPresentation({document,settingsUI,config,
    if(disposed || !current() || id!==requestID)return;
    const code=error.code;
    const errors={reauthorization_required:"账号需要重新授权，请在平台设置中处理。",permission_denied:"Google 拒绝读取，请核对 Gmail 只读权限。",scope_required:"请核对 Gmail 只读权限。",rate_limited:"Google 限流，请稍后刷新标签。",quota_exceeded:"Google 配额受限，请稍后刷新标签。"};
-   editor.setDirectory(null,{error:(errors[code] || "标签读取失败，请重试。")+" 本次无法核验标签；已选规则保留。"});
+   editor.setDirectory(transientReadFailure(error) ? undefined : null,{error:(errors[code] || "标签读取失败，请重试。")+" 本次无法核验标签；已选规则保留。"});
   }finally{if(!disposed && current() && id===requestID){loading=false;refresh.dataset.unavailable="false";refresh.disabled=busy;filterSummary.textContent=editor.summary();}}
  }
  filterElement.addEventListener("toggle",()=>{if(filterElement.open && !loaded)void load();});refresh.addEventListener("click",()=>void load());

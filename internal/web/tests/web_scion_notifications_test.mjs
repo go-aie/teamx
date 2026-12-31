@@ -158,6 +158,8 @@ test("Scion repository candidates cannot cross searches, members or connection v
  pending[1].resolve(page("Owner/new"));await settle();pending[0].resolve(page("Owner/old"));await settle();
  assert.equal(ui.el("scion-repository-options").children[0].children[0].value,"Owner/new");
  const waiting=ui.el("scion-repository-refresh").emit("click");await settle();
+ const retained=ui.el("scion-repository-options").children[0].children[0];
+ assert.equal(retained.value,"Owner/new");assert.equal(retained.disabled,true);
  await ui.el("close-notification").emit("click");await open(ui,"member-b");pending[2].resolve(page("Owner/stale"));await waiting;await settle();
  assert.equal(ui.el("scion-repository-options").children.length,0);assert.equal(ui.el("scion-repository").value,"");
  ui.el("scion-repository-picker").open=true;void ui.el("scion-repository-picker").emit("toggle");await settle();

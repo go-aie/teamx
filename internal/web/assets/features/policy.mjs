@@ -1,3 +1,5 @@
+import { transientReadFailure } from "../read-state.mjs";
+
 // Natural-language policies, followups and their source details.
 export function createPolicy({ env, membersUI, runtime, settingsUI, conversationUI }) {
   const { document, renderMessageBody } = env;
@@ -246,41 +248,59 @@ export function createPolicy({ env, membersUI, runtime, settingsUI, conversation
     }
   }
 
-  function renderPolicyFollowups(view) {
+  function renderPolicyFollowups(view, previous) {
     if(!followupsCurrent(view))return;
-    $("policy-matters").replaceChildren(...view.matters.items.map(item => {
-      const section=document.createElement("details"); section.className="followup-record";
-      const title=document.createElement("summary"), label=document.createElement("span"), status=document.createElement("span");
-      label.textContent=`${item.kind === "object" ? "对象跟进" : item.kind === "discussion" ? "讨论跟进" : "通知待核实"}${item.target_label ? " · "+item.target_label : item.kind === "unresolved_source" ? " · 收件箱 #"+item.seq : ""}`;
-      status.className="followup-state";
-      status.textContent=item.kind === "unresolved_source" ? sourceStates[item.status] || item.status : item.all_completed === false && ["completed","archived"].includes(item.status) ? "有未完成跟进" : followupStates[item.status] || item.status;
-      status.dataset.attention=String(item.status === "waiting_user" || item.status === "unknown" || !!item.actions?.length);
-      title.append(label,status);section.append(title);
-      if(item.summary)followupParagraph(section,item.summary);
-      if(item.next)followupParagraph(section,`${item.kind === "unresolved_source" ? "核实说明" : "下一步"}：${item.next}`);
-      section.addEventListener("toggle",()=>{if(section.open && !section.followupLoaded && !section.followupLoading && followupsCurrent(view))void loadFollowupDetail(view,item,section);});
-      if(item.object_ref) { const related=document.createElement("button");related.type="button";related.className="text-button";related.textContent="查看同对象记录";related.addEventListener("click",()=>{if(followupsCurrent(view))void loadPolicyFollowups(view,"",item.object_ref);});section.append(related); }
-      for(const q of item.questions || []) { const p=document.createElement("p");p.className="followup-attention";p.textContent=`待你答复：${q.text}`;section.append(p); }
-      for(const action of item.actions || []) { const p=document.createElement("p");p.className="followup-attention";p.textContent=`执行结果待核实 · ${action.attempts} 次尝试`;section.append(p); }
-      return section;
-    }));
-    if(!view.matters.items.length)followupParagraph($("policy-matters"),"暂无跟进记录。");
+    const list=$("policy-matters");
+    const expanded=new Set(previous?.items.filter((item,i)=>item.ref && list.children[i]?.open).map(item=>item.ref));
+    if(!previous || JSON.stringify(previous.items)!==JSON.stringify(view.matters.items)) {
+      list.replaceChildren(...view.matters.items.map(item => {
+        const section=document.createElement("details"); section.className="followup-record";
+        const title=document.createElement("summary"), label=document.createElement("span"), status=document.createElement("span");
+        label.textContent=`${item.kind === "object" ? "对象跟进" : item.kind === "discussion" ? "讨论跟进" : "通知待核实"}${item.target_label ? " · "+item.target_label : item.kind === "unresolved_source" ? " · 收件箱 #"+item.seq : ""}`;
+        status.className="followup-state";
+        status.textContent=item.kind === "unresolved_source" ? sourceStates[item.status] || item.status : item.all_completed === false && ["completed","archived"].includes(item.status) ? "有未完成跟进" : followupStates[item.status] || item.status;
+        status.dataset.attention=String(item.status === "waiting_user" || item.status === "unknown" || !!item.actions?.length);
+        title.append(label,status);section.append(title);
+        if(item.summary)followupParagraph(section,item.summary);
+        if(item.next)followupParagraph(section,`${item.kind === "unresolved_source" ? "核实说明" : "下一步"}：${item.next}`);
+        section.addEventListener("toggle",()=>{if(section.open && !section.followupLoaded && !section.followupLoading && followupsCurrent(view))void loadFollowupDetail(view,item,section);});
+        if(item.object_ref) { const related=document.createElement("button");related.type="button";related.className="text-button";related.textContent="查看同对象记录";related.addEventListener("click",()=>{if(followupsCurrent(view))void loadPolicyFollowups(view,"",item.object_ref);});section.append(related); }
+        for(const q of item.questions || []) { const p=document.createElement("p");p.className="followup-attention";p.textContent=`待你答复：${q.text}`;section.append(p); }
+        for(const action of item.actions || []) { const p=document.createElement("p");p.className="followup-attention";p.textContent=`执行结果待核实 · ${action.attempts} 次尝试`;section.append(p); }
+        section.open=expanded.has(item.ref);
+        return section;
+      }));
+      if(!view.matters.items.length)followupParagraph(list,"暂无跟进记录。");
+    }
     $("policy-next").hidden=view.matters.complete;
     $("followups-all").hidden=!view.objectRef;
     $("followups-status").textContent=`${view.objectRef ? "当前对象 · " : ""}${view.matters.total} 条${$("followups-history").checked ? "" : "活跃"}记录`;
   }
 
   async function loadPolicyFollowups(view, cursor = "", objectRef = view.objectRef) {
-    if(!followupsCurrent(view))return;
-    const request=++view.followupRequest;
-    view.followupsLoading=true;view.followupsLoaded=false;view.objectRef=objectRef;
-    $("policy-matters").replaceChildren();$("policy-next").hidden=true;$("followups-status").textContent="正在读取跟进记录…";
+    if(!followupsCurrent(view) || view.followupsLoading)return;
+    const includeCompleted=$("followups-history").checked;
+    const previous=view.followupsLoaded && view.objectRef===objectRef && view.cursor===cursor &&
+      view.includeCompleted===includeCompleted ? view.matters : null;
+    const request=previous ? view.followupRequest : ++view.followupRequest;
+    view.followupsLoading=true;view.objectRef=objectRef;view.cursor=cursor;view.includeCompleted=includeCompleted;
+    if(!previous){
+      view.followupsLoaded=false;
+      $("policy-matters").replaceChildren();$("policy-next").hidden=true;$("followups-status").textContent="正在读取跟进记录…";
+    }
     for(const id of ["followups-reload","followups-all","policy-next","followups-history"])$(id).disabled=true;
     try {
-      const matters=await rpc("/v1/matters/list",{...view.member,followup:{cursor,object_ref:objectRef,include_completed:$("followups-history").checked},limit:5},view.info);
+      const matters=await rpc("/v1/matters/list",{...view.member,followup:{cursor,object_ref:objectRef,include_completed:includeCompleted},limit:5},view.info);
       if(!followupsCurrent(view,request))return;
-      view.matters=matters;view.followupsLoaded=true;renderPolicyFollowups(view);
-    } catch(error) { if(followupsCurrent(view,request))$("followups-status").textContent=`读取失败：${error.message}。可刷新记录重试。`; }
+      view.matters=matters;view.followupsLoaded=true;renderPolicyFollowups(view,previous);
+    } catch(error) {
+      if(!followupsCurrent(view,request))return;
+      if(previous && !transientReadFailure(error)) {
+        view.followupsLoaded=false;view.matters=null;
+        $("policy-matters").replaceChildren();$("policy-next").hidden=true;
+      }
+      $("followups-status").textContent=`读取失败：${error.message}。可刷新记录重试。`;
+    }
     finally { if(followupsCurrent(view,request)){view.followupsLoading=false;for(const id of ["followups-reload","followups-all","policy-next","followups-history"])$(id).disabled=false;} }
   }
 
@@ -365,7 +385,7 @@ export function createPolicy({ env, membersUI, runtime, settingsUI, conversation
       if(!view.followupsLoaded && !view.followupsLoading)void loadPolicyFollowups(view);
     });
 
-    $("followups-reload").addEventListener("click",()=>{if(policyView)void loadPolicyFollowups(policyView);});
+    $("followups-reload").addEventListener("click",()=>{if(policyView)void loadPolicyFollowups(policyView,policyView.cursor);});
 
     $("followups-history").addEventListener("change",()=>{if(policyView)void loadPolicyFollowups(policyView);});
 

@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 // Lark notification form, chat directory and view lifecycle.
 export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, settingsUI, connectionsUI, onboardingUI, notificationsUI}) {
   const {document, Option, setTimeout, clearTimeout, request} = env;
@@ -95,7 +96,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     if(!query)chats.sort((a,b)=>(a.name || a.chat_id).localeCompare(b.name || b.chat_id,"zh-CN"));
     larkChatElement(kind,"options").replaceChildren(...chats.map(chat=>{
       const label=document.createElement("label"),input=document.createElement("input"),text=document.createElement("span");
-      label.className="lark-chat-option";input.type="checkbox";input.value=chat.chat_id;input.checked=ids.includes(chat.chat_id);input.disabled=blocked || !input.checked && larkChatIDs().length>=32;
+      label.className="lark-chat-option";input.type="checkbox";input.value=chat.chat_id;input.checked=ids.includes(chat.chat_id);input.disabled=blocked || dir.loading || !input.checked && larkChatIDs().length>=32;
       text.textContent=larkChatLabel(chat,chat.chat_id);label.title=chat.chat_id;
       label.append(input,text);input.addEventListener("change",()=>{
         if(ws!==workspaceUI.workspaceView || ws.rangeChatDirectories?.[kind]!==dir || $("lark-fields").disabled || input.disabled)return;
@@ -108,7 +109,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       if(w.code==="permission_denied")return `${name}搜索权限不足，请补充授权；也可清空关键词浏览会话列表`;
       return `${name}搜索暂不可用，可重试`;
     }).join("；");
-    const summary=dir.loading ? (query ? "正在搜索…" : `正在加载…已有 ${chats.length} 个结果`) : !dir.loaded ? (query ? "等待搜索…" : `输入${kind==="private" ? "联系人姓名" : "群名"}可远程搜索。`) : query ? `已找到 ${chats.length} 个结果${dir.hasMore ? "，可加载更多" : ""}${!chats.length ? (dir.warnings.length ? " · 当前未返回匹配会话" : " · 无匹配会话") : ""}` : `已加载 ${chats.length} 个结果${dir.hasMore ? "，可加载更多或输入名称搜索" : ""}${!chats.length ? " · 暂无会话" : ""}`;
+    const summary=dir.loading && !dir.loaded ? (query ? "正在搜索…" : `正在加载…已有 ${chats.length} 个结果`) : !dir.loaded ? (query ? "等待搜索…" : `输入${kind==="private" ? "联系人姓名" : "群名"}可远程搜索。`) : query ? `已找到 ${chats.length} 个结果${dir.hasMore ? "，可加载更多" : ""}${!chats.length ? (dir.warnings.length ? " · 当前未返回匹配会话" : " · 无匹配会话") : ""}` : `已加载 ${chats.length} 个结果${dir.hasMore ? "，可加载更多或输入名称搜索" : ""}${!chats.length ? " · 暂无会话" : ""}`;
     larkChatElement(kind,"picker-status").textContent=!ready ? "请先选择并验证飞书连接。" : dir.error || `${summary}${warningText ? `；${warningText}` : ""}`;
     larkChatElement(kind,"more").hidden=!dir.hasMore;larkChatElement(kind,"more").disabled=blocked || dir.loading || dir.chats.size>=10000 || dir.pages>=100;
     larkChatElement(kind,"refresh").textContent=query ? "重新搜索" : "刷新列表";
@@ -133,16 +134,17 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     if(disposed)return;
     const ws=workspaceUI.workspaceView,epoch=state.catalog?.service_epoch,connection=ws?.larkPlatforms?.find(x=>x.id===$("lark-connection").value);
     if(!ws || !epoch || connection?.validation?.status!=="valid" || $("lark-fields").disabled || disposed || !larkChatPickerActive(kind))return;
-    let dir=larkChatDirectory(ws,connection,kind);
+    const dir=larkChatDirectory(ws,connection,kind);
     if(dir.loading || !reset && dir.loaded && !dir.hasMore)return;
-    if(reset)dir=resetLarkChatSearch(ws,kind,dir,dir.query);
+    const token=reset ? "" : dir.token;
     if([...dir.query].length>50){dir.error="搜索名称最多 50 个字符。";renderRangeMessages();return;}
     clearTimeout(dir.timer);dir.timer=null;dir.controller=new AbortController();
     dir.loading=true;dir.error="";renderRangeMessages();
     try{
-      const page=await request("/v1/platform/lark/chats",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:connection.id,platform_version:connection.version,page_token:dir.token,query:dir.query,type:dir.type},undefined,40000,dir.controller.signal);
+      const page=await request("/v1/platform/lark/chats",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:connection.id,platform_version:connection.version,page_token:token,query:dir.query,type:dir.type},undefined,40000,dir.controller.signal);
       if(ws!==workspaceUI.workspaceView || epoch!==state.catalog?.service_epoch || ws.rangeChatDirectories?.[kind]!==dir || disposed || !larkChatPickerActive(kind))return;
-      if(!Array.isArray(page.chats) || typeof page.has_more!=="boolean" || page.has_more && (!page.page_token || page.page_token===dir.token))throw Error("invalid page");
+      if(!Array.isArray(page.chats) || typeof page.has_more!=="boolean" || page.has_more && (!page.page_token || page.page_token===token))throw Error("invalid page");
+      if(reset)clearResults(dir,kind);
       for(const chat of page.chats){
         const mode=chat.chat_mode || chat.mode;
         if(kind==="private" ? mode!=="p2p" : !["group","topic"].includes(mode))continue;
@@ -153,6 +155,7 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
       if(dir.hasMore && (dir.chats.size>=10000 || dir.pages>=100))dir.error="已达会话列表加载上限，请输入更完整的名称搜索。";
     }catch(e){
       if(!disposed && ws===workspaceUI.workspaceView && ws.rangeChatDirectories?.[kind]===dir && !dir.controller.signal.aborted){
+        if(!transientReadFailure(e))clearResults(dir,kind);
         const errors={conflict:"连接已变化，请刷新通知设置并核对连接。",identity_mismatch:"飞书登录账号已变化，请重新验证连接后刷新会话列表。",permission_denied:"读取会话的权限不足，请检查授权并重新验证连接。",credential:"飞书连接未验证或登录已失效，请重新验证连接。",cursor_expired:"会话列表已变化，请刷新会话列表后继续选择。"};
         dir.error=errors[e.code] || "会话列表读取失败，已选会话保留；可刷新列表重试。";
       }
@@ -162,11 +165,19 @@ export function createLarkNotifications({env, runtime, workspaceUI, roomsUI, set
     }
   }
 
+  function clearResults(dir,kind) {
+    // Retain only selected labels across queries and refreshed pages.
+    const selected=new Set(larkChatIDs(kind));
+    dir.chats=new Map();
+    dir.known=new Map([...dir.known].filter(([id])=>selected.has(id)));
+    dir.warnings=[];dir.pages=0;dir.loaded=dir.hasMore=false;dir.token="";
+  }
+
   function resetLarkChatSearch(ws,kind,dir,query) {
     clearTimeout(dir.timer);dir.controller?.abort();
-    // Retain only selected labels across queries; result caches stay bounded.
-    const known=new Map([...dir.known].filter(([id])=>larkChatIDs(kind).includes(id)));
-    return ws.rangeChatDirectories[kind]={key:dir.key,query,type:dir.type,known,chats:new Map(),labels:dir.labels,loaded:false,loading:false,hasMore:false,token:"",error:"",pages:0,warnings:[]};
+    const next={key:dir.key,query,type:dir.type,known:dir.known,labels:dir.labels,loading:false,error:""};
+    clearResults(next,kind);
+    return ws.rangeChatDirectories[kind]=next;
   }
 
   function queueLarkChatSearch(kind,composing=false,delay=300) {

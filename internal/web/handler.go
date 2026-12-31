@@ -17,7 +17,7 @@ func ShareAsset(path string) bool {
 		"/ui/styles/theme.css", "/ui/styles/base.css", "/ui/styles/controls.css",
 		"/ui/styles/conversation.css", "/ui/styles/responsive.css", "/ui/styles/browser.css",
 		"/ui/styles/conversation-reader.css", "/ui/features/conversation-reader.mjs",
-		"/ui/tooltips.mjs", "/ui/features/document-reader.mjs",
+		"/ui/tooltips.mjs", "/ui/read-state.mjs", "/ui/features/document-reader.mjs",
 		"/ui/features/message-row.mjs", "/ui/avatars.mjs", "/ui/icons.mjs", "/ui/time.mjs",
 		"/ui/vendor/temporal.mjs", "/ui/vendor/jsbi.mjs", "/ui/markdown.mjs", "/ui/vendor/marked.mjs",
 		"/ui/client.mjs", "/ui/attachment-drafts.mjs", "/ui/random-id.mjs",

@@ -7,6 +7,16 @@ import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
 import { fillModelParameters, readModelParameters, syncModelProtocol, modelDraftFields, snapshotModelFields, restoreModelFields, setModelKeyVisible, bindModelKeyField, modelAddress } from "./model-form.mjs";
 const $ = id => document.getElementById(id);
+// Restore only header geometry within this history entry. Forms and actions
+// stay hidden until the current session has been checked.
+function accessLayout(layout) {
+  $("access-header").setAttribute("data-layout", layout);
+  if (globalThis.history && history.state?.accessLayout !== layout) {
+    try { history.replaceState({...history.state, accessLayout:layout}, ""); } catch { /* Optional layout hint. */ }
+  }
+}
+if (globalThis.history?.state?.accessLayout) accessLayout(history.state.accessLayout);
+
 function returnToApp(path = spaceURL("/")) {
   const hash=location.hash || "";
   location.replace(path + (hash.startsWith("#platform-connection=") || hash==="#platform-settings" || parseRoomLink(hash) || parseCollaborationLink(hash) ? hash : ""));
@@ -202,6 +212,7 @@ function resumedPersonalLogin() {
   } catch { return false; }
 }
 async function personalSpace(enter) {
+  accessLayout("personal");
   if (enteringSpace) return;
   enteringSpace = true;
   $("login").hidden = true; $("logout").hidden = false; $("model").hidden = true;
@@ -258,6 +269,7 @@ async function showSession() {
       await personalSpace(enter);
       return;
     }
+    accessLayout("setup");
     operator=session.operator;
     await mountSpacePicker({switchOnlyIn:$("access-header")});
     mountSpaceReset();
@@ -269,6 +281,7 @@ async function showSession() {
     if (generation !== setupRead) return;
     if (error.status === 503 && temporaryAuthentication(error.code) || !error.status) { feedback(authenticationMessage); return; }
     if (error.status !== 401 && requestID) { showSetupProgress("unknown"); void poll(); return; }
+    accessLayout("login");
     document.title = "TeamX · 登录";
     const entering = $("login").hidden || $("login-form").hidden;
     $("space-menu")?.hidePopover();

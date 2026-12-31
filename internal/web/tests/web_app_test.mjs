@@ -3566,6 +3566,9 @@ test("R5 management navigates native followups, human evidence, receipts and sou
  const row=ui.el("policy-matters").children[0];assert.match(elementText(row.children[0]),/等待后续/);
  await expandDisclosure(row);
  const detail=row.followupPanel;
+ await ui.el("followups-reload").emit("click");await settle();
+ assert.equal(ui.el("policy-matters").children[0].open,true);
+ assert.equal(ui.el("policy-matters").children[0].followupPanel,detail);
  const progress=detail.children[0];
  assert.match(elementText(progress),/处理进展/);assert.match(elementText(progress),/用户 tester #6：这次选 A/);assert.match(elementText(progress),/已落实/);assert.match(elementText(progress),/发表评论 · 已成功 · 1 次尝试/);
  assert.doesNotMatch(elementText(progress),/reply-1/);
@@ -4073,6 +4076,8 @@ test("GitLab project picker discards late search, connection and room responses"
   assert.equal(ui.el("gitlab-project-options").children[0].children[0].value,"new/project");
   api.projectPage=()=>new Promise(resolve=>{finish=resolve;});
   const pending=ui.el("gitlab-project-refresh").emit("click");await settle();const previous=finish;
+  const retained=ui.el("gitlab-project-options").children[0].children[0];
+  assert.equal(retained.value,"new/project");assert.equal(retained.disabled,true);
   api.projectPage=()=>({projects:[project("other/project")],next_page:0});
   await openNotification(ui,"gitlab","b".repeat(32));await expandDisclosure(ui.el("gitlab-project-picker"));await settle();
   previous({projects:[project("stale/project")],next_page:2});await pending;
@@ -5784,7 +5789,7 @@ test("assistant rooms confirm destination, bind removal to the live member and d
   const members = [{agent_id:"first",membership_id:"original",runner:{profile:"runtime"},status:"idle"}];
   api.hook = (path,data) => {
     if (path === "/v1/member/list") return {members:structuredClone(members)};
-    if (path === "/v1/rooms/assistants") return [{name:"Bob",destination:"Mac · Codex · OpenAI",source,remote:true}];
+    if (path === "/v1/rooms/assistants") return [{name:"Bob",destination:"Mac · Codex · OpenAI",source:{...source},remote:true}];
     if (path === "/v1/rooms/members") {
       assert.equal(data.service_epoch,group.service.service_epoch);
       assert.equal(data.roster_version,group.roster_version++);
@@ -5803,7 +5808,23 @@ test("assistant rooms confirm destination, bind removal to the live member and d
   await ui.el("toggle-add").emit("click");
   assert.ok(ui.el("invite-submit").disabled);
   ui.el("invite-assistant").value = "0";await ui.el("invite-assistant").emit("change");
-  assert.match(ui.el("invite-destination").textContent,/加入后.*Mac.*OpenAI.*文本/);
+  const destination=ui.el("invite-destination").textContent;
+  assert.match(destination,/加入后.*Mac.*OpenAI.*文本/);
+  const original=api.hook;
+  let release;
+  api.hook=(path,data)=>path==="/v1/rooms/assistants" ? new Promise(resolve=>release=()=>resolve(original(path,data))) : original(path,data);
+  const refresh=ui.el("invite-refresh").emit("click");await settle();
+  assert.equal(ui.el("invite-destination").textContent,destination);
+  assert.ok(ui.el("invite-submit").disabled);
+  release();await refresh;api.hook=original;
+  assert.equal(ui.el("invite-assistant").value,"0");
+  assert.equal(ui.el("invite-submit").disabled,false);
+  source.revision="changed";
+  await ui.el("invite-refresh").emit("click");
+  assert.equal(ui.el("invite-assistant").value,"");
+  assert.equal(ui.el("invite-destination").textContent,"");
+  assert.ok(ui.el("invite-submit").disabled);
+  ui.el("invite-assistant").value="0";await ui.el("invite-assistant").emit("change");
   await ui.el("invite-form").emit("submit");await settle();
   assert.equal(members.length,2);
   await ui.el("members").children[1].querySelector(".member-summary").emit("click");

@@ -6,7 +6,7 @@ import { sameService } from "../client.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { renderAvatar } from "../avatars.mjs";
 import { createNavigationIcon } from "../icons.mjs";
-import { beginRead } from "../read-state.mjs";
+import { beginRead, transientReadFailure } from "../read-state.mjs";
 
 // Member notification subscriptions, targets and configuration views.
 export function createNotifications({ env, membersUI, workspaceUI, runtime, roomsUI, settingsUI, connectionsUI, onboardingUI, layoutUI, repositoryUI, sourceUI, profileUI }) {
@@ -403,7 +403,8 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
     panel.hidden=roomsUI.isDirect(); if(!ws || !panel.open)return;
     const view=ws.sharedInbox;
     $("shared-inbox-save").disabled=!!ws.sharedInboxBusy || !view || !state.catalogConnected;
-    $("shared-inbox-feedback").textContent=ws.sharedInboxError || (ws.sharedInboxBusy ? "正在处理…" : "");
+    $("shared-inbox-refresh").disabled=!!ws.sharedInboxBusy;
+    $("shared-inbox-feedback").textContent=ws.sharedInboxError || (ws.sharedInboxBusy && (!view || ws.sharedInboxBusy==="saving") ? "正在处理…" : "");
     const selected=ws.sharedDraftMembers || new Set((view?.grants || []).filter(g=>["active","joining"].includes(g.status)).map(g=>g.membership_id));
     ws.sharedDraftMembers=selected;
     $("shared-inbox-members").replaceChildren(...state.members.map(member=>{
@@ -421,14 +422,18 @@ export function createNotifications({ env, membersUI, workspaceUI, runtime, room
   }
   async function loadSharedInbox(save=false) {
     const ws=workspaceUI.workspaceView;if(!ws || ws.sharedInboxBusy)return;
-    const epoch=state.catalog?.service_epoch,room={...ws.room};ws.sharedInboxBusy=true;ws.sharedInboxError="";renderSharedInbox();
+    const epoch=state.catalog?.service_epoch,room={...ws.room};ws.sharedInboxBusy=save ? "saving" : "reading";ws.sharedInboxError="";renderSharedInbox();
     const current=()=>ws===workspaceUI.workspaceView && epoch===state.catalog?.service_epoch;
     try {
       const query=new URLSearchParams({service_epoch:epoch,caller_id:ws.operator,...room});
       const body=save ? {service_epoch:epoch,caller:{kind:"human",id:ws.operator},...room,version:ws.sharedInbox?.version || 0,members:state.members.filter(m=>ws.sharedDraftMembers?.has(m.membership_id)).map(m=>({...room,agent_id:m.agent_id,membership_id:m.membership_id}))} : undefined;
       const view=await request(save ? "/v1/rooms/shared-inbox" : `/v1/rooms/shared-inbox?${query}`,body);
       if(current()){ws.sharedInbox=view;ws.sharedDraftMembers=new Set(view.grants.filter(g=>["active","joining"].includes(g.status)).map(g=>g.membership_id));}
-    }catch(error){if(current())ws.sharedInboxError=error.code==="conflict" ? "接收设置已变化，请刷新后重试。" : error.code==="busy" ? "有读页正在等待确认，请结清后刷新。" : "共享收件箱暂不可用，请刷新重试。";}
+    }catch(error){
+      if(!current())return;
+      if(!save && !transientReadFailure(error))ws.sharedInbox=ws.sharedDraftMembers=null;
+      ws.sharedInboxError=error.code==="conflict" ? "接收设置已变化，请刷新后重试。" : error.code==="busy" ? "有读页正在等待确认，请结清后刷新。" : "共享收件箱暂不可用，请刷新重试。";
+    }
     finally{if(current()){ws.sharedInboxBusy=false;renderSharedInbox();}}
   }
   function mount() {

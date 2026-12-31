@@ -1,11 +1,16 @@
 :root { --icon-size:40px; --text-secondary:var(--text); --line-strong:var(--field-border); }
-/* Wait for the session check before choosing the login or directory header. */
-main:has(#login-form[hidden]):has(#directory[hidden]) header { display:none; }
-main:has(#directory:not([hidden])) { max-width:800px; margin:2vh auto; }
-header:has(#logout:not([hidden])),#create,li,.actions { display:flex; align-items:center; gap:12px; }
-header:has(#logout:not([hidden])) { margin-bottom:36px; }
-header:has(#logout:not([hidden])) .brand { flex-direction:row; gap:10px; margin:0; font-size:21px; }
-header:has(#logout:not([hidden])) .brand-mark { width:30px; }
+/* Reserve the logout and refresh buttons' height during the session check. */
+main[data-layout="directory"] { max-width:800px; margin:2vh auto; }
+main[data-layout="directory"] header,#create,li,.actions { display:flex; align-items:center; gap:12px; }
+main[data-layout="directory"] header { min-height:44px; margin-bottom:36px; }
+main[data-layout="directory"] .brand { flex-direction:row; gap:10px; margin:0; font-size:21px; }
+main[data-layout="directory"] .brand-mark { width:30px; }
+.list-toolbar { min-height:var(--icon-size); }
+main:not([data-layout]) header,
+main:not([data-layout="directory"]) #title,
+#login-form:not([hidden]) ~ .list-toolbar,
+main:has(#directory[hidden]) #refresh,
+main:has(#directory:not([hidden])) #loading { display:none; }
 #directory,dialog { --control-height:42px; --primary-height:42px; --font-body:14px; }
 .confirmation-dialog {
   --font-title:20px;
@@ -35,7 +40,7 @@ dialog p { margin:8px 0 16px; font-size:14px; text-wrap:balance; }
 #copy-feedback { margin-right:auto; font-size:14px; color:var(--danger); }
 @media(max-width:640px) {
   body { padding:20px 16px; }
-  header:has(#logout:not([hidden])) { margin-bottom:22px; }
+  main[data-layout="directory"] header { margin-bottom:22px; }
   li { display:block; padding-bottom:10px; }
   li .actions { margin-top:8px; }
   #name { font-size:16px; }

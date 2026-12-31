@@ -165,7 +165,30 @@ async function check(width, height, preview) {
 
   assert.deepEqual(await page.evaluate(() => reader.boundary), bound.boundary);
   if (preview) {
-    await activate(button("刷新预览"));
+    const refresh = button("刷新预览");
+    await timeline.evaluate(el => el.scrollTop = 0);
+    const first = await row(1).boundingBox();
+    await page.evaluate(() => { window.pause = true; });
+    await activate(refresh);
+    assert.ok(await refresh.isDisabled());
+    assert.equal(await page.evaluate(() => reader.boundary), undefined);
+    assert.deepEqual(await row(1).boundingBox(), first);
+    await page.evaluate(() => { window.pause = false; release(); });
+    await page.waitForFunction(() => !document.querySelector("#share-refresh").disabled);
+    assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [{}, {around:1, through:24, ...bound}]);
+    assert.deepEqual(await row(1).boundingBox(), first);
+    await page.evaluate(() => { window.failure = 503; });
+    await activate(refresh);
+    await page.getByText(/刷新失败/).waitFor();
+    assert.equal(await page.evaluate(() => reader.boundary), undefined);
+    assert.ok(await row(1).isVisible());
+    await page.evaluate(() => { window.failure = 0; });
+    await activate(refresh);
+    await page.getByText(/刷新失败/).waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => reader.boundary), bound.boundary);
+
+    await page.evaluate(() => reader.load());
+    await activate(refresh);
     await row(24).waitFor();
     await activate(button("回到开头"));
     await row(1).waitFor();
@@ -204,8 +227,16 @@ async function check(width, height, preview) {
   assert.match(await page.locator("main").innerText(), /此分享已不可用，请联系分享者。/);
   assert.doesNotMatch(await page.locator("main").innerHTML(), /架构讨论|分享者：|讨论记录|第一步|2027/);
   assert.equal(await page.evaluate(() => reader.boundary), undefined);
-  await page.evaluate(preview => window.failure = preview ? 409 : 401, preview);
-  await activate(button("重试"));
+  const retry = button("重试");
+  const error = page.getByRole("heading", {name:"此分享已不可用，请联系分享者。"});
+  const errorBox = await error.boundingBox(), retryBox = await retry.boundingBox();
+  await page.evaluate(preview => { window.pause = true; window.failure = preview ? 409 : 401; }, preview);
+  await activate(retry);
+  assert.deepEqual(await error.boundingBox(), errorBox);
+  assert.deepEqual(await retry.boundingBox(), retryBox);
+  assert.ok(await retry.isDisabled());
+  await page.evaluate(() => { window.pause = false; release(); });
+  assert.ok(await retry.isEnabled());
   assert.match(await page.locator("main").innerText(), preview ? /预览已失效/ : /重新登录/);
   await page.evaluate(() => window.failure = 503);
   await activate(button("重试"));
@@ -230,6 +261,7 @@ async function check(width, height, preview) {
 
 try {
   await check(1440, 900, false);
+  await check(1440, 900, true);
   await check(390, 844, true);
   await check(390, 844, false);
   await check(320, 680, false);

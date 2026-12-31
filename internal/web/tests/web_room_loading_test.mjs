@@ -218,14 +218,22 @@ test("a verified empty catalog leaves the loading state and permits creating a c
 });
 
 test("a failed initial read keeps the placeholder and supports an explicit read-only retry", async () => {
-  const api = roomFixture(); let fail = true, view;
-  api.roomHook = path => { if (fail && path === "/v1/ui") throw Error("offline"); };
+  const api = roomFixture(); let view;
+  api.roomHook = path => { if (path === "/v1/ui") throw Error("offline"); };
   await assert.rejects(launch(api, new Map(), {beforeStart:ui=>{ view = ui; }}), /暂时无法同步/);
   assert.equal(view.el("workspace").inert, true);
   assert.equal(view.el("app-loading").hidden, false);
   assert.equal(view.el("app-loading-retry").hidden, false);
   assert.match(view.el("app-loading-status").textContent, /暂时无法加载会话/);
-  fail = false;
+  let retry;
+  api.roomHook = path => { if (path === "/v1/ui") return new Promise((_,reject)=>{retry=reject;}); };
+  await view.el("app-loading-retry").emit("click"); await settle();
+  assert.equal(view.el("app-loading-retry").hidden, false);
+  assert.equal(view.el("app-loading-retry").disabled, true);
+  assert.match(view.el("app-loading-status").textContent, /暂时无法加载会话/);
+  retry(Error("offline")); await settle();
+  assert.equal(view.el("app-loading-retry").disabled, false);
+  api.roomHook = undefined;
   await view.el("app-loading-retry").emit("click"); await settle();
   assert.equal(view.el("app-loading").hidden, true);
   assert.equal(view.el("workspace").inert, false);

@@ -434,6 +434,7 @@ test("Lark dropdown limits selection and discards a late result after connection
  assert.equal(chatChoice(ui,"oc_fixture").disabled,true);
  await ui.el("lark-groups-chat-selected").children[0].emit("click");assert.equal(chatChoice(ui,"oc_fixture").disabled,false);
  const refreshing=ui.el("lark-groups-chat-refresh").emit("click");await settle();
+ assert.equal(chatChoice(ui,"oc_fixture").disabled,true);
  ui.el("lark-connection").value="";await ui.el("lark-connection").emit("change");
  finish({chats:api.chats,has_more:false,page_token:""});await refreshing;
  assert.equal(ui.el("lark-groups-chat-options").children.length,0);assert.equal(ui.el("lark-groups-chat-selected").children.length,0);

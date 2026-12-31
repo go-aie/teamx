@@ -7,6 +7,8 @@ const login = byId("login-form"), directory = byId("directory"), users = byId("u
 const logout = byId("logout"), refresh = byId("refresh"), receipt = byId("receipt");
 const feedback = byId("feedback"), secret = byId("secret");
 const copy = byId("copy"), copyFeedback = byId("copy-feedback");
+const main = document.querySelector("main");
+if (history.state?.adminLayout) main.dataset.layout = history.state.adminLayout;
 const confirmAction = createConfirmation(document);
 refresh.append(createRefreshIcon(document));
 copy.append(createCopyIcon(document));
@@ -129,7 +131,6 @@ function message(error, path, input) {
 
 // Never replay a mutation if its response or the following list refresh is lost.
 async function run(path, input) {
-  const main = document.querySelector("main");
   if (main.inert) return;
   main.inert = true;
   feedback.textContent = "";
@@ -161,6 +162,10 @@ async function run(path, input) {
     feedback.dataset.state = "error";
     feedback.textContent = message(error, path, input);
   } finally {
+    main.dataset.layout = login.hidden ? "directory" : "login";
+    if (history.state?.adminLayout !== main.dataset.layout) {
+      try { history.replaceState({...history.state, adminLayout:main.dataset.layout}, ""); } catch { /* Optional layout hint. */ }
+    }
     main.inert = false;
     if (!login.hidden) byId("token").focus();
     refresh.setAttribute("aria-busy", "false");

@@ -1,3 +1,4 @@
+import { transientReadFailure } from "../read-state.mjs";
 // GitLab owns its combined configuration form; events and todos keep their
 // independent saved states, progress, errors and pending application receipts.
 export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, settingsUI, onboardingUI, notificationsUI, connectionsUI}) {
@@ -78,7 +79,7 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
   const searches = new Set();
   function stop() {
     readGeneration++;
-    for (const dir of searches) { clearTimeout(dir.timer); dir.controller?.abort(); dir.timer=null; dir.loading=false; }
+    for (const dir of searches) { clearTimeout(dir.timer); dir.controller?.abort(); dir.controller=null; dir.timer=null; dir.loading=false; }
     searches.clear();
     $("gitlab-project-picker").open=false;
   }
@@ -106,15 +107,15 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
     $("gitlab-project-search").disabled=!ready || busy;
     $("gitlab-project-options").replaceChildren(...[...dir.projects.values()].map(project=>{
       const label=document.createElement("label"),input=document.createElement("input"),text=document.createElement("span"),name=document.createElement("span"),path=document.createElement("small");
-      label.className="gitlab-project-option";input.type="radio";input.name="gitlab-project";input.value=project.path_with_namespace;input.checked=selected===input.value;input.disabled=!ready || busy;
+      label.className="gitlab-project-option";input.type="radio";input.name="gitlab-project";input.value=project.path_with_namespace;input.checked=selected===input.value;input.disabled=!ready || busy || dir.loading;
       name.textContent=project.name;path.textContent=project.path_with_namespace;text.append(name,path);label.append(input,text);
       input.addEventListener("change",()=>{
-        if(ws!==workspaceUI.workspaceView || gitlabProjectDirectory(ws)!==dir || gitlabSettingsBusy(ws))return;
+        if(input.disabled || ws!==workspaceUI.workspaceView || gitlabProjectDirectory(ws)!==dir || gitlabSettingsBusy(ws))return;
         ws.gitlabDraft.events.project=project.path_with_namespace;
         $("gitlab-project-picker").open=false;editGitLabConfig();$("gitlab-project-summary").focus();
       });return label;
     }));
-    $("gitlab-project-status").textContent=!ready ? "请先选择并验证 GitLab 连接。" : dir.error || (dir.loading || dir.timer ? "正在搜索项目…" : !dir.loaded ? "展开后加载可访问的项目。" : !dir.projects.size ? "没有匹配的项目，请更换关键词。" : `已加载 ${dir.projects.size} 个项目${dir.nextPage ? " · 可加载更多" : ""}`);
+    $("gitlab-project-status").textContent=!ready ? "请先选择并验证 GitLab 连接。" : dir.error || (!dir.loaded && (dir.loading || dir.timer) ? "正在搜索项目…" : !dir.loaded ? "展开后加载可访问的项目。" : !dir.projects.size ? "没有匹配的项目，请更换关键词。" : `已加载 ${dir.projects.size} 个项目${dir.nextPage ? " · 可加载更多" : ""}`);
     $("gitlab-project-more").hidden=!dir.nextPage;
     $("gitlab-project-more").disabled=!ready || busy || dir.loading || !!dir.timer;
     $("gitlab-project-refresh").disabled=!ready || busy || dir.loading || !!dir.timer;
@@ -123,13 +124,9 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
   async function loadGitLabProjects(reset=false) {
     const ws=workspaceUI.workspaceView,epoch=state.catalog?.service_epoch,connection=ws && todoPlatform(ws);
     if(!ws?.gitlabDraft || !epoch || !todoVerified(connection) || gitlabSettingsBusy(ws) || !$("gitlab-project-picker").open)return;
-    let dir=gitlabProjectDirectory(ws);
-    if(reset){
-      clearTimeout(dir.timer);dir.controller?.abort();searches.delete(dir);
-      dir=ws.gitlabProjectDirectory={...dir,projects:new Map(),loaded:false,loading:false,nextPage:0,error:"",timer:null};
-    }
-    if(dir.loading || dir.timer || dir.loaded && !dir.nextPage)return;
-    const number=dir.loaded ? dir.nextPage : 1;
+    const dir=gitlabProjectDirectory(ws);
+    if(dir.loading || dir.timer || !reset && dir.loaded && !dir.nextPage)return;
+    const number=!reset && dir.loaded ? dir.nextPage : 1;
     const generation=readGeneration,controller=dir.controller=new AbortController();
     searches.add(dir);
     const current=()=>!disposed && generation===readGeneration && ws===workspaceUI.workspaceView && epoch===state.catalog?.service_epoch && ws.gitlabProjectDirectory===dir;
@@ -138,15 +135,19 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
       const page=await request("/v1/platform/gitlab/projects",{service_epoch:epoch,...ws.room,caller:{kind:"human",id:ws.operator},platform_id:connection.id,platform_version:connection.version,search:dir.search,page:number},undefined,45000,controller.signal);
       if(!current())return;
       if(!Array.isArray(page.projects) || !Number.isInteger(page.next_page) || page.next_page!==0 && page.next_page<=number || page.projects.some(p=>!Number.isSafeInteger(p.id) || p.id<=0 || typeof p.name!=="string" || typeof p.path_with_namespace!=="string"))throw Error("invalid page");
+      if(reset)dir.projects.clear();
       for(const project of page.projects)dir.projects.set(project.id,project);
       dir.loaded=true;dir.nextPage=page.next_page;
     }catch(e){
       if(current()){
+        if(!transientReadFailure(e)){dir.projects.clear();dir.nextPage=0;dir.loaded=false;}
         dir.error=e.code==="conflict" ? "连接已变化，请刷新通知设置后重试。" : e.code==="credential" ? "连接已失效，请重新验证后重试。" : "项目列表读取失败，可刷新列表重试；已选项目保留。";
       }
     }finally{
-      dir.loading=false;dir.controller=null;searches.delete(dir);
-      if(current())renderGitLabProjectPicker(ws);
+      if(dir.controller===controller){
+        dir.loading=false;dir.controller=null;searches.delete(dir);
+        if(current())renderGitLabProjectPicker(ws);
+      }
     }
   }
 
@@ -407,7 +408,14 @@ export function createGitLabNotifications({env, runtime, workspaceUI, roomsUI, s
   function mount() {
     $("gitlab-project-summary").addEventListener("click",event=>{if(!todoVerified(workspaceUI.workspaceView && todoPlatform(workspaceUI.workspaceView)) || gitlabSettingsBusy(workspaceUI.workspaceView))event.preventDefault();});
 
-    $("gitlab-project-picker").addEventListener("toggle",()=>{if(!$("gitlab-project-picker").open)stop();else if(workspaceUI.workspaceView?.gitlabDraft && !gitlabProjectDirectory(workspaceUI.workspaceView).loaded)void loadGitLabProjects();});
+    $("gitlab-project-picker").addEventListener("toggle",()=>{
+      const ws=workspaceUI.workspaceView;
+      if(!$("gitlab-project-picker").open)stop();
+      else if(ws?.gitlabDraft){
+        if(gitlabProjectDirectory(ws).loaded)renderGitLabProjectPicker(ws);
+        else void loadGitLabProjects();
+      }
+    });
 
     $("gitlab-project-search").addEventListener("input",()=>{
       const ws=workspaceUI.workspaceView;if(!ws?.gitlabDraft)return;

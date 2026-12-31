@@ -63,6 +63,11 @@ export function createConversationSharing({env, runtime, roomsUI}) {
       preview:true, readFile:selection.read, navigationChanged:runtime.navigationChanged,
       read:(query, signal) => post("preview", {...options(), ...query}, signal),
       changed:snapshot => {
+        $("share-files").inert = !!snapshot?.stale;
+        if (snapshot?.stale) {
+          $("share-apply").disabled = true;
+          return;
+        }
         if (snapshot) title(action, snapshot.title);
         showExpiry(snapshot?.boundary);
         selection.update(snapshot, current?.grant?.files);

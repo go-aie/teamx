@@ -53,6 +53,27 @@ async function openMessage(ui) {
  await body.markdownOptions.openWorkspaceFile('note.md',body);await settle();
 }
 
+test('refresh keeps the current file readable until replacement or access denial',async()=>{
+ const api=fileFixture(),ui=await launch(api);await open(ui);await preview(ui);
+ await ui.el('files-source-toggle').emit('click');
+ const body=ui.el('files-body'),refresh=ui.el('files-refresh'),original=body.children[0];
+ body.scrollTop=142;
+ let finish;api.delay(()=>new Promise(resolve=>finish=resolve));
+ const pending=refresh.emit('click');await settle();
+ assert.equal(refresh.disabled,true);assert.equal(body.children[0],original);
+ body.scrollTop=193;
+ finish({path:'note.md',name:'note.md',preview_kind:'markdown',text:'# 更新内容',size:16,download_available:true});
+ await pending;assert.equal(body.children[0].textContent,'# 更新内容');assert.equal(body.scrollTop,193);
+ assert.equal(refresh.disabled,false);
+ for(const status of [503,403]){
+  api.delay(()=>{throw Object.assign(Error('读取失败'),{status});});
+  await refresh.emit('click');
+  assert.equal(ui.el('files-error').hidden,false);
+  assert.equal(body.children[0]?.textContent==='# 更新内容',status===503);
+  assert.equal(ui.el('files-download').hidden,status===403);
+ }
+});
+
 test('message entry uses one preview read, returns to chat and explicitly switches to current directory browsing',async()=>{
  const api=messageFixture(),ui=await launch(api);await ui.draft('保留草稿');
  ui.window.innerWidth=390;await ui.window.emit('resize');

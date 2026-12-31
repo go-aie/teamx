@@ -1,5 +1,8 @@
 #share-notice { position:fixed; inset:0; margin:0; }
 #share-notice + main[inert] { visibility:hidden; }
+#share-notice + main .empty.loading { animation:reader-loading 0s .15s backwards; }
+#share-notice + main .empty.loading button[hidden] { display:inline-flex!important; visibility:hidden; }
+@keyframes reader-loading { from { visibility:hidden; } }
 .conversation-reader {
   display:flex;
   flex-direction:column;

@@ -24,11 +24,12 @@
     <button class="primary" id="login-submit">登录用户管理</button>
   </form>
   <p id="feedback" role="status"></p>
+  <div class="list-toolbar">
+    <h1 id="title">用户管理</h1>
+    <p id="loading" role="status">正在加载…</p>
+    <button id="refresh" class="icon-button" aria-label="刷新用户列表" data-refresh-icon></button>
+  </div>
   <section id="directory" hidden aria-labelledby="title">
-    <div class="list-toolbar">
-      <h1 id="title">用户管理</h1>
-      <button id="refresh" class="icon-button" aria-label="刷新用户列表" data-refresh-icon></button>
-    </div>
     <form id="create" autocomplete="off">
       <input class="field-control" id="name" aria-label="账号名" placeholder="新账号名" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}" autocapitalize="none" spellcheck="false" aria-describedby="name-hint">
       <button class="primary">创建用户</button>

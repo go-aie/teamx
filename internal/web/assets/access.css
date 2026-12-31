@@ -63,11 +63,15 @@ p { line-height:1.6; color:var(--muted); }
 #login-username.field-control { width:100%; margin-bottom:18px; }
 .password-username { position:absolute; width:1px; height:1px; min-height:0; padding:0; border:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
-main:has(#model:not([hidden])) { max-width:460px; margin:24px auto; }
-main:has(#login[hidden]) #access-header { display:flex; align-items:center; gap:8px; margin-bottom:24px; }
-main:has(#login[hidden]) .brand { flex-direction:row; gap:10px; margin:0; font-size:22px; }
-main:has(#login[hidden]) .brand-mark { width:32px; height:auto; }
-main:has(#login[hidden]) #access-header:has(.space-picker) .brand,
+#access-header:not([data-layout]),
+main:has(.login-form:not([hidden]), #model:not([hidden]), #feedback:not(:empty)) #access-loading { display:none; }
+#access-loading,#loading { margin:0; font-size:14px; animation:show-loading 0s .15s backwards; }
+@keyframes show-loading { from { visibility:hidden; } }
+main:has(#access-header[data-layout="setup"]) { max-width:460px; margin:24px auto; }
+#access-header[data-layout]:not([data-layout="login"]) { display:flex; align-items:center; gap:8px; min-height:44px; margin-bottom:24px; }
+#access-header[data-layout]:not([data-layout="login"]) .brand { flex-direction:row; gap:10px; margin:0; font-size:22px; }
+#access-header[data-layout]:not([data-layout="login"]) .brand-mark { width:32px; height:auto; }
+#access-header[data-layout]:not([data-layout="login"]):has(.space-picker) .brand,
 main:has(#login:not([hidden])) .space-picker { display:none; }
 #access-header .space-picker { flex:1; }
 #access-header .space-trigger { color:var(--accent); font-size:22px; }
@@ -117,14 +121,12 @@ main:has(#login:not([hidden])) .space-picker { display:none; }
 #setup-reset-host .space-reset-control button { min-height:44px; font-size:14px; }
 #setup-reset-host .space-reset-control p:empty { display:none; }
 @keyframes setup-spin { to { transform:rotate(360deg); } }
-#login,#model { animation:access-arrive .2s ease-out; }
-@keyframes access-arrive { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 @media(max-width:480px) {
   :root { --control-height:44px; }
   body { padding:24px; }
   main { margin:5vh auto; }
-  main:has(#model:not([hidden])) { margin:0 auto; }
-  main:has(#login[hidden]) #access-header { margin-bottom:16px; }
+  main:has(#access-header[data-layout="setup"]) { margin:0 auto; }
+  #access-header[data-layout]:not([data-layout="login"]) { margin-bottom:16px; }
   .setup-advanced > summary,.setup-field .replace-key { min-height:44px; }
 }
 @media(max-width:360px) {
@@ -132,7 +134,6 @@ main:has(#login:not([hidden])) .space-picker { display:none; }
   #model-preset > span { gap:8px; }
 }
 @media(prefers-reduced-motion:reduce) {
-  #login,#model { animation:none; }
   .setup-spinner { animation:none; }
   button,.field-control,.setup-advanced > summary::before { transition:none; }
 }

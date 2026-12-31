@@ -93,6 +93,7 @@ export async function createApp(overrides = {}) {
     if (!initialViewPending) return;
     $("app-loading-status").textContent = "暂时无法加载会话，请检查网络后重试。";
     $("app-loading-retry").hidden = false;
+    $("app-loading-retry").disabled = false;
   }
   const dateTimeUI = createDateTimePicker({env});
   const confirmAction = env.confirmAction || createConfirmation(document);
@@ -898,8 +899,7 @@ export async function createApp(overrides = {}) {
 
   roomsUI.restoreManagement();
   $("app-loading-retry").addEventListener("click", () => {
-    $("app-loading-status").textContent = "正在加载会话…";
-    $("app-loading-retry").hidden = true;
+    $("app-loading-retry").disabled = true;
     void refresh({ background:true });
   });
 
