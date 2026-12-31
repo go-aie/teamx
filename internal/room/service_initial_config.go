@@ -5,6 +5,7 @@ package room
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -120,15 +121,15 @@ func initializeServiceConfig(r serviceRegistration, release string, initial map[
 		}
 	}
 	document := bundleStartupConfig(release, r.Home, filepath.Join(r.Root, "current/bin/dsh"))
-	for section, value := range initial {
-		if section == "server" {
-			for key, entry := range value.(map[string]any) {
-				document["server"].(map[string]any)[key] = entry
-			}
-		} else {
-			document[section] = value
-		}
+	server, _ := initial["server"].(map[string]any)
+	maps.Copy(document["server"].(map[string]any), server)
+	// Only a fresh install gets the default. Omission in an existing home
+	// must continue to disable sharing across restarts and upgrades.
+	if _, set := deployment["conversation_sharing"]; !set && r.Platform == "linux" && deployment["mode"] == "multi-user" {
+		deployment = maps.Clone(deployment)
+		deployment["conversation_sharing"] = "authenticated"
 	}
+	document["deployment"] = deployment
 	data, err := toml.Marshal(document)
 	if err != nil {
 		return err

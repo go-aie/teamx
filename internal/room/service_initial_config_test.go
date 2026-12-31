@@ -122,7 +122,7 @@ func TestServiceHostedBootstrapPreparesProtectedDataBeforeAnyUser(t *testing.T) 
 }
 
 func TestServiceInitialConfigSelectsCompositionBeforeIdentityReservation(t *testing.T) {
-	r := serviceRegistration{Root: t.TempDir(), Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid()}
+	r := serviceRegistration{Platform: "linux", Root: t.TempDir(), Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid()}
 	r.Execution = "srt"
 	input := filepath.Join(t.TempDir(), "initial.toml")
 	serviceTestFile(t, input, hostedServiceSeed+`[deployment.network]
@@ -159,6 +159,9 @@ api_key_url = "https://console.example/keys"
 	}
 	if loaded.Deployment.Model == nil || *loaded.Deployment.Model != (deploymentModel{BaseURL: "https://models.example/v1", ModelID: "example", APIKeyURL: "https://console.example/keys"}) {
 		t.Fatal("installation lost model settings")
+	}
+	if loaded.Deployment.ConversationSharing != "authenticated" {
+		t.Fatal("new multi-user installation did not enable login-only sharing")
 	}
 	if err := initializeServiceConfig(r, "/published/release", seed); err != nil {
 		t.Fatal("interrupted installation could not resume", err)
@@ -288,5 +291,43 @@ func TestConversationSharingDeploymentPolicy(t *testing.T) {
 		if (installErr == nil) != tc.valid || (startErr == nil) != tc.valid || tc.valid && cfg.Deployment.ConversationSharing != tc.policy {
 			t.Errorf("%v: install %v, startup %v", tc, installErr, startErr)
 		}
+	}
+}
+
+func TestConversationSharingInstallDefaults(t *testing.T) {
+	const multi = "[deployment]\nmode = 'multi-user'\n"
+	const local = "[deployment.authentication]\nprovider = 'local'\n"
+	for _, tc := range []struct {
+		name, initial, want string
+		existing            bool
+	}{
+		{"local accounts", multi + local, "authenticated", false},
+		{"explicitly disabled", multi + "conversation_sharing = 'off'\n" + local, "off", false},
+		{"personal", "[deployment]\nmode = 'personal'\n", "", false},
+		{"existing without policy", multi + local, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := serviceRegistration{Platform: "linux", Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid(), Execution: "srt"}
+			input := filepath.Join(t.TempDir(), "initial.toml")
+			serviceTestFile(t, input, tc.initial, 0600)
+			seed, err := readServiceInitialConfig(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(r.Home, "config.toml")
+			if tc.existing {
+				serviceTestFile(t, path, tc.initial, 0600)
+			}
+			if err := initializeServiceConfig(r, "/release", seed); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := readStartupConfig(path, true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Deployment.ConversationSharing; got != tc.want {
+				t.Fatalf("conversation_sharing = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

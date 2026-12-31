@@ -104,6 +104,8 @@ trusted_proxies = ["127.0.0.1"]
 
 [deployment]
 mode = "multi-user"
+# 新装默认允许登录分享。如需禁止，取消下一行的注释。
+# conversation_sharing = "off"
 
 [deployment.authentication]
 provider = "opencsg"
@@ -316,11 +318,15 @@ sudo -u teamx /usr/local/bin/teamx access web-admin reset
 
 用户在所属 Space [添加设备并选择远程执行](scion.zh.md#添加私有-worker)。用不同账号核对同仓库的设备清单各自独立。升级时保留各 Space 的授权、协作记录和 Worker 私有目录。原设备离线或授权失效时，先由发起人核对原绑定和未决操作。
 
-### 可选的只读会话分享
+### 只读会话分享
 
-多用户版默认关闭[会话分享](conversations.zh.md#只读分享会话)。在现有 `[deployment]` 段设置 `conversation_sharing = "authenticated"` 并重启后，持有链接且通过本站登录的用户都能阅读。若 OpenCSG 允许所有认证账号注册，受众也包括这些账号。普通房间和协作房间的所有者可选择持续分享后续发言，私信只能分享固定范围。新建协作房间分享默认包含任务与进展，所有者可取消。已有链接不会自动增加任务权限。分享记录可能包含已确认的任务文字，备份也应按会话内容保护。确认符合站点要求后再启用。代理应保留 `X-TeamX-Share` 请求头，禁止记录其值或缓存分享响应。
+**新装 Linux 多用户版默认允许登录分享。** 会话仍默认私有。所有者主动生成[分享链接](conversations.zh.md#只读分享会话)后，任何拿到链接并登录本站的用户都能阅读。若 OpenCSG 允许所有认证账号注册，受众也包括这些账号。当前不支持匿名查看。个人版保持关闭。
 
-设为 `"off"` 并重启会暂停访问及新建，所有者仍能查看和停止已有分享。重新启用后，仍有效的链接可能恢复访问，持续分享也会包含暂停期间的可分享发言。降级前应先停止有效分享。
+- **首次安装**　在 `initial.toml` 的 `[deployment]` 段设置 `conversation_sharing = "off"` 可禁止分享。省略该项时，安装器会在新建的多用户 `config.toml` 中写入 `conversation_sharing = "authenticated"`。
+- **已有部署**　升级保留原设置。已有 `config.toml` 缺少该项时仍关闭。要启用或关闭，在部署根目录 `config.toml` 的 `[deployment]` 段设置 `conversation_sharing = "authenticated"` 或 `conversation_sharing = "off"`，然后重启服务。
+- **暂停与恢复**　关闭后暂停访问，不能新建或换链，所有者仍能查看状态和停止已有分享。重新启用后，仍有效的链接可能恢复访问，持续分享也会包含暂停期间的可分享发言。降级前应先停止有效分享。
+
+普通房间和协作房间的所有者可选择持续分享后续发言，私信只能分享固定范围。新建协作房间分享默认包含任务与进展，所有者可取消。已有链接不会自动增加任务权限。分享记录可能包含已确认的任务文字，备份也应按会话内容保护。代理应保留 `X-TeamX-Share` 请求头，禁止记录其值或缓存分享响应。
 
 ## 6. 升级、备份与恢复
 
