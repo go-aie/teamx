@@ -152,6 +152,7 @@ func TestSpaceResetLinuxCredentialMaterials(t *testing.T) {
 	s.assembly.config.teamsSource = resetSeedForTest(t)
 	s.assembly.config.hostTools = hostToolPolicy{restricted: true}
 	s.assembly.config.modelProbe = nil
+	s.assembly.factories.models = loadModelExecution
 	s.assembly.defaults = original.Runtime
 	var records []SpaceRecord
 	var modelResults []string

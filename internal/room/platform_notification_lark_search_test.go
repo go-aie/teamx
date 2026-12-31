@@ -17,29 +17,11 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
-// Compose the search adapter only in this disposable manager, before any state
-// exists. Keep its production Admit/Reader and the shared delivery lifecycle.
-func composeLarkSearch(h *larkHarness) {
-	// The fixture replaced the native account runtime after manager construction.
-	// Bind to that same runtime before any state/worker exists, so program/storage
-	// upgrades and notification readers keep one owner, as production assembly does.
-	h.m.notificationAdapters = notificationAdaptersFor(h.m, h.m.platformCatalog)
-	h.m.initPlatformNotifications()
-	h.m.notifications.Clock = h.clock.get
-}
-
 func newLarkSearchHarness(t *testing.T) *larkHarness {
 	t.Helper()
 	h := newLarkHarness(t)
 	composeLarkSearch(h)
 
-	return h
-}
-
-func newLarkSearchHarnessWithMembers(t *testing.T, count int) *larkHarness {
-	t.Helper()
-	h := newLarkHarnessWithMembers(t, count)
-	composeLarkSearch(h)
 	return h
 }
 

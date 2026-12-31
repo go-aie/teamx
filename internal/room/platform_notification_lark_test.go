@@ -73,6 +73,24 @@ func newLarkHarnessWithMembers(t *testing.T, count int) *larkHarness {
 	return newLarkHarnessForRoom(t, m, room, svc, members)
 }
 
+// Compose the search adapter only in this disposable manager, before any state
+// exists. Keep its production Admit/Reader and the shared delivery lifecycle.
+func composeLarkSearch(h *larkHarness) {
+	// The fixture replaced the native account runtime after manager construction.
+	// Bind to that same runtime before any state/worker exists, so program/storage
+	// upgrades and notification readers keep one owner, as production assembly does.
+	h.m.notificationAdapters = notificationAdaptersFor(h.m, h.m.platformCatalog)
+	h.m.initPlatformNotifications()
+	h.m.notifications.Clock = h.clock.get
+}
+
+func newLarkSearchHarnessWithMembers(t *testing.T, count int) *larkHarness {
+	t.Helper()
+	h := newLarkHarnessWithMembers(t, count)
+	composeLarkSearch(h)
+	return h
+}
+
 func newLarkHarnessForRoom(t *testing.T, m *roomManager, r roomSummary, svc *service, members []MemberState) *larkHarness {
 	t.Helper()
 	dir := t.TempDir()

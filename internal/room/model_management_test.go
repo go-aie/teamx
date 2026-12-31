@@ -28,33 +28,8 @@ func onlineModelManager(t *testing.T) (*roomManager, *modelController, startupCo
 func onlineModelManagerWithEntries(t *testing.T, first string, rest ...string) (*roomManager, *modelController, startupConfig) {
 	t.Helper()
 	home := t.TempDir()
-	catalog := modelCatalog{SchemaVersion: 1, Default: first}
-	probe, err := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: os.Args[0]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range append([]string{first}, rest...) {
-		ref, err := newOpaqueID()
-		if err != nil {
-			t.Fatal(err)
-		}
-		entry := modelTestEntry(id)
-		entry.CredentialRef = "cred-" + ref
-		writeFileFixture(t, filepath.Join(home, "model-credentials", entry.CredentialRef), []byte("key-"+id))
-		receipt := probedModelValidation(entry, probe)
-		data, err := json.Marshal(receipt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFileFixture(t, filepath.Join(home, "model-validations", receipt.ExecutionDigest+".json"), data)
-		catalog.Entries = append(catalog.Entries, entry)
-		catalog.Version++
-	}
-	source, err := patchModelCatalog([]byte(modelTestConfig+"\n[runtime.dsh]\nbinary_path = '"+os.Args[0]+"'\n"), catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := loadStartupConfig(writeStartupConfig(t, home, string(source)), true)
+	path := writeValidatedModels(t, home, modelTestConfig, first, rest...)
+	config, err := loadStartupConfig(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +54,38 @@ func onlineModelManagerWithEntries(t *testing.T, first string, rest ...string) (
 	m.factory = controlledActivationFactory(nil, nil)
 	return m, control, config
 }
+
+func writeValidatedModels(t *testing.T, home, base, first string, rest ...string) string {
+	t.Helper()
+	catalog := modelCatalog{SchemaVersion: 1, Default: first}
+	probe, err := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range append([]string{first}, rest...) {
+		ref, err := newOpaqueID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := modelTestEntry(id)
+		entry.CredentialRef = "cred-" + ref
+		writeFileFixture(t, filepath.Join(home, "model-credentials", entry.CredentialRef), []byte("key-"+id))
+		receipt := probedModelValidation(entry, probe)
+		data, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFileFixture(t, filepath.Join(home, "model-validations", receipt.ExecutionDigest+".json"), data)
+		catalog.Entries = append(catalog.Entries, entry)
+		catalog.Version++
+	}
+	source, err := patchModelCatalog([]byte(base+"\n[runtime.dsh]\nbinary_path = '"+os.Args[0]+"'\n"), catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeStartupConfig(t, home, string(source))
+}
+
 func modelChange(t *testing.T, c *modelController, input modelChangeInput) *modelChangeOperation {
 	t.Helper()
 	if input.RequestID == "" {

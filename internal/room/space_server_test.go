@@ -21,6 +21,24 @@ import (
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
+func spaceFixtureTemplates(t *testing.T, configPath string) string {
+	t.Helper()
+	dir := teamDefaultsPath(configPath)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		writeSeedTeam(t, dir)
+	}
+	return dir
+}
+
+func spaceFixtureFactories() spaceFactories {
+	f := personalDeployment(controlledActivationFactory(nil, nil)).factories
+	// Match the controlled probe on startup and reopen. The test binary is
+	// a placeholder launcher, not an installed DSH executable.
+	f.models = loadFixtureModelExecution
+	f.manager = fixtureTeamRoomManager
+	return f
+}
+
 func startSpaceServerFixture(t *testing.T, home string, configure ...func(*SpaceRuntime)) (*spaceServer, string, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -29,12 +47,7 @@ func startSpaceServerFixture(t *testing.T, home string, configure ...func(*Space
 	}
 	endpoint := "http://" + listener.Addr().String()
 	startup := freshAccessConfig(t, home)
-	source := teamDefaultsPath(startup.path)
-	if _, err := os.Stat(source); os.IsNotExist(err) {
-		if err := initializeTeamTemplates(resetSeedForTest(t), source); err != nil {
-			t.Fatal(err)
-		}
-	}
+	source := spaceFixtureTemplates(t, startup.path)
 	if err := prepareFirstAccess(startup); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +56,7 @@ func startSpaceServerFixture(t *testing.T, home string, configure ...func(*Space
 	if err != nil {
 		t.Fatal(err)
 	}
-	factories := personalDeployment(controlledActivationFactory(nil, nil)).factories
+	factories := spaceFixtureFactories()
 	r, err := newSpaceRuntime(startup, serviceConfig{teamsSource: source, platformCatalog: defaultPlatformCatalog(), access: access, settings: newSystemSettings(startup), endpoint: endpoint, maxTurns: 7, modelProbe: successfulModelProbe}, factories)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +69,7 @@ func startSpaceServerFixture(t *testing.T, home string, configure ...func(*Space
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.writer.ops = fixtureSnapshotOps()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	ready := make(chan struct{})
@@ -163,6 +177,7 @@ func waitSpaceState(t *testing.T, s *spaceServer, id, state string) *SpaceRuntim
 }
 
 func TestSpacesIndependentSetupRoutingAndRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	s, endpoint, stop := startSpaceServerFixture(t, home)
 	a := s.initial.SpaceID
@@ -295,6 +310,7 @@ func TestSpacesIndependentSetupRoutingAndRestart(t *testing.T) {
 }
 
 func TestPersonalSpacesSharePublicDirectoriesAndProtectPrivateRoots(t *testing.T) {
+	parallelFixtureTest(t)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -396,6 +412,7 @@ func TestSpacesSharedLoginAndControlCredentialBoundary(t *testing.T) {
 }
 
 func TestSpacesMissingDefaultModelDoesNotBlockAnotherSpace(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startSpaceServerFixture(t, t.TempDir(), func(r *SpaceRuntime) { r.setupRequired = true })
 	id := strings.Repeat("e", 32)
 	if _, err := s.create(spaceChangeInput{RequestID: id, Name: "Independent"}); err != nil {
@@ -420,6 +437,7 @@ func TestSpacesMissingDefaultModelDoesNotBlockAnotherSpace(t *testing.T) {
 }
 
 func TestSpacesUnknownCreationRecoversSameReservation(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	s, _, stop := startSpaceServerFixture(t, home)
 	id := strings.Repeat("f", 32)
@@ -448,6 +466,7 @@ func TestSpacesUnknownCreationRecoversSameReservation(t *testing.T) {
 }
 
 func TestSpacesScopedCLIAndCallback(t *testing.T) {
+	parallelFixtureTest(t)
 	id := strings.Repeat("a", 32)
 	if err := validateAccessEndpoint("http://127.0.0.1:8088" + spaceRoute(id)); err != nil {
 		t.Fatal(err)
@@ -506,9 +525,11 @@ func spaceNotificationFixture(t *testing.T) func(*SpaceRuntime) {
 }
 
 func TestSpacesPendingNotificationsRecoverWithoutCrossDeliveryOrReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	testSpacesPendingRecovery(t, false)
 }
 func TestSpacesArchivedPendingNotificationsRecoverWithoutReplay(t *testing.T) {
+	parallelFixtureTest(t)
 	testSpacesPendingRecovery(t, true)
 }
 func testSpacesPendingRecovery(t *testing.T, archive bool) {
@@ -536,10 +557,15 @@ func testSpacesPendingRecovery(t *testing.T, archive bool) {
 		m := runtime.manager
 		m.mu.Lock()
 		owner := m.index.DefaultAssistant.RoomIdentity
+		m.mu.Unlock()
+		// Space readiness precedes Room recovery. Let runOpen wake existing
+		// subscriptions before installing the one this test drives manually.
+		awaitOpenRuntime(t, m, owner)
 		target := fixtureInboxTarget(t, m, owner)
 		key := notification.Key{Owner: owner, Source: fixtureNotificationSourceID, SubscriptionID: strings.Repeat("a", 32)}
 		keys[runtime.SpaceID] = key
 		state := fixtureNotificationState{Target: target, Format: 53, Key: key, Version: 1, Enabled: true, Seen: map[string]bool{}, Inbox: map[string]notification.Item{}, RuntimeState: notification.RuntimeState{Status: "running"}}
+		m.mu.Lock()
 		err := m.notifications.SaveLocked(state)
 		runner := m.notifications.NewRunnerLocked(key)
 		m.mu.Unlock()
@@ -621,6 +647,7 @@ func testSpacesPendingRecovery(t *testing.T, archive bool) {
 }
 
 func TestSpacesFailedDefaultDoesNotBlockAnotherSpace(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startSpaceServerFixture(t, t.TempDir(), func(r *SpaceRuntime) {
 		open := r.factories.manager
 		r.factories.manager = func(dir, teams string, turns uint64, defaults *teamRuntime, upgrade *inputUpgradeOptions, catalog *platforms.Catalog) (*roomManager, error) {
@@ -653,6 +680,7 @@ func TestSpacesFailedDefaultDoesNotBlockAnotherSpace(t *testing.T) {
 }
 
 func TestSpacesLongTurnAndIncompleteShutdownRetainOwners(t *testing.T) {
+	parallelFixtureTest(t)
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	released := false
 	defer func() {

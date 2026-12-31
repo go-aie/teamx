@@ -21,21 +21,21 @@ func resetSeedForTest(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "seed")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	writeSeedTeam(t, root)
+	return root
+}
+
+func writeSeedTeam(t *testing.T, root string) {
+	t.Helper()
 	team := testTeamDefinition(t)
 	team.Runtime = nil
 	raw, err := json.Marshal(team)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "team.json"), raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	return root
+	writeFileFixture(t, filepath.Join(root, "seed", "team.json"), raw)
 }
+
 func waitResetForTest(t *testing.T, s *spaceServer, id string) SpaceRecord {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -112,6 +112,7 @@ func TestSpaceResetPreflightAllowsCompletedAtomicWrites(t *testing.T) {
 }
 
 func TestSpaceResetReturnsToFirstUseAndPreservesOtherOwners(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	s, endpoint, stop := startArchivableSpaceServerFixture(t, home)
 	seed := s.assembly.config.teamsSource
@@ -355,6 +356,7 @@ func TestSpaceResetConfigRestoresBusinessDefaultsAndKeepsDeployment(t *testing.T
 }
 
 func TestSpaceResetPreflightFailureLeavesRuntimeAndData(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir())
 	if err := os.RemoveAll(s.assembly.config.teamsSource); err != nil {
 		t.Fatal(err)
@@ -373,11 +375,11 @@ func TestSpaceResetPreflightFailureLeavesRuntimeAndData(t *testing.T) {
 }
 
 func TestSpaceResetInterruptedPhasesResumeBeforeBusinessStartup(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, phase := range []string{"stopping", "cleaning", "initializing", "initialized"} {
 		t.Run(phase, func(t *testing.T) {
 			home := t.TempDir()
-			seed := resetSeedForTest(t)
-			s, _, stop := startArchivableSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.teamsSource = seed })
+			s, _, stop := startArchivableSpaceServerFixture(t, home)
 			old := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 			record := archiveSpaceForTest(t, s, old.SpaceID)
 			input := resetInputForTest(record)
@@ -429,9 +431,6 @@ func TestSpaceResetInterruptedPhasesResumeBeforeBusinessStartup(t *testing.T) {
 			}
 			stop()
 			selected := personalDeployment(controlledActivationFactory(nil, nil))
-			if err := initializeTeamTemplates(seed, teamDefaultsPath(filepath.Join(home, "config.toml"))); err != nil {
-				t.Fatal(err)
-			}
 			_, stopAgain := startResetServerForTest(t, []string{"--home", home}, serverOptions{deployment: &selected, probe: successfulModelProbe})
 			defer stopAgain()
 			restarted := selected.spaces
@@ -448,9 +447,9 @@ func TestSpaceResetInterruptedPhasesResumeBeforeBusinessStartup(t *testing.T) {
 }
 
 func TestSpaceResetStoppingRequiresDurableExecutionSettlementAndOriginalRequest(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
-	seed := resetSeedForTest(t)
-	s, endpoint, _ := startArchivableSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.teamsSource = seed })
+	s, endpoint, _ := startArchivableSpaceServerFixture(t, home)
 	old := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	record := archiveSpaceForTest(t, s, old.SpaceID)
 	generation := filepath.Join(old.roots.Data, "rooms", "orphan", "agents", "member", "session.json.dsh-old")
@@ -557,6 +556,7 @@ func TestSpaceResetPathsProtectNestedAdminAndRejectReplacedRoots(t *testing.T) {
 }
 
 func TestSpaceResetUnavailableCompositionRejectsBeforeMutation(t *testing.T) {
+	parallelFixtureTest(t)
 	s := hostedFixture(t, t.TempDir())
 	s.assembly.factories.hostedResetAccepted = false
 	cookie, _, id := hostedLogin(t, s, "alice")
@@ -624,9 +624,9 @@ func startResetServerForTest(t *testing.T, args []string, options serverOptions)
 }
 
 func TestSpaceResetUncertainAcceptanceStaysFencedUntilRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
-	seed := resetSeedForTest(t)
-	s, _, stop := startArchivableSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.teamsSource = seed })
+	s, _, stop := startArchivableSpaceServerFixture(t, home)
 	old := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	path := filepath.Join(old.roots.Data, "must-not-delete")
 	mustWriteResetFile(t, path, "keep")
@@ -657,7 +657,7 @@ func TestSpaceResetUncertainAcceptanceStaysFencedUntilRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
-	restarted, _, _ := startSpaceServerFixture(t, home, func(r *SpaceRuntime) { r.config.teamsSource = seed })
+	restarted, _, _ := startSpaceServerFixture(t, home)
 	completed := waitResetForTest(t, restarted, record.ID)
 	if completed.ResetID() != input.RequestID {
 		t.Fatal("original request lost")
@@ -676,8 +676,8 @@ func setupEpochForTest(t *testing.T, client cliClient) string {
 }
 
 func TestSpaceResetJoinsAdmittedSetupWriterBeforeDeleting(t *testing.T) {
-	seed := resetSeedForTest(t)
-	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir(), func(r *SpaceRuntime) { r.config.teamsSource = seed })
+	parallelFixtureTest(t)
+	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir())
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	released := false
 	defer func() {

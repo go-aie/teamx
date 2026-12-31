@@ -10,46 +10,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 func startArchivableSpaceServerFixture(t *testing.T, home string, configure ...func(*SpaceRuntime)) (*spaceServer, string, func()) {
 	t.Helper()
-	configure = append(configure, func(r *SpaceRuntime) {
-		r.setupRequired = true
-		launcher, err := toml.Marshal(map[string]any{"runtime": map[string]any{"dsh": r.defaults.DSH}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		source, err := os.ReadFile(r.config.settings.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(r.config.settings.path, append(append(source, '\n'), launcher...), 0600); err != nil {
-			t.Fatal(err)
-		}
-		startup, err := readStartupConfig(r.config.settings.path, true, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.startup.Runtime = startup.Runtime
-		r.config.settings = newSystemSettings(startup)
-		r.config.access.document = r.config.settings.configDocument
-	})
+	// Archive and restore need a persisted launcher and model on every reopen.
+	// First-use setup is exercised separately, including after a reset.
+	writeValidatedModels(t, home, "", "archive-default")
 	s, endpoint, stop := startSpaceServerFixture(t, home, configure...)
-	// The general fixture's initial manager has an in-memory launcher. This
-	// lifecycle fixture goes through setup so reopening reads a real model file.
-	initial := waitSpaceState(t, s, s.initial.SpaceID, "setup_required")
-	if status := spaceHTTPRequest(t, endpoint, spaceRoute(initial.SpaceID)+"/v1/setup/model", setupModelInput{RequestID: "archive-default-model", ExpectedVersion: 0, ModelParameters: modelTestEntry("archive-default").ModelParameters, APIKey: "synthetic-key"}, nil); status != 202 {
-		t.Fatal(status)
-	}
-	waitSpaceState(t, s, initial.SpaceID, "ready")
+	waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	return s, endpoint, stop
 }
 
@@ -98,6 +71,7 @@ func archiveSpaceForTest(t *testing.T, s *spaceServer, id string) SpaceRecord {
 }
 
 func TestSpaceArchiveRestoreRebuildsOwnersAndRevokesOldGeneration(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	s, endpoint, stop := startArchivableSpaceServerFixture(t, home)
 	a := waitSpaceState(t, s, s.initial.SpaceID, "ready")
@@ -247,6 +221,7 @@ func TestSpaceArchiveRestoreRebuildsOwnersAndRevokesOldGeneration(t *testing.T) 
 }
 
 func TestSpaceArchiveSetupAndInterruptedRegistrationRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	s, endpoint, stop := startSpaceServerFixture(t, home)
 	id := strings.Repeat("c", 32)
@@ -300,6 +275,7 @@ func TestSpaceArchiveSetupAndInterruptedRegistrationRecovery(t *testing.T) {
 }
 
 func TestSpaceArchiveTimeoutKeepsOriginalOwnerAndRetry(t *testing.T) {
+	parallelFixtureTest(t)
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	released := false
 	defer func() {
@@ -390,6 +366,7 @@ func TestSpaceArchiveTimeoutKeepsOriginalOwnerAndRetry(t *testing.T) {
 }
 
 func TestSpaceArchiveRetainsAuthenticatedControlAndRejectsExecution(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir())
 	a := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	token, err := randomAccessToken()
@@ -466,6 +443,7 @@ func TestSpaceArchiveRetainsAuthenticatedControlAndRejectsExecution(t *testing.T
 }
 
 func TestSpaceArchiveFinalReceiptFailureRetriesSameOwner(t *testing.T) {
+	parallelFixtureTest(t)
 	s, _, _ := startSpaceServerFixture(t, t.TempDir())
 	id := strings.Repeat("f", 32)
 	if _, err := s.create(spaceChangeInput{RequestID: id, Name: "Receipt retry"}); err != nil {

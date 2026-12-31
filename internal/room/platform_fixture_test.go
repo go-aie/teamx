@@ -61,7 +61,10 @@ func newTeamRoomManager(dir, teams string, maxTurns uint64, defaults *teamRuntim
 	return openTeamRoomManager(dir, teams, maxTurns, defaults, nil)
 }
 func openTeamRoomManager(dir, teams string, maxTurns uint64, defaults *teamRuntime, upgrade *inputUpgradeOptions) (*roomManager, error) {
-	m, err := openTeamRoomManagerWithCatalog(dir, teams, maxTurns, defaults, upgrade, defaultPlatformCatalog())
+	return fixtureTeamRoomManager(dir, teams, maxTurns, defaults, upgrade, defaultPlatformCatalog())
+}
+func fixtureTeamRoomManager(dir, teams string, maxTurns uint64, defaults *teamRuntime, upgrade *inputUpgradeOptions, catalog *platforms.Catalog) (*roomManager, error) {
+	m, err := openTeamRoomManagerWithCatalog(dir, teams, maxTurns, defaults, upgrade, catalog)
 	if m != nil {
 		m.store.ops = fixtureSnapshotOps()
 		m.factory = newService

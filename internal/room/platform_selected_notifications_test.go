@@ -71,7 +71,8 @@ func TestSelectedNotificationBindingsUseOneNativeRuntimePerProvider(t *testing.T
 }
 
 func TestSelectedLarkNotificationReaderAndMemberConfig(t *testing.T) {
-	h := newLarkHarness(t)
+	parallelFixtureTest(t)
+	h := newLarkSearchHarnessWithMembers(t, 1)
 	calls := 0
 	replaceNotificationApplication(t, h.m, lark.MessagesSourceID, func(s *platforms.Source) {
 		original := s.Application.MemberConfig

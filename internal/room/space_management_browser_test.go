@@ -19,7 +19,7 @@ func TestHostedSpaceManagementBrowser(t *testing.T) {
 	if os.Getenv("TEAMX_SPACES_BROWSER") != "1" {
 		t.Skip("set TEAMX_SPACES_BROWSER=1 for Chromium acceptance")
 	}
-	s := hostedResetFixture(t)
+	s := hostedResetFixture(t, "alice", "bob")
 	bin := t.TempDir()
 	cli := filepath.Join(bin, "lark-cli")
 	mustWriteResetFile(t, cli, "#!/bin/sh\necho 'lark-cli version 1.0.99'\n")

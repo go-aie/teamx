@@ -16,8 +16,8 @@ import (
 )
 
 func TestPersonalSpaceInitialModelUsesSelectedSourceAndIndependentCredentials(t *testing.T) {
-	seed := resetSeedForTest(t)
-	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir(), func(r *SpaceRuntime) { r.config.teamsSource = seed })
+	parallelFixtureTest(t)
+	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir())
 	a := s.initial.SpaceID
 	b := strings.Repeat("b", 32)
 	input := spaceChangeInput{RequestID: b, Name: "Work", ModelSourceSpaceID: a}
@@ -124,6 +124,7 @@ func TestPersonalSpaceInitialModelUsesSelectedSourceAndIndependentCredentials(t 
 }
 
 func TestPersonalSpaceInitialModelFailureSurvivesRestartAndAllowsRetry(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"creation", "reset"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
@@ -201,6 +202,7 @@ func TestPersonalSpaceInitialModelFailureSurvivesRestartAndAllowsRetry(t *testin
 }
 
 func TestPersonalSpaceInitialModelMissingSourceFallsBackAndForeignSourceIsRejected(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startSpaceServerFixture(t, t.TempDir())
 	id := strings.Repeat("b", 32)
 	if status := spaceHTTPRequest(t, endpoint, "/v1/spaces", spaceChangeInput{RequestID: id, Name: "Manual", ModelSourceSpaceID: s.initial.SpaceID}, nil); status != 202 {
@@ -227,6 +229,7 @@ func TestPersonalSpaceInitialModelMissingSourceFallsBackAndForeignSourceIsReject
 }
 
 func TestPersonalSpaceInitialModelMissingCredentialShowsPrefilledSetup(t *testing.T) {
+	parallelFixtureTest(t)
 	s, endpoint, _ := startArchivableSpaceServerFixture(t, t.TempDir())
 	source := waitSpaceState(t, s, s.initial.SpaceID, "ready")
 	entry, _ := source.manager.config.models.catalog().resolve(modelSelection{Mode: "default"})

@@ -14,37 +14,49 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
-func rotationFixture(t *testing.T) (*Store, SessionOptions, rotationRecord, memberScheduling) {
+func rotationStateFixture(t *testing.T) (*Store, SessionOptions, rotationRecord, memberScheduling) {
 	t.Helper()
-	dir, id := recoveryFixture(t)
-	store := openTestStore(t, dir)
+	store := openTestStore(t, t.TempDir())
+	room := historyRoom(0, "")
+	if err := store.SaveRoom(room); err != nil {
+		t.Fatal(err)
+	}
+	member := room.Members[0]
+	id := MemberIdentity{RoomIdentity: room.RoomIdentity, AgentID: member.AgentID, MembershipID: member.MembershipID}
 	opts := adapterOptions(store, id)
 	from := "session.json.dsh"
 	to := from + "-" + strings.Repeat("b", 32)
 	r := rotationRecord{Version: rotationVersion, MemberIdentity: id, OperationID: strings.Repeat("a", 32), Reason: "manual", From: from, To: to, BaseUsed: 5, Phase: "prepared"}
 	state := memberScheduling{Version: schedulingVersion, MemberIdentity: id, Enabled: false, Used: 5, Limit: 16, SessionGeneration: from, SessionStartUsed: 2}
+	writeFileFixture(t, filepath.Join(dshStateDir(opts.StatePath), "backend.json"), []byte(`{"version":1,"sessionId":"old","configSHA256":"test","stopped":true}`))
+	return store, opts, r, state
+}
+
+func rotationFixture(t *testing.T) (*Store, SessionOptions, rotationRecord, memberScheduling) {
+	t.Helper()
+	store, opts, r, state := rotationStateFixture(t)
+	saveRotationState(t, store, opts, state, r.From, false)
+	return store, opts, r, state
+}
+
+func saveRotationState(t *testing.T, store *Store, opts SessionOptions, state memberScheduling, generation string, pending bool) {
+	t.Helper()
 	store.mu.Lock()
-	err := store.save(opts.StatePath, sessionReference{Version: formatVersion, MemberIdentity: id, Directory: from}, maxPrivateFileBytes)
+	err := store.save(opts.StatePath, sessionReference{Version: formatVersion, MemberIdentity: opts.MemberIdentity, Directory: generation, Pending: pending}, maxPrivateFileBytes)
 	store.mu.Unlock()
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dshStateDir(opts.StatePath), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dshStateDir(opts.StatePath), "backend.json"), []byte(`{"version":1,"sessionId":"old","configSHA256":"test","stopped":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.saveScheduling(state); err != nil {
 		t.Fatal(err)
 	}
-	return store, opts, r, state
 }
 
 func TestRotationRecoveryTable(t *testing.T) {
 	for _, kind := range []string{"prepared", "unsettled", "old_closed_from", "target_old_baseline", "target_new_baseline", "completed", "completed_later_turns", "legacy_empty", "third_directory", "count_changed", "baseline_changed", "target_started", "prepared_switched", "baseline_ahead", "completed_mismatch"} {
 		t.Run(kind, func(t *testing.T) {
-			store, opts, r, state := rotationFixture(t)
+			store, opts, r, state := rotationStateFixture(t)
+			store.ops = fixtureSnapshotOps()
 			generation, pending := r.From, false
 			valid := true
 			switch kind {
@@ -97,20 +109,12 @@ func TestRotationRecoveryTable(t *testing.T) {
 				r.Phase = "completed"
 				valid = false
 			}
-			store.mu.Lock()
-			err := store.save(opts.StatePath, sessionReference{Version: formatVersion, MemberIdentity: opts.MemberIdentity, Directory: generation, Pending: pending}, maxPrivateFileBytes)
-			store.mu.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := store.saveScheduling(state); err != nil {
-				t.Fatal(err)
-			}
+			saveRotationState(t, store, opts, state, generation, pending)
 			if err := store.saveRotation(r); err != nil {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(opts.StatePath)
-			err = reconcileRotation(store, opts, &r, &state)
+			err := reconcileRotation(store, opts, &r, &state)
 			if (err == nil) != valid {
 				t.Fatalf("valid=%v error=%v", valid, err)
 			}

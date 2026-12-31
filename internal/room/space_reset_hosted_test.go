@@ -17,12 +17,12 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
-func hostedResetFixture(t *testing.T) *spaceServer {
+func hostedResetFixture(t *testing.T, accounts ...string) *spaceServer {
 	t.Helper()
 	s := hostedFixture(t, t.TempDir())
 	s.access.config.Deployment.Model = gatewayDefaultsForTest()
 	// Reset starts with an existing owner credential, independently of Hub access.
-	for _, account := range []string{"alice", "bob"} {
+	for _, account := range accounts {
 		id, _ := (hostedProviderFixture{}).Complete(t.Context(), url.Values{"code": {account}})
 		user, err := s.access.users.reserve(id, s.access.config.Deployment.Authentication)
 		if err != nil {
@@ -37,7 +37,7 @@ func hostedResetFixture(t *testing.T) *spaceServer {
 }
 
 func TestSpaceResetHostedOwnerIsolationAndDefaultModel(t *testing.T) {
-	s := hostedResetFixture(t)
+	s := hostedResetFixture(t, "alice", "bob")
 	// Exercise the production restricted-tool storage binding as well as the
 	// hosted model path. Platform network acceptance has its own explicit gate.
 	bin := t.TempDir()
@@ -52,34 +52,36 @@ func TestSpaceResetHostedOwnerIsolationAndDefaultModel(t *testing.T) {
 		runtime *SpaceRuntime
 		marker  string
 	}
-	var spaces []fixture
-	for _, account := range []string{"alice", "bob"} {
-		cookie, _, id := hostedLogin(t, s, account)
-		for i := 0; i < 2; i++ {
-			if i == 1 {
-				id, _ = newOpaqueID()
-				if w := hostedRequest(s, "/v1/spaces", spaceChangeInput{RequestID: id, Name: "工作"}, cookie, ""); w.Code != 202 {
-					t.Fatal(w.Code, w.Body.String())
-				}
-			}
-			r := waitSpaceState(t, s, id, "ready")
-			if got := templateContents(t, filepath.Join(r.roots.Teams, "seed", "team.json")); got != templateContents(t, filepath.Join(s.assembly.config.teamsSource, "seed", "team.json")) {
-				t.Fatal("hosted space did not inherit deployment templates")
-			}
-
-			waitSpaceAssistant(t, r)
-			if r.manager.config.platformTempRoot != filepath.Join(r.roots.Home, "platform-tmp") {
-				t.Fatal("missing private temporary root")
-			}
-			marker := filepath.Join(r.roots.Home, "platform-cli", "lark", "private", "data", "master.key")
-			mustWriteResetFile(t, marker, "synthetic-private-"+id)
-			spaces = append(spaces, fixture{cookie, r, marker})
+	readySpace := func(cookie *http.Cookie, id string) fixture {
+		t.Helper()
+		r := waitSpaceState(t, s, id, "ready")
+		if got := templateContents(t, filepath.Join(r.roots.Teams, "seed", "team.json")); got != templateContents(t, filepath.Join(s.assembly.config.teamsSource, "seed", "team.json")) {
+			t.Fatal("hosted space did not inherit deployment templates")
 		}
+
+		waitSpaceAssistant(t, r)
+		if r.manager.config.platformTempRoot != filepath.Join(r.roots.Home, "platform-tmp") {
+			t.Fatal("missing private temporary root")
+		}
+		marker := filepath.Join(r.roots.Home, "platform-cli", "lark", "private", "data", "master.key")
+		mustWriteResetFile(t, marker, "synthetic-private-"+id)
+		return fixture{cookie, r, marker}
 	}
-	target := spaces[0]
+	alice, _, id := hostedLogin(t, s, "alice")
+	target := readySpace(alice, id)
+	sibling, err := newOpaqueID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := hostedRequest(s, "/v1/spaces", spaceChangeInput{RequestID: sibling, Name: "工作"}, alice, ""); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	sameOwner := readySpace(alice, sibling)
+	bob, _, foreignID := hostedLogin(t, s, "bob")
+	foreign := readySpace(bob, foreignID)
 	before := spaceRecordForTest(t, s, target.runtime.SpaceID)
 	input := resetInputForTest(before)
-	if w := hostedRequest(s, "/v1/spaces/"+before.ID+"/reset", input, spaces[2].cookie, ""); w.Code != 403 {
+	if w := hostedRequest(s, "/v1/spaces/"+before.ID+"/reset", input, foreign.cookie, ""); w.Code != 403 {
 		t.Fatal("foreign owner accepted", w.Code)
 	}
 	if next := spaceRecordForTest(t, s, before.ID); next.Version != before.Version || next.Reset != nil {
@@ -127,7 +129,7 @@ func TestSpaceResetHostedOwnerIsolationAndDefaultModel(t *testing.T) {
 	if _, err := os.Stat(shared); err != nil {
 		t.Fatal("shared application removed", err)
 	}
-	for _, other := range spaces[1:] {
+	for _, other := range []fixture{sameOwner, foreign} {
 		if active := waitSpaceState(t, s, other.runtime.SpaceID, "ready"); active != other.runtime {
 			t.Fatal("other runtime replaced")
 		}
@@ -149,7 +151,8 @@ func TestSpaceResetHostedOwnerIsolationAndDefaultModel(t *testing.T) {
 }
 
 func TestSpaceResetHostedDisableCompletesAndCanEnable(t *testing.T) {
-	s := hostedResetFixture(t)
+	parallelFixtureTest(t)
+	s := hostedResetFixture(t, "alice")
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
@@ -215,7 +218,7 @@ func TestSpaceResetHostedDisableCompletesAndCanEnable(t *testing.T) {
 }
 
 func TestSpaceResetHostedArchivedResourceLimitAndRestore(t *testing.T) {
-	s := hostedResetFixture(t)
+	s := hostedResetFixture(t, "alice")
 	cookie, subject, id := hostedLogin(t, s, "alice")
 	waitSpaceState(t, s, id, "ready")
 	before := spaceRecordForTest(t, s, id)
@@ -273,7 +276,8 @@ func TestSpaceResetHostedArchivedResourceLimitAndRestore(t *testing.T) {
 }
 
 func TestSpaceResetHostedModelFailureStaysInSetup(t *testing.T) {
-	s := hostedResetFixture(t)
+	parallelFixtureTest(t)
+	s := hostedResetFixture(t, "alice")
 	cookie, _, id := hostedLogin(t, s, "alice")
 	old := waitSpaceState(t, s, id, "ready")
 	s.assembly.config.modelProbe = func(context.Context, dsh.Options) (dsh.ProbeResult, error) {
@@ -303,9 +307,9 @@ func TestSpaceResetHostedModelFailureStaysInSetup(t *testing.T) {
 }
 
 func TestSpaceResetHostedMissingGatewayStaysInSetup(t *testing.T) {
+	parallelFixtureTest(t)
 	s := hostedFixture(t, t.TempDir())
 	s.assembly.factories.hostedResetAccepted = true
-	s.assembly.config.teamsSource = resetSeedForTest(t)
 	cookie, subject, id := hostedLogin(t, s, "alice")
 	old := waitSpaceState(t, s, id, "setup_required")
 	input := resetInputForTest(spaceRecordForTest(t, s, id))
@@ -326,7 +330,8 @@ func TestSpaceResetHostedMissingGatewayStaysInSetup(t *testing.T) {
 }
 
 func TestSpaceResetHostedDisableAfterCompletedBeforeReopen(t *testing.T) {
-	s := hostedResetFixture(t)
+	parallelFixtureTest(t)
+	s := hostedResetFixture(t, "alice")
 	_, subject, id := hostedLogin(t, s, "alice")
 	waitSpaceState(t, s, id, "ready")
 	before := spaceRecordForTest(t, s, id)
@@ -367,9 +372,10 @@ func TestSpaceResetHostedDisableAfterCompletedBeforeReopen(t *testing.T) {
 }
 
 func TestSpaceResetHostedInterruptedPhasesResume(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, phase := range []string{"stopping", "cleaning", "initializing"} {
 		t.Run(phase, func(t *testing.T) {
-			s := hostedResetFixture(t)
+			s := hostedResetFixture(t, "alice")
 			_, subject, id := hostedLogin(t, s, "alice")
 			waitSpaceState(t, s, id, "ready")
 			record := spaceRecordForTest(t, s, id)
@@ -416,7 +422,6 @@ func TestSpaceResetHostedInterruptedPhasesResume(t *testing.T) {
 			restored := hostedFixture(t, s.assembly.roots.Home)
 			restored.access.config.Deployment.Model = gatewayDefaultsForTest()
 			restored.assembly.factories.hostedResetAccepted = true
-			restored.assembly.config.teamsSource = s.assembly.config.teamsSource
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)

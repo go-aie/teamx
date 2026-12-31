@@ -110,6 +110,7 @@ func savedRenewal(t *testing.T, s *spaceServer) renewableSnapshot {
 }
 
 func TestAccessSessionRenewalPersistsRotationAndAbsoluteDeadline(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, home, p, "")
@@ -154,6 +155,7 @@ func TestAccessSessionRenewalPersistsRotationAndAbsoluteDeadline(t *testing.T) {
 }
 
 func TestAccessSessionRenewalSharesRefreshAndWaiterCancellation(t *testing.T) {
+	parallelFixtureTest(t)
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	cookie, _, space := codeLogin(t, s, "alice")
@@ -203,6 +205,7 @@ func TestAccessSessionRenewalSharesRefreshAndWaiterCancellation(t *testing.T) {
 }
 
 func TestAccessSessionRenewalSavesGrantBeforeTemporaryUserinfoFailure(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, home, p, "")
@@ -236,6 +239,7 @@ func TestAccessSessionRenewalSavesGrantBeforeTemporaryUserinfoFailure(t *testing
 }
 
 func TestAccessSessionRenewalRevocationWinsInflightRefresh(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, action := range []string{"logout", "disable", "replace", "invalid_grant", "wrong_subject"} {
 		t.Run(action, func(t *testing.T) {
 			p := newRenewableProviderFixture()
@@ -340,6 +344,7 @@ func TestAccessSessionRenewalCapacityAndIndependentUsers(t *testing.T) {
 }
 
 func TestAccessSessionRenewalLegacyUpgradeAndCorruption(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"legacy", "corrupt", "permissions", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
@@ -398,6 +403,7 @@ func TestAccessSessionRenewalLegacyUpgradeAndCorruption(t *testing.T) {
 }
 
 func TestAccessSessionRenewalStorageFailureAndUncertainRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"write", "rename", "directory_sync", "logout"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
@@ -494,6 +500,7 @@ func TestAccessSessionRenewalSlowCommitDoesNotHoldAuthenticationLock(t *testing.
 }
 
 func TestAccessSessionRenewalCloseCancelsAndSettlesExternalCalls(t *testing.T) {
+	parallelFixtureTest(t)
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	cookie, _, _ := codeLogin(t, s, "alice")
@@ -601,6 +608,7 @@ func TestAccessSessionRenewalReadsFullCapacityAndRejectsByteOverflow(t *testing.
 }
 
 func TestAccessSessionRenewalFixedLeaseAndArchivedControl(t *testing.T) {
+	parallelFixtureTest(t)
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	cookie, subject, space := codeLogin(t, s, "alice")
@@ -666,6 +674,7 @@ func TestOpenCSGSessionMaxAgeValidation(t *testing.T) {
 }
 
 func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing.T) {
+	parallelFixtureTest(t)
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	gateway := &oauthModelGatewayFixture{}
@@ -708,6 +717,7 @@ func TestOpenCSGRenewalBootstrapUsesOneExchangeAndNeverRepeatsGateway(t *testing
 }
 
 func TestAccessSessionRenewalEarlyFailureKeepsLeaseAndBoundsRetries(t *testing.T) {
+	parallelFixtureTest(t)
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, t.TempDir(), p, "")
 	cookie, _, _ := codeLogin(t, s, "alice")
@@ -772,6 +782,7 @@ func extendRenewalAccessToken(t *testing.T, s *spaceServer, cookie *http.Cookie,
 }
 
 func TestAccessSessionRenewalTemporaryGraceSurvivesRestartWithoutExtension(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, home, p, "")
@@ -869,6 +880,7 @@ func TestAccessSessionRenewalTemporaryGraceSurvivesRestartWithoutExtension(t *te
 }
 
 func TestAccessSessionRenewalGraceHonorsCredentialAndRevocationBoundaries(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"client_config", "unknown_failure", "access_expired", "absolute_expired", "invalid_grant", "disabled", "logout", "storage"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newRenewableProviderFixture()
@@ -965,6 +977,7 @@ func TestExternalLoginRenewableFailureClearsCallbackAndExplainsCapacity(t *testi
 }
 
 func TestAccessSessionRenewalHourlyChecksPreserveAbsoluteDeadlineOnRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	home := t.TempDir()
 	p := newRenewableProviderFixture()
 	s := renewableHost(t, home, p, "")
