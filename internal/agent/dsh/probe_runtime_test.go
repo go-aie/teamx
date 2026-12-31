@@ -125,11 +125,9 @@ func (f fastProbeRetries) Start(ctx context.Context, request agent.ExecutionRequ
 		for _, patch := range patches {
 			if patch["id"] == "llm-pi-ai" {
 				providers := patch["config"].(map[string]any)["providers"].(map[string]any)
-				policy := providers["teamx"].(map[string]any)["retryPolicy"].(map[string]any)
-				if policy["maxRetries"] != float64(modelRequestMaxRetries) {
-					return nil, errors.New("provider retry count changed")
+				if err := shortenProbeBackoff(providers["teamx"].(map[string]any)); err != nil {
+					return nil, err
 				}
-				policy["backoff"] = map[string]any{"initialDelayMs": 10, "maxDelayMs": 20, "jitterRatio": 0}
 			}
 		}
 		body, err = json.Marshal(patches)
@@ -141,6 +139,15 @@ func (f fastProbeRetries) Start(ctx context.Context, request agent.ExecutionRequ
 		}
 	}
 	return f.nativeExecution.Start(ctx, request, failed)
+}
+
+func shortenProbeBackoff(route map[string]any) error {
+	policy := route["retryPolicy"].(map[string]any)
+	if policy["maxRetries"] != float64(modelRequestMaxRetries) {
+		return errors.New("provider retry count changed")
+	}
+	policy["backoff"] = map[string]any{"initialDelayMs": 10, "maxDelayMs": 20, "jitterRatio": 0}
+	return nil
 }
 
 func TestProbeManagedRuntimeRetries(t *testing.T) {

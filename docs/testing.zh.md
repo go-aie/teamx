@@ -5,6 +5,7 @@
 | 需要验证的行为 | 入口 |
 | --- | --- |
 | 会话与执行 | [计划修订](#普通私信中的计划修订与启动)、[外部成员](#外部成员)、[History](#agent-history-生产入口)、[工作续办](#agent-输入工作续办) |
+| 模型传输 | [OpenCSG Auto 本地网关实验](opencsg-auto-routing-transport.zh.md) |
 | 平台接入与交付 | [GitLab OAuth](reference/gitlab-oauth.zh.md)、[图片](gitlab-image-acceptance.zh.md)、[引用与跟进](#稳定引用与对象跟进)、[飞书](#飞书真实验收)、[Gmail](#gmail-通知)、[Scion](#scion-真实验收)、[协作界面](#scion-协作界面) |
 | 服务与客户端 | [安装后恢复](#安装后会话恢复)、[Space 重置](#space-重置)、[只读分享](#登录后只读分享)、[页面更新](#web-更新通知与自动读取)、[共享电脑](#共享电脑)、[平台组合](#平台组合验证) |
 
