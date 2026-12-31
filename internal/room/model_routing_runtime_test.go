@@ -19,6 +19,7 @@ import (
 	"github.com/go-aie/teamx/builtin/modelrouting/opencsg"
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/app/extensions"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/go-aie/teamx/internal/testutil"
 )
 
@@ -48,50 +49,10 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	deployment.factories.routing = plugin
 	info, stop := startTestServer(t, []string{"--home", home, "--setup-model"}, serverOptions{deployment: &deployment})
 	client := serverTestCLI(t, home, info.Endpoint)
-	var setup struct {
-		Routing      *modelRoutingView `json:"model_routing"`
-		RuntimeEpoch string            `json:"runtime_epoch"`
-		Required     bool              `json:"setup_required"`
-		Operation    *setupOperation   `json:"operation"`
-	}
-	if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil || !setup.Required || !reflect.DeepEqual(setup.Routing, modelRoutingOptions(plugin)) {
-		t.Fatal("missing first-use routing options", err)
-	}
-	input := setupModelInput{RequestID: "routed-first-use", RuntimeEpoch: setup.RuntimeEpoch, APIKey: "local-test", ModelParameters: ModelParameters{Protocol: plugin.Protocol, ModelID: "auto", BaseURL: plugin.BaseURL, AutoProfile: "balanced"}}
-	var operation setupOperation
-	if err := client.request(ctx, "/v1/setup/model", input, &operation); err != nil {
-		t.Fatal(err)
-	}
-	for setup.Required {
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(25 * time.Millisecond):
-		}
-		if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil {
-			// The setup Space stops before its replacement starts. Poll only
-			// the read-only status during that interval, never resubmit.
-			if strings.HasPrefix(err.Error(), "space_unavailable:") {
-				continue
-			}
-			t.Fatal(err)
-		}
-		if setup.Operation != nil && setup.Operation.Status == "failed" {
-			t.Fatal(setup.Operation.Code)
-		}
-	}
-	var models struct {
-		Routing *modelRoutingView `json:"model_routing"`
-		Catalog modelCatalog      `json:"catalog"`
-		States  map[string]struct {
-			Validated bool `json:"validated"`
-		} `json:"entry_states"`
-	}
-	if err := client.request(ctx, "/v1/models", nil, &models); err != nil || !models.States["daily"].Validated || !reflect.DeepEqual(models.Routing, setup.Routing) {
-		t.Fatal("routing proof lost on Space activation", err)
-	}
+	params := ModelParameters{Protocol: plugin.Protocol, ModelID: "auto", BaseURL: plugin.BaseURL, AutoProfile: "balanced"}
+	entry := setupRoutedModel(t, ctx, client, plugin, params, "local-test")
 	stop()
-	entry := models.Catalog.Entries[0]
+	checkRoutedReceipt(t, home, entry, plugin, installation.Version)
 	restart := func() *roomManager {
 		config, err := loadStartupConfig(path, true)
 		if err != nil {
@@ -205,6 +166,82 @@ func TestAutoRoutingManagedRoom(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(workspace, "routed.txt"))
 	if err != nil || string(data) != "xx" {
 		t.Fatal("missing or replayed tool", err)
+	}
+}
+
+func setupRoutedModel(t *testing.T, ctx context.Context, client cliClient, plugin modelrouting.Plugin, params ModelParameters, key string) modelEntry {
+	t.Helper()
+	var setup struct {
+		Routing      *modelRoutingView `json:"model_routing"`
+		RuntimeEpoch string            `json:"runtime_epoch"`
+		Writable     bool              `json:"writable"`
+		Required     bool              `json:"setup_required"`
+		Operation    *setupOperation   `json:"operation"`
+	}
+	if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil || !setup.Required || !setup.Writable || !reflect.DeepEqual(setup.Routing, modelRoutingOptions(plugin)) {
+		t.Fatal("missing first-use routing options", err)
+	}
+	input := setupModelInput{RequestID: "routed-first-use", RuntimeEpoch: setup.RuntimeEpoch, APIKey: key, ModelParameters: params}
+	var operation setupOperation
+	if err := client.request(ctx, "/v1/setup/model", input, &operation); err != nil {
+		t.Fatal(err)
+	}
+	if operation.ID != input.RequestID {
+		t.Fatal("unexpected setup operation")
+	}
+	for setup.Required {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+		if err := client.request(ctx, "/v1/setup", nil, &setup); err != nil {
+			// The setup Space stops before its replacement starts. Poll only
+			// the read-only status during that interval, never resubmit.
+			if strings.HasPrefix(err.Error(), "space_unavailable:") {
+				continue
+			}
+			t.Fatal(err)
+		}
+		if setup.Operation != nil && setup.Operation.ID != input.RequestID {
+			t.Fatal("setup operation changed")
+		}
+		if setup.Operation != nil && setup.Operation.Status == "failed" {
+			t.Fatal(setup.Operation.Code)
+		}
+	}
+	return readRoutedModel(t, ctx, client, plugin, params)
+}
+
+func readRoutedModel(t *testing.T, ctx context.Context, client cliClient, plugin modelrouting.Plugin, params ModelParameters) modelEntry {
+	t.Helper()
+	var models struct {
+		Routing *modelRoutingView `json:"model_routing"`
+		Catalog modelCatalog      `json:"catalog"`
+		States  map[string]struct {
+			Credential bool `json:"credential_configured"`
+			Validated  bool `json:"validated"`
+		} `json:"entry_states"`
+	}
+	if err := client.request(ctx, "/v1/models", nil, &models); err != nil || !models.States["daily"].Validated || !models.States["daily"].Credential || !reflect.DeepEqual(models.Routing, modelRoutingOptions(plugin)) {
+		t.Fatal("routing proof lost on Space activation", err)
+	}
+	if len(models.Catalog.Entries) != 1 || models.Catalog.Default != "daily" || models.Catalog.Entries[0].ID != "daily" || !reflect.DeepEqual(models.Catalog.Entries[0].ModelParameters, params) {
+		t.Fatal("activated model differs from requested route or budget")
+	}
+	return models.Catalog.Entries[0]
+}
+
+func checkRoutedReceipt(t *testing.T, home string, entry modelEntry, plugin modelrouting.Plugin, version string) {
+	t.Helper()
+	var receipt modelValidation
+	path := filepath.Join(home, "model-validations", entry.executionDigest()+".json")
+	if err := readSnapshot(path, &receipt, maxPrivateFileBytes); err != nil {
+		t.Fatal("missing probe receipt", err)
+	}
+	if !currentValidation(entry, receipt, plugin) || receipt.EntryID != entry.ID ||
+		receipt.Revision != entry.Revision || receipt.Result.Identity.Version != version {
+		t.Fatal("probe receipt does not match model, routing plugin or DSH version")
 	}
 }
 

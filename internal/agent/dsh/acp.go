@@ -27,6 +27,9 @@ type rpcError struct {
 var httpStatusPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:http(?:/\d(?:\.\d)?)?|status(?:[ _]?code)?)"?\s*[:=]?\s*"?([45]\d{2})\b`),
 	regexp.MustCompile(`\b([45]\d{2})\s+status code\b`),
+	// With a plain error body the OpenAI SDK emits "401 <message>".
+	// Require both the DSH turn failure prefix and an authentication hint.
+	regexp.MustCompile(`\bturn failed: (401) [^\r\n]*\b(?:auth|authentication|authorization|unauthorized|unauthenticated)\b`),
 	regexp.MustCompile(`(?m)(?:^|[:"]\s*)([45]\d{2}):(?:\s|$)`),
 }
 

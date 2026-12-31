@@ -71,6 +71,10 @@ func TestRPCErrorHTTPStatusFallback(t *testing.T) {
 		status  int
 	}{
 		{"SDK message", "turn failed: 401 status code (no body) " + secret, nil, 401},
+		{"plain authentication failure", "Internal error: turn failed: 401 auth failed " + secret, nil, 401},
+		{"quoted authentication failure", "Internal error", json.RawMessage(`"turn failed: 401 \"Unauthorized\" private-provider-detail"`), 401},
+		{"unrelated turn count", "turn failed: 401 tokens left " + secret, nil, 0},
+		{"unrelated auth log", "auth request 401 failed " + secret, nil, 0},
 		{"SDK string data", "Internal error", json.RawMessage(`"turn failed: 401 status code (no body) private-provider-detail"`), 401},
 		{"SDK object data", "Internal error", json.RawMessage(`{"message":"401 status code (no body) private-provider-detail","code":"AUTH"}`), 401},
 		{"HTTP status", "HTTP 502 " + secret, nil, 502},
