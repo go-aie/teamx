@@ -1,3 +1,4 @@
+import { mountSharedTasks } from "./conversation-share-tasks.mjs";
 import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
 import { renderMessageBody } from "../markdown.mjs";
 import { createDateFormatter } from "../time.mjs";
@@ -46,7 +47,7 @@ function renderText(body, message) {
 // The host supplies read(query, signal) and owns authentication, revalidation
 // and navigation. Call load() for a new snapshot, clear() before rechecking
 // access, and fail(status) on denial. Only a nonempty preview can be confirmed.
-export function mountConversationReader(root, {read, preview = false, enterSpace, login, changed = () => {}, onError}) {
+export function mountConversationReader(root, {read, preview = false, enterSpace, login, changed = () => {}, onError, onTaskOpen, navigationChanged}) {
   const document = root.ownerDocument;
   const formatDate = createDateFormatter();
   const reader = document.createElement("section");
@@ -55,7 +56,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     <header class="reader-header">
       <div class="reader-title"><h2></h2><span></span></div>
       <div class="reader-range quiet"></div>
-      <p class="reader-warning quiet" hidden>持有链接的本站登录用户都能查看，链接可以转发。包含本次讨论中已保留的全部可分享消息。请核对正文中的敏感信息，已复制或截图的内容无法收回。</p>
+      <p class="reader-warning quiet" hidden>持有链接的本站登录用户都能查看，链接可以转发。包含本次讨论中已保留的全部可分享消息。请核对分享内容中的敏感信息，已复制或截图的内容无法收回。</p>
     </header>
     <div class="empty" role="status" hidden><h2></h2><button class="secondary-button" type="button">重试</button></div>
     <div class="timeline-wrap" hidden>
@@ -110,6 +111,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
 
   function clear() {
     cancel();
+    snapshot?.tasks?.destroy();
     snapshot = view = bookmark = null;
     messages.replaceChildren();
     back.hidden = jump.hidden = warning.hidden = true;
@@ -121,11 +123,13 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     changed();
   }
 
-  function fail(code) {
+  function fail(code, reason) {
     clear();
     if (code === 401 && login) status("登录本站即可阅读，无需设置模型。", true, true);
     else if (code === 401) status("请重新登录后查看。", true);
     else if (code === 404) status("此分享已不可用，请联系分享者。", true);
+    else if (preview && reason === "share_tasks_too_large") status("任务内容超过分享上限，可取消「包含任务与进展」后仅分享讨论。", true);
+    else if (preview && reason === "share_tasks_unavailable") status("暂时无法读取任务，请稍后重试或取消「包含任务与进展」。", true);
     else if (preview && code === 409) status("预览已失效，请重新预览。", true);
     else status("暂时无法读取会话，请重试。", true);
   }
@@ -142,7 +146,17 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       part.textContent = line;
       range.append(part);
     }
-    warning.hidden = !preview || !page.through;
+    warning.hidden = !preview || !page.through && !page.include_tasks;
+    if (page.include_tasks) {
+      if (preview && !page.tasks?.tasks?.length) throw new Error("Missing task preview");
+      snapshot.tasks = mountSharedTasks(root, {toolbar:range, timeline, onOpenChange:onTaskOpen, navigationChanged});
+      if (preview) {
+        snapshot.tasks.update(page.tasks);
+        const count = document.createElement("span");
+        count.textContent = "共 " + page.tasks.tasks.length + " 项（含分组和集成步骤）";
+        range.append(count);
+      }
+    }
   }
 
   function showView() {
@@ -181,12 +195,16 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     opener.focus({preventScroll:true});
   }
 
+  function newView() {
+    return {list:document.createElement("div"), rows:new Map(), days:new Map(), references:new Map()};
+  }
+
   function appendPage(page, query, opener) {
     if (page.through !== snapshot.through || !page.messages.length ||
         query.before && page.messages.at(-1).number !== query.before - 1 ||
         query.after && page.messages[0].number !== query.after + 1) throw new Error("Invalid message page");
     if (query.around) remember(opener);
-    if (!view || query.around) view = {list:document.createElement("div"), rows:new Map(), days:new Map(), references:new Map()};
+    if (!view || query.around) view = newView();
     const restore = query.before && retainScroll(timeline, view.rows.get(view.first).element);
     insertRows(view, page, query);
     showView();
@@ -269,6 +287,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
             page.messages.some((message, i) => message.number !== after + i + 1)) throw new Error("Invalid update");
         const tail = bookmark?.view || view;
         const followTail = !bookmark && atBottom();
+        if (!after) showView();
         insertRows(tail, page, {after});
         // A partial batch is a valid resume point, never acknowledge unseen rows.
         snapshot.through = last;
@@ -298,14 +317,18 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
           expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
         showHeader(page);
         if (!page.through) {
-          status(preview ? "当前没有可分享的消息，无法生成链接。" : "暂无可查看的消息。");
+          if (snapshot.tasks) {
+            view = newView();
+            status("暂无可分享的消息，可打开「任务与进展」查看任务。");
+            changed(snapshot);
+          } else status(preview ? "当前没有可分享的消息，无法生成链接。" : "暂无可查看的消息。");
           return;
         }
       }
       appendPage(page, query, opener);
       changed(snapshot);
     } catch (error) {
-      if (pending === controller) (onError || fail)(error?.status);
+      if (pending === controller) (onError || fail)(error?.status, error?.code);
     } finally {
       if (pending === controller) setPending(null);
     }
@@ -330,7 +353,8 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   clear();
   return {
     load, clear, fail, cancel, catchUp,
-    get boundary() { return snapshot?.through ? snapshot.boundary : undefined; },
+    get boundary() { return snapshot?.through || snapshot?.tasks ? snapshot.boundary : undefined; },
+    get taskLayer() { return snapshot?.tasks?.layer; },
     destroy() { destroyed = true; clear(); reader.remove(); },
   };
 }

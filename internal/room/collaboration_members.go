@@ -125,9 +125,9 @@ func (m *roomManager) initializeCollaborationJournal(c managedRoomConfig) error 
 // Cross-check the journal, frozen config and Room roster. Transitional states
 // accept only the two recorded rosters, never a best-effort union.
 func (m *roomManager) checkCollaborationJournal(e roomIndexEntry, j collaborationJournal) error {
-	return m.checkCollaborationJournalRead(e, j, false)
+	return m.checkCollaborationJournalRead(e, j, false, nil)
 }
-func (m *roomManager) checkCollaborationJournalRead(e roomIndexEntry, j collaborationJournal, allowTaskConflict bool) error {
+func (m *roomManager) checkCollaborationJournalRead(e roomIndexEntry, j collaborationJournal, allowTaskConflict bool, published *RoomSnapshot) error {
 	var c managedRoomConfig
 	if err := readSnapshot(filepath.Join(m.roomDir(e.RoomID), "room-config.json"), &c, maxPrivateFileBytes); err != nil {
 		return err
@@ -174,17 +174,21 @@ func (m *roomManager) checkCollaborationJournalRead(e roomIndexEntry, j collabor
 			return ErrIdentity
 		}
 	}
-	if p := j.Pending; p != nil && p.Phase == "committing" {
+	if published == nil {
 		state, err := readPublishedRoom(m.roomDir(e.RoomID), e.RoomIdentity)
 		if err != nil {
 			return err
 		}
+		published = &state
+	}
+	if p := j.Pending; p != nil && p.Phase == "committing" {
+		state := *published
 		if checkManagedSnapshotIdentity(p.Before, state) != nil && checkManagedSnapshotIdentity(p.After, state) != nil {
 			return ErrIdentity
 		}
 		return nil
 	}
-	return m.validateRoomSnapshot(c)
+	return checkManagedSnapshotIdentity(c, *published)
 }
 func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collaborationView, error) {
 	m.mu.Lock()
@@ -196,7 +200,7 @@ func (m *roomManager) readCollaboration(req collaborationMemberRequest) (collabo
 }
 
 func (m *roomManager) readCollaborationLocked(id RoomIdentity) (collaborationView, error) {
-	view, facts, err := m.readCollaborationFactsLocked(id)
+	view, facts, err := m.readCollaborationFactsLocked(id, nil)
 	view.addExecutions(facts.runs)
 	return view, err
 }
@@ -215,7 +219,7 @@ type collaborationFacts struct {
 	runs    []collaboration.Execution
 }
 
-func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborationView, collaborationFacts, error) {
+func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity, published *RoomSnapshot) (collaborationView, collaborationFacts, error) {
 	var facts collaborationFacts
 	e, err := m.workspaceRoom(id)
 	if err != nil || !e.Selection.Collaboration {
@@ -223,7 +227,7 @@ func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborati
 	}
 	facts.journal, err = m.loadCollaborationJournal(id)
 	if err == nil && !m.roomBusyLocked(id) {
-		err = m.checkCollaborationJournalRead(e, facts.journal, true)
+		err = m.checkCollaborationJournalRead(e, facts.journal, true, published)
 	}
 	view := facts.journal.view()
 	if d := m.collaborationDispatchers[id]; d != nil {
@@ -232,8 +236,13 @@ func (m *roomManager) readCollaborationFactsLocked(id RoomIdentity) (collaborati
 	if err != nil {
 		return view, facts, err
 	}
+	load := m.loadCollaborationExecution
+	if published != nil {
+		// A read-only task projection never needs legacy initiator attribution.
+		load = m.readCollaborationExecution
+	}
 	for _, a := range facts.journal.Assignments {
-		run, err := m.loadCollaborationExecution(id, a.ID)
+		run, err := load(id, a.ID)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

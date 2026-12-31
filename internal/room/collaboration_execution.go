@@ -72,7 +72,7 @@ func (v collaborationControl) resumesWorker(task taskapi.TaskRef, assignment str
 	return v.Pending != "" && v.allowsStart(task, assignment, id) && r.Action == "continue" && !r.Cancelled && !run.Paused && !run.StopRequested
 }
 
-func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment string) (collaboration.Execution, error) {
+func (m *roomManager) readCollaborationExecution(id RoomIdentity, assignment string) (collaboration.Execution, error) {
 	var f collaborationExecutionFile
 	if !safeMembershipID(assignment) {
 		return f.Execution, ErrInvalid
@@ -81,19 +81,24 @@ func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment str
 	if e == nil && (f.RoomIdentity != id || f.Execution.ValidateFormat() != nil || f.Execution.Assignment.ID != assignment || f.Execution.Assignment.Worker.RoomIdentity != id || !safeMembershipID(f.Execution.StartID) || f.Execution.Revision == 0) {
 		e = ErrIdentity
 	}
-	if e == nil && f.Execution.Initiator == "" {
+	return f.Execution, e
+}
+
+func (m *roomManager) loadCollaborationExecution(id RoomIdentity, assignment string) (collaboration.Execution, error) {
+	run, e := m.readCollaborationExecution(id, assignment)
+	if e == nil && run.Initiator == "" {
 		state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
 		if err != nil {
-			return f.Execution, err
+			return run, err
 		}
 		for _, msg := range state.Messages {
 			if msg.Directed != nil && msg.Directed.SourceRef == "assignment:"+assignment && msg.Directed.Category == "assignment_ready" && msg.Author.Kind == "human" {
-				f.Execution.Initiator = msg.Author.ID
+				run.Initiator = msg.Author.ID
 				break
 			}
 		}
 	}
-	return f.Execution, e
+	return run, e
 }
 func (m *roomManager) saveCollaborationExecution(id RoomIdentity, e collaboration.Execution) error {
 	err := m.store.save(m.collaborationExecutionPath(id, e.Assignment.ID), collaborationExecutionFile{id, e}, maxCollaborationJournalBytes)

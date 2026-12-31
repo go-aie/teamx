@@ -84,7 +84,7 @@ export function sharedTaskView(panel) {
 
 // Mount only after the host has established task access. The host owns the
 // request cycle and must destroy this instance when the grant changes.
-export function mountSharedTasks(host, {toolbar, timeline, onOpenChange}) {
+export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigationChanged}) {
   const document = host.ownerDocument, window = document.defaultView;
   const formatDate = createDateFormatter();
   const trigger = document.createElement("button"), drawer = document.createElement("dialog");
@@ -182,6 +182,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange}) {
     }
     trigger.setAttribute("aria-expanded", String(drawer.open));
     onOpenChange?.(drawer.open);
+    navigationChanged?.();
   }
 
   function renderOverview(changed = false) {
@@ -208,6 +209,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange}) {
   function select(number, opener) {
     if (opener) Object.assign(path.at(-1), {scroll:detail.scrollTop, opener});
     path.push({number, scroll:0});
+    navigationChanged?.();
     render();
     detail.scrollTop = 0;
     back.focus({preventScroll:true});
@@ -215,6 +217,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange}) {
   function goBack() {
     if (!drawer.open) return false;
     const last = path.pop();
+    navigationChanged?.();
     if (!last) toggle();
     else {
       render();
@@ -295,7 +298,13 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange}) {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); goBack(); }
   });
   return {
-    update, back:goBack, get open() { return drawer.open; },
+    update, back:goBack,
+    get layer() { return drawer.open ? {id:"shared-tasks-" + path.length, close:goBack} : null; },
+    unavailable() {
+      observation.textContent = "任务进展暂不可用，稍后将自动重试。";
+      observation.classList.add("warning");
+    },
+    get open() { return drawer.open; },
     destroy() {
       if (destroyed) return;
       destroyed = true;

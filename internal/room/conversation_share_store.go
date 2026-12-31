@@ -94,6 +94,7 @@ type conversationShareChange struct {
 	ShareID          string `json:"share_id,omitempty"`
 	conversationShareOptions
 	Preview *conversationSharePreview `json:"preview,omitempty"`
+	Tasks   *sharedTaskGrant          `json:"tasks,omitempty"`
 }
 
 type conversationShareGrant struct {
@@ -104,6 +105,7 @@ type conversationShareGrant struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	conversationShareOptions
 	conversationSharePreview
+	Tasks *sharedTaskGrant `json:"tasks,omitempty"`
 }
 
 func (g conversationShareGrant) clone() conversationShareGrant {
@@ -122,6 +124,7 @@ type conversationShareRecord struct {
 	conversationShareReceipt
 	RequestDigest string                  `json:"request_digest"`
 	TokenDigest   string                  `json:"token_digest,omitempty"`
+	Expired       bool                    `json:"expired,omitempty"`
 	Grant         *conversationShareGrant `json:"grant,omitempty"`
 }
 
@@ -142,7 +145,7 @@ type conversationShareState struct {
 }
 
 func (r conversationShareRecord) state(scope conversationShareScope, now time.Time) conversationShareState {
-	state := conversationShareState{conversationShareReceipt: r.conversationShareReceipt}
+	state := conversationShareState{conversationShareReceipt: r.conversationShareReceipt, Expired: r.Expired}
 	if r.Grant != nil {
 		g := r.Grant.clone()
 		state.Grant = &g
@@ -210,15 +213,27 @@ func validShareMode(mode string) bool {
 	return mode == "snapshot" || mode == "live"
 }
 
+func (o conversationShareOptions) allowedIn(room roomRuntimeSummary) bool {
+	if room.IsDirect {
+		return o.Mode != "live" && !o.IncludeTasks
+	}
+	return !o.IncludeTasks || room.selection.Collaboration
+}
+
 func (g conversationShareGrant) validate() error {
-	if g.Audience != "authenticated_link" || !validShareMode(g.Mode) || g.IncludeTasks ||
+	if g.Audience != "authenticated_link" || !validShareMode(g.Mode) || g.IncludeTasks != (g.Tasks != nil) ||
 		(g.ValidDays != 1 && g.ValidDays != 7 && g.ValidDays != 30) ||
 		g.AuthVersion == 0 || g.ContentVersion != shareContentVersion || !validSpaceID(g.ShareID) ||
 		g.CreatedAt.IsZero() || !g.ExpiresAt.Equal(g.CreatedAt.AddDate(0, 0, g.ValidDays)) ||
-		g.AsOf.IsZero() || g.AsOf.After(g.CreatedAt) || g.ThroughSeq <= g.ClearedThrough ||
+		g.AsOf.IsZero() || g.AsOf.After(g.CreatedAt) || g.ThroughSeq < g.ClearedThrough || g.ThroughSeq == g.ClearedThrough && !g.IncludeTasks ||
 		g.RestartID != "" && !validRestartID(g.RestartID) ||
 		!validText(g.Title) || len(g.Title) > 256 || !validAgentName(g.SharerName) {
 		return ErrInvalid
+	}
+	if g.Tasks != nil {
+		if err := g.Tasks.validate(g.Mode); err != nil {
+			return err
+		}
 	}
 	for i, m := range g.MemberNames {
 		if !validText(m.AgentID) || m.MembershipID != "" && !safeMembershipID(m.MembershipID) ||
@@ -250,6 +265,12 @@ func (f conversationShareFile) validate() error {
 			return ErrInvalid
 		}
 		rooms[r.RoomID], instances[r.RoomInstance] = true, true
+		if r.Expired {
+			if r.Grant != nil || r.TokenDigest != "" || (r.Action != "create" && r.Action != "replace") {
+				return ErrInvalid
+			}
+			continue
+		}
 		if r.Action == "stop" {
 			if r.Grant != nil || r.TokenDigest != "" || r.Revision < 2 {
 				return ErrInvalid
@@ -399,7 +420,7 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 			return empty, "", ErrConflict
 		}
 	case "replace", "stop":
-		if change.Action == "stop" && (change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
+		if change.Action == "stop" && (change.Tasks != nil || change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
 			return empty, "", ErrRequest
 		}
 		if current.Grant == nil || change.ShareID != current.Grant.ShareID {
@@ -417,7 +438,7 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 	}
 	rooms := make(map[RoomIdentity]string, len(catalog.rooms))
 	for _, r := range catalog.rooms {
-		if r.RoomIdentity == change.RoomIdentity && r.IsDirect && change.Mode == "live" {
+		if r.RoomIdentity == change.RoomIdentity && !change.conversationShareOptions.allowedIn(r) {
 			return empty, "", ErrRequest
 		}
 		rooms[r.RoomIdentity] = r.Status
@@ -464,7 +485,7 @@ func (change conversationShareChange) grant(scope conversationShareScope, src co
 		ShareID: id, AuthVersion: scope.AuthVersion, ContentVersion: shareContentVersion,
 		CreatedAt: now, ExpiresAt: now.AddDate(0, 0, change.ValidDays),
 		conversationShareOptions: change.conversationShareOptions,
-		conversationSharePreview: *change.Preview,
+		conversationSharePreview: *change.Preview, Tasks: change.Tasks,
 	}
 	if err := g.validate(); err != nil {
 		if errors.Is(err, ErrCapacity) {
@@ -479,6 +500,10 @@ func (s *conversationShareStore) commit(record conversationShareRecord, rooms ma
 	next := conversationShareFile{Version: conversationShareVersion, conversationShareRoot: s.root}
 	for _, old := range s.file.Records {
 		if _, keep := rooms[old.RoomIdentity]; keep && old.RoomIdentity != record.RoomIdentity {
+			if old.Grant != nil && old.Grant.IncludeTasks && !s.now().Before(old.Grant.ExpiresAt) {
+				// Preserve the revision and last request, without keeping expired task text.
+				old.Expired, old.Grant, old.TokenDigest = true, nil, ""
+			}
 			next.Records = append(next.Records, old)
 		}
 	}
@@ -486,11 +511,15 @@ func (s *conversationShareStore) commit(record conversationShareRecord, rooms ma
 	if len(next.Records) > maxRooms {
 		return ErrCapacity
 	}
-	checksum, err := shareDigest(next)
+	encoded, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
-	next.Checksum = checksum
+	// Keep the original aggregate budget even for large task grants.
+	next.Checksum = fmt.Sprintf("%x", sha256.Sum256(encoded))
+	if len(encoded)+len(`,"checksum":""`)+len(next.Checksum)+1 > maxShareFileBytes {
+		return ErrCapacity
+	}
 	writer := snapshotWriter{ops: s.ops}
 	if err := writer.save(s.path, next, maxShareFileBytes); err != nil {
 		if errors.Is(err, ErrCommitUnknown) {
@@ -512,7 +541,7 @@ func (s *conversationShareStore) readable(scope conversationShareScope, r conver
 	if catalog := s.catalog(); catalog != nil {
 		for i := range catalog.rooms {
 			if catalog.rooms[i].RoomIdentity == r.RoomIdentity {
-				return catalog.rooms[i].Status == "ready" && !(catalog.rooms[i].IsDirect && r.Grant.Mode == "live")
+				return catalog.rooms[i].Status == "ready" && r.Grant.allowedIn(catalog.rooms[i])
 			}
 		}
 	}

@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration"
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 func TestConversationShareHostedReading(t *testing.T) {
@@ -52,6 +55,10 @@ func TestConversationShareHostedReading(t *testing.T) {
 		t.Fatal("preview moved")
 	}
 	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "create", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: "authenticated_link", Mode: "snapshot", ValidDays: 7}, Boundary: page.Boundary}
+	preview.IncludeTasks, issue.IncludeTasks = true, true
+	post("preview", preview, 400, nil)
+	post("apply", issue, 400, nil)
+	preview.IncludeTasks, issue.IncludeTasks = false, false
 	preview.Mode, issue.Mode = "live", "live"
 	post("preview", preview, 400, nil)
 	post("apply", issue, 400, nil)
@@ -109,6 +116,7 @@ func TestConversationShareHostedReading(t *testing.T) {
 	}
 	index, history := readFile(m.indexPath()), readFile(filepath.Join(dir, "room.json"))
 	get(messages, nil, 401)
+	get("/v1/share/tasks", reader, 404)
 	for _, tc := range []struct {
 		header, value string
 		status        int
@@ -343,6 +351,9 @@ func TestConversationShareHostedLiveUpdates(t *testing.T) {
 	post("preview", preview, 200, &page)
 	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "live", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: preview.Audience, Mode: "live", ValidDays: 7}, Boundary: page.Boundary}
 	post("apply", issue, 409, nil)
+	preview.IncludeTasks = true
+	post("preview", preview, 400, nil)
+	preview.IncludeTasks = false
 	preview.Mode = "live"
 	post("preview", preview, 200, &page)
 	issue.Boundary = page.Boundary
@@ -369,6 +380,7 @@ func TestConversationShareHostedLiveUpdates(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	get("tasks", 404)
 	var initial sharePageResponse
 	if json.Unmarshal([]byte(get("messages", 200)), &initial) != nil || initial.Mode != "live" || initial.Through != 2 || len(initial.Messages) != 2 || initial.Messages[1].Text != "second" || initial.Boundary != nil {
 		t.Fatal("wrong first page")
@@ -416,4 +428,211 @@ func TestConversationShareHostedLiveUpdates(t *testing.T) {
 	stopDuringShareRead(t, s, m, request("check?through=2"), func() { post("apply", stop, 200, nil) })
 	get("check?through=4", 404)
 	get("messages?after=2&through=4", 404)
+}
+
+// Use a real closed collaboration with a published observation. No dispatch
+// loop, workspace preparation, external task provider or member is needed.
+func sharedCollaborationRoom(t *testing.T, m *roomManager, source RoomIdentity) roomSummary {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sel := roomSelection{CreateID: "export", Name: "导出协作", Collaboration: true}
+	room, err := m.createPreparedRoom(sel, func(s roomSelection) (roomIndexEntry, error) {
+		e, err := m.prepareRoomConfiguration(s, s.Name, "导出协作", m.defaultRuntime, collaborationMembers(), nil, schedulingParallel, workspaceConfig{Root: "workspaces"})
+		if err != nil {
+			return e, err
+		}
+		c := &e.Initialization.Config
+		lead, worker := c.Members[0], c.Members[1]
+		lead.Participation = ParticipationLead
+		worker.Participation, worker.MembershipID, worker.Workspace = ParticipationWorker, "", ""
+		d := sharedTaskFixture().in.Definition
+		d.ID, d.Source, d.SourceSeq = s.CreateID, source, 1
+		d.Lead = MemberIdentity{RoomIdentity: c.RoomIdentity, AgentID: lead.AgentID, MembershipID: lead.MembershipID}
+		d.PlatformID, d.PlatformVersion, d.MaxParallelWorkers = "private-platform", 1, 1
+		d.BranchScope, d.OperationScope = []string{"task/*"}, []string{"publish-task-branch"}
+		c.Version, c.Members = collaborationConfigVersion, []managedMember{lead}
+		c.Collaboration = &managedCollaboration{Definition: d, WorkerPresets: []managedMember{worker}, Request: collaborationSelection{
+			Source: d.Source, SourceSeq: d.SourceSeq, Root: d.Root, Integration: d.Integration, LeadRole: lead.AgentID, WorkerRoles: []string{worker.AgentID},
+			PlatformID: d.PlatformID, PlatformVersion: d.PlatformVersion, MaxParallelWorkers: d.MaxParallelWorkers, BranchScope: d.BranchScope, OperationScope: d.OperationScope,
+		}}
+		return e, validateInitialization(e, *e.Initialization, m.platformCatalog)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room
+}
+
+func publishSharedTasks(m *roomManager, id RoomIdentity, edit func(*taskapi.Observation)) {
+	obs := sharedTaskFixture().in.Scope
+	obs.ObservedAt = time.Now().UTC()
+	if edit != nil {
+		edit(&obs)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.collaborationDispatchers == nil {
+		m.collaborationDispatchers = make(map[RoomIdentity]*collaborationDispatcher)
+	}
+	done := make(chan struct{})
+	close(done)
+	m.collaborationDispatchers[id] = &collaborationDispatcher{observation: obs, done: done, cancel: func() {}}
+}
+
+func TestConversationShareHostedTasks(t *testing.T) {
+	home := t.TempDir()
+	s := hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	owner, alice, space := hostedLogin(t, s, "alice")
+	reader, _, reserved := hostedSession(t, s, "bob")
+	m := hostedGitLabReady(t, s, space, owner)
+	m.mu.Lock()
+	source, err := m.create(roomSelection{CreateID: "source", TeamID: "sample", Name: "讨论"})
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendSharedDiscussion(t, m, source, alice.UserID, RoomMessage{Text: "private-source"})
+	room := sharedCollaborationRoom(t, m, source.RoomIdentity)
+	id := room.RoomIdentity
+	req := shareOwnerRequest{ServiceInfo{id, m.epoch}, Caller{Author: Author{Kind: "human", ID: alice.UserID}}}
+	post := func(path string, input any, want int, out any) {
+		t.Helper()
+		w := hostedRequest(s, spaceRoute(space)+"/v1/rooms/share/"+path, input, owner, "")
+		if w.Code != want || out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil || strings.Contains(w.Body.String(), "private-") {
+			t.Fatalf("%s: HTTP %d, want %d or unexpected response fields", path, w.Code, want)
+		}
+	}
+	var fragment string
+	request := func(path string) *http.Request {
+		r := httptest.NewRequest("GET", s.access.public+"/v1/share/"+path, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.AddCookie(reader)
+		r.Header.Set(shareHeader, fragment)
+		return r
+	}
+	get := func(path string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, request(path))
+		if w.Code != want || strings.Contains(w.Body.String(), "private-") || strings.Contains(w.Body.String(), "task_digest") || strings.Contains(w.Body.String(), "native_id") {
+			t.Fatalf("%s: HTTP %d, want %d or unexpected response fields", path, w.Code, want)
+		}
+		return w.Body.String()
+	}
+	preview := sharePreviewRequest{shareOwnerRequest: req, Audience: "authenticated_link", Mode: "snapshot", IncludeTasks: true}
+	var page sharePageResponse
+	post("preview", preview, 409, nil)
+	publishSharedTasks(m, id, nil)
+	post("preview", preview, 200, &page)
+	if page.Through != 0 || !page.IncludeTasks || page.Tasks == nil || page.Boundary.TaskDigest == "" {
+		t.Fatal("missing task-only preview")
+	}
+	issue := shareApplyRequest{shareOwnerRequest: req, Action: "create", RequestID: "fixed", ExpectedRevision: new(uint64), conversationShareOptions: conversationShareOptions{Audience: preview.Audience, Mode: preview.Mode, IncludeTasks: true, ValidDays: 7}, Boundary: page.Boundary}
+	review := func(o *taskapi.Observation) { o.Tasks[1].AwaitingIndependentReview = true }
+	publishSharedTasks(m, id, review)
+	post("apply", issue, 409, nil)
+	publishSharedTasks(m, id, nil)
+	issue.IncludeTasks = false
+	post("apply", issue, 409, nil)
+	issue.IncludeTasks = true
+	var fixed, retry shareOwnerView
+	post("apply", issue, 200, &fixed)
+	fragment = fixed.Fragment
+	publishSharedTasks(m, id, review)
+	post("apply", issue, 200, &retry)
+	if retry.Fragment != "" || !retry.Grant.IncludeTasks {
+		t.Fatal("bad retry")
+	}
+	want, _ := json.Marshal(page.Tasks)
+	if get("tasks", 200) != string(want) {
+		t.Fatal("fixed panel drifted")
+	}
+	var messages sharePageResponse
+	if json.Unmarshal([]byte(get("messages", 200)), &messages) != nil || !messages.IncludeTasks || messages.Tasks != nil || messages.Through != 0 {
+		t.Fatal("invalid empty history")
+	}
+	for _, path := range []string{"tasks?known_version=" + page.Tasks.Version, "tasks?through=0", "tasks?room_id=other", "check?known_version=" + page.Tasks.Version} {
+		get(path, 400)
+	}
+	if err := s.closeWithTimeout(); err != nil {
+		t.Fatal(err)
+	}
+	s = hostedFixture(t, home)
+	s.access.config.Deployment.ConversationSharing = "authenticated"
+	s.start(spaceRecordForTest(t, s, space), nil, spaceAddress(strings.TrimPrefix(s.access.internal, "http://")))
+	m = waitSpaceState(t, s, space, "ready").manager
+	awaitRecovery(t, m)
+	if get("tasks", 200) != string(want) {
+		t.Fatal("restart changed fixed panel")
+	}
+	preview.ServiceEpoch, issue.ServiceEpoch = m.epoch, m.epoch
+	preview.Mode = "live"
+	page = sharePageResponse{}
+	publishSharedTasks(m, id, nil)
+	post("preview", preview, 200, &page)
+	issue.Action, issue.RequestID, issue.ExpectedRevision, issue.ShareID, issue.Mode, issue.Boundary = "replace", "live", &fixed.Revision, fixed.Grant.ShareID, preview.Mode, page.Boundary
+	publishSharedTasks(m, id, func(o *taskapi.Observation) { o.Tasks[1].Body = "private-edit" })
+	post("apply", issue, 409, nil)
+	publishSharedTasks(m, id, review)
+	var live shareOwnerView
+	post("apply", issue, 200, &live)
+	get("tasks", 404)
+	fragment = live.Fragment
+	var panel sharedTaskPanel
+	if json.Unmarshal([]byte(get("tasks", 200)), &panel) != nil || panel.Tasks[1].Review != "pending" {
+		t.Fatal("review not shared")
+	}
+	known := "tasks?known_version=" + panel.Version
+	get(known, 204)
+	get(known+"&known_version="+panel.Version, 400)
+	publishSharedTasks(m, id, func(o *taskapi.Observation) {
+		review(o)
+		o.Tasks[1].Title = "private-edit"
+		extra := o.Tasks[1]
+		extra.Ref.NativeID = "private-extra"
+		o.Tasks = append(o.Tasks, extra)
+	})
+	get(known, 204)
+	publishSharedTasks(m, id, nil)
+	if !strings.Contains(get("check?through=0", 200), `"changed":false`) || get(known, 200) == "" {
+		t.Fatal("review-only change missed")
+	}
+	// Task projection can fail independently while the first discussion
+	// message arrives on a link that started with an empty timeline.
+	publishSharedTasks(m, id, func(o *taskapi.Observation) {
+		o.Tasks = make([]taskapi.Task, collaboration.MaxTasks+1)
+	})
+	appendSharedDiscussion(t, m, room, alice.UserID, RoomMessage{Text: "首次讨论"})
+	if !strings.Contains(get(known, 503), "share_tasks_unavailable") ||
+		!strings.Contains(get("check?through=0", 200), `"through":1`) ||
+		!strings.Contains(get("messages?after=0&through=1", 200), "首次讨论") {
+		t.Fatal("task failure interfered with message catch-up")
+	}
+	publishSharedTasks(m, id, nil)
+	s.mu.Lock()
+	_, published := s.spaceRecordLocked(reserved)
+	s.mu.Unlock()
+	if published {
+		t.Fatal("visitor Space initialized")
+	}
+	stop := shareApplyRequest{shareOwnerRequest: preview.shareOwnerRequest, Action: "stop", RequestID: "stop", ExpectedRevision: &live.Revision, ShareID: live.Grant.ShareID}
+	var stopped shareOwnerView
+	stopDuringShareRead(t, s, m, request("tasks"), func() { post("apply", stop, 200, &stopped) })
+	get("tasks", 404)
+	get("messages", 404)
+	preview.IncludeTasks = false
+	page = sharePageResponse{}
+	post("preview", preview, 200, &page)
+	if page.IncludeTasks || page.Tasks != nil || page.Boundary.TaskDigest != "" {
+		t.Fatal("discussion-only preview retained task access")
+	}
+	issue.Action, issue.RequestID, issue.ExpectedRevision = "create", "discussion", &stopped.Revision
+	issue.ShareID, issue.IncludeTasks, issue.Boundary = "", false, page.Boundary
+	var discussion shareOwnerView
+	post("apply", issue, 200, &discussion)
+	fragment = discussion.Fragment
+	get("messages", 200)
+	get("tasks", 404)
 }

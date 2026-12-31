@@ -156,7 +156,10 @@ export async function createApp(overrides = {}) {
     }
     if ($("workspace-selector").open) layers.push({id:"workspace-selector",close:() => $("workspace-select-close").click()});
     if ($("directory-dialog").open) layers.push({id:"directory-dialog",close:() => $("directory-cancel").click()});
-    if ($("share-dialog").open) layers.push({id:"share-dialog", close:sharingUI.close});
+    if ($("share-dialog").open) {
+      layers.push({id:"share-dialog", close:sharingUI.close});
+      if (sharingUI.taskLayer) layers.push(sharingUI.taskLayer);
+    }
     if ($("confirmation-dialog").open) layers.push({id:"confirmation",close:() => $("confirmation-dialog").close()});
     if (dateTimeUI.isOpen) layers.push({id:"date-time-picker",close:() => dateTimeUI.close(true)});
     return layers;

@@ -46,6 +46,60 @@ type sharedTaskPreview struct {
 	live       []sharedTaskBinding
 }
 
+// Immutable once committed. A snapshot contains no source references and a
+// live grant contains no mutable progress or observations.
+type sharedTaskGrant struct {
+	Rules    int                 `json:"rules"`
+	Snapshot *sharedTaskPanel    `json:"snapshot,omitempty"`
+	Live     []sharedTaskBinding `json:"live,omitempty"`
+}
+
+func (p sharedTaskPreview) grant() *sharedTaskGrant {
+	g := &sharedTaskGrant{Rules: sharedTaskRules, Live: p.live}
+	if p.live == nil {
+		g.Snapshot = &p.Panel
+	}
+	return g
+}
+
+func (g *sharedTaskGrant) digest(id RoomIdentity, mode string) string {
+	if g == nil {
+		return ""
+	}
+	if g.Snapshot != nil {
+		return referenceDigest("", id, mode, g.Rules, g.Snapshot.Version)
+	}
+	return referenceDigest("", id, mode, g.Rules, g.Live)
+}
+
+func (g *sharedTaskGrant) validate(mode string) error {
+	if g.Rules != sharedTaskRules {
+		return ErrVersion
+	}
+	if mode == "live" {
+		if g.Snapshot != nil {
+			return ErrInvalid
+		}
+		return validateSharedTaskScope(g.Live)
+	}
+	if g.Snapshot == nil || g.Live != nil {
+		return ErrInvalid
+	}
+	p := g.Snapshot
+	if len(p.Tasks) == 0 || len(p.Tasks) > collaboration.MaxTasks || p.Counts == nil || p.Version != p.version() {
+		return ErrInvalid
+	}
+	for i, task := range p.Tasks {
+		if task.Number != i+1 {
+			return ErrInvalid
+		}
+	}
+	if data, err := json.Marshal(p); err != nil || len(data) > maxSharedTaskBytes {
+		return errShareTasksLimit
+	}
+	return nil
+}
+
 // Only this type goes to a reader. Counts use the owner's stage vocabulary.
 // A stale or incomplete panel does not establish a completion percentage.
 type sharedTaskPanel struct {
@@ -89,11 +143,21 @@ type sharedTaskFacts struct {
 // The caller checks the sharing grant and lifecycle separately. Never use the
 // owner's progress endpoint here: it inspects members and decorates task URLs.
 func (m *roomManager) readSharedTaskFacts(id RoomIdentity, now time.Time) (sharedTaskFacts, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.store.check(true); err != nil {
+	// A cache miss may read the full history. Keep it outside the manager
+	// gate, then validate the roster against the current journal under lock.
+	origin, err := m.shareMessageOrigin(id)
+	if err != nil {
 		return sharedTaskFacts{}, err
 	}
+	if !origin.entry.selection.Collaboration || origin.entry.IsDirect {
+		return sharedTaskFacts{}, ErrIdentity
+	}
+	_, pub, err := m.shareHistory(origin, true)
+	if err != nil {
+		return sharedTaskFacts{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	entry, err := m.workspaceRoom(id)
 	if err != nil || !entry.Selection.Collaboration || entry.IsDirect || entry.Status != "ready" {
 		return sharedTaskFacts{}, ErrIdentity
@@ -102,7 +166,10 @@ func (m *roomManager) readSharedTaskFacts(id RoomIdentity, now time.Time) (share
 	if m.closing || m.roomBusyLocked(id) {
 		return sharedTaskFacts{}, ErrBusy
 	}
-	_, in, err := m.localCollaborationProgressLocked(id)
+	// The publication was validated against this collaboration. Only its
+	// roster and notice proofs are needed by the journal and question checks.
+	state := RoomSnapshot{RoomIdentity: id, Version: collaborationRoomVersion, Members: pub.members, FollowupNoticeReceipts: pub.notices}
+	_, in, err := m.localCollaborationProgressLocked(id, &state)
 	if err != nil {
 		return sharedTaskFacts{}, err
 	}
@@ -169,12 +236,10 @@ func (f sharedTaskFacts) preview(mode string) (sharedTaskPreview, error) {
 	// Observation time is informational. A new poll with identical facts
 	// must neither invalidate confirmation nor wake a live reader.
 	id := f.in.Definition.Lead.RoomIdentity
-	if mode == "snapshot" {
-		preview.TaskDigest = referenceDigest("", id, mode, sharedTaskRules, panel.Version)
-	} else {
+	if mode == "live" {
 		preview.live = scope
-		preview.TaskDigest = referenceDigest("", id, mode, sharedTaskRules, scope)
 	}
+	preview.TaskDigest = preview.grant().digest(id, mode)
 	return preview, nil
 }
 
@@ -269,12 +334,17 @@ func (f sharedTaskFacts) project(scope []sharedTaskBinding, tasks map[taskapi.Ta
 		}
 		panel.Tasks = append(panel.Tasks, t)
 	}
-	panel.Version = referenceDigest("", sharedTaskRules, panel)
+	panel.Version = panel.version()
 	panel.ObservedAt = progress.Freshness.ObservedAt
 	if data, err := json.Marshal(panel); err != nil || len(data) > maxSharedTaskBytes {
 		return sharedTaskPanel{}, errShareTasksLimit
 	}
 	return panel, nil
+}
+
+func (p sharedTaskPanel) version() string {
+	p.Version, p.ObservedAt = "", time.Time{}
+	return referenceDigest("", sharedTaskRules, p)
 }
 
 // Stage can come from an acceptance decision. Unknown values must not

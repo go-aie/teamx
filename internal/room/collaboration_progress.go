@@ -87,7 +87,7 @@ func (m *roomManager) refreshCollaborationProjection(ctx context.Context, req co
 		if err := m.checkCollaborationHuman(req.ServiceEpoch, req.Caller); err != nil {
 			return nil, nil, err
 		}
-		base, _, err := m.readCollaborationFactsLocked(req.RoomIdentity)
+		base, _, err := m.readCollaborationFactsLocked(req.RoomIdentity, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -195,10 +195,10 @@ func (m *roomManager) readCollaborationProgress(ctx context.Context, id RoomIden
 
 // Collect only published local facts. Platform links, tool availability and
 // active runner state belong to the owner and Lead views below.
-func (m *roomManager) localCollaborationProgressLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, error) {
+func (m *roomManager) localCollaborationProgressLocked(id RoomIdentity, published *RoomSnapshot) (collaborationProgressView, collaboration.ProgressInput, error) {
 	v := collaborationProgressView{Tasks: []collaborationTaskView{}, Stale: true}
 	in := collaboration.ProgressInput{}
-	base, facts, err := m.readCollaborationFactsLocked(id)
+	base, facts, err := m.readCollaborationFactsLocked(id, published)
 	if err != nil {
 		return v, in, err
 	}
@@ -224,11 +224,14 @@ func (m *roomManager) localCollaborationProgressLocked(id RoomIdentity) (collabo
 			in.DispatchError = "dispatch_failed"
 		}
 	}
-	state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
-	if err != nil {
-		return v, in, err
+	if published == nil {
+		state, err := readPublishedRoom(m.roomDir(id.RoomID), id)
+		if err != nil {
+			return v, in, err
+		}
+		published = &state
 	}
-	questions, err := m.collaborationQuestionsLocked(id, facts.journal, state)
+	questions, err := m.collaborationQuestionsLocked(id, facts.journal, *published)
 	if err != nil {
 		return v, in, err
 	}
@@ -240,7 +243,7 @@ func (m *roomManager) localCollaborationProgressLocked(id RoomIdentity) (collabo
 }
 
 func (m *roomManager) collaborationProgressInputLocked(id RoomIdentity) (collaborationProgressView, collaboration.ProgressInput, *service, error) {
-	v, in, err := m.localCollaborationProgressLocked(id)
+	v, in, err := m.localCollaborationProgressLocked(id, nil)
 	if err != nil {
 		return v, in, nil, err
 	}

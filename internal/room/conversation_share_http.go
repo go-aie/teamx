@@ -43,8 +43,13 @@ func (s *spaceServer) shareRuntime(id string) (*SpaceRuntime, *spaceHTTPListener
 	return rt, listener, conversationShareScope{s.access.shareRoot(record), user.AuthVersion}
 }
 
-func shareQuery(raw string) (shareMessageQuery, error) {
-	var q shareMessageQuery
+type shareReadQuery struct {
+	shareMessageQuery
+	knownVersion string
+}
+
+func shareQuery(path, raw string) (shareReadQuery, error) {
+	var q shareReadQuery
 	if len(raw) > 256 {
 		return q, ErrRequest
 	}
@@ -54,6 +59,16 @@ func shareQuery(raw string) (shareMessageQuery, error) {
 	}
 	for key, items := range values {
 		if len(items) != 1 {
+			return q, ErrRequest
+		}
+		if path == "/v1/share/tasks" {
+			if key != "known_version" || items[0] == "" || !validContentDigest(items[0]) {
+				return q, ErrRequest
+			}
+			q.knownVersion = items[0]
+			continue
+		}
+		if path == "/v1/share/check" && key != "through" {
 			return q, ErrRequest
 		}
 		n, err := strconv.ParseUint(items[0], 10, 31)
@@ -107,9 +122,8 @@ func (s *spaceServer) serveSharedConversation(w http.ResponseWriter, r *http.Req
 		writeAuthenticationError(w, err)
 		return
 	}
-	check := r.URL.Path == "/v1/share/check"
-	q, err := shareQuery(r.URL.RawQuery)
-	if err != nil || check && (q.Before != nil || q.After != nil || q.Around != nil || q.Limit != 0) || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+	q, err := shareQuery(r.URL.Path, r.URL.RawQuery)
+	if err != nil || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		accessError(w, 400, "invalid_request")
 		return
 	}
@@ -129,7 +143,7 @@ func (s *spaceServer) serveSharedConversation(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer listener.leave()
-	rt.readSharedConversation(w, r, scope, secret, check, q, func() (conversationShareScope, bool) {
+	rt.readSharedConversation(w, r, scope, secret, q, func() (conversationShareScope, bool) {
 		current, authErr := s.access.authenticateBrowserHTTP(w, r)
 		if authErr != nil {
 			writeAuthenticationError(w, authErr)
@@ -149,7 +163,7 @@ func (s *spaceServer) serveSharedConversation(w http.ResponseWriter, r *http.Req
 }
 
 // Called only during listener admission. No visitor becomes a Space caller.
-func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Request, scope conversationShareScope, secret string, check bool, q shareMessageQuery, revalidate func() (conversationShareScope, bool)) {
+func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Request, scope conversationShareScope, secret string, q shareReadQuery, revalidate func() (conversationShareScope, bool)) {
 	unavailable := func() { accessError(w, 404, "share_unavailable") }
 	if rt.manager == nil || rt.manager.shares == nil {
 		unavailable()
@@ -157,7 +171,7 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 	}
 	store := rt.manager.shares
 	access, err := store.lookup(scope, secret)
-	if err != nil {
+	if err != nil || r.URL.Path == "/v1/share/tasks" && !access.IncludeTasks {
 		unavailable()
 		return
 	}
@@ -177,8 +191,10 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 	}
 	var data []byte
 	switch {
-	case !check:
-		data, err = rt.manager.sharedMessages(access, scope.OwnerUserID, q)
+	case r.URL.Path == "/v1/share/tasks":
+		data, err = rt.manager.sharedTasks(access, q.knownVersion)
+	case r.URL.Path == "/v1/share/messages":
+		data, err = rt.manager.sharedMessages(access, scope.OwnerUserID, q.shareMessageQuery)
 	case q.Through != nil:
 		if access.Mode != "live" {
 			err = ErrRequest
@@ -192,7 +208,8 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 	}
 	// Revalidate after encoding. In particular, renewal can wait for an
 	// identity provider, so sample the publication again *after* that wait.
-	if err == nil {
+	tasksUnavailable := errors.Is(err, errShareTasksUnavailable)
+	if err == nil || tasksUnavailable {
 		owner, ok := revalidate()
 		if !ok {
 			return
@@ -214,6 +231,8 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 		accessError(w, 400, "invalid_request")
 	case err != nil:
 		accessError(w, 503, "share_temporarily_unavailable")
+	case tasksUnavailable:
+		accessError(w, 503, "share_tasks_unavailable")
 	case data == nil:
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -222,27 +241,54 @@ func (rt *SpaceRuntime) readSharedConversation(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// Cache only the verified boundary of an atomically published room.json.
-// Restart and collaboration deletion records are checked even on a cache hit.
-type sharePublication struct {
-	hint   shareMessageHint
-	source conversationShareSource
+func (m *roomManager) sharedTasks(access conversationShareAccess, known string) ([]byte, error) {
+	if access.Tasks == nil {
+		return nil, errShareUnavailable
+	}
+	if access.Mode == "snapshot" {
+		if known != "" {
+			return nil, ErrRequest
+		}
+		return json.Marshal(access.Tasks.Snapshot)
+	}
+	facts, err := m.readSharedTaskFacts(access.RoomIdentity, m.shares.now())
+	if err != nil {
+		return nil, errShareTasksUnavailable
+	}
+	panel, err := facts.livePanel(access.Tasks.Live)
+	if err != nil {
+		return nil, errShareTasksUnavailable
+	}
+	if known == panel.Version {
+		return nil, nil
+	}
+	return json.Marshal(panel)
 }
 
-func (m *roomManager) shareHistory(origin shareMessageOrigin, checkOnly bool) (shareMessageHistory, conversationShareSource, error) {
+// Keep only verified publication metadata, never the message bodies. Task
+// reads need the roster and question receipts even when no message changed.
+// Restart and collaboration deletion records are checked even on a cache hit.
+type sharePublication struct {
+	hint    shareMessageHint
+	source  conversationShareSource
+	members []MemberState
+	notices map[string]followupNoticeReceipt
+}
+
+func (m *roomManager) shareHistory(origin shareMessageOrigin, checkOnly bool) (shareMessageHistory, sharePublication, error) {
 	var h shareMessageHistory
-	var src conversationShareSource
+	var pub sharePublication
 	id := origin.entry.RoomIdentity
 	if m.shares == nil {
 		h, err := origin.history()
-		return h, h.source(), err
+		return h, sharePublication{source: h.source(), members: h.room.Members, notices: h.room.FollowupNoticeReceipts}, err
 	}
 	if m.shares.loadErr != nil {
-		return h, src, m.shares.loadErr
+		return h, pub, m.shares.loadErr
 	}
 	info, err := os.Stat(filepath.Join(origin.dir, "room.json"))
 	if err != nil {
-		return h, src, err
+		return h, pub, err
 	}
 	hint := shareMessageHint{file: info}
 	if checkOnly {
@@ -250,23 +296,25 @@ func (m *roomManager) shareHistory(origin shareMessageOrigin, checkOnly bool) (s
 		cached := m.shares.publications[id]
 		m.shares.mu.Unlock()
 		if cached.hint.matches(hint) {
-			src = cached.source
-			src.RestartID = origin.restartID
-			return h, src, nil
+			cached.source.RestartID = origin.restartID
+			return h, cached, nil
 		}
 	}
 	h, err = origin.history()
 	if err != nil {
-		return h, src, err
+		return h, pub, err
 	}
-	src = h.source()
+	pub = sharePublication{hint: hint, source: h.source()}
+	if origin.entry.selection.Collaboration {
+		pub.members, pub.notices = h.room.Members, h.room.FollowupNoticeReceipts
+	}
 	m.shares.mu.Lock()
 	if _, known := m.shares.publications[id]; !known && len(m.shares.publications) >= maxRooms {
 		clear(m.shares.publications)
 	}
-	m.shares.publications[id] = sharePublication{hint, src}
+	m.shares.publications[id] = pub
 	m.shares.mu.Unlock()
-	return h, src, nil
+	return h, pub, nil
 }
 
 func (m *roomManager) currentShareSource(id RoomIdentity) (conversationShareSource, error) {
@@ -274,8 +322,8 @@ func (m *roomManager) currentShareSource(id RoomIdentity) (conversationShareSour
 	if err != nil {
 		return conversationShareSource{}, err
 	}
-	_, src, err := m.shareHistory(origin, true)
-	return src, err
+	_, pub, err := m.shareHistory(origin, true)
+	return pub.source, err
 }
 
 func (m *roomManager) sharedMessages(access conversationShareAccess, owner string, q shareMessageQuery) ([]byte, error) {
@@ -294,5 +342,5 @@ func (m *roomManager) sharedMessages(access conversationShareAccess, owner strin
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(sharePageResponse{Title: access.Title, Mode: access.Mode, AsOf: access.AsOf, ExpiresAt: access.ExpiresAt, shareMessagePage: page})
+	return json.Marshal(sharePageResponse{Title: access.Title, Mode: access.Mode, IncludeTasks: access.IncludeTasks, AsOf: access.AsOf, ExpiresAt: access.ExpiresAt, shareMessagePage: page})
 }

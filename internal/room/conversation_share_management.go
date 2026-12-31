@@ -16,15 +16,19 @@ type shareBoundary struct {
 	RestartID      string    `json:"restart_id"`
 	AsOf           time.Time `json:"as_of"`
 	Digest         string    `json:"digest"`
+	TaskDigest     string    `json:"task_digest,omitempty"`
+	TaskObservedAt time.Time `json:"task_observed_at,omitzero"`
 }
 
-func (p conversationSharePreview) boundary(id RoomIdentity, mode string) (shareBoundary, error) {
+func (p conversationSharePreview) boundary(id RoomIdentity, mode, taskDigest string, observed time.Time) (shareBoundary, error) {
 	digest, err := shareDigest(struct {
 		RoomIdentity
-		Mode string
+		Mode       string
+		TaskDigest string    `json:",omitempty"`
+		Observed   time.Time `json:",omitzero"`
 		conversationSharePreview
-	}{id, mode, p})
-	return shareBoundary{p.ClearedThrough, p.ThroughSeq, p.RestartID, p.AsOf, digest}, err
+	}{id, mode, taskDigest, observed, p})
+	return shareBoundary{p.ClearedThrough, p.ThroughSeq, p.RestartID, p.AsOf, digest, taskDigest, observed}, err
 }
 
 func (p shareMessagePreview) snapshot() conversationSharePreview {
@@ -49,12 +53,13 @@ func (h shareMessageHistory) source() conversationShareSource {
 }
 
 type sharePageResponse struct {
-	Title        string         `json:"title"`
-	Mode         string         `json:"mode"`
-	AsOf         time.Time      `json:"as_of"`
-	IncludeTasks bool           `json:"include_tasks"`
-	ExpiresAt    time.Time      `json:"expires_at,omitzero"`
-	Boundary     *shareBoundary `json:"boundary,omitempty"`
+	Title        string           `json:"title"`
+	Mode         string           `json:"mode"`
+	AsOf         time.Time        `json:"as_of"`
+	IncludeTasks bool             `json:"include_tasks"`
+	ExpiresAt    time.Time        `json:"expires_at,omitzero"`
+	Boundary     *shareBoundary   `json:"boundary,omitempty"`
+	Tasks        *sharedTaskPanel `json:"tasks,omitempty"`
 	shareMessagePage
 }
 
@@ -173,6 +178,10 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, errShareTasksLimit):
+			accessError(w, 413, "share_tasks_too_large")
+		case errors.Is(err, errShareTasksUnavailable):
+			accessError(w, 409, "share_tasks_unavailable")
 		case errors.Is(err, ErrCommitUnknown):
 			accessError(w, 503, "commit_unknown")
 		case errors.Is(err, ErrIdentity):
@@ -208,7 +217,7 @@ func (m *roomManager) previewShare(scope conversationShareScope, in sharePreview
 		}
 		q.Limit = *in.Limit
 	}
-	if !validShareMode(in.Mode) || in.Audience != "authenticated_link" || in.IncludeTasks ||
+	if !validShareMode(in.Mode) || in.Audience != "authenticated_link" ||
 		in.Boundary == nil && (q.Before != nil || q.After != nil || q.Around != nil || q.Through != nil) {
 		return out, ErrRequest
 	}
@@ -216,38 +225,66 @@ func (m *roomManager) previewShare(scope conversationShareScope, in sharePreview
 	if err != nil {
 		return out, err
 	}
-	p, b, err := h.confirmShare(scope.OwnerUserID, in.Mode, in.Boundary, m.shares.now())
+	p, b, tasks, err := m.confirmShare(h, scope.OwnerUserID, in.Mode, in.IncludeTasks, in.Boundary, false)
 	if err != nil {
 		return out, err
 	}
-	out = sharePageResponse{Title: p.title, Mode: in.Mode, AsOf: p.asOf, Boundary: &b}
+	out = sharePageResponse{Title: p.title, Mode: in.Mode, AsOf: p.asOf, Boundary: &b, IncludeTasks: in.IncludeTasks}
+	if tasks != nil {
+		out.Tasks = &tasks.Panel
+	}
 	out.shareMessagePage, err = h.page(p, q)
 	return out, err
 }
 
-func (h shareMessageHistory) confirmShare(owner, mode string, b *shareBoundary, now time.Time) (shareMessagePreview, shareBoundary, error) {
+// Message pagination reuses the first page's task confirmation. Only a new
+// preview or a write needs to project current task facts.
+func (m *roomManager) confirmShare(h shareMessageHistory, owner, mode string, includeTasks bool, b *shareBoundary, applying bool) (shareMessagePreview, shareBoundary, *sharedTaskPreview, error) {
 	var p shareMessagePreview
-	if mode == "live" && h.room.IsDirect {
-		return p, shareBoundary{}, ErrRequest
+	var bound shareBoundary
+	if mode == "live" && h.room.IsDirect || includeTasks && (h.room.IsDirect || h.room.Version != collaborationRoomVersion) {
+		return p, bound, nil, ErrRequest
 	}
-	var err error
+	now := m.shares.now()
 	if b == nil {
+		var err error
 		p, err = h.preview(owner, now)
+		if err != nil {
+			return p, bound, nil, err
+		}
 	} else {
 		p = shareMessagePreview{room: h.room.RoomIdentity, owner: owner, clearedThrough: b.ClearedThrough, throughSeq: b.ThroughSeq, restartID: b.RestartID, asOf: b.AsOf.UTC(), title: h.title}
-		if p.asOf.IsZero() || p.asOf.After(now) || h.checkBoundary(p) != nil {
-			return p, shareBoundary{}, ErrConflict
+		if p.asOf.IsZero() || p.asOf.After(now) || h.checkBoundary(p) != nil || includeTasks != (b.TaskDigest != "") || !validContentDigest(b.TaskDigest) {
+			return p, bound, nil, ErrConflict
 		}
 		p.names = h.displayNames(p, h.names, nil)
+		bound.TaskDigest, bound.TaskObservedAt = b.TaskDigest, b.TaskObservedAt.UTC()
 	}
-	if err != nil {
-		return p, shareBoundary{}, err
+	var tasks *sharedTaskPreview
+	if includeTasks && (b == nil || applying) {
+		facts, err := m.readSharedTaskFacts(p.room, now)
+		if err != nil {
+			return p, bound, nil, errShareTasksUnavailable
+		}
+		preview, err := facts.preview(mode)
+		if err != nil {
+			return p, bound, nil, err
+		}
+		tasks = &preview
+		bound.TaskDigest = preview.TaskDigest
+		if mode == "snapshot" {
+			// Identical observations can be republished while the dialog is open.
+			if b == nil {
+				bound.TaskObservedAt = preview.Panel.ObservedAt.UTC()
+			}
+			tasks.Panel.ObservedAt = bound.TaskObservedAt
+		}
 	}
-	bound, err := p.snapshot().boundary(p.room, mode)
-	if err == nil && b != nil && bound.Digest != b.Digest {
-		return p, bound, ErrConflict
+	bound, err := p.snapshot().boundary(p.room, mode, bound.TaskDigest, bound.TaskObservedAt)
+	if err == nil && b != nil && (bound.Digest != b.Digest || bound.TaskDigest != b.TaskDigest) {
+		return p, bound, nil, ErrConflict
 	}
-	return p, bound, err
+	return p, bound, tasks, err
 }
 
 func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, in shareApplyRequest) (shareOwnerView, error) {
@@ -263,7 +300,7 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 			return empty, ErrRequest
 		}
 	case "create", "replace":
-		if in.Boundary == nil || !validShareMode(in.Mode) || in.Audience != "authenticated_link" || in.IncludeTasks {
+		if in.Boundary == nil || !validShareMode(in.Mode) || in.Audience != "authenticated_link" {
 			return empty, ErrRequest
 		}
 		current, err := m.shares.state(scope, in.RoomIdentity)
@@ -273,13 +310,19 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 		// Reconstruct a committed retry even after labels or history changed.
 		// The store still verifies the complete request digest under its write lock.
 		if current.RequestID == in.RequestID && current.Grant != nil {
-			b, err := current.Grant.boundary(in.RoomIdentity, current.Grant.Mode)
+			g := current.Grant
+			var observed time.Time
+			if g.Tasks != nil && g.Tasks.Snapshot != nil {
+				observed = g.Tasks.Snapshot.ObservedAt.UTC()
+			}
+			b, err := g.boundary(in.RoomIdentity, g.Mode, g.Tasks.digest(in.RoomIdentity, g.Mode), observed)
 			retried := *in.Boundary
 			retried.AsOf = retried.AsOf.UTC()
+			retried.TaskObservedAt = retried.TaskObservedAt.UTC()
 			if err != nil || b != retried {
 				return empty, ErrConflict
 			}
-			change.Preview = &current.Grant.conversationSharePreview
+			change.Preview, change.Tasks = &g.conversationSharePreview, g.Tasks
 		} else {
 			if current.Revision != change.ExpectedRevision {
 				return empty, ErrConflict
@@ -288,7 +331,7 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 			if err != nil {
 				return empty, err
 			}
-			p, _, err := h.confirmShare(scope.OwnerUserID, in.Mode, in.Boundary, m.shares.now())
+			p, _, tasks, err := m.confirmShare(h, scope.OwnerUserID, in.Mode, in.IncludeTasks, in.Boundary, true)
 			if err != nil {
 				return empty, err
 			}
@@ -296,7 +339,9 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 			if err != nil {
 				return empty, err
 			}
-			if page.Through == 0 {
+			if tasks != nil {
+				change.Tasks = tasks.grant()
+			} else if page.Through == 0 {
 				return empty, ErrRequest
 			}
 			snapshot := p.snapshot()

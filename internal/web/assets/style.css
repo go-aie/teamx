@@ -24,6 +24,7 @@
 @import url("./styles/collaboration.css");
 @import url("./styles/conversation-tools.css");
 @import url("./styles/conversation-reader.css");
+@import url("./styles/conversation-share-tasks.css");
 @import url("./styles/conversation-sharing.css");
 
 .member-model { display:flex; align-items:center; flex-wrap:wrap; gap:0 8px; }

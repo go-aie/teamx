@@ -769,12 +769,14 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
           else startSelection(room);
         });
         row.append(button);
-        if (sharingUI.manageable(room)) {
+        // A collaboration can have tasks before its first execution. Allow
+        // sharing that preview without starting a Room or a worker.
+        if (sharingUI.manageable(room) || room.collaboration && !room.service && !hasDeletion(room) && sharingUI.available(room)) {
           const share = document.createElement("button");
           share.type = "button";
           share.className = "text-button button-compact room-share";
-          share.textContent = "管理分享";
-          share.setAttribute("aria-label", "管理分享「" + room.name + "」");
+          share.textContent = room.share ? "管理分享" : "分享会话";
+          share.setAttribute("aria-label", share.textContent + "「" + room.name + "」");
           share.setAttribute("aria-haspopup", "dialog");
           share.addEventListener("click", () => { closeRoomActions(); sharingUI.open(room, share); });
           row.append(share);

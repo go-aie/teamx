@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
 // The two browser contexts use separate accounts. Only the identity provider,
@@ -66,6 +68,20 @@ func TestConversationSharingBrowser(t *testing.T) {
 			messages[i].Text = fmt.Sprintf("进展记录 %d", i+1)
 		}
 		appendSharedDiscussion(t, m, group, owner, messages...)
+		collab := sharedCollaborationRoom(t, m, group.RoomIdentity)
+		if s == local {
+			appendSharedDiscussion(t, m, collab, owner, RoomMessage{Text: "请核对导出结果"})
+		}
+		publishSharedTasks(m, collab.RoomIdentity, nil)
+		// Separate fixture control for the test driver. Neither browser has an
+		// endpoint that can change the observation through the deployment router.
+		control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			publishSharedTasks(m, collab.RoomIdentity, func(o *taskapi.Observation) {
+				o.Tasks[1].AwaitingIndependentReview = r.URL.Path == "/review"
+			})
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(control.Close)
 		server := httptest.NewTLSServer(s)
 		t.Cleanup(server.Close)
 		s.access.public = server.URL
@@ -75,7 +91,7 @@ func TestConversationSharingBrowser(t *testing.T) {
 			s.access.config.Deployment.Model = gatewayDefaultsForTest()
 			s.access.gateway = gateway
 		}
-		sites = append(sites, map[string]string{"url": server.URL, "space": space, "name": cookie.Name, "value": cookie.Value})
+		sites = append(sites, map[string]string{"control": control.URL, "url": server.URL, "space": space, "name": cookie.Name, "value": cookie.Value})
 	}
 	payload, err := json.Marshal(sites)
 	if err != nil {

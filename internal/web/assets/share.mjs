@@ -1,9 +1,12 @@
+import { createBrowserNavigation } from "./features/browser-navigation.mjs";
 import { mountConversationReader } from "./features/conversation-reader.mjs";
 import { rememberShare, resumeShare, validShareFragment } from "./share-links.mjs";
 
 const root = document.querySelector("main");
 const notice = document.querySelector("#share-notice");
-let reader, check, timer, deadline, fragment, snapshot, denied;
+const navigation = createBrowserNavigation({env:{window}, scope:() => location.hash,
+  layers:() => reader?.taskLayer ? [reader.taskLayer] : []});
+let reader, check, taskRead, timer, deadline, fragment, snapshot, denied;
 let retryDelay = 2000;
 
 function login() {
@@ -24,12 +27,16 @@ async function get(path, signal) {
     redirect:"error", referrerPolicy:"no-referrer", cache:"no-store",
     signal:AbortSignal.any([signal, AbortSignal.timeout(15000)])
   });
-  if (!response.ok) throw Object.assign(new Error(), {status:response.status});
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(), {status:response.status, code:body.code});
+  }
   return response;
 }
 
 function stopCheck() {
   clearTimeout(timer);
+  taskRead?.abort();
   check?.abort();
   check = null;
 }
@@ -85,6 +92,37 @@ function changed(next) {
   schedule();
 }
 
+function onTaskOpen(open) {
+  if (!open) taskRead?.abort();
+  else if (snapshot?.live || !snapshot?.taskVersion) {
+    snapshot.refreshTasks = true;
+    void verify();
+  }
+}
+
+async function refreshTasks(current) {
+  const {tasks, live, taskVersion} = current;
+  if (!tasks?.open || !live && taskVersion) return;
+  current.refreshTasks = false;
+  const pending = taskRead = new AbortController();
+  try {
+    const path = taskVersion ? "tasks?known_version=" + taskVersion : "tasks";
+    const response = await get(path, pending.signal);
+    if (response.status === 204) return;
+    const panel = await response.json();
+    if (pending.signal.aborted) return;
+    tasks.update(panel);
+    current.taskVersion = panel.version;
+  } catch (error) {
+    if (pending.signal.aborted) return;
+    if (error.code !== "share_tasks_unavailable" && error.status !== 429) throw error;
+    current.taskVersion = null;
+    tasks.unavailable();
+  } finally {
+    if (taskRead === pending) taskRead = null;
+  }
+}
+
 async function verify() {
   if (document.hidden || check || denied || !reader) return;
   clearTimeout(timer);
@@ -96,13 +134,16 @@ async function verify() {
     const response = await get(path, pending.signal);
     const change = response.status === 204 ? null : await response.json();
     if (check !== pending) return;
+    // A review or merge can advance without a single new message.
+    await refreshTasks(snapshot);
+    if (check !== pending) return;
     if (change?.changed) await reader.catchUp(change.through);
     if (check !== pending) return;
     check = null;
     retryDelay = 2000;
     reveal();
     // A manual history read may have occupied the reader during this check.
-    schedule(change?.through > snapshot.through ? 1000 : undefined);
+    schedule(snapshot.tasks?.open && snapshot.refreshTasks ? 0 : change?.through > snapshot.through ? 1000 : undefined);
   } catch (error) {
     if (check === pending) failed(error.status);
   }
@@ -137,7 +178,7 @@ function open() {
     root.replaceChildren(message);
     return;
   }
-  reader = mountConversationReader(root, {read, login, enterSpace, changed, onError:failed});
+  reader = mountConversationReader(root, {read, login, enterSpace, changed, onError:failed, onTaskOpen, navigationChanged:navigation.sync});
   void verify();
 }
 
@@ -154,6 +195,7 @@ function resume() {
   void verify();
 }
 
+navigation.mount();
 addEventListener("hashchange", open);
 addEventListener("pagehide", hide);
 addEventListener("pageshow", event => { if (event.persisted) resume(); });

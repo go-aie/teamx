@@ -42,6 +42,7 @@ import "embed"
 //go:embed assets/features/computer-settings.mjs
 //go:embed assets/features/connections.mjs
 //go:embed assets/features/conversation-reader.mjs
+//go:embed assets/features/conversation-share-tasks.mjs
 //go:embed assets/features/conversation-sharing.mjs
 //go:embed assets/features/conversation-tools.mjs
 //go:embed assets/features/conversation.mjs
@@ -144,6 +145,7 @@ import "embed"
 //go:embed assets/styles/collaboration.css
 //go:embed assets/styles/controls.css
 //go:embed assets/styles/conversation-reader.css
+//go:embed assets/styles/conversation-share-tasks.css
 //go:embed assets/styles/conversation-sharing.css
 //go:embed assets/styles/conversation-tools.css
 //go:embed assets/styles/conversation.css

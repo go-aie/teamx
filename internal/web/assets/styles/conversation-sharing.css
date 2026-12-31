@@ -9,6 +9,9 @@
 #share-dialog { width:min(480px, 94vw); line-height:1.6; }
 #share-dialog[open] { display:flex; flex-direction:column; }
 #share-dialog:has(#share-preview:not([hidden])) { width:min(820px, 96vw); height:min(820px, 92dvh); }
+#share-dialog:has(.shared-tasks-host) { width:min(1100px, 96vw); }
+#share-task-option { display:flex; align-items:center; gap:5px; cursor:pointer; }
+#share-tasks { width:16px; height:16px; margin:0; accent-color:var(--accent); }
 #share-preview { flex:1; min-height:160px; }
 #share-summary { padding:16px 24px 24px; overflow-wrap:anywhere; }
 #share-summary h3 { margin:0; font-size:var(--font-heading); }
@@ -27,7 +30,8 @@
   #share-options { gap:4px; padding-bottom:max(8px, env(safe-area-inset-bottom)); }
   #share-options button { padding-inline:8px; }
   #share-options:has(#share-scope:not([hidden])) { display:grid; grid-template-columns:1fr auto; }
-  #share-expiry { grid-column:1 / -1; }
+  #share-expiry,#share-task-option { grid-column:1 / -1; }
+  #share-task-option { min-height:36px; }
   #share-refresh { justify-self:start; }
   #share-scope:not([hidden]) + label { margin-right:0; }
   #share-mode,#share-days { padding-inline:4px; }

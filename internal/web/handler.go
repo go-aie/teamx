@@ -22,7 +22,11 @@ func ShareAsset(path string) bool {
 		"/ui/client.mjs", "/ui/attachment-drafts.mjs", "/ui/random-id.mjs",
 		"/ui/session.mjs", "/ui/room-links.mjs", "/ui/collaboration-links.mjs",
 		"/ui/workspace-file-path.mjs", "/ui/space-context.mjs", "/ui/space-management.mjs",
-		"/ui/dialogs.mjs":
+		"/ui/dialogs.mjs", "/ui/agent-names.mjs", "/ui/features/browser-navigation.mjs",
+		"/ui/features/conversation-share-tasks.mjs", "/ui/features/task-panel.mjs",
+		"/ui/features/collaboration-presentation.mjs", "/ui/features/collaboration-graph.mjs",
+		"/ui/features/collaboration-topology.mjs", "/ui/styles/collaboration.css",
+		"/ui/styles/conversation-share-tasks.css":
 		return true
 	}
 	return false

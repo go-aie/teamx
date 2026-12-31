@@ -278,7 +278,7 @@ func (s *spaceServer) openHostedLogin() error {
 func spaceRoute(id string) string { return "/s/" + id }
 
 func (s *spaceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/v1/share/messages" || r.URL.Path == "/v1/share/check" {
+	if r.URL.Path == "/v1/share/messages" || r.URL.Path == "/v1/share/check" || r.URL.Path == "/v1/share/tasks" {
 		s.serveSharedConversation(w, r)
 		return
 	}

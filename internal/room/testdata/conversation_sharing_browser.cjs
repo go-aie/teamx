@@ -62,7 +62,7 @@ async function visit(browser, site, external) {
     const share = url.pathname.startsWith("/v1/share/");
     if (r.url().includes(fragment) || r.postData()?.includes(fragment) ||
         r.headers()["x-teamx-share"] !== (share ? fragment : undefined)) errors.push("unexpected credential transport");
-    if (reading && url.origin === base && !/^\/(?:share$|access$|v1\/(?:access\/(?:session|method|login|sso\/(?:login|callback))|share\/(?:messages|check))$|ui\/)/.test(url.pathname)) unexpected.push(url.pathname);
+    if (reading && url.origin === base && !/^\/(?:share$|access$|v1\/(?:access\/(?:session|method|login|sso\/(?:login|callback))|share\/(?:messages|check|tasks))$|ui\/)/.test(url.pathname)) unexpected.push(url.pathname);
   });
   if (external) await page.route("https://opencsg.example/**", route => {
     const params = new URL(route.request().url()).searchParams;
@@ -145,6 +145,104 @@ async function visit(browser, site, external) {
   await page.goto(latest);
   await last.waitFor();
   assert.deepEqual(unexpected,[]);
+  await owner.locator("#share-header button").click();
+  if (external) await click("mobile-back-to-rooms");
+  const publish = async path => assert.equal((await fetch(site.control + path,{method:"POST"})).status,204);
+  await publish("/initial");
+  await owner.getByRole("button",{name:"分享会话「导出协作」"}).click();
+  const include = owner.locator("#share-tasks");
+  const previewTasks = owner.locator("#share-preview .shared-tasks-trigger");
+  await previewTasks.waitFor();
+  assert.ok(await include.isChecked());
+  await include.uncheck();
+  if (external) {
+    await owner.getByText(/当前没有可分享的消息/).waitFor();
+    assert.ok(await owner.locator("#share-apply").isDisabled());
+  } else {
+    await owner.getByText(/仅分享本次预览的消息/).waitFor();
+    assert.equal(await previewTasks.count(),0);
+  }
+  await include.check();
+  await previewTasks.click();
+  await owner.locator("#shared-task-2").click();
+  await owner.locator(".shared-detail").filter({hasText:"空月份也要包含表头"}).waitFor();
+  await owner.locator(".shared-tasks [aria-label='关闭任务面板']").click();
+  const issueTasks = async () => {
+    await click("share-apply");
+    await owner.locator("#share-copy").waitFor();
+    assert.ok(writes.at(-1).boundary.task_digest && writes.at(-1).include_tasks && !writes.at(-1).tasks);
+    const link = await owner.locator("#share-link").inputValue();
+    fragment = new URL(link).hash.slice(1);
+    await page.goto(link);
+    await page.locator(".shared-tasks-trigger").click();
+    await page.locator("#shared-task-3").waitFor();
+  };
+  let taskRequests = 0;
+  page.on("request", r => { if (r.url().includes("/v1/share/tasks")) taskRequests++; });
+  await issueTasks();
+  await publish("/review");
+  await page.getByLabel("筛选任务").selectOption("hasBlockers");
+  await page.locator("#shared-task-3").click();
+  await page.locator("#shared-before-2").click();
+  const detail = page.locator(".shared-detail");
+  assert.match(await detail.innerText(), /生成报表/);
+  await page.goBack();
+  await detail.filter({hasText:"检查导出结果"}).waitFor();
+  await page.locator(".shared-tasks [aria-label='关闭任务面板']").click();
+  await page.locator(".shared-tasks-trigger").click();
+  await page.locator("#shared-before-2").click();
+  assert.doesNotMatch(await detail.innerText(), /评审待确认/);
+  assert.equal(taskRequests,1);
+  await click("share-replace");
+  await previewTasks.waitFor();
+  assert.ok(await include.isChecked());
+  await owner.locator("#share-mode").selectOption("live");
+  await owner.getByText(/新增任务和文字修改不会分享/).waitFor();
+  await issueTasks();
+  await page.getByRole("radio",{name:"依赖图"}).click();
+  await page.locator("#graph-shared-task-2-open").click();
+  await detail.filter({hasText:"评审待确认"}).waitFor();
+  await publish("/completed-review");
+  const observed = Date.now();
+  if (!external) await page.clock.fastForward(10000);
+  await detail.filter({hasText:"评审待确认"}).waitFor({state:"hidden",timeout:15000});
+  assert.match(await detail.innerText(), /生成报表/);
+  if (external) console.log("Review-only update (ms)", Date.now()-observed);
+  assert.equal(await page.locator(".message").count(),external ? 0 : 1);
+  let release;
+  if (!external) {
+    await page.locator(".shared-tasks [aria-label='关闭任务面板']").click();
+    const before = taskRequests;
+    const checked = page.waitForResponse(r => r.url().includes("/v1/share/check?"));
+    await page.clock.fastForward(10000);
+    await checked;
+    assert.equal(taskRequests,before);
+    // Revoke after the check succeeds, while the task request is in flight.
+    const inFlight = new Promise(resolve => {
+      release = resolve;
+    });
+    await page.route("**/share/tasks?known_version=*", async route => {
+      await inFlight;
+      await route.continue();
+    },{times:1});
+    const request = page.waitForRequest("**/share/tasks?known_version=*");
+    await page.locator(".shared-tasks-trigger").click();
+    await request;
+    await page.getByText("请核对导出结果").waitFor();
+  }
+  await click("share-stop");
+  await click("confirmation-accept");
+  await owner.getByText("已停止分享。").waitFor();
+  if (external) await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  else release();
+  await page.getByText(/此分享已不可用/).waitFor();
+  assert.equal(await page.locator(".shared-tasks,.shared-tasks-trigger,.message").count(),0);
+  await owner.locator("#share-header button").click();
+  await owner.getByRole("button",{name:"管理分享「复核讨论」"}).click();
+  fragment = new URL(latest).hash.slice(1);
+  await page.goto(latest);
+  await last.waitFor();
+  assert.deepEqual(unexpected,[]);
   reading = false;
   assert.deepEqual(await page.evaluate(() => fetch("/v1/spaces").then(r => r.json()).then(d => d.spaces)),[]);
   await page.getByRole("button",{name:"进入我的空间"}).click();
@@ -154,10 +252,9 @@ async function visit(browser, site, external) {
   await owner.getByText("已停止分享。").waitFor();
   await page.goto(latest);
   await page.getByText(/此分享已不可用/).waitFor();
-  assert.deepEqual(writes.map(w => w.action),["create","replace","replace","stop"]);
+  assert.deepEqual(writes.map(w => w.action),["create","replace","replace","create","replace","stop","stop"]);
   assert.equal(writes.at(-1).boundary,undefined);
   await owner.locator("#share-header button").click();
-  if (external) await click("mobile-back-to-rooms");
   await owner.locator(".room-choice").filter({hasText:"项目进展"}).click();
   await owner.locator("#room-name").filter({hasText:"项目进展"}).waitFor();
   await click("room-menu-label");

@@ -464,3 +464,51 @@ func TestConversationSharePrunesOnlyDeletedInstances(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationShareTaskGrantRecovery(t *testing.T) {
+	for _, mode := range []string{"snapshot", "live"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newShareStoreFixture(t)
+			f.rooms.rooms[0].selection.Collaboration = true
+			preview, err := sharedTaskFixture().preview(mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.create.Mode, f.create.IncludeTasks = mode, true
+			if _, _, err := f.apply(f.scope, f.create, f.source); !errors.Is(err, ErrRequest) {
+				t.Fatal("accepted missing task content", err)
+			}
+			f.create.Tasks = preview.grant()
+			_, token := f.issue(t)
+			f.reopen()
+			got, err := f.lookup(f.scope, token)
+			if err != nil || got.Tasks.digest(got.RoomIdentity, mode) != f.create.Tasks.digest(got.RoomIdentity, mode) {
+				t.Fatal("lost confirmation", err)
+			}
+			data, err := os.ReadFile(f.path)
+			if err != nil || bytes.Contains(data, []byte("private-space")) != (mode == "live") || bytes.Contains(data, []byte("awaiting_acceptance")) != (mode == "snapshot") {
+				t.Fatal("incorrect persisted scope", err)
+			}
+			f.rooms.rooms[0].selection.Collaboration = false
+			if _, err := f.lookup(f.scope, token); err != errShareUnavailable {
+				t.Fatal("incorrect room kind admitted", err)
+			}
+			f.rooms.rooms[0].selection.Collaboration = true
+			f.clock = got.ExpiresAt
+			other := RoomIdentity{RoomID: "another", RoomInstance: "another-instance"}
+			f.rooms.rooms = append(f.rooms.rooms, roomRuntimeSummary{roomSummary: roomSummary{RoomIdentity: other, Status: "ready"}})
+			f.source.RoomIdentity, f.create.RoomIdentity = other, other
+			f.create.IncludeTasks, f.create.Tasks = false, nil
+			f.issue(t)
+			f.reopen()
+			expired, err := f.state(f.scope, got.RoomIdentity)
+			if err != nil || !expired.Expired || expired.Revision != got.Revision || expired.Grant != nil {
+				t.Fatal("expired receipt", err)
+			}
+			data, err = os.ReadFile(f.path)
+			if err != nil || bytes.Contains(data, []byte("生成报表")) || bytes.Contains(data, []byte(shareTokenDigest(token))) {
+				t.Fatal("retained expired task data", err)
+			}
+		})
+	}
+}
