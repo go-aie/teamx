@@ -440,7 +440,7 @@ sudo /usr/local/bin/teamx service restore --server-root /opt/teamx \
   --backup-dir /srv/teamx-backups/before-restore-UNIQUE
 ```
 
-**恢复后检查分享链接。** 本版 `service restore` 在发布恢复后的数据前移除各受管空间的会话分享授权和交付文件副本，保留会话历史、工作区原件和备份原件。确认旧链接不可用后再开放访问，需要分享时由所有者重新预览并生成链接。使用旧版工具或手工恢复时，请先隔离外部访问，在停服状态下移出各受管空间数据目录的 `conversation-shares.json` 和 `conversation-share-files/`，避免恢复已撤销的授权。普通重启和原地升级保留分享。
+**恢复后检查分享链接。** 本版 `service restore` 在发布恢复后的数据前移除各受管空间的会话分享授权、分享密钥和交付文件副本，保留会话历史、工作区原件和备份原件。确认旧链接不可用后再开放访问，需要分享时由所有者重新预览并生成链接。使用旧版工具或手工恢复时，请先隔离外部访问，在停服状态下移出各受管空间数据目录的 `conversation-shares.json`、`conversation-share-key.json` 和 `conversation-share-files/`，避免恢复已撤销的授权。普通重启和原地升级保留分享。
 
 恢复要求同一安装登记、账号和**原绝对路径**；完整 home／releases、私有配置／历史 Key、执行描述及宿主依赖须匹配。不是将旧个人数据改成多用户，也不是任意换机器／换 UID 的迁移命令。
 

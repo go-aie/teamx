@@ -9,7 +9,11 @@ import { mountConversationReader } from "./conversation-reader.mjs";
 export function createConversationSharing({env, runtime, roomsUI}) {
   const {document, window, request} = env;
   const {$, state, confirmAction} = runtime;
-  const dialog = $("share-dialog");
+  const dialog = $("share-dialog"), confirm = $("share-confirm"), all = $("share-all");
+  let snapshot, chosen, lastBoundary;
+  // Omission means the complete preview. An empty array explicitly excludes all messages.
+  const selectedSeqs = () => snapshot && chosen?.size !== snapshot.through ? snapshot.seqs.filter(seq => chosen.has(seq)) : undefined;
+  const withMessages = () => ({...options(), message_seqs:selectedSeqs()});
   const options = () => ({audience:"authenticated_link", mode:$("share-mode").value, include_tasks:$("share-tasks").checked});
   const enabled = () => spaceCapabilities().conversation_sharing === true;
   const manageable = room => !!room?.share && state.managed;
@@ -18,20 +22,78 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   let target, roomName, current, reader, opener, pending, lastHint, busy = false;
   const post = (path, data, signal) => request("/v1/rooms/share/" + path, {...target, ...data}, undefined, 30000, signal);
 
-  const selection = createFileSelection({$, post, options, reader:() => reader,
-    refresh:valid => { $("share-apply").disabled = busy || !reader?.boundary || !valid; }});
+  const selection = createFileSelection({$, post, options:withMessages, reader:() => reader, refresh:updateAction});
+
+  function updateAction() {
+    $("share-apply").disabled = busy || !reader?.boundary || !selection.valid() ||
+      !chosen?.size && !snapshot?.tasks;
+  }
+
+  function syncChecks() {
+    const total = snapshot?.seqs?.length || 0;
+    const count = chosen?.size || 0;
+    const live = options().mode === "live";
+    all.checked = count === total;
+    all.disabled = !total || live;
+    all.indeterminate = count > 0 && count < total;
+    $("share-selection").hidden = !total;
+    $("share-count").textContent = "已选 " + count + " 条";
+    $("share-mode").querySelector("option[value=live]").disabled = !all.checked;
+    for (const box of $("share-preview").querySelectorAll("input.share-message")) {
+      box.checked = chosen.has(Number(box.value));
+      box.disabled = live;
+      const row = box.parentElement;
+      row.classList.toggle("missing-reply", !!row.dataset.reply && !chosen.has(Number(row.dataset.reply)));
+    }
+    updateAction();
+  }
+
+  function changeMessages() {
+    syncChecks();
+    // File references are numbered within the selected messages. A different
+    // selection requires fresh candidates and a new confirmation digest.
+    reader.selectFiles([]);
+    selection.update({...snapshot}, current.grant?.files);
+  }
+
+  function positionPreview() {
+    if (!dialog.classList.contains("selecting")) return;
+    const rect = $("conversation").getBoundingClientRect();
+    const fits = rect.width >= 500 && rect.left >= 0 && rect.right <= window.innerWidth;
+    const left = fits ? rect.left : 0;
+    dialog.style.setProperty("--share-left", left + "px");
+    dialog.style.setProperty("--share-width", (fits ? rect.width : window.innerWidth) + "px");
+  }
+
+  function initialPosition(seqs) {
+    if (target.room_instance !== state.info?.room_instance) return;
+    const timeline = $("timeline");
+    if (timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 8) return;
+    const top = timeline.getBoundingClientRect().top;
+    for (const row of $("messages").querySelectorAll(".message[id]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= top) continue;
+      const index = seqs.indexOf(Number(row.id.slice(8)));
+      if (index >= 0) return {number:index + 1, offset:rect.top - top};
+    }
+  }
 
   function feedback(text = "") {
     $("share-feedback").textContent = text;
     $("share-feedback").hidden = !text;
   }
   function reset() {
+    if (confirm.open) confirm.close();
+    dialog.classList.remove("selecting");
+    snapshot = chosen = lastBoundary = null;
     selection.reset();
     $("share-delivered-list").replaceChildren();
     $("share-state").hidden = true;
     reader?.destroy();
     reader = null;
     $("share-link").value = "";
+    $("share-copy").textContent = "复制链接";
+    $("share-copy-note").textContent = "";
     $("share-open").removeAttribute("href");
     for (const id of ["summary", "preview", "options", "result", "retry"]) $("share-" + id).hidden = true;
     feedback();
@@ -51,32 +113,49 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   function preview(message = "") {
     reset();
     const replacing = !!current.grant;
-    const action = replacing ? "重新生成链接" : "分享会话";
+    const action = replacing ? "重新选择内容" : "选择分享内容";
     title(action);
-    feedback(replacing ? "请核对预览。确认后，原链接立即失效。" : message);
+    feedback(replacing && !current.expired && !current.invalidated ? "创建新链接后，原链接立即失效。" : message);
     $("share-tasks").checked = !$("share-task-option").hidden && (!replacing || !!current.grant.include_tasks);
     $("share-mode").value = current.grant?.mode || "snapshot";
     $("share-days").value = String(current.grant?.valid_days || 7);
-    $("share-apply").textContent = replacing ? "下一步" : "生成链接";
+    $("share-apply").textContent = replacing ? "创建新链接" : "创建分享链接";
     $("share-options").hidden = $("share-preview").hidden = false;
+    dialog.classList.add("selecting");
+    positionPreview();
     reader = mountConversationReader($("share-preview"), {
-      preview:true, readFile:selection.read, navigationChanged:runtime.navigationChanged,
+      preview:true, initialPosition, readFile:selection.read, navigationChanged:runtime.navigationChanged,
       read:(query, signal) => post("preview", {...options(), ...query}, signal),
-      changed:snapshot => {
-        $("share-files").inert = !!snapshot?.stale;
-        if (snapshot?.stale) {
+      changed:next => {
+        $("share-files").inert = !!next?.stale;
+        if (next?.stale) {
           $("share-apply").disabled = true;
           return;
         }
-        if (snapshot) title(action, snapshot.title);
-        showExpiry(snapshot?.boundary);
-        selection.update(snapshot, current?.grant?.files);
-        $("share-apply").disabled = busy || !snapshot?.boundary || !selection.valid();
+        if (next && snapshot !== next) {
+          title(action, next.title);
+          const ids = next.seqs || [];
+          const before = current?.grant;
+          const same = lastBoundary && lastBoundary.cleared_through === next.boundary.cleared_through &&
+            lastBoundary.restart_id === next.boundary.restart_id;
+          if (options().mode === "live") chosen = new Set(ids);
+          else if (same) chosen = new Set(ids.filter(seq => chosen.has(seq)));
+          else if (lastBoundary) chosen = new Set();
+          else if (before?.mode === "snapshot" && !current.invalidated) {
+            const prior = new Set(before.message_seqs);
+            chosen = new Set(ids.filter(seq => before.message_seqs ? prior.has(seq) : seq <= before.through_seq));
+          } else chosen = new Set(ids);
+          lastBoundary = next.boundary;
+        }
+        const changed = snapshot !== next;
+        snapshot = next;
+        syncChecks();
+        if (changed) selection.update(next, current?.grant?.files);
       }
     });
     void reader.load();
   }
-  function display(result, message = "") {
+  function display(result, message = "", created = false) {
     reset();
     const {fragment, ...view} = result;
     current = view;
@@ -88,15 +167,21 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     }
     feedback(message);
     $("share-summary").hidden = false;
-    title("管理分享");
+    title(created ? "分享链接已创建" : "分享会话");
+    $("share-details").open = !created;
+
     $("share-name-label").hidden = $("share-name").hidden = grant.title === roomName;
     $("share-name").textContent = grant.title;
     const inactive = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "";
-    $("share-state").hidden = false;
+    $("share-audience").hidden = !!inactive;
+    $("share-audience").textContent = "持有链接并登录本站的用户可查看，链接可转发。" +
+      (grant.mode === "live" ? "后续消息也会分享。" : "");
+    $("share-state").hidden = created;
     $("share-state").textContent = inactive || "已分享";
     $("share-state").classList.toggle("active", !inactive);
     const files = grant.files || [];
-    const content = grant.include_tasks ? "消息、任务与进展" : "消息";
+    const content = [grant.message_seqs ? grant.message_seqs.length + " 条消息" : "全部可分享消息",
+      grant.include_tasks && "任务与进展"].filter(Boolean).join("、");
     $("share-range").textContent = files.length ? content + "和 " + files.length + " 份文件" : content;
     $("share-cutoff-label").textContent = grant.mode === "live" ? "更新方式" : "消息截至";
     $("share-cutoff").textContent = grant.mode === "live" ? "持续更新" : format(grant.as_of);
@@ -104,35 +189,61 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     showDeliveredFiles($("share-delivered-list"), files);
     $("share-end").textContent = format(grant.expires_at);
     $("share-replace").hidden = !enabled();
+    $("share-replace").textContent = inactive ? "重新分享" : "重新选择内容";
     const hasLink = validShareFragment(fragment);
-    $("share-help").hidden = enabled() && hasLink;
-    $("share-help").textContent = enabled() ? "链接仅在生成时显示。如需再次复制，请重新生成链接。" :
+    $("share-help").hidden = hasLink;
+    $("share-help").textContent = enabled() ? inactive ? "原链接已失效，可以重新创建分享。" :
+      "无法再次复制此链接。创建新链接后，原链接将立即失效。" :
       "本站已关闭分享。重新启用后，未到期的链接可恢复访问。";
     if (hasLink) {
       const url = window.location.origin + "/share#" + fragment;
       $("share-result").hidden = false;
       $("share-link").value = url;
       $("share-open").href = url;
+      $("share-copy-note").textContent = format(grant.expires_at) + " 到期";
+      if (created) void copyLink();
+    }
+  }
+
+  async function copyLink() {
+    const input = $("share-link"), url = input.value;
+    if (!url) return;
+    try {
+      await window.navigator.clipboard.writeText(url);
+      if (url === input.value) {
+        $("share-copy").textContent = "✓ 已复制";
+        $("share-copy-note").textContent = format(current.grant.expires_at) + " 到期";
+      }
+    } catch {
+      if (url !== input.value) return;
+      input.focus();
+      input.select();
+      $("share-copy").textContent = "复制链接";
+      $("share-copy-note").textContent = "请手动复制选中的链接。";
     }
   }
 
   function stopped() {
     current = pending = null;
-    feedback("已停止分享。");
+    dialog.close();
   }
 
   async function inspect(message = "") {
     const identity = target;
     current = null;
     reset();
+    if (!lastHint && !pending && enabled()) {
+      dialog.classList.add("selecting");
+      positionPreview();
+    }
     feedback("正在核对分享状态…");
     try {
-      const view = await post("state");
+      const view = await post(enabled() ? "link" : "state");
       if (target !== identity) return;
       if (pending) {
         if (view.request_id === pending.request_id) {
           if (pending.action === "stop") return stopped();
-          message = "分享已生效，但未收到链接。如需复制，请重新生成。";
+          message = "已确认分享生效，请复制链接。";
         } else if (view.revision === pending.expected_revision) {
           feedback("尚未确认操作结果，请稍后再核对。");
           $("share-retry").hidden = false;
@@ -148,29 +259,43 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     }
   }
 
+  function review() {
+    if ($("share-apply").disabled || !current || confirm.open) return;
+    const replacement = current.grant && !current.expired && !current.invalidated && !current.auth_changed;
+    $("share-confirm-title").textContent = replacement ? "创建新链接" : "创建分享链接";
+    const files = selection.payload().file_ids.length;
+    $("share-confirm-range").textContent = [chosen.size + " 条消息", options().include_tasks && "任务与进展",
+      files && files + " 份文件", options().mode === "live" && "持续分享后续消息"].filter(Boolean).join(" · ");
+    $("share-changes").textContent = [replacement && "原链接将立即失效。", selection.confirmation()].filter(Boolean).join("\n");
+    showExpiry(reader.boundary);
+    confirm.showModal();
+    runtime.navigationChanged();
+  }
+
   async function apply(stop) {
     if (busy || !current || !stop && (!reader?.boundary || !selection.valid())) return;
     const identity = target, view = current;
     if (stop && !await confirmAction({title:"停止分享？", message:"原链接将失效。会话和正在进行的工作不受影响。", confirmLabel:"停止分享"})) return;
-    if (!stop) {
-      const changes = selection.confirmation();
-      const message = [current.grant && "重新生成后，原链接将立即失效。", changes].filter(Boolean).join("\n");
-      if (message && !await confirmAction({title:current.grant ? "重新生成链接？" : "核对未包含的文件",
-        message, confirmLabel:current.grant ? "确认重新生成" : "生成链接", danger:false})) return;
-    }
+    if (!stop && (!confirm.open || $("share-apply").disabled)) return;
     if (identity !== target || view !== current) return;
     const action = stop ? "stop" : current.grant ? "replace" : "create";
     pending = {action, request_id:randomUUID(), expected_revision:current.revision};
     if (current.grant) pending.share_id = current.grant.share_id;
-    if (!stop) Object.assign(pending, options(), selection.payload(), {valid_days:Number($("share-days").value), boundary:reader.boundary});
+    if (!stop) Object.assign(pending, withMessages(), selection.payload(), {valid_days:Number($("share-days").value), boundary:reader.boundary});
     busy = true;
-    reset();
-    feedback(stop ? "正在停止分享…" : "正在生成链接…");
+    if (stop) {
+      reset();
+      feedback("正在停止分享…");
+    } else {
+      $("share-create").disabled = $("share-days").disabled = true;
+      $("share-create").textContent = "正在创建…";
+    }
     try {
       const result = await post("apply", pending);
       if (stop) return stopped();
       pending = null;
-      display(result, validShareFragment(result.fragment) ? "" : "分享已生效。如需取得链接，请重新生成。");
+      if (validShareFragment(result.fragment)) display(result, "", true);
+      else await inspect("已确认分享生效，请复制链接。");
     } catch (error) {
       // A transport failure may follow a committed write. Never issue another
       // secret or report a successful stop from the client-side intent alone.
@@ -185,6 +310,9 @@ export function createConversationSharing({env, runtime, roomsUI}) {
       } else await inspect();
     } finally {
       busy = false;
+      $("share-create").disabled = $("share-days").disabled = false;
+      $("share-create").textContent = "创建并复制";
+      updateAction();
       runtime.changed("catalog");
     }
   }
@@ -198,16 +326,15 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     lastHint = room.share;
     opener = button;
     roomName = room.name;
-    title(room.share ? "管理分享" : "分享会话");
+    title("分享会话");
     dialog.showModal();
     void inspect();
     runtime.navigationChanged();
   }
   function render() {
     const room = roomsUI.selectedEntry();
-    $("conversation-open-share").querySelector("span").textContent = manageable(room) ? "管理分享" : "分享会话";
-    $("share-status").hidden = !manageable(room);
-    $("share-status").textContent = !room?.share?.active ? "管理分享" : room.share.mode === "live" ? "正在持续分享" : "已分享";
+    $("share-status").hidden = !manageable(room) || !room.share.active;
+    $("share-status").textContent = room?.share?.mode === "live" ? "正在持续分享" : "已分享";
     if (!target || busy || !current) return;
     const entry = state.catalog?.rooms.find(item => item.room_id === target.room_id && item.room_instance === target.room_instance);
     if (!entry || target.service_epoch !== state.catalog.service_epoch || target.caller.id !== state.catalog.operator) return close();
@@ -220,6 +347,9 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     }
   }
   function mount() {
+    addDialogClose({document, dialog:confirm, header:$("share-confirm-header"), canClose:() => !busy});
+    confirm.addEventListener("close", () => runtime.navigationChanged());
+    window.addEventListener("resize", positionPreview);
     addDialogClose({document, dialog, header:$("share-header"), onClose:close});
     dialog.addEventListener("close", () => {
       reset();
@@ -232,20 +362,27 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     $("share-mode").addEventListener("change", () => reader?.load());
     $("share-days").addEventListener("change", () => showExpiry(reader?.boundary));
     $("share-retry").addEventListener("click", () => inspect());
-    $("share-apply").addEventListener("click", () => apply(false));
+    all.addEventListener("change", () => {
+      chosen = new Set(all.checked ? snapshot.seqs : []);
+      changeMessages();
+    });
+    $("share-preview").addEventListener("click", event => {
+      if (event.target.closest("a,button,input,summary,pre") || window.getSelection()?.toString()) return;
+      event.target.closest(".message")?.querySelector(".share-message")?.click();
+    });
+    $("share-preview").addEventListener("change", event => {
+      const box = event.target;
+      if (!box.classList.contains("share-message")) return;
+      if (box.checked) chosen.add(Number(box.value));
+      else chosen.delete(Number(box.value));
+      changeMessages();
+    });
+    $("share-cancel").addEventListener("click", close);
+    $("share-apply").addEventListener("click", review);
+    $("share-create").addEventListener("click", () => apply(false));
     $("share-replace").addEventListener("click", () => preview());
     $("share-stop").addEventListener("click", () => apply(true));
-    $("share-copy").addEventListener("click", async () => {
-      const input = $("share-link"), url = input.value;
-      try {
-        await window.navigator.clipboard.writeText(url);
-        if (url === input.value) feedback("链接已复制。");
-      } catch {
-        if (url !== input.value) return;
-        input.select();
-        feedback("请手动复制选中的链接。");
-      }
-    });
+    $("share-copy").addEventListener("click", copyLink);
   }
-  return {mount, render, open, close, available, manageable, get taskLayer() { return reader?.taskLayer; }};
+  return {mount, render, open, close, available, manageable, closeReview:() => { if (!busy) confirm.close(); }, get taskLayer() { return reader?.taskLayer; }};
 }

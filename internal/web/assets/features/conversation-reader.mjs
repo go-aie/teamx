@@ -27,7 +27,7 @@ function renderText(body, message, bindFile) {
 // The host supplies read(query, signal) and owns authentication, revalidation
 // and navigation. Call load() for a new snapshot, clear() before rechecking
 // access, and fail(status) on denial. Only a nonempty preview can be confirmed.
-export function mountConversationReader(root, {read, readFile, preview = false, enterSpace, login, changed = () => {}, onError, onTaskOpen, navigationChanged}) {
+export function mountConversationReader(root, {read, readFile, initialPosition, preview = false, enterSpace, login, changed = () => {}, onError, onTaskOpen, navigationChanged}) {
   const document = root.ownerDocument;
   const formatDate = createDateFormatter();
   const reader = document.createElement("section");
@@ -48,8 +48,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       </div>
       <span class="reader-refresh-error quiet" role="status" hidden>刷新失败，仍显示上次预览。请刷新成功后再生成链接。</span>
       <div class="reader-warning quiet" hidden>
-        <p>链接可转发，登录本站后即可查看。<span class="reader-scope"></span></p>
-        <p>请检查敏感信息，已复制或截图的内容无法收回。</p>
+        <p class="reader-scope"></p>
       </div>` : ""}
     </header>
     <div class="empty" role="status" hidden><h2></h2><button class="secondary-button" type="button">重试</button></div>
@@ -222,7 +221,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       lines.push(count, "截至 " + formatLocalMinute(page.as_of));
       start.hidden = page.through < 2;
       warning.hidden = !page.through && !page.include_tasks;
-      let scope = (page.include_tasks ? "消息和任务进展" : "消息") + "以本次预览为准，不含聊天附件和后续消息。";
+      let scope = "仅分享选中的消息" + (page.include_tasks ? "和任务进展" : "") + "，不含聊天附件和后续消息。";
       if (live) {
         scope = "之后你和成员发送的消息也会分享，直到到期或停止。聊天附件不分享。";
         if (page.include_tasks) scope += "现有任务的负责人、依赖、状态和交付进展也会更新。新增任务和文字修改不会分享。";
@@ -289,6 +288,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     bookmark = null;
     view = original;
     showView();
+    if (preview) changed(snapshot);
     timeline.scrollTop = scroll;
     timeline.scrollTop += opener.getBoundingClientRect().top - top;
     opener.focus({preventScroll:true});
@@ -333,9 +333,24 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       });
       row.classList.add("message-history");
       row.dataset.number = number;
+      if (preview && snapshot.seqs) {
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.className = "share-message";
+        box.setAttribute("aria-label", "选择消息 " + number + " · " + name);
+        box.value = snapshot.seqs[number - 1];
+        row.prepend(box);
+        if (visibleReply) {
+          row.dataset.reply = snapshot.seqs[reply_to - 1];
+          const excluded = document.createElement("div");
+          excluded.className = "message-reference excluded-reply";
+          excluded.textContent = "引用内容未分享";
+          row.querySelector(".message-content").prepend(excluded);
+        }
+      }
       row.classList.toggle("own", kind === "human");
       if (visibleReply) {
-        const ref = row.querySelector(".message-reference");
+        const ref = row.querySelector("button.message-reference");
         const target = view.rows.get(reply_to);
         if (target) ref.textContent = target.label;
         else {
@@ -429,8 +444,8 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       let page = await read(params, controller.signal);
       if (pending !== controller) return;
       let position;
-      if (refresh && snapshot) {
-        position = readingPosition(page);
+      if (refresh && snapshot || !snapshot && initialPosition) {
+        position = snapshot ? readingPosition(page) : initialPosition(page.eligible_seqs || []);
         // A fresh preview starts at the tail. Only read another page if the
         // previous reading position is outside it, using the new boundary.
         if (position && page.messages[0]?.number > position.number) {
@@ -438,11 +453,13 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
           if (pending !== controller) return;
           page = {...page, messages:around.messages, has_older:around.has_older, has_newer:around.has_newer};
         }
-        files?.close();
-        discardSnapshot();
+        if (snapshot) {
+          files?.close();
+          discardSnapshot();
+        }
       }
       if (!snapshot) {
-        snapshot = {hasFiles:page.has_files, fileLimit:page.file_scan_limit, title:page.title, through:page.through, live:!preview && page.mode === "live",
+        snapshot = {seqs:page.eligible_seqs, hasFiles:page.has_files, fileLimit:page.file_scan_limit, title:page.title, through:page.through, live:!preview && page.mode === "live",
           expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
         showHeader(page);
         if (!page.through) {

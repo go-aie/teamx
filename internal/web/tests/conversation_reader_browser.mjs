@@ -89,10 +89,9 @@ async function check(width, height, preview) {
   const timeline = page.locator(".timeline");
   const row = number => page.locator(`[data-number="${number}"]`);
   const header = await page.locator("header").innerText();
-  const expected = preview ? ["链接可转发", "不含聊天附件和后续消息", "无法收回"] : ["架构讨论", "只读", "2027/01/06 14:02"];
+  const expected = preview ? ["仅分享选中的消息", "不含聊天附件和后续消息"] : ["架构讨论", "只读", "2027/01/06 14:02"];
   for (const text of ["14:00", "24 条消息", ...expected]) assert.ok(header.includes(text), header);
   assert.equal(header.includes("架构讨论"), !preview);
-  assert.equal(header.includes("链接可转发"), preview);
   assert.equal(await page.locator("form,textarea,input,img,[contenteditable],button.author,.avatar[role],.reply-button,.message-interactions,.mentioned").count(), 0);
   await timeline.focus();
   await page.keyboard.press("Control+Enter");

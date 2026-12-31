@@ -122,7 +122,7 @@
               <button id="conversation-pin-settings" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定设置" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-share" class="conversation-menu-row" role="none" hidden>
-              <button id="conversation-open-share" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg><span>分享会话</span></button>
+              <button id="conversation-open-share" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg><span>分享</span></button>
             </div>
           </div>
         </div>
@@ -797,6 +797,10 @@
       </dialog>
     </aside>
   </main>
+  <div id="room-action-menu" class="menu-surface" role="menu" aria-label="会话操作" hidden>
+    <button id="room-action-share" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg>分享</button>
+    <button id="room-action-delete" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l.8 13a2 2 0 0 0 2 2h8.4a2 2 0 0 0 2-2L19 6M10 10v7m4-7v7"/></svg>删除</button>
+  </div>
   <dialog id="delete-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="delete-title" aria-describedby="delete-status delete-hint">
     <header class="dialog-header"><h2 id="delete-title">删除会话</h2></header>
     <div class="confirmation-body">
@@ -810,28 +814,34 @@
     <header class="dialog-header" id="share-header"><h2 id="share-title">分享会话</h2><span id="share-state" hidden></span></header>
     <p id="share-feedback" role="status" hidden></p>
     <div id="share-summary" hidden>
-      <dl>
-        <dt id="share-name-label" hidden>分享时名称</dt><dd id="share-name" hidden></dd>
-        <dt>分享内容</dt><dd id="share-range"></dd>
-        <dt id="share-cutoff-label">消息截至</dt><dd id="share-cutoff"></dd>
-        <dt>到期时间</dt><dd id="share-end"></dd>
-      </dl>
-      <p>持有链接并登录本站的用户均可查看，链接可转发。</p>
+      <p id="share-audience">持有链接并登录本站的用户可查看，链接可转发。</p>
       <div id="share-result" hidden>
-        <input id="share-link" class="field-control" aria-label="分享链接" readonly autocomplete="off">
-        <p class="quiet">链接仅在生成时显示，请及时复制。</p>
-        <div class="form-actions"><a id="share-open" class="secondary-button" target="_blank" rel="noopener noreferrer">打开查看</a><button id="share-copy" class="primary" type="button">复制链接</button></div>
+        <div class="field-action-input">
+          <input id="share-link" class="field-control" aria-label="分享链接" readonly autocomplete="off">
+          <button id="share-copy" class="primary" type="button">复制链接</button>
+        </div>
+        <span id="share-copy-note" class="quiet" role="status"></span>
+        <a id="share-open" target="_blank" rel="noopener noreferrer">打开查看 ↗</a>
       </div>
       <p class="quiet" id="share-help"></p>
-      <section id="share-delivered" hidden>
-        <h3>已分享的文件</h3>
-        <div id="share-delivered-list"></div>
-        <p class="quiet">文件为分享时的副本，后续修改不会同步。</p>
-      </section>
-      <div class="form-actions">
-        <button id="share-stop" type="button" class="text-button danger-button">停止分享</button>
-        <button id="share-replace" type="button" class="secondary-button">重新生成链接</button>
-      </div>
+      <details id="share-details">
+        <summary>分享详情</summary>
+        <dl>
+          <dt id="share-name-label" hidden>分享时名称</dt><dd id="share-name" hidden></dd>
+          <dt>分享内容</dt><dd id="share-range"></dd>
+          <dt id="share-cutoff-label">消息截至</dt><dd id="share-cutoff"></dd>
+          <dt>到期时间</dt><dd id="share-end"></dd>
+        </dl>
+        <section id="share-delivered" hidden>
+          <h3>已分享的文件</h3>
+          <div id="share-delivered-list"></div>
+          <p class="quiet">文件为分享时的副本，后续修改不会同步。</p>
+        </section>
+        <div class="form-actions">
+          <button id="share-stop" type="button" class="text-button danger-button">停止分享</button>
+          <button id="share-replace" type="button" class="secondary-button">重新选择内容</button>
+        </div>
+      </details>
     </div>
     <div id="share-preview" hidden></div>
     <section id="share-files" hidden>
@@ -847,11 +857,27 @@
     <footer id="share-options" hidden>
       <label id="share-task-option" hidden><input type="checkbox" id="share-tasks"> 包含任务与进展</label>
       <label id="share-scope">范围 <select id="share-mode" class="field-control"><option value="snapshot">截至当前消息</option><option value="live">持续更新</option></select></label>
-      <label>有效期 <select id="share-days" class="field-control"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
-      <span id="share-expiry" class="quiet"></span>
-      <button id="share-apply" type="button" class="primary" disabled>生成链接</button>
+      <div id="share-selection">
+        <label><input type="checkbox" id="share-all">全选</label>
+        <span id="share-count" class="quiet" aria-live="polite"></span>
+      </div>
+      <button type="button" class="secondary-button" id="share-cancel">取消</button>
+      <button id="share-apply" type="button" class="primary" disabled>创建分享链接</button>
     </footer>
     <button id="share-retry" type="button" class="secondary-button" hidden>核对分享状态</button>
+  </dialog>
+  <dialog id="share-confirm" class="confirmation-dialog dialog-surface" aria-labelledby="share-confirm-title">
+    <header id="share-confirm-header" class="dialog-header"><h2 id="share-confirm-title">创建分享链接</h2></header>
+    <div class="confirmation-body">
+      <p>链接可转发，持有链接并登录本站的用户均可查看。请检查敏感信息，读者保存的副本或截图无法收回。</p>
+      <p id="share-confirm-range"></p>
+      <p id="share-changes"></p>
+      <div id="share-validity">
+        <label>有效期 <select id="share-days" class="field-control"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
+        <span id="share-expiry" class="quiet"></span>
+      </div>
+      <button id="share-create" type="button" class="primary">创建并复制</button>
+    </div>
   </dialog>
   <dialog id="create-dialog" class="create-dialog dialog-surface" aria-labelledby="create-title">
     <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>

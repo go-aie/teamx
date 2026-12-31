@@ -123,28 +123,51 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     roomPress = null;
   }
 
+  const actionMenu = $("room-action-menu"), shareAction = $("room-action-share"), deleteAction = $("room-action-delete");
+  const actionRoom = key => state.catalog?.rooms.find(room => roomKey(room) === key);
+  const actionRow = key => Array.from($("room-list").children).find(row => row.dataset.roomKey === key);
+  const canShare = room => sharingUI.manageable(room) || !hasDeletion(room) && sharingUI.available(room);
+  const canDelete = room => !isDefaultAssistant(room) && !hasDeletion(room);
+  const deleteBlocked = room => !state.catalogConnected || !!state.catalog.busy || !!room.busy || !!state.management || !!state.catalog.write_error;
+
   function closeRoomActions() {
-    cancelRoomPress(); revealedRoom = "";
-    for (const row of $("room-list").children) row.classList.remove("delete-revealed");
+    cancelRoomPress();
+    actionMenu.hidden = true;
+    if (revealedRoom) actionRow(revealedRoom)?.children[1]?.setAttribute("aria-expanded", "false");
+    revealedRoom = "";
   }
 
-  function showRoomActions(key) {
-    const row = Array.from($("room-list").children).find(row => row.dataset.roomKey === key);
-    const remove = row?.querySelectorAll("button.room-delete")[0];
-    if (!remove || remove.disabled || document.hidden || state.suspended) return false;
+  function showRoomActions(key, focus = false) {
+    const row = actionRow(key), more = row?.children[1], room = actionRoom(key);
+    if (!room || !more || more.disabled || document.hidden || state.suspended) return false;
+    if (revealedRoom && revealedRoom !== key) closeRoomActions();
     revealedRoom = key;
-    for (const item of $("room-list").children) item.classList.toggle("delete-revealed", item === row);
+    more.setAttribute("aria-expanded", "true");
+    shareAction.hidden = !canShare(room);
+    deleteAction.hidden = !canDelete(room);
+    deleteAction.disabled = deleteBlocked(room);
+    actionMenu.setAttribute("aria-label", "会话操作「" + room.name + "」");
+    actionMenu.hidden = false;
+    const anchor = (more.getClientRects().length && !pressActions({}) ? more : row).getBoundingClientRect();
+    const {width, height} = actionMenu.getBoundingClientRect();
+    const left = Math.min(anchor.right - 32, window.innerWidth - width - 8);
+    const top = anchor.bottom + height + 12 <= window.innerHeight ? anchor.bottom + 4 : anchor.top - height - 4;
+    actionMenu.style.left = Math.max(8, left) + "px";
+    actionMenu.style.top = Math.max(8, top) + "px";
+    if (focus || document.activeElement === deleteAction && deleteAction.disabled) {
+      (shareAction.hidden ? deleteAction : shareAction).focus({preventScroll:true});
+    }
     return true;
   }
 
   const pressActions = event => event.pointerType === "touch" || event.pointerType === "pen" || window.innerWidth <= 640 ||
     window.matchMedia?.("(hover: none), (pointer: coarse)").matches;
 
-  function bindRoomActions(button, remove, key) {
+  function bindRoomActions(button, more, key) {
     button.setAttribute("aria-keyshortcuts", "Shift+F10");
     button.addEventListener("pointerdown", event => {
       cancelRoomPress();
-      if (!pressActions(event) || event.isPrimary === false || event.button !== 0 || remove.disabled) return;
+      if (!pressActions(event) || event.isPrimary === false || event.button !== 0 || more.disabled) return;
       const press = {key, pointerId:event.pointerId, x:event.clientX, y:event.clientY};
       press.timer = setTimeout(() => {
         if (roomPress === press && showRoomActions(key)) suppressedRoomClick = key;
@@ -152,14 +175,13 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
       roomPress = press;
     });
     button.addEventListener("contextmenu", event => {
-      if (!pressActions(event)) return;
       event.preventDefault(); cancelRoomPress();
       if (showRoomActions(key)) suppressedRoomClick = key;
     });
     button.addEventListener("keydown", event => {
       if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
       event.preventDefault(); suppressedRoomClick = "";
-      if (showRoomActions(key)) remove.focus();
+      showRoomActions(key, true);
     });
   }
 
@@ -718,7 +740,6 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
       const rows = visibleRooms.sort((a,b) => Number(isDefaultAssistant(b)) - Number(isDefaultAssistant(a)) || new Date(roomListTime(b)) - new Date(roomListTime(a))).map(room => {
         const row = document.createElement("div"); row.className = "room-entry"; row.dataset.direct = String(!!room.is_direct);
         const key = roomKey(room); row.dataset.roomKey = key;
-        row.classList.toggle("delete-revealed", key === revealedRoom);
         const button = document.createElement("button"); button.type = "button"; button.className = "room-choice";
         button.setAttribute("aria-current", String(room.room_instance === selectedRoom?.room_instance));
         const name = document.createElement("strong"), updated = document.createElement("time");
@@ -769,35 +790,23 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
           else startSelection(room);
         });
         row.append(button);
-        // A collaboration can have tasks before its first execution. Allow
-        // sharing that preview without starting a Room or a worker.
-        if (sharingUI.manageable(room) || room.collaboration && !room.service && !hasDeletion(room) && sharingUI.available(room)) {
-          const share = document.createElement("button");
-          share.type = "button";
-          share.className = "text-button button-compact room-share";
-          share.textContent = room.share ? "管理分享" : "分享会话";
-          share.setAttribute("aria-label", share.textContent + "「" + room.name + "」");
-          share.setAttribute("aria-haspopup", "dialog");
-          share.addEventListener("click", () => { closeRoomActions(); sharingUI.open(room, share); });
-          row.append(share);
-        }
-        if (isDefaultAssistant(room) || hasDeletion(room)) return row;
-        const remove = document.createElement("button"); remove.type = "button"; remove.className = "room-delete";
-        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", "M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6");
-        icon.append(path); remove.append(icon);
-        remove.dataset.tooltip = "";
-        remove.setAttribute("aria-label", `${room.status === "deleting" ? "重试删除" : "删除"}${conversationType(room)}「${room.name}」`);
-        remove.disabled = !state.catalogConnected || !!catalog.busy || !!room.busy || !!state.management || !!catalog.write_error;
-        remove.addEventListener("click", () => { closeRoomActions(); startDeletion(room); });
-        bindRoomActions(button, remove, key);
-        row.append(remove);
+        if (!canShare(room) && !canDelete(room)) return row;
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "room-more";
+        more.setAttribute("aria-label", "会话操作「" + room.name + "」");
+        more.setAttribute("aria-haspopup", "menu");
+        more.setAttribute("aria-controls", actionMenu.id);
+        more.setAttribute("aria-expanded", "false");
+        more.disabled = !canShare(room) && deleteBlocked(room);
+        more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="20" cy="12" r="1.8"/></svg>';
+        more.addEventListener("click", () => revealedRoom === key ? closeRoomActions() : showRoomActions(key, true));
+        bindRoomActions(button, more, key);
+        row.append(more);
         return row;
       });
       $("room-list").replaceChildren(...rows);
-      if (revealedRoom && !rows.some(row => row.dataset.roomKey === revealedRoom && row.querySelectorAll("button.room-delete").length)) closeRoomActions();
+      if (revealedRoom && !showRoomActions(revealedRoom)) closeRoomActions();
     }
   }
 
@@ -1117,6 +1126,23 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
 
   function mount() {
     window.addEventListener("hashchange", restoreRoomLink);
+    closeRoomActions();
+    for (const action of [shareAction, deleteAction]) action.addEventListener("click", () => {
+      const room = actionRoom(revealedRoom), row = actionRow(revealedRoom);
+      closeRoomActions();
+      if (!room || !row) return;
+      if (action === shareAction && canShare(room)) sharingUI.open(room, row.children[0]);
+      if (action === deleteAction && canDelete(room) && !deleteBlocked(room)) startDeletion(room);
+    });
+    actionMenu.addEventListener("keydown", event => {
+      if (!["ArrowUp","ArrowDown","Home","End"].includes(event.key)) return;
+      event.preventDefault();
+      const items = [shareAction, deleteAction].filter(item => !item.hidden && !item.disabled);
+      const index = items.indexOf(document.activeElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+        (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+      items[next]?.focus();
+    });
     $("delete-submit").addEventListener("click", submitDeletion);
     $("delete-dismiss").addEventListener("click", closeDeletion);
     $("delete-dialog").addEventListener("cancel", event => { event.preventDefault(); closeDeletion(); });
@@ -1125,7 +1151,7 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     });
     document.addEventListener("pointerdown", event => {
       cancelRoomPress(); suppressedRoomClick = "";
-      if (event.target.closest?.(".room-entry")?.dataset.roomKey !== revealedRoom) closeRoomActions();
+      if (!actionMenu.contains(event.target) && event.target.closest?.(".room-entry")?.dataset.roomKey !== revealedRoom) closeRoomActions();
     }, true);
     document.addEventListener("pointermove", event => {
       if (!roomPress || roomPress.pointerId !== event.pointerId) return;
@@ -1142,6 +1168,7 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
       event.preventDefault(); event.stopPropagation?.(); closeRoomActions(); row?.children[0].focus();
     });
     document.addEventListener("focusin", event => {
+      if (actionMenu.contains(event.target)) return;
       const key = event.target.closest?.(".room-entry")?.dataset.roomKey;
       if (revealedRoom && key !== revealedRoom || roomPress && key !== roomPress.key) closeRoomActions();
     });

@@ -212,7 +212,7 @@ func (h shareMessageHistory) fileCandidates(ctx context.Context, p shareMessageP
 	bySource := map[string]int{}
 	size, count, number := 0, 0, 0
 	for _, m := range h.room.Messages[:p.throughSeq-p.clearedThrough] {
-		if !h.room.shareableMessage(m, p.owner) {
+		if !p.includes(m.Seq) || !h.room.shareableMessage(m, p.owner) {
 			continue
 		}
 		number++

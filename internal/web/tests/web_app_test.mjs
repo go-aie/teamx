@@ -1969,7 +1969,7 @@ test("activity follows appended spans and growing replies, pauses while reading 
   await open(); atBottom(); assert.equal(jump.hidden, true);
 });
 
-test("holding a conversation reveals only its delete action across polling without opening or deleting it", async () => {
+test("holding a conversation reveals its menu across polling without opening or deleting it", async () => {
   const a=makeRoom("A"),b=makeRoom("B"),api=server([a,b]);
   api.catalog.default_assistant={status:"completed",room_id:a.room_id,room_instance:a.room_instance};
   const ui=await launch(api),row=name=>ui.el("room-list").children.find(row=>row.children[0].children[0].textContent===name);
@@ -1981,16 +1981,16 @@ test("holding a conversation reveals only its delete action across polling witho
   };
   await down("B");await ui.clock.advance(250);
   b.last_message_preview={author:{kind:"agent",id:"reviewer"},text:"更新摘要"};await ui.refresh();
-  await ui.clock.advance(249);assert.equal(row("B").classList.contains("delete-revealed"),false);
-  await ui.clock.advance(1);assert.equal(row("B").classList.contains("delete-revealed"),true);
+  await ui.clock.advance(249);assert.equal(!ui.el("room-action-menu").hidden,false);
+  await ui.clock.advance(1);assert.equal(!ui.el("room-action-menu").hidden,true);
   await ui.document.emit("pointerup",pointer);await row("B").children[0].emit("click");await settle();
   assert.equal(ui.el("room-name").textContent,"A");
   assert.equal(api.calls.some(call=>call.path==="/v1/rooms/delete"),false);
-  b.last_message_preview.text="再次更新";await ui.refresh();assert.equal(row("B").classList.contains("delete-revealed"),true);
+  b.last_message_preview.text="再次更新";await ui.refresh();assert.equal(!ui.el("room-action-menu").hidden,true);
   let confirmations=0;api.confirm=()=>{confirmations++;return false;};await ui.delete("B");
-  assert.equal(confirmations,1);assert.equal(row("B").classList.contains("delete-revealed"),false);
+  assert.equal(confirmations,1);assert.equal(!ui.el("room-action-menu").hidden,false);
   assert.equal(api.calls.some(call=>call.path==="/v1/rooms/delete"),false);
-  await down("A");await ui.clock.advance(600);assert.equal(row("A").classList.contains("delete-revealed"),false);
+  await down("A");await ui.clock.advance(600);assert.equal(!ui.el("room-action-menu").hidden,false);
   assert.equal(row("A").children.length,1,"default assistant has no delete action");
   // A subsequent ordinary tap retains normal navigation.
   await down("B");await ui.document.emit("pointerup",pointer);await row("B").children[0].emit("click");await settle();
@@ -2004,7 +2004,7 @@ test("conversation presses cancel on scrolling and pointer cancellation, dismiss
   const down=async()=>{
     await ui.document.emit("pointerdown",{...pointer,target:{closest:()=>row()}});await button().emit("pointerdown",pointer);
   };
-  const visible=()=>row().classList.contains("delete-revealed");
+  const visible=()=>!ui.el("room-action-menu").hidden;
   for(const cancel of [()=>ui.document.emit("pointermove",{...pointer,clientY:115}),
     ()=>ui.document.emit("pointercancel",pointer),()=>ui.el("room-nav").emit("scroll"),
     ()=>ui.document.emit("pointerdown"),()=>ui.window.emit("blur")]){
@@ -2013,7 +2013,7 @@ test("conversation presses cancel on scrolling and pointer cancellation, dismiss
   await down();await ui.clock.advance(500);assert.equal(visible(),true);
   await ui.document.emit("pointerup",pointer);await ui.el("room-nav").emit("scroll");assert.equal(visible(),false);
   await button().emit("keydown",{key:"F10",shiftKey:true});assert.equal(visible(),true);
-  assert.equal(ui.document.activeElement,row().children[1]);
+  assert.equal(ui.document.activeElement,ui.el("room-action-delete"));
   await ui.document.emit("keydown",{key:"Escape"});assert.equal(visible(),false);assert.equal(ui.document.activeElement,button());
   await button().emit("contextmenu",{pointerType:"touch"});assert.equal(visible(),true);
   await ui.document.emit("pointerdown");assert.equal(visible(),false);
@@ -2023,8 +2023,8 @@ test("deletion requires confirmation and removes the active view and draft while
   const api = server([makeRoom("A"), makeRoom("B")]), ui = await launch(api);
   const remove = ui.el("room-list").children[0].children[1];
   assert.equal(remove.textContent, "");
-  assert.equal(remove.children[0].tag, "svg");
-  assert.equal(remove.attributes["aria-label"], "删除房间「A」");
+  assert.equal(remove.attributes["aria-haspopup"], "menu");
+  assert.equal(remove.attributes["aria-label"], "会话操作「A」");
   await ui.draft("private A draft");
   let confirmation;
   api.confirm = text => { confirmation = text; return false; };

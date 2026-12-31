@@ -22,6 +22,15 @@ async function visit(browser, site, external) {
     if (r.url().endsWith("/rooms/share/apply")) writes.push(r.postDataJSON());
   });
   const click = id => owner.locator("#" + id).click();
+  const listShare = async room => {
+    const row = owner.locator(".room-entry").filter({hasText:room});
+    if (external) await row.locator(".room-choice").press("Shift+F10");
+    else {
+      await row.hover();
+      await row.locator(".room-more").click();
+    }
+    await click("room-action-share");
+  };
   await owner.goto(base + "/s/" + space + "/");
   await owner.locator(".room-choice").filter({hasText:"复核讨论"}).click();
   await owner.locator("#room-name").filter({hasText:"复核讨论"}).waitFor();
@@ -52,13 +61,27 @@ async function visit(browser, site, external) {
   const workspaceDownload = owner.waitForEvent("download");
   await liveDownload.click();
   await click(external ? "files-back" : "files-close");
+  await owner.locator("#message-input").fill("保留草稿");
+  const originalTop = await owner.locator("#timeline").evaluate(el => {
+    el.scrollTop = Math.max(0,el.scrollHeight - el.clientHeight - 500);
+    return el.scrollTop;
+  });
+  await click("room-menu-label");
+  await click("conversation-open-share");
+  await owner.locator("#share-preview .message").first().waitFor();
+  await click("share-cancel");
+  await owner.locator("#share-dialog").waitFor({state:"hidden"});
+  assert.equal(await owner.locator("#message-input").inputValue(),"保留草稿");
+  assert.equal(await owner.locator("#timeline").evaluate(el => el.scrollTop),originalTop);
+  assert.equal(writes.length,0);
+  await owner.locator("#timeline").evaluate(el => el.scrollTop = el.scrollHeight);
   await click("room-menu-label");
   await owner.keyboard.press("End");
   assert.equal(await owner.evaluate(() => document.activeElement.id),"conversation-open-share");
-  assert.equal(await owner.locator("#conversation-open-share").innerText(),"分享会话");
+  assert.equal(await owner.locator("#conversation-open-share").innerText(),"分享");
   await click("conversation-open-share");
   await owner.locator("#share-preview .message").first().waitFor();
-  assert.equal(await owner.locator("#share-title").innerText(),"分享会话 · 复核讨论");
+  assert.equal(await owner.locator("#share-title").innerText(),"选择分享内容 · 复核讨论");
   assert.equal(await owner.locator("#share-preview .reader-header").getByText("复核讨论",{exact:true}).count(),0);
   assert.equal(await owner.locator("#share-days").inputValue(),"7");
   assert.equal(await owner.locator("#share-mode").isVisible(),false);
@@ -71,7 +94,22 @@ async function visit(browser, site, external) {
     await owner.locator("#share-preview .history-load").click();
     await owner.locator('#share-preview [data-number="1"]').waitFor();
   }
-  const closeFile = view => view.locator(".shared-file").getByRole("button",{name:view === owner || external ? "返回" : "关闭文件"}).click();
+  const closeFile = view => view.locator(".shared-file").getByRole("button",{name:external ? "返回" : "关闭文件"}).click();
+  const all = owner.locator("#share-all");
+  assert.ok(await all.isChecked());
+  await all.uncheck();
+  assert.ok(await owner.locator("#share-apply").isDisabled());
+  await all.check();
+  const omitted = owner.locator('#share-preview [data-number="3"] .share-message');
+  if (!external) {
+    const reply = owner.locator('#share-preview [data-number="4"]');
+    assert.match(await reply.locator("button.message-reference").innerText(),/讨论记录 2/);
+    await omitted.uncheck();
+    assert.equal(await reply.locator(".excluded-reply").innerText(),"引用内容未分享");
+    assert.ok(!await reply.locator("button.message-reference").isVisible());
+    assert.ok(await all.evaluate(el => el.indeterminate));
+    assert.equal(await owner.locator("#share-count").innerText(),"已选 52 条");
+  }
   const files = owner.locator("#share-include-files");
   const selectFile = async suffix => {
     await files.waitFor();
@@ -101,16 +139,20 @@ async function visit(browser, site, external) {
   const confirmed = await readDownload(await original);
   assert.deepEqual(await readDownload(await workspaceDownload), confirmed);
   await closeFile(owner);
+  await click("share-apply");
+  assert.match(await owner.locator("#share-confirm").innerText(),/链接可转发.*登录本站.*无法收回/s);
   const expiry = await owner.locator("#share-expiry").textContent();
   await owner.locator("#share-days").selectOption("1");
   assert.match(expiry, /预计 .* 到期/);
   assert.notEqual(await owner.locator("#share-expiry").textContent(),expiry);
   assert.match(await owner.locator("#share-file-warning").innerText(), /批注和修订记录.*无法收回/s);
-  await click("share-apply");
+  await click("share-create");
   await owner.locator("#share-copy").waitFor();
-  assert.equal(await owner.locator("#share-title").innerText(),"管理分享 · 复核讨论");
-  assert.equal(await owner.locator("#share-state").innerText(),"已分享");
-  assert.equal(await owner.locator("#share-range").innerText(),"消息和 1 份文件");
+  assert.equal(await owner.locator("#share-title").innerText(),"分享链接已创建 · 复核讨论");
+  assert.equal(await owner.locator("#share-state").isVisible(),false);
+  assert.equal(await owner.locator("#share-stop").isVisible(),false);
+  await owner.locator("#share-details summary").click();
+  assert.equal(await owner.locator("#share-range").innerText(),external ? "全部可分享消息和 1 份文件" : "52 条消息和 1 份文件");
   assert.match(await owner.locator("#share-cutoff").innerText(),/^\d{4}\/\d{2}\/\d{2} \d\d:\d\d$/);
   assert.match(await owner.locator("#share-delivered").innerText(),/月度任务单.docx.*修改于/s);
   assert.match(await owner.locator("#share-end").innerText(),/ \d\d:\d\d$/);
@@ -118,13 +160,16 @@ async function visit(browser, site, external) {
   let fragment = new URL(link).hash.slice(1);
   assert.ok(link.startsWith(base + "/share#v1." + space + "."));
   assert.equal(writes[0].valid_days,1);
+  await owner.getByText(/已复制/).waitFor();
   if (external) await owner.evaluate(() => Object.defineProperty(navigator,"clipboard",{value:undefined}));
   await click("share-copy");
-  await owner.getByText(external ? /手动复制选中/ : /链接已复制/).waitFor();
+  await owner.getByText(external ? /手动复制选中/ : /已复制/).waitFor();
   if (!external) assert.ok(await owner.evaluate(url => navigator.clipboard.readText().then(text=>text===url),link));
   await owner.locator("#share-header button").click();
   await owner.locator("#share-status").waitFor();
-  assert.equal(await owner.locator("#share-link").inputValue(),"");
+  // The browser dispatches the dialog close event asynchronously.
+  await owner.waitForFunction(() => !document.querySelector("#share-dialog").open &&
+    !document.querySelector("#share-link").value && !document.querySelector("#share-open").hasAttribute("href"));
 
   let reading = true;
   // Leave a second tab at the login prompt while the reader signs in. Its
@@ -177,6 +222,9 @@ async function visit(browser, site, external) {
   if (!external) {
     await page.locator(".history-load").click();
     await page.getByText("讨论记录 1",{exact:true}).waitFor();
+    assert.equal(await page.getByText("讨论记录 2",{exact:true}).count(),0);
+    assert.equal(await page.locator('[data-number="3"] .message-reference').innerText(),"引用内容未分享");
+    assert.equal(await page.locator(".message").count(),52);
   }
   assert.deepEqual(await messageStyle(page,".reader-messages"),originalStyle);
   const word = page.getByRole("button",{name:"Word"});
@@ -206,18 +254,22 @@ async function visit(browser, site, external) {
   } else await page.goto(link);
   await last.waitFor();
   await click("room-menu-label");
-  assert.equal(await owner.locator("#conversation-open-share").innerText(),"管理分享");
+  assert.equal(await owner.locator("#conversation-open-share").innerText(),"分享");
   await click("conversation-open-share");
+  await owner.locator("#share-copy").waitFor();
+  assert.ok(await owner.locator("#share-link").inputValue() === link);
+  assert.equal(writes.length,1);
   await click("share-replace");
   await owner.getByText(/原链接立即失效/).waitFor();
+  if (!external) await owner.locator("#share-count").filter({hasText:"已选 52 条"}).waitFor();
   await owner.locator("#share-preview .message").first().waitFor();
   await click("share-apply");
-  assert.match(await owner.locator("#confirmation-message").innerText(), /原链接将立即失效.*移除.*月度任务单.docx/s);
-  await click("confirmation-cancel");
+  assert.match(await owner.locator("#share-changes").innerText(), /原链接将立即失效.*移除.*月度任务单.docx/s);
+  await owner.locator("#share-confirm-header button").click();
   assert.equal(writes.length,1);
   await selectFile(".docx");
   // Lose just the receipt after the browser makes the real, authenticated
-  // write. State reconciliation must not repeat the write or recover a secret.
+  // write. Reconcile the receipt without repeating the write.
   await owner.evaluate(() => {
     const json = Response.prototype.json;
     Response.prototype.json = async function() {
@@ -229,10 +281,11 @@ async function visit(browser, site, external) {
   });
   const receipt = owner.waitForResponse(r => r.url().endsWith("/rooms/share/apply"));
   await click("share-apply");
-  await click("confirmation-accept");
+  await click("share-create");
   assert.equal((await receipt).status(),200);
-  await owner.getByText(/未收到链接/).waitFor();
-  assert.equal(await owner.locator("#share-link").inputValue(),"");
+  await owner.getByText(/已确认分享生效/).waitFor();
+  assert.ok(await owner.locator("#share-link").inputValue());
+  assert.equal(writes.length,2);
   if (external) await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   else await page.clock.fastForward(30000);
   await page.getByText(/此分享已不可用/).waitFor();
@@ -250,7 +303,7 @@ async function visit(browser, site, external) {
   await selectFile(".png");
   assert.doesNotMatch(await owner.locator("#share-file-note").textContent(),/未选的文件/);
   await click("share-apply");
-  await click("confirmation-accept");
+  await click("share-create");
   await owner.locator("#share-copy").waitFor();
   const latest = await owner.locator("#share-link").inputValue();
   assert.ok(latest !== link);
@@ -304,7 +357,7 @@ async function visit(browser, site, external) {
   if (external) await click("mobile-back-to-rooms");
   const publish = async path => assert.equal((await fetch(site.control + path,{method:"POST"})).status,204);
   await publish("/initial");
-  await owner.getByRole("button",{name:"分享会话「导出协作」"}).click();
+  await listShare("导出协作");
   const include = owner.locator("#share-tasks");
   const previewTasks = owner.locator("#share-preview .shared-tasks-trigger");
   await previewTasks.waitFor();
@@ -314,7 +367,7 @@ async function visit(browser, site, external) {
     await owner.getByText(/当前没有可分享的消息/).waitFor();
     assert.ok(await owner.locator("#share-apply").isDisabled());
   } else {
-    await owner.getByText(/消息以本次预览为准/).waitFor();
+    await owner.getByText(/仅分享选中的消息/).waitFor();
     assert.equal(await previewTasks.count(),0);
   }
   await include.check();
@@ -325,7 +378,8 @@ async function visit(browser, site, external) {
   const issueTasks = async replacing => {
     if (!external) await selectFile(".md");
     await click("share-apply");
-    if (replacing) await click("confirmation-accept");
+    if (replacing) assert.match(await owner.locator("#share-changes").innerText(),/原链接将立即失效/);
+    await click("share-create");
     await owner.locator("#share-copy").waitFor();
     assert.ok(writes.at(-1).boundary.task_digest && writes.at(-1).include_tasks && !writes.at(-1).tasks);
     const link = await owner.locator("#share-link").inputValue();
@@ -357,6 +411,7 @@ async function visit(browser, site, external) {
     await panel.waitFor({state:"detached"});
     assert.match(await detail.innerText(), /生成报表/);
   }
+  await owner.locator("#share-details summary").click();
   await click("share-replace");
   await previewTasks.waitFor();
   assert.ok(await include.isChecked());
@@ -406,15 +461,15 @@ async function visit(browser, site, external) {
     await request;
     await page.getByText("请核对导出结果").waitFor();
   }
+  await owner.locator("#share-details summary").click();
   await click("share-stop");
   await click("confirmation-accept");
-  await owner.getByText("已停止分享。").waitFor();
+  await owner.locator("#share-dialog").waitFor({state:"hidden"});
   if (external) await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   else release();
   await page.getByText(/此分享已不可用/).waitFor();
   assert.equal(await page.locator(".shared-tasks,.shared-tasks-trigger,.message").count(),0);
-  await owner.locator("#share-header button").click();
-  await owner.getByRole("button",{name:"管理分享「复核讨论」"}).click();
+  await listShare("复核讨论");
   fragment = new URL(latest).hash.slice(1);
   await page.goto(latest);
   await last.waitFor();
@@ -435,23 +490,27 @@ async function visit(browser, site, external) {
   assert.match(entries[1],/^\/s\/[a-f0-9]{32}\/$/);
   await click("share-stop");
   await click("confirmation-accept");
-  await owner.getByText("已停止分享。").waitFor();
+  await owner.locator("#share-dialog").waitFor({state:"hidden"});
   await page.goto(latest);
   await page.getByText(/此分享已不可用/).waitFor();
   assert.deepEqual(writes.map(w => w.action),["create","replace","replace","create","replace","stop","stop"]);
   assert.equal(writes.at(-1).boundary,undefined);
-  await owner.locator("#share-header button").click();
   await owner.locator(".room-choice").filter({hasText:"项目进展"}).click();
   await owner.locator("#room-name").filter({hasText:"项目进展"}).waitFor();
   await click("room-menu-label");
   await click("conversation-open-share");
   await owner.locator("#share-preview .message").first().waitFor();
   const mode = owner.locator("#share-mode");
+  await all.uncheck();
+  assert.ok(await mode.locator("option[value=live]").evaluate(option => option.disabled));
+  await all.check();
   assert.equal(await mode.inputValue(),"snapshot");
   await mode.selectOption("live");
   await owner.getByText(/之后你和成员发送的消息也会分享/).waitFor();
-  await owner.locator("#share-days").selectOption("30");
+  assert.ok(await all.isDisabled());
   await click("share-apply");
+  await owner.locator("#share-days").selectOption("30");
+  await click("share-create");
   await owner.locator("#share-copy").waitFor();
   const live = await owner.locator("#share-link").inputValue();
   fragment = new URL(live).hash.slice(1);
@@ -527,7 +586,7 @@ async function visit(browser, site, external) {
   assert.equal(await mode.inputValue(),"live");
   await mode.selectOption("snapshot");
   await click("share-apply");
-  await click("confirmation-accept");
+  await click("share-create");
   await owner.locator("#share-copy").waitFor();
   if (external) await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   else await page.clock.fastForward(10000);

@@ -208,7 +208,7 @@ select.field-control {
   :root { --control-height:44px; --control-compact:44px; --icon-size:44px; }
   .dialog-header { padding:16px 20px; }
   .confirmation-body { padding:20px; }
-  .room-delete,.notification-source-arrow { min-width:44px; min-height:44px; }
+  .notification-source-arrow { min-width:44px; min-height:44px; }
 }
 
 /* Input actions share the access-token field border, focus and icon treatment. */

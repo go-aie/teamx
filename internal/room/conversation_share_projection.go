@@ -27,6 +27,7 @@ type shareMessagePreview struct {
 	asOf           time.Time
 	title          string
 	names          map[MemberIdentity]string
+	selected       []uint64 // nil includes all eligible messages. An explicit empty list shares tasks only.
 	fileBoundary   string
 	files          []sharedFile
 }
@@ -282,16 +283,49 @@ func (p shareMessagePreview) message(m RoomMessage, number int, visible []uint64
 	return out, err
 }
 
+func (p shareMessagePreview) includes(seq uint64) bool {
+	if p.selected == nil {
+		return true
+	}
+	_, ok := slices.BinarySearch(p.selected, seq)
+	return ok
+}
+
+// Use Room sequences only in owner requests. Resolve replies and file links
+// against the dense numbers of the selected messages on every visitor page.
+func (h shareMessageHistory) selectMessages(p *shareMessagePreview, mode string, seqs []uint64) error {
+	if seqs == nil {
+		return nil
+	}
+	if mode != "snapshot" {
+		return ErrRequest
+	}
+	last := p.clearedThrough
+	for _, seq := range seqs {
+		if seq <= last || seq > p.throughSeq || !h.room.shareableMessage(h.room.Messages[seq-p.clearedThrough-1], p.owner) {
+			return ErrRequest
+		}
+		last = seq
+	}
+	p.selected = seqs
+	return nil
+}
+
+func (h shareMessageHistory) visibleMessages(p shareMessagePreview) []uint64 {
+	visible := make([]uint64, 0, p.throughSeq-p.clearedThrough)
+	for _, m := range h.room.Messages[:p.throughSeq-p.clearedThrough] {
+		if p.includes(m.Seq) && h.room.shareableMessage(m, p.owner) {
+			visible = append(visible, m.Seq)
+		}
+	}
+	return visible
+}
+
 func (h shareMessageHistory) page(p shareMessagePreview, q shareMessageQuery) (shareMessagePage, error) {
 	if err := h.checkBoundary(p); err != nil {
 		return shareMessagePage{}, err
 	}
-	visible := make([]uint64, 0, p.throughSeq-p.clearedThrough)
-	for _, m := range h.room.Messages[:p.throughSeq-p.clearedThrough] {
-		if h.room.shareableMessage(m, p.owner) {
-			visible = append(visible, m.Seq)
-		}
-	}
+	visible := h.visibleMessages(p)
 	if q.Through != nil {
 		if *q.Through < 0 || *q.Through > len(visible) {
 			return shareMessagePage{}, ErrRequest

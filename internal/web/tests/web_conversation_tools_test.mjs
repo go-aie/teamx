@@ -241,7 +241,10 @@ test("existing shares can be stopped from a closed Room without selecting it whe
   const ui = await launch(api);
   await menu(ui);
   assert.equal(ui.el("conversation-tool-share").hidden, true);
-  const manage = ui.el("room-list").querySelectorAll("button.room-share")[0];
+  const row = ui.el("room-list").children.find(item => item.children[0].children[0].textContent === room.name);
+  await row.children[1].emit("click");
+  const manage = ui.el("room-action-share");
+  assert.equal(manage.hidden, false);
   await manage.emit("click");
   await settle();
   assert.equal(ui.el("share-dialog").open, true);

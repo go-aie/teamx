@@ -63,6 +63,9 @@ func TestConversationSharingBrowser(t *testing.T) {
 		latest.Text = "修订 " + first.Text + " [Word](private/月度任务单.docx) [图表](private/图表.png)"
 		messages = append([]RoomMessage{first}, messages...)
 		messages = append(messages[:len(messages)-1], latest, messages[len(messages)-1])
+		if s == local {
+			messages[3].ReplyTo = 3
+		}
 		appendSharedDiscussion(t, m, room, owner, messages...)
 		m.mu.Lock()
 		group, err := m.create(roomSelection{CreateID: "updates", TeamID: "sample", Name: "项目进展"})

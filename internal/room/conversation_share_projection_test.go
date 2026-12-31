@@ -99,6 +99,22 @@ func TestShareMessagePreviewAndPublishedHistory(t *testing.T) {
 				}
 			}
 			check(h)
+			subset := p
+			for _, bad := range [][]uint64{{0}, {2}, {4}, {5}, {1, 1}, {3, 1}} {
+				if !errors.Is(h.selectMessages(&subset, "snapshot", bad), ErrRequest) {
+					t.Fatal("accepted invalid selection", bad)
+				}
+			}
+			if !errors.Is(h.selectMessages(&subset, "live", []uint64{3}), ErrRequest) {
+				t.Fatal("accepted live subset")
+			}
+			if err := h.selectMessages(&subset, "snapshot", []uint64{3}); err != nil {
+				t.Fatal(err)
+			}
+			only, e := h.page(subset, shareMessageQuery{})
+			if e != nil || only.Through != 1 || len(only.Messages) != 1 || only.Messages[0].Number != 1 || !only.Messages[0].ReplyUnavailable || only.Messages[0].ReplyTo != 0 || only.Messages[0].Text != answer.Text {
+				t.Fatal("excluded reply target", only, e)
+			}
 			s.LatestSeq, s.Revision = 5, 5
 			late := RoomMessage{Seq: 5, Author: humanCaller.Author, Text: "稍后发送", ClientMessageID: "late", CreatedAt: now.Add(time.Second)}
 			if kind == "room" {
@@ -399,6 +415,14 @@ func TestShareWorkspaceLinks(t *testing.T) {
 	files, err := h.fileCandidates(t.Context(), p, "preview")
 	if err != nil || len(files) != 3 || len(files[0].Refs) != 2 {
 		t.Fatal(files, err)
+	}
+	subset := p
+	if err := h.selectMessages(&subset, "snapshot", []uint64{3, 5}); err != nil {
+		t.Fatal(err)
+	}
+	only, err := h.fileCandidates(t.Context(), subset, "preview")
+	if err != nil || len(only) != 1 || !reflect.DeepEqual(only[0].Refs, []shareFileRef{{3, 1, 1}}) {
+		t.Fatal("file reference outside selection", only, err)
 	}
 	h.room.Messages[0].Text = strings.Repeat("[a](a.md) ", maxShareLinks+1)
 	if files, err = h.fileCandidates(t.Context(), p, "preview"); !errors.Is(err, errShareScanLimit) || len(files) > 0 {

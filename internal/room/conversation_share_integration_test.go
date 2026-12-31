@@ -83,6 +83,17 @@ func TestConversationShareHostedReading(t *testing.T) {
 	if w := hostedRequest(s, prefix+"state", req, reader, ""); w.Code != 403 {
 		t.Fatal("reader gained owner access", w.Code)
 	}
+	var existing shareOwnerView
+	post("link", req, 200, &existing)
+	if existing.Fragment != created.Fragment || existing.Revision != created.Revision {
+		t.Fatal("owner link mismatch")
+	}
+	if w := hostedRequest(s, prefix+"link", req, reader, ""); w.Code != 403 {
+		t.Fatal("visitor could fetch owner link", w.Code)
+	}
+	issue.MessageSeqs = []uint64{1}
+	post("apply", issue, 409, nil)
+	issue.MessageSeqs = nil
 	fragment := created.Fragment
 	request := func(path string, cookie *http.Cookie) *http.Request {
 		t.Helper()
@@ -243,10 +254,18 @@ func TestConversationShareHostedReading(t *testing.T) {
 	issue.shareOwnerRequest = req
 	issue.Action, issue.RequestID, issue.ShareID, issue.ExpectedRevision, issue.Boundary = "replace", "replace", created.Grant.ShareID, &created.Revision, page.Boundary
 	var replaced shareOwnerView
+	issue.MessageSeqs = []uint64{}
+	post("apply", issue, 400, nil)
+	issue.MessageSeqs = []uint64{page.EligibleSeqs[1]}
 	post("apply", issue, 200, &replaced)
 	get(messages, reader, 404)
 	fragment = replaced.Fragment
-	get(messages, reader, 200)
+	var selected sharePageResponse
+	w = get(messages, reader, 200)
+	if json.Unmarshal(w.Body.Bytes(), &selected) != nil || selected.Through != 1 || len(selected.Messages) != 1 || selected.Messages[0].Text != "second" || len(selected.EligibleSeqs) > 0 {
+		t.Fatal("visitor selection")
+	}
+	issue.MessageSeqs = nil
 	stop := shareApplyRequest{shareOwnerRequest: req, Action: "stop", RequestID: "stop", ExpectedRevision: &replaced.Revision, ShareID: replaced.Grant.ShareID}
 	stopDuringShareRead(t, s, m, request(messages, reader), func() { post("apply", stop, 200, nil) })
 	get(messages, reader, 404)

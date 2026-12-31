@@ -99,6 +99,23 @@ func TestConversationShareIssuanceAndReceipts(t *testing.T) {
 		}
 		f.reopen()
 	}
+	if f.ownerToken(f.scope, state) != token {
+		t.Fatal("owner could not retrieve the same link after restart")
+	}
+	other := f.scope
+	other.AuthVersion++
+	if f.ownerToken(other, state) != "" {
+		t.Fatal("token returned after identity change")
+	}
+	if err := os.Remove(filepath.Join(f.dir, conversationShareKeyFilename)); err != nil {
+		t.Fatal(err)
+	}
+	if f.ownerToken(f.scope, state) != "" {
+		t.Fatal("missing key yielded a new link")
+	}
+	if _, err := f.lookup(f.scope, token); err != nil {
+		t.Fatal("loss of copy capability revoked existing link", err)
+	}
 	f.create.Preview.MemberNames[0].Name = "edited input"
 	if _, _, err := f.apply(f.scope, f.create, f.source); !errors.Is(err, ErrConflict) {
 		t.Fatal("same request ID with changed preview", err)

@@ -217,7 +217,11 @@ export async function launch(api, saved = new Map(), environment = {}) {
     },
     async delete(name) {
       const row = elements.get("room-list").children.find(row => row.children[0].children[0].textContent === name);
-      assert.ok(row, `room ${name} is listed`); await (row.children[1] || row.children[0]).emit("click"); await settle();
+      assert.ok(row, `room ${name} is listed`); if (row.children[1]) {
+        if (elements.get("room-action-menu").hidden) await row.children[1].emit("click");
+        await elements.get("room-action-delete").emit("click");
+      } else await row.children[0].emit("click");
+      await settle();
       if (elements.get("delete-dialog").open && elements.get("delete-dialog").dataset.phase === "confirm") {
         const prompt = ["delete-title", "delete-message", "delete-warning", "delete-hint"]
           .map(id => elements.get(id)).filter(el => !el.hidden).map(el => el.textContent).join("\n");

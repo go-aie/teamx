@@ -1020,7 +1020,7 @@ func (m *roomManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch r.URL.Path {
-	case "/v1/rooms/share/state", "/v1/rooms/share/preview", "/v1/rooms/share/file-preview", "/v1/rooms/share/apply":
+	case "/v1/rooms/share/state", "/v1/rooms/share/link", "/v1/rooms/share/preview", "/v1/rooms/share/file-preview", "/v1/rooms/share/apply":
 		m.serveShareManagement(w, r)
 		return
 	}

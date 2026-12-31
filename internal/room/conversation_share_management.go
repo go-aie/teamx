@@ -42,7 +42,7 @@ func (p shareMessagePreview) snapshot() conversationSharePreview {
 }
 
 func (g conversationShareAccess) projection(owner string) shareMessagePreview {
-	p := shareMessagePreview{files: g.Files, room: g.RoomIdentity, owner: owner, clearedThrough: g.ClearedThrough, throughSeq: g.ThroughSeq, restartID: g.RestartID, asOf: g.AsOf, title: g.Title, names: make(map[MemberIdentity]string, len(g.MemberNames))}
+	p := shareMessagePreview{selected: g.MessageSeqs, files: g.Files, room: g.RoomIdentity, owner: owner, clearedThrough: g.ClearedThrough, throughSeq: g.ThroughSeq, restartID: g.RestartID, asOf: g.AsOf, title: g.Title, names: make(map[MemberIdentity]string, len(g.MemberNames))}
 	for _, m := range g.MemberNames {
 		p.names[MemberIdentity{RoomIdentity: g.RoomIdentity, AgentID: m.AgentID, MembershipID: m.MembershipID}] = m.Name
 	}
@@ -54,6 +54,7 @@ func (h shareMessageHistory) source() conversationShareSource {
 }
 
 type sharePageResponse struct {
+	EligibleSeqs []uint64             `json:"eligible_seqs,omitempty"`
 	Title        string               `json:"title"`
 	Mode         string               `json:"mode"`
 	AsOf         time.Time            `json:"as_of"`
@@ -76,6 +77,7 @@ type shareOwnerRequest struct {
 }
 
 type sharePreviewRequest struct {
+	MessageSeqs []uint64 `json:"message_seqs,omitzero"`
 	shareFileSelection
 	ListFiles bool   `json:"list_files,omitempty"`
 	Candidate string `json:"candidate_id,omitempty"`
@@ -92,6 +94,7 @@ type sharePreviewRequest struct {
 }
 
 type shareApplyRequest struct {
+	MessageSeqs []uint64 `json:"message_seqs,omitzero"`
 	shareFileSelection
 	ReviewedFiles bool `json:"reviewed_files,omitempty"`
 	shareOwnerRequest
@@ -112,8 +115,9 @@ type shareOwnerView struct {
 	Fragment    string          `json:"fragment,omitempty"`
 }
 type shareGrantView struct {
-	Files   []shareFileInfo `json:"files,omitempty"`
-	ShareID string          `json:"share_id"`
+	MessageSeqs []uint64        `json:"message_seqs,omitzero"`
+	Files       []shareFileInfo `json:"files,omitempty"`
+	ShareID     string          `json:"share_id"`
 	conversationShareOptions
 	Title      string    `json:"title"`
 	AsOf       time.Time `json:"as_of"`
@@ -122,6 +126,7 @@ type shareGrantView struct {
 }
 
 func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -215,6 +220,16 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 			if current.Grant != nil {
 				src, e := m.currentShareSource(id)
 				view.Invalidated = e != nil || !current.Grant.matches(src)
+				if r.URL.Path == "/v1/rooms/share/link" && !view.Invalidated && a.sharingEnabled() {
+					token := m.shares.ownerToken(owner, current)
+					if subject, ok := a.browserSubject(r); !ok || subject != scope.Subject || !a.ownsRequest(r) {
+						accessError(w, 403, "identity_mismatch")
+						return
+					}
+					if token != "" {
+						view.Fragment = "v1." + owner.SpaceID + "." + token
+					}
+				}
 			}
 			result = view
 		}
@@ -252,7 +267,7 @@ func (m *roomManager) serveShareManagement(w http.ResponseWriter, r *http.Reques
 func (s conversationShareState) view() shareOwnerView {
 	v := shareOwnerView{conversationShareReceipt: s.conversationShareReceipt, Expired: s.Expired, AuthChanged: s.AuthChanged}
 	if g := s.Grant; g != nil {
-		v.Grant = &shareGrantView{ShareID: g.ShareID, conversationShareOptions: g.conversationShareOptions, Title: g.Title, AsOf: g.AsOf, ExpiresAt: g.ExpiresAt, ThroughSeq: g.ThroughSeq}
+		v.Grant = &shareGrantView{MessageSeqs: g.MessageSeqs, ShareID: g.ShareID, conversationShareOptions: g.conversationShareOptions, Title: g.Title, AsOf: g.AsOf, ExpiresAt: g.ExpiresAt, ThroughSeq: g.ThroughSeq}
 		for _, file := range g.Files {
 			v.Grant.Files = append(v.Grant.Files, file.shareFileInfo)
 		}
@@ -290,6 +305,9 @@ func (m *roomManager) previewShare(ctx context.Context, scope conversationShareS
 		if in.Boundary == nil || in.Before != nil || in.After != nil || in.Around != nil || in.Through != nil || in.Limit != nil {
 			return out, ErrRequest
 		}
+		if err := h.selectMessages(&p, in.Mode, in.MessageSeqs); err != nil {
+			return out, err
+		}
 		checked, err := m.checkShareFiles(ctx, h, p, b, in.shareFileSelection, in.ListFiles)
 		if err != nil {
 			return out, err
@@ -307,6 +325,7 @@ func (m *roomManager) previewShare(ctx context.Context, scope conversationShareS
 		return out, nil
 	}
 	if in.Boundary == nil {
+		out.EligibleSeqs = h.visibleMessages(p)
 		files, scanErr := h.fileCandidates(ctx, p, b.Digest)
 		if scanErr != nil && !errors.Is(scanErr, errShareScanLimit) {
 			return out, scanErr
@@ -379,11 +398,11 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 		return empty, ErrRequest
 	}
 	defer m.shares.collectCopies()
-	change := conversationShareChange{shareFileSelection: in.shareFileSelection, RoomIdentity: in.RoomIdentity, RequestID: in.RequestID, ExpectedRevision: *in.ExpectedRevision, Action: in.Action, ShareID: in.ShareID, conversationShareOptions: in.conversationShareOptions}
+	change := conversationShareChange{MessageSeqs: in.MessageSeqs, shareFileSelection: in.shareFileSelection, RoomIdentity: in.RoomIdentity, RequestID: in.RequestID, ExpectedRevision: *in.ExpectedRevision, Action: in.Action, ShareID: in.ShareID, conversationShareOptions: in.conversationShareOptions}
 	var src conversationShareSource
 	switch in.Action {
 	case "stop":
-		if in.Boundary != nil || in.conversationShareOptions != (conversationShareOptions{}) {
+		if in.MessageSeqs != nil || in.Boundary != nil || in.conversationShareOptions != (conversationShareOptions{}) {
 			return empty, ErrRequest
 		}
 	case "create", "replace":
@@ -423,6 +442,9 @@ func (m *roomManager) applyShare(r *http.Request, scope conversationShareScope, 
 			}
 			p, _, tasks, err := m.confirmShare(h, scope.OwnerUserID, in.Mode, in.IncludeTasks, in.Boundary, true)
 			if err != nil {
+				return empty, err
+			}
+			if err := h.selectMessages(&p, in.Mode, in.MessageSeqs); err != nil {
 				return empty, err
 			}
 			page, err := h.page(p, shareMessageQuery{Limit: 1})

@@ -337,6 +337,8 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 	r := serviceTestRegistration(t)
 	grants := filepath.Join(hostedSpaceRoots(r.Home, strings.Repeat("a", 32)).Data, conversationShareFilename)
 	serviceTestFile(t, grants, "previous authorization", 0600)
+	key := filepath.Join(filepath.Dir(grants), conversationShareKeyFilename)
+	serviceTestFile(t, key, "previous key", 0600)
 	copies := filepath.Join(filepath.Dir(grants), shareCopiesDir)
 	serviceTestFile(t, filepath.Join(copies, "version", "document"), "private copy", 0600)
 	files := map[string]string{
@@ -389,6 +391,9 @@ func TestServiceConsistentBackupRestorePreservesPrivateStateAndVersions(t *testi
 	releaseLock()
 	if _, err := os.Stat(grants); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("restored old authorization", err)
+	}
+	if _, err := os.Stat(key); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("restored share key", err)
 	}
 	if _, err := os.Stat(copies); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("restored old copies", err)

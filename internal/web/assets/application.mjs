@@ -160,6 +160,7 @@ export async function createApp(overrides = {}) {
     if ($("share-dialog").open) {
       layers.push({id:"share-dialog", close:sharingUI.close});
       if (sharingUI.taskLayer) layers.push(sharingUI.taskLayer);
+      if ($("share-confirm").open) layers.push({id:"share-confirm", close:sharingUI.closeReview});
     }
     if ($("confirmation-dialog").open) layers.push({id:"confirmation",close:() => $("confirmation-dialog").close()});
     if (dateTimeUI.isOpen) layers.push({id:"date-time-picker",close:() => dateTimeUI.close(true)});

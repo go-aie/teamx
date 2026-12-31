@@ -72,7 +72,7 @@ export function createFileSelection({$, post, options, reader, refresh}) {
         void check(false);
       };
       const changed = old && (file.mtime !== old.mtime || file.size !== old.size || file.version && file.version !== old.version);
-      tag.append(box, fileInfo(doc, file, ["消息 " + file.messages.map(n => "#" + n).join("、"),
+      tag.append(box, fileInfo(doc, file, ["分享中的消息 " + file.messages.map(n => "#" + n).join("、"),
         file.reason ? reasons[file.reason] || "暂不可用" : fileSize(file.size),
         old && (changed ? "版本已变化" : "原链接已包含")]));
       row.append(tag);
@@ -149,7 +149,8 @@ export function createFileSelection({$, post, options, reader, refresh}) {
       digest = result.files_digest;
       if (digest) reader().selectFiles(chosen());
       note.textContent = selected.size && !digest ? "选中项无法分享，请取消该项或刷新预览。" : "";
-      if (omitted(recheck).length) note.textContent += " 预览已刷新，请重新核对之前的选择。";
+      if (listFiles && !entries.length) note.textContent = "所选消息没有可分享的交付文件。";
+      if (omitted(recheck).length) note.textContent += " 分享内容已变化，请重新核对要包含的文件。";
       const removed = omitted(previous);
       if (removed.length) {
         const missing = removed.filter(old => !entries.some(f => f.source === old.source && !f.reason));

@@ -31,7 +31,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
    await openMemberDetails();
    const after=await(await fetch(endpoint+'/v1/rooms')).json();assert.equal(after.default_assistant.status,'completed');assert.notEqual(after.default_assistant.room_instance,before.default_assistant.room_instance);
    assert.equal(after.rooms.length,1);assert.equal(await page.locator('#messages .message').count(),0);
-   assert.equal(await page.locator('#room-list [data-default-assistant="true"] .room-delete').count(),0);
+   assert.equal(await page.locator('#room-list [data-default-assistant="true"] .room-more').count(),0);
    await page.reload();await page.locator('#room-list [data-default-assistant="true"]').waitFor();
    const final=await(await fetch(endpoint+'/v1/rooms')).json();assert.equal(final.default_assistant.room_instance,after.default_assistant.room_instance);
    assert.deepEqual(errors,[]);console.log('Chromium passed: legacy deletion stays absent until explicit restore, fresh default selected once, no fake task or delete affordance.');return;
@@ -264,7 +264,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   assert.equal(await second.locator('#room-list [data-default-assistant="true"]').count(),1);
   await page.reload();await page.locator('#room-name').getByText('另一位助理',{exact:true}).waitFor();
   // The default has no delete affordance and the server also rejects bypasses.
-  assert.equal(await second.locator('#room-list [data-default-assistant="true"] .room-delete').count(),0);
+  assert.equal(await second.locator('#room-list [data-default-assistant="true"] .room-more').count(),0);
   const forbidden=await second.evaluate(async()=>{
    const catalog=await(await fetch('/v1/rooms')).json(),ref=catalog.default_assistant;
    const response=await fetch('/v1/rooms/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_epoch:catalog.service_epoch,caller:{kind:'human',id:catalog.operator},room_id:ref.room_id,room_instance:ref.room_instance})});return response.status;
@@ -330,12 +330,12 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   assert(after.slice(before.length).every(room=>!room.last_message_at));
   // A manually created DM remains deletable from another tab.
   const manual=second.locator('#room-list [data-default-assistant="false"]').filter({hasText:'另一位助理'});
-  await manual.locator('.room-delete').click();
+  await manual.locator('.room-more').click();await second.locator('#room-action-delete').click();
   assert.equal(await second.evaluate(()=>document.activeElement.id),'delete-dismiss');
   assert.match(await second.locator('#delete-message').innerText(),/全部聊天记录、助理上下文和专属工作区文件/);
   assert.match(await second.locator('#delete-hint').innerText(),/其他房间.*成员设置和聊天记录不受影响/);
   await second.keyboard.press('Escape');assert.equal(await manual.isVisible(),true);
-  await manual.locator('.room-delete').click();await second.locator('#delete-submit').click();await manual.waitFor({state:'detached'});
+  await manual.locator('.room-more').click();await second.locator('#room-action-delete').click();await second.locator('#delete-submit').click();await manual.waitFor({state:'detached'});
   await second.reload();await second.locator('#room-list [data-default-assistant="true"]').waitFor();
   assert.equal(await second.locator('#room-list [data-default-assistant="true"]').count(),1);
   if(process.env.TEAMX_DM_BROWSER_ARTIFACTS){const fs=require('node:fs/promises'),path=require('node:path');await fs.mkdir(process.env.TEAMX_DM_BROWSER_ARTIFACTS,{recursive:true});await page.screenshot({path:path.join(process.env.TEAMX_DM_BROWSER_ARTIFACTS,'desktop.png'),fullPage:true});await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(process.env.TEAMX_DM_BROWSER_ARTIFACTS,'mobile.png'),fullPage:true});}

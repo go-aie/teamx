@@ -1,15 +1,35 @@
-#share-status,.room-share { flex:none; color:var(--accent); font-size:var(--font-small); padding-inline:6px; }
-#share-status { background:var(--soft); min-height:24px; padding-block:1px; }
-.room-share { position:absolute; right:6px; bottom:2px; min-height:24px; padding-block:2px; margin:0; }
-.room-entry:has(.room-share) .room-detail { padding-right:64px; }
-.room-entry.delete-revealed .room-share { visibility:hidden; }
-@media(min-width:641px) and (hover:hover) and (pointer:fine) {
-  .room-entry:has(.room-share) .room-delete { top:2px; height:30px; }
-}
+#share-status { flex:none; color:var(--accent); font-size:var(--font-small); background:var(--soft); min-height:24px; padding:1px 6px; }
 #share-dialog { width:min(480px, 94vw); line-height:1.6; }
 #share-dialog[open] { display:flex; flex-direction:column; }
-#share-dialog:has(#share-preview:not([hidden])) { width:min(820px, 96vw); height:min(820px, 92dvh); }
-#share-dialog:has(.shared-tasks-host) { width:min(1100px, 96vw); }
+#share-dialog.selecting {
+  position:fixed; inset:0 auto 0 var(--share-left,0px); margin:0;
+  width:var(--share-width,100%); height:100dvh; max-height:none; max-width:none;
+  border:0; border-radius:0; box-shadow:none; animation:none;
+}
+#share-dialog.selecting::backdrop { background:transparent; }
+#share-preview .reader-messages { max-width:none; }
+#share-preview .message { cursor:pointer; }
+#share-preview .message:has(.share-message:checked) { background:color-mix(in srgb, var(--soft) 55%, transparent); }
+#share-preview .missing-reply button.message-reference { display:none; }
+#share-preview .message:not(.missing-reply) .excluded-reply { display:none; }
+.share-message,#share-all { flex:none; accent-color:var(--accent); width:17px; height:17px; cursor:pointer; }
+.share-message { margin:7px 2px 0 0; }
+#share-all { margin:0; }
+#share-selection,#share-validity { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+#share-selection { margin-right:auto; }
+#share-validity { margin:18px 0; }
+#share-validity label { display:flex; align-items:center; gap:8px; }
+#share-confirm-range,#share-changes:not(:empty) { margin-top:12px; }
+#share-changes { color:var(--danger); }
+#share-create { width:100%; }
+#share-details { margin-top:16px; }
+#share-details summary { color:var(--text-secondary); cursor:pointer; }
+#share-details[open] summary { margin-bottom:12px; }
+#share-result .field-action-input { padding:3px; margin-bottom:8px; }
+#share-open { color:var(--accent); float:right; font-size:var(--font-small); }
+#share-copy { flex:none; }
+#share-copy-note { font-size:var(--font-small); }
+
 #share-header { gap:10px; }
 #share-header button { margin-left:auto; }
 #share-state { flex:none; padding:2px 7px; border-radius:5px; color:var(--muted); background:var(--surface-muted); font-size:var(--font-small); }
@@ -22,9 +42,9 @@
 #share-summary dt { color:var(--muted); }
 #share-summary dd { margin:0; font-variant-numeric:tabular-nums; }
 #share-summary p { margin:8px 0 0; }
-#share-result { margin:16px 0; }
-#share-result .form-actions { margin-top:12px; }
-#share-summary > .form-actions { justify-content:space-between; margin:20px -24px 0; padding:16px 24px 0; border-top:1px solid var(--line); }
+#share-result { margin:16px 0; display:flow-root; }
+
+#share-details > .form-actions { justify-content:space-between; margin:20px -24px 0; padding:16px 24px 0; border-top:1px solid var(--line); }
 
 #share-preview { flex:1; min-height:0; }
 #share-preview .conversation-reader { height:100%; background:var(--surface); }
@@ -46,15 +66,15 @@
 #share-task-option { cursor:pointer; }
 #share-tasks { width:16px; height:16px; margin:0; accent-color:var(--accent); }
 #share-mode,#share-days { width:auto; }
-#share-apply { margin-left:auto; }
+#share-selection[hidden] + #share-cancel { margin-left:auto; }
 #share-expiry { font-variant-numeric:tabular-nums; }
 
 @media(max-width:640px), (max-height:500px) and (pointer:coarse) {
-  #share-dialog:has(#share-preview:not([hidden])) { width:100%; height:100dvh; max-height:none; max-width:none; border:0; border-radius:0; }
+  #share-dialog.selecting { left:0; width:100%; }
   #share-header,#share-feedback,#share-preview .reader-header { padding:8px 14px; }
   #share-summary { padding:14px; }
   #share-summary dl { column-gap:12px; }
-  #share-summary > .form-actions { margin:16px -14px 0; padding:12px 14px 0; }
+  #share-details > .form-actions { margin:16px -14px 0; padding:12px 14px 0; }
   #share-options { gap:6px 12px; padding:8px 14px max(8px, env(safe-area-inset-bottom)); }
   #share-options button,.reader-actions button { padding-inline:8px; }
   #share-task-option { min-height:36px; }
@@ -64,9 +84,13 @@
 @media(max-width:500px) {
   .reader-task-count { order:1; }
   .reader-warning { order:2; }
-  #share-options { display:grid; grid-template-columns:1fr auto; }
-  #share-task-option { grid-column:1 / -1; }
-  #share-options:has(#share-scope[hidden]) #share-apply { grid-column:2; grid-row:1 / span 2; }
+  #share-selection { gap:6px; flex-wrap:nowrap; white-space:nowrap; }
+  #share-options { gap:5px 8px; padding-inline:10px; }
+  #share-task-option { flex-basis:100%; }
+  #share-scope { flex-basis:100%; }
+  #share-options label { gap:5px; }
+  #share-options button { padding-inline:7px; }
+  #share-result #share-copy-note { font-size:11px; }
 }
 @media(max-height:560px) {
   #share-header,#share-preview .reader-header { padding-block:4px; }
@@ -104,13 +128,12 @@
 #share-delivered { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }
 #share-delivered h3 { margin:0 0 4px; font-size:var(--font-body); }
 #share-delivered-list .quiet { flex:none; align-self:flex-start; margin-left:auto; line-height:1.9; }
-#share-dialog:has(.shared-file-host) { width:min(1100px,96vw); }
+
 @media(max-width:640px) {
   #share-files { padding:6px 14px; }
   #share-files label { min-height:36px; }
   #share-file-list > div { padding-left:8px; }
   #share-file-list time { display:block; margin:0; }
-  #share-dialog:has(.shared-file-host) { width:100%; }
 }
 
 /* In landscape, keep a readable conversation alongside the open checklist. */

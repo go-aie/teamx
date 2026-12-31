@@ -176,10 +176,10 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
     if(layout.badge)assert.ok(layout.badge.y<layout.avatar.y && layout.badge.right>layout.avatar.right && layout.badge.y>=layout.box.y);
    }
    for(const row of await page.locator('.room-entry').all()){
-    const count=row.locator('.room-unread'),remove=row.locator('.room-delete');
+    const count=row.locator('.room-unread'),remove=row.locator('.room-more');
     if(await count.count() && await remove.count()){
      const a=await count.boundingBox(),b=await remove.boundingBox();
-     assert.ok(!a||!b||a.y+a.height<=b.y||b.y+b.height<=a.y||a.x+a.width<=b.x||b.x+b.width<=a.x,'badge does not overlap delete');
+     assert.ok(!a||!b||a.y+a.height<=b.y||b.y+b.height<=a.y||a.x+a.width<=b.x||b.x+b.width<=a.x,'badge does not overlap menu');
     }
    }
    assert.match(await page.locator('.room-choice').first().getAttribute('aria-label'),/默认助理/);
@@ -199,7 +199,7 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
   for(const width of [390,320]){
    await phone.setViewportSize({width,height:844});
    if(await phone.locator('#workspace').evaluate(el=>el.classList.contains('rooms-collapsed')))await phone.locator('#mobile-back-to-rooms').tap();
-   const item=choice(phone,groupID),remove=item.locator('..').locator('.room-delete');
+   const item=choice(phone,groupID),remove=phone.locator('#room-action-delete');
    assert.equal(await remove.isVisible(),false);
    assert.equal(await item.evaluate(el=>getComputedStyle(el).paddingRight),'12px','hidden action reserves no space');
    if(artifacts)await phone.screenshot({path:join(artifacts,`delete-hidden-${width}.png`)});
@@ -213,13 +213,13 @@ if(artifacts)mkdirSync(artifacts,{recursive:true});
    assert.equal(await phone.locator('#workspace').evaluate(el=>el.classList.contains('rooms-collapsed')),false,'long press release does not open conversation');
    assert.equal(await phone.locator('#room-name').textContent(),originalName);
    const action=await remove.boundingBox(),summary=await item.locator('.room-detail').boundingBox();
-   assert.ok(action.width>=44 && action.height>=44 && summary.x+summary.width<=action.x,'revealed action has its own touch area');
+   assert.ok(action.width>=44 && action.height>=44 && (summary.y+summary.height<=action.y||action.y+action.height<=summary.y),'revealed action has its own touch area');
    if(artifacts)await phone.screenshot({path:join(artifacts,`delete-revealed-${width}.png`)});
    await remove.tap();await phone.locator('#delete-dialog').waitFor({state:'visible'});
    assert.equal(deleteWrites,0);await phone.locator('#delete-dismiss').tap();assert.equal(await remove.isVisible(),false);
    await touchStart(item);await remove.waitFor({state:'visible'});await touchEnd();
    await phone.touchscreen.tap(8,350);assert.equal(await remove.isVisible(),false,'outside tap dismisses action');
-   assert.equal(await choice(phone,directID).locator('..').locator('.room-delete').count(),0,'default assistant stays protected');
+   assert.equal(await choice(phone,directID).locator('..').locator('.room-more').count(),0,'default assistant stays protected');
   }
   assert.equal(deleteWrites,0);assert.deepEqual(errors,[]);
   console.log(JSON.stringify({independentContexts:2,catalogSyncMs:syncMs,unopenedCounts:true,mobileListDropsBookmarkKeepsMention:true,fullHistoryMentionEntry:true,oneBatchHistory:true,switchDiscardsLateHistory:true,catalogFailureIsolated:true,directAndRoomJumps:true,activityAvoided:true,shortViewportSimulated:true,twoRowCatalog:true,roomNameAvatars:true,touchLongPress:true,deleteRequiresConfirmation:true,viewports:[1440,390,320]}));

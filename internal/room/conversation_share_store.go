@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	conversationShareFilename = "conversation-shares.json"
-	conversationShareVersion  = 1
-	shareContentVersion       = 1
+	conversationShareKeyFilename = "conversation-share-key.json"
+	conversationShareFilename    = "conversation-shares.json"
+	conversationShareVersion     = 1
+	shareContentVersion          = 1
 	// A preview fits the current roster (32 members with agent and membership
 	// IDs plus display names). Reserve another 4 KiB per Room for the envelope.
 	maxSharePreviewBytes = 32 << 10
@@ -94,10 +95,11 @@ type conversationShareChange struct {
 	ShareID          string `json:"share_id,omitempty"`
 	conversationShareOptions
 	shareFileSelection
-	preparedID string
-	files      []sharedFile
-	Preview    *conversationSharePreview `json:"preview,omitempty"`
-	Tasks      *sharedTaskGrant          `json:"tasks,omitempty"`
+	MessageSeqs []uint64 `json:"message_seqs,omitzero"`
+	preparedID  string
+	files       []sharedFile
+	Preview     *conversationSharePreview `json:"preview,omitempty"`
+	Tasks       *sharedTaskGrant          `json:"tasks,omitempty"`
 }
 
 type conversationShareGrant struct {
@@ -109,11 +111,13 @@ type conversationShareGrant struct {
 	conversationShareOptions
 	conversationSharePreview
 	Tasks       *sharedTaskGrant `json:"tasks,omitempty"`
+	MessageSeqs []uint64         `json:"message_seqs,omitzero"`
 	FilesDigest string           `json:"files_digest,omitempty"`
 	Files       []sharedFile     `json:"files,omitempty"`
 }
 
 func (g conversationShareGrant) clone() conversationShareGrant {
+	g.MessageSeqs = slices.Clone(g.MessageSeqs)
 	g.MemberNames = slices.Clone(g.MemberNames)
 	g.Files = slices.Clone(g.Files)
 	for i := range g.Files {
@@ -145,8 +149,8 @@ type conversationShareFile struct {
 	Checksum string                    `json:"checksum,omitempty"`
 }
 
-// Management results never contain either digest. The secret is a separate
-// return value, only for the caller that confirmed the original commit.
+// Management state never contains a digest or a link. Only the original
+// commit and an explicit owner link request return the token separately.
 type conversationShareState struct {
 	conversationShareReceipt
 	Grant       *conversationShareGrant
@@ -242,6 +246,18 @@ func (g conversationShareGrant) validate() error {
 		!validText(g.Title) || len(g.Title) > 256 || !validAgentName(g.SharerName) {
 		return ErrInvalid
 	}
+	if g.MessageSeqs != nil {
+		if g.Mode != "snapshot" || len(g.MessageSeqs) == 0 && !g.IncludeTasks {
+			return ErrInvalid
+		}
+		last := g.ClearedThrough
+		for _, seq := range g.MessageSeqs {
+			if seq <= last || seq > g.ThroughSeq {
+				return ErrInvalid
+			}
+			last = seq
+		}
+	}
 	if err := g.validateFiles(); err != nil {
 		return err
 	}
@@ -256,7 +272,10 @@ func (g conversationShareGrant) validate() error {
 			return ErrInvalid
 		}
 	}
-	data, err := json.Marshal(g.conversationSharePreview)
+	data, err := json.Marshal(struct {
+		conversationSharePreview
+		MessageSeqs []uint64 `json:"message_seqs,omitzero"`
+	}{g.conversationSharePreview, g.MessageSeqs})
 	if err != nil {
 		return ErrInvalid
 	}
@@ -435,7 +454,7 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 			return empty, "", ErrConflict
 		}
 	case "replace", "stop":
-		if change.Action == "stop" && (len(change.FileIDs) > 0 || change.FilesDigest != "" || change.Tasks != nil || change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
+		if change.Action == "stop" && (change.MessageSeqs != nil || len(change.FileIDs) > 0 || change.FilesDigest != "" || change.Tasks != nil || change.Preview != nil || change.conversationShareOptions != (conversationShareOptions{})) {
 			return empty, "", ErrRequest
 		}
 		if current.Grant == nil || change.ShareID != current.Grant.ShareID {
@@ -473,7 +492,7 @@ func (s *conversationShareStore) apply(scope conversationShareScope, change conv
 		if err != nil {
 			return empty, "", err
 		}
-		secret, err = randomAccessToken()
+		secret, err = s.linkToken(record.Grant.ShareID, true)
 		if err != nil {
 			return empty, "", err
 		}
@@ -504,7 +523,7 @@ func (change conversationShareChange) grant(scope conversationShareScope, src co
 		}
 	}
 	g := &conversationShareGrant{
-		Files: change.files, FilesDigest: change.FilesDigest, ShareID: id, AuthVersion: scope.AuthVersion, ContentVersion: shareContentVersion,
+		MessageSeqs: slices.Clone(change.MessageSeqs), Files: change.files, FilesDigest: change.FilesDigest, ShareID: id, AuthVersion: scope.AuthVersion, ContentVersion: shareContentVersion,
 		CreatedAt: now, ExpiresAt: now.AddDate(0, 0, change.ValidDays),
 		conversationShareOptions: change.conversationShareOptions,
 		conversationSharePreview: *change.Preview, Tasks: change.Tasks,
