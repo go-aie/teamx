@@ -249,6 +249,17 @@ func (f *Factory) policy(r agent.ExecutionRequest) (policy, error) {
 	for _, name := range []string{"input_bridge.mjs", "input-execution.json", "probe.mjs"} {
 		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, filepath.Join(state, name))
 	}
+	// Keep the policy digest of ordinary and retained sessions unchanged.
+	// Only a routed generation materializes this private provider script.
+	routing := filepath.Join(state, "routing.mjs")
+	if info, err := os.Lstat(routing); err == nil {
+		if !info.Mode().IsRegular() || multipleLinks(info) {
+			return p, errors.New("SRT routing script must be a private regular file")
+		}
+		p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, routing)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return p, err
+	}
 	p.Filesystem.AllowRead = append(p.Filesystem.AllowRead, filepath.Join(state, "control"))
 	p.Filesystem.AllowRead = sortedUnique(p.Filesystem.AllowRead)
 	return p, nil

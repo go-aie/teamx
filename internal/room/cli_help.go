@@ -44,7 +44,7 @@ const serviceCLIHelp = `Usage: teamx service COMMAND [OPTIONS]
   restore --from DIR --backup-dir DIR  恢复备份，并保存恢复前状态
   prune                         成功部署后清理旧版本和已登记备份
   uninstall                     停止并注销服务，保留数据、版本和命令
-  install --archive FILE        安装/重新登记本机 standard 包（安装器调用）
+  install --archive FILE        安装/重新登记本机 standard 或 opencsg 包（安装器调用）
 通用参数：--server-root DIR；默认从已安装的 teamx 命令发现。
 使用 teamx service COMMAND --help 查看该命令的参数和完整示例。
 macOS 使用已登录普通用户，不加 sudo；Linux 管理命令前加 sudo。

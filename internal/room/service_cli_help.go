@@ -32,7 +32,7 @@ func writeServiceCommandHelp(out io.Writer, action string, flags *flag.FlagSet) 
 	case "prune":
 		fmt.Fprintln(out, "仅在成功部署和服务认证检查后清理；保留被 Space/Room/Session 引用的程序版本。\n  teamx service prune --from /path/to/this-deployment-backup --keep-releases 2 --keep-backups 2\n--from 将本次完整备份登记到自动保留列表；手工、异实例及失败部署的未登记备份不清理。")
 	case "install":
-		fmt.Fprintln(out, "从本机 standard 归档安装/重新登记服务。首次安装优先使用官方 install.sh。\n  teamx service install --archive /path/to/package.tar.gz\n已有安装升级请使用 teamx service upgrade。")
+		fmt.Fprintln(out, "从本机 standard 或 opencsg 归档安装/重新登记服务。首次安装优先使用官方 install.sh。\n  teamx service install --archive /path/to/package.tar.gz\n已有安装升级请使用 teamx service upgrade。")
 	case "logs":
 		fmt.Fprintln(out, "查看系统服务日志；macOS 读取 server.log，Linux 使用 journald。\n  teamx service logs\n  teamx service logs --lines 200 --follow")
 	case "uninstall":

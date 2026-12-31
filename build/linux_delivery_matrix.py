@@ -2,7 +2,7 @@
 """Run P5b.4 service acceptance in serial disposable systemd containers.
 
 For service adoption use --archive --next-archive --deployment-only to check
-the actual standard/SRT deployment. --archives optionally consumes a broader
+the actual standard or opencsg SRT deployment. --archives optionally consumes a broader
 selection matrix. The existing Ubuntu systemd image needs Python, bubblewrap,
 socat, curl and CA certificates. No ports or live data paths are mounted.
 """
@@ -47,9 +47,9 @@ def main():
     parser.add_argument('--source', type=Path, default=ROOT, help='frozen source supplying installed resource gate')
     parser.add_argument('--resume', action='store_true', help='recheck completed receipts; preserve failed attempts before retry')
     parser.add_argument('--only', nargs='+', help='run named available cells early; receipt remains explicitly partial')
-    parser.add_argument('--deployment-only', action='store_true', help='qualify the actual full-platform standard/SRT deployment, without repeating all selections')
+    parser.add_argument('--deployment-only', action='store_true', help='qualify the actual service profile with SRT, without repeating all selections')
     parser.add_argument('--next-archive', type=Path, help='real second version of the actual deployment composition')
-    parser.add_argument('--other-archive', type=Path, help='exact standard archive of a different composition for deployment-only refusal')
+    parser.add_argument('--other-archive', type=Path, help='exact service archive of a different composition for deployment-only refusal')
     parser.add_argument('--srt-probe', type=Path, help='compiled testdata/linux-delivery SRT/DSH/ACP probe')
     parser.add_argument('--retain-failed', action='store_true', help='stop but retain a failed disposable container for diagnosis')
     args = parser.parse_args()
@@ -71,6 +71,9 @@ def main():
                 raise AssertionError('missing archive manifest')
         smoke = json.loads((archives / (stem + '-report.json')).read_text())
         assert smoke['status'] == 'passed' and smoke['smoke_level'] == 'full'
+        assert manifest['profile'] in ('standard', 'opencsg') and manifest['target'] == 'linux-amd64'
+        assert smoke['profile'] == manifest['profile'] and smoke['composition'] == manifest['composition']
+        assert smoke['target'] == manifest['target'] and smoke['source_commit'] == manifest['source']['commit']
         matrix = {'status': 'passed', 'archives': [{
             'name': '-'.join(manifest['composition']['platforms']), 'status': 'passed',
             'archive': str(archive), 'sha256': smoke['archive_sha256'],
@@ -90,7 +93,7 @@ def main():
             json.dumps(previous, indent=2) + '\n')
     summary = {'status': 'incomplete', 'host_before': before, 'image': image, 'installations': [],
                'requested_cells': args.only,
-               'scope': 'actual full-platform standard/SRT deployment' if args.deployment_only else 'selection matrix',
+               'scope': 'actual service profile with SRT' if args.deployment_only else 'selection matrix',
                'verifier_sha256': {name: hashlib.sha256((ROOT / 'build' / name).read_bytes()).hexdigest()
                     for name in ('linux_delivery_matrix.py', 'linux_delivery_acceptance.py')},
                'limits': ['Ubuntu systemd containers, native amd64 kernel; no host reboot acceptance.',
@@ -107,7 +110,7 @@ def main():
         assert path.is_relative_to(archives)
         return Path('/archives') / path.relative_to(archives)
 
-    default = next(r for r in standard if r['composition']['default'])
+    default = matrix['archives'][0] if args.deployment_only and args.archive else next(r for r in standard if r['composition']['default'])
     empty = next((r for r in standard if not r['composition']['platforms']), None)
     next_row = next((r for r in matrix['archives'] if r['name'] == 'none-next'), None)
     cells = [(r, False) for r in standard] + [(default, True), (empty, True)]
@@ -116,6 +119,10 @@ def main():
         assert args.next_archive.is_file() and args.srt_probe.is_file()
         next_row = {'archive': str(args.next_archive.resolve()),
                     'sha256': hashlib.sha256(args.next_archive.read_bytes()).hexdigest()}
+        next_smoke = json.loads(args.next_archive.with_name(args.next_archive.name.removesuffix('.tar.gz') + '-report.json').read_text())
+        assert next_smoke['status'] == 'passed' and next_smoke['smoke_level'] == 'full'
+        assert next_smoke['profile'] == default['profile'] and next_smoke['target'] == default['target']
+        assert next_smoke['composition'] == default['composition'] and next_smoke['archive_sha256'] == next_row['sha256']
         cells = [(default, True)]
         summary['srt_probe_sha256'] = hashlib.sha256(args.srt_probe.read_bytes()).hexdigest()
     if args.only:
@@ -138,7 +145,7 @@ def main():
                     assert prior['execution'] == ('srt' if srt else 'native')
                     if row in (default, empty):
                         assert any('consistent backup and original-path restore' in check for check in prior['checks'])
-                    if row == empty:
+                    if row == empty or args.deployment_only:
                         assert next_row and prior['next_archive_sha256'] == next_row['sha256']
                     summary['installations'].append(dict(prior, name=name))
                     continue

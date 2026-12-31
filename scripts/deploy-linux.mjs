@@ -4,6 +4,7 @@ import p from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { serviceProfiles } from './package-profiles.mjs';
 import { progress } from './package-progress.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -67,15 +68,17 @@ function child(command, args, options = {}) {
   return { process:subprocess, done };
 }
 
-export async function deployLocal(repo, config, { host, port, dryRun = false, buildOnly = false, offline = false, fullSmoke = false } = {}) {
+export async function deployLocal(repo, config, { host, port, profile, dryRun = false, buildOnly = false, offline = false, fullSmoke = false } = {}) {
   check(typeof host === 'string' && /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*|\[[0-9a-fA-F:]+\])$/.test(host), 'Specify --host [user@]host (an SSH config alias is also accepted)');
   if (port !== undefined) check(Number.isInteger(port) && port > 0 && port < 65536, 'Invalid SSH --port; expected 1..65535');
+  check(profile === undefined || serviceProfiles.includes(profile), 'Expected --profile standard or opencsg');
   const c = deploymentConfig(config), commit = sourceCommit(repo);
   const id = `${commit.slice(0,12)}-${new Date().toISOString().replace(/\D/g,'')}-${randomBytes(3).toString('hex')}`;
   const job = p.posix.join(c.work_dir, 'jobs', id);
   console.log(`Source: ${commit} (HEAD only; uncommitted/untracked changes are excluded)`);
   console.log(`Target: ${host}; job: ${job}; action: ${buildOnly ? 'build only' : 'install or upgrade'}`);
-  if (dryRun) return { commit, job, build_only: buildOnly, dry_run: true };
+  console.log(`Profile: ${profile ?? 'use installed profile, or standard for a new installation'}`);
+  if (dryRun) return { commit, job, profile, build_only: buildOnly, dry_run: true };
   const timing = progress('local'), started = performance.now();
   const temp = fs.mkdtempSync(p.join(os.tmpdir(), 'teamx-deploy-'));
   fs.chmodSync(temp, 0o700);
@@ -88,7 +91,7 @@ export async function deployLocal(repo, config, { host, port, dryRun = false, bu
     for (const [source, target] of [['scripts/deploy-linux-remote.mjs', 'runner.mjs'], ['scripts/package-progress.mjs', 'package-progress.mjs']]) {
       fs.writeFileSync(p.join(temp, target), execFileSync('git', ['-C', repo, 'show', `${commit}:${source}`]));
     }
-    fs.writeFileSync(p.join(temp, 'request.json'), JSON.stringify({ config:c, commit, job, build_only:buildOnly, offline, full_smoke:fullSmoke }), { mode:0o600 });
+    fs.writeFileSync(p.join(temp, 'request.json'), JSON.stringify({ config:c, commit, job, profile, build_only:buildOnly, offline, full_smoke:fullSmoke }), { mode:0o600 });
     await timing.run('SSH upload', async () => {
       const upload = child('ssh', [...sshArgs,host,`umask 077; mkdir -p -- ${shellQuote(job)} && tar -xf - -C ${shellQuote(job)}`], { stdio:['pipe','inherit','inherit'] });
       const archive = child('tar', ['-cf','-','-C',temp,'source.bundle','runner.mjs','package-progress.mjs','request.json'], { stdio:['ignore','pipe','inherit'], env:{...process.env,COPYFILE_DISABLE:'1'} });
@@ -101,7 +104,7 @@ export async function deployLocal(repo, config, { host, port, dryRun = false, bu
     });
     await timing.run('remote build or reuse and deployment', () => child('ssh', [...sshArgs,host,`${shellQuote(c.node_binary)} ${shellQuote(job+'/runner.mjs')} ${shellQuote(job+'/request.json')}`], { stdio:'inherit' }).done);
     console.log(`Completed. Remote artifacts and receipt: ${job}`);
-    return { commit, job, build_only:buildOnly };
+    return { commit, job, profile, build_only:buildOnly };
   } finally {
     fs.rmSync(temp, {recursive:true,force:true});
     console.log(`[local] total: ${((performance.now() - started) / 1000).toFixed(2)}s`);
@@ -109,21 +112,22 @@ export async function deployLocal(repo, config, { host, port, dryRun = false, bu
 }
 
 async function main() {
-  let file, host, port, dryRun=false, buildOnly=false, offline=false, fullSmoke=false;
+  let file, host, port, profile, dryRun=false, buildOnly=false, offline=false, fullSmoke=false;
   const args=process.argv.slice(2);
   while (args.length) {
     const arg=args.shift();
     if (arg==='--config') { file=args.shift(); check(file,'--config requires a JSON file'); }
     else if (arg==='--host') { host=args.shift(); check(host,'--host requires [user@]host'); }
     else if (arg==='--port') { const value=args.shift(); check(value && /^\d+$/.test(value),'--port requires a numeric SSH port'); port=Number(value); }
+    else if (arg==='--profile') { check(profile === undefined, 'Specify --profile once'); profile=args.shift(); check(profile,'--profile requires standard or opencsg'); }
     else if (arg==='--dry-run') dryRun=true;
     else if (arg==='--build-only') buildOnly=true;
     else if (arg==='--offline') offline=true;
     else if (arg==='--full-smoke') fullSmoke=true;
-    else if (arg==='--help' || arg==='-h') { console.log('Usage: scripts/deploy-linux.sh --host [user@]host --config FILE.json [--port PORT] [--dry-run] [--build-only] [--offline] [--full-smoke]\nDeploy committed HEAD via SSH; build Linux amd64 standard remotely and use its installer.\nSSH host and port are command arguments only; keep environment settings in an ignored local JSON file.'); return; }
+    else if (arg==='--help' || arg==='-h') { console.log('Usage: scripts/deploy-linux.sh --host [user@]host --config FILE.json [--port PORT] [--profile standard|opencsg] [--dry-run] [--build-only] [--offline] [--full-smoke]\nDeploy committed HEAD via SSH; build Linux amd64 remotely and use its installer. Defaults to the installed profile or standard for new installations.\nSSH host and port are command arguments only; keep environment settings in an ignored local JSON file.'); return; }
     else throw Error(`Unknown argument: ${arg}`);
   }
   check(file,'Specify --config FILE.json; see packaging/deploy-linux.example.json');
-  await deployLocal(root,JSON.parse(fs.readFileSync(file,'utf8')),{host,port,dryRun,buildOnly,offline,fullSmoke});
+  await deployLocal(root,JSON.parse(fs.readFileSync(file,'utf8')),{host,port,profile,dryRun,buildOnly,offline,fullSmoke});
 }
 if (process.argv[1] && p.resolve(process.argv[1])===fileURLToPath(import.meta.url)) main().catch(error=>{console.error(`Deploy: ${error.message}`);process.exitCode=1;});

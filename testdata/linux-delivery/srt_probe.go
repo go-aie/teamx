@@ -7,19 +7,103 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/builtin/modelrouting/opencsg"
+	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/agent/srt"
+	"github.com/go-aie/teamx/internal/app/extensions"
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 func must(err error) {
 	if err != nil {
 		panic(err)
+	}
+}
+
+// Only this disposable probe can redirect the provider to the synthetic
+// origin. The installation authorizes exactly this origin beside its callback.
+func checkModel(ctx context.Context, opts dsh.Options, routed bool) {
+	const base = "http://127.0.0.1:18089/v1"
+	opts.Model.BaseURL = base
+	if routed {
+		selected, err := extension.Compose(opencsg.Extension())
+		must(err)
+		opts.Routing = extensions.Routing(selected)
+		opts.Routing.BaseURL = base
+		opts.Model.AutoProfile = "balanced"
+		opts.Model.ModelID = "auto"
+		opts.ExecutionBinding.Generation = "routed"
+		opts.StateDir = filepath.Join(filepath.Dir(opts.StateDir), opts.ExecutionBinding.Generation)
+	}
+	var calls atomic.Int32
+	listener, err := net.Listen("tcp", "127.0.0.1:18089")
+	must(err)
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		var body struct{ Model string }
+		wantSession := ""
+		if routed && n == 2 {
+			wantSession = "ses_" + strings.Repeat("1", 32)
+		}
+		if r.URL.Path != "/v1/chat/completions" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+opts.Credential.Value ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != opts.Model.ModelID ||
+			r.Header.Get("CSG-Router-Auto-Profile") != opts.Model.AutoProfile ||
+			r.Header.Get("CSG-Router-Session-Id") != wantSession || r.Header.Get("CSG-Router-Turn-Id") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("CSG-Router-Session-Id", "ses_"+strings.Repeat("1", 32))
+		w.Header().Set("CSG-Router-Turn-Id", "turn_"+strings.Repeat("2", 32))
+		fmt.Fprint(w, `data: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"OFFLINE_OK"},"finish_reason":null}]}
+
+data: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	session, err := dsh.Open(ctx, opts)
+	if err != nil {
+		if session != nil {
+			must(session.Close(ctx))
+		}
+		panic(err)
+	}
+	defer func() { must(session.Close(ctx)) }()
+	path := filepath.Join(opts.StateDir, "routing.mjs")
+	if routed {
+		info, err := os.Lstat(path)
+		must(err)
+		data, err := os.ReadFile(path)
+		must(err)
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || string(data) != opts.Routing.Source {
+			panic("private routing provider differs")
+		}
+	} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		panic("unexpected routing file")
+	}
+	for range 2 {
+		result, err := session.Run(ctx, "Check local transport.")
+		must(err)
+		if !strings.Contains(result.Text, "OFFLINE_OK") {
+			panic("missing model response")
+		}
+	}
+	if calls.Load() != 2 {
+		panic("unexpected gateway request count")
 	}
 }
 
@@ -68,22 +152,22 @@ func main() {
 	if identity.Version != dsh.ProbeVersion || identity.Execution == nil || identity.Execution.Kind != "srt" {
 		panic("installed DSH/SRT identity differs")
 	}
-	session, err := dsh.Open(ctx, opts)
-	if err != nil {
-		if session != nil {
-			_ = session.Close(context.Background())
-		}
-		panic(err)
+	manifest, err := delivery.Read(release)
+	must(err)
+	checkModel(ctx, opts, false)
+	turns := 2
+	if manifest.Profile == "opencsg" && delivery.IsProductDefault(manifest.Profile, manifest.Identity()) {
+		checkModel(ctx, opts, true)
+		turns += 2
 	}
-	must(session.Close(ctx))
 	status, err := os.ReadFile("/proc/self/status")
 	must(err)
 	data, err := json.MarshalIndent(map[string]any{
 		"status": "passed", "uid": os.Geteuid(), "descriptor": descriptor, "release": release,
 		"runtime": identity, "host_and_namespace_check": true, "real_dsh_acp": true,
-		"normal_close": true, "model_turns": 0, "real_model": false, "process_status": string(status),
+		"normal_close": true, "model_turns": turns, "mock_auto": turns == 4, "profile": manifest.Profile, "real_model": false, "process_status": string(status),
 	}, "", "  ")
 	must(err)
 	must(os.WriteFile(filepath.Join(output, "report.json"), data, 0600))
-	fmt.Println("installed SRT namespace, DSH version, ACP handshake and normal close: passed")
+	fmt.Println("installed SRT namespace, DSH version, ACP model transport and normal close: passed")
 }

@@ -70,7 +70,7 @@ export async function checkApplication(bundle) {
     const result=await Promise.race([exited,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('Application shutdown timed out')),10000);timer.unref();})]);
     if(result[0]!==0)throw Error('Application shutdown failed: '+errors);
     checks.push('clean application shutdown');
-    return {schema_version:1,status:'passed',smoke_level:'quick',target:manifest.target,profile:manifest.profile,checks};
+    return {schema_version:1,status:'passed',smoke_level:'quick',target:manifest.target,profile:manifest.profile,composition:manifest.composition,source_commit:manifest.source.commit,checks};
   } finally {
     if(child && child.exitCode===null && child.signalCode===null){child.kill('SIGKILL');await exited;}
     fs.rmSync(temp,{recursive:true,force:true});

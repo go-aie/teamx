@@ -96,12 +96,30 @@ func verifyServiceRelease(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if manifest.SchemaVersion != 1 || manifest.Profile != "standard" || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,150}$`).MatchString(manifest.Version) {
-		return "", errors.New("service requires a standard archive for this native platform with a valid version")
+	if manifest.SchemaVersion != 1 || !manifest.ServiceArchive() || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,150}$`).MatchString(manifest.Version) {
+		return "", errors.New("service requires a standard archive or opencsg archive for this native platform with a valid version")
 	}
 	var expected []serviceAsset
 	if err := readSnapshot(filepath.Join(dir, "checksums.txt"), &expected, 32<<20); err != nil {
 		return "", err
+	}
+	// Compare the packaged runtime digest in the original traversal order.
+	// The full inventory below independently checks each file on disk.
+	if record := manifest.ExecutionRuntimes.SRT; record != nil {
+		var items []serviceAsset
+		for _, item := range expected {
+			if path, ok := strings.CutPrefix(item.Path, "runtime/srt/"); ok {
+				item.Path = path
+				items = append(items, item)
+			}
+		}
+		raw, err := json.Marshal(items)
+		if err != nil {
+			return "", err
+		}
+		if manifest.Target != "linux-amd64" || len(items) == 0 || fmt.Sprintf("%x", sha256.Sum256(raw)) != record.RuntimeSHA256 {
+			return "", errors.New("SRT runtime inventory digest mismatch")
+		}
 	}
 	// The Node packager emits directory traversal order. Compare by path so
 	// files such as foo.js and foo/child do not depend on global sort order.
@@ -148,8 +166,8 @@ func verifyServiceRelease(dir string) (string, error) {
 			return "", fmt.Errorf("missing release material %s: %w", name, err)
 		}
 	}
-	id := manifest.Version + "-" + manifest.Target + "-standard"
-	if manifest.Composition != nil && !manifest.Composition.Default && !delivery.IsProductDefault(manifest.Profile, *manifest.Composition) {
+	id := manifest.Version + "-" + manifest.Target + "-" + manifest.Profile
+	if manifest.Composition != nil && !(manifest.Profile == "standard" && manifest.Composition.ID == delivery.DefaultComposition().ID) && !delivery.IsProductDefault(manifest.Profile, *manifest.Composition) {
 		id += "-" + manifest.Composition.ID
 	}
 	return id, nil

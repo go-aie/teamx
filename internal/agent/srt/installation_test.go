@@ -47,6 +47,11 @@ func TestInstalledRuntimePinsPublishedReleaseAndHostHelpers(t *testing.T) {
 	if err := os.Symlink("socat1", c.Tools[1].Path); err != nil {
 		t.Fatal(err)
 	}
+	writeManifest := func(profile string) {
+		data, _ := json.Marshal(map[string]any{"schema_version": 1, "target": "linux-amd64", "profile": profile, "execution_runtimes": map[string]any{"srt": map[string]any{"default_execution": "native", "contract": "share/teamx/srt-runtime.json", "version": Version, "npm_lock_sha256": digest(dependencyLock)}}})
+		write(filepath.Join(release, "manifest.json"), data)
+	}
+	writeManifest(c.Profile)
 	contract := filepath.Join(release, "share/teamx/srt-runtime.json")
 	save := func() { data, _ := json.Marshal(c); write(contract, data) }
 	save()
@@ -80,6 +85,15 @@ func TestInstalledRuntimePinsPublishedReleaseAndHostHelpers(t *testing.T) {
 	// Bad deployment authority is rejected before executing any host helper.
 	if _, err := installedConfig(release, config.PrivateRoots, []string{"https://model.example/v1?token=private"}, host); err == nil || hostCalls != 1 {
 		t.Fatal("invalid origin reached host", err)
+	}
+	writeManifest("opencsg")
+	if _, err := installedConfig(release, config.PrivateRoots, config.Endpoints, host); err == nil || hostCalls != 1 {
+		t.Fatal("wrong profile reached host", err)
+	}
+	c.Profile = "opencsg"
+	save()
+	if _, err := installedConfig(release, config.PrivateRoots, config.Endpoints, host); err != nil {
+		t.Fatal(err)
 	}
 	write(c.Tools[0].Path, []byte("replacement"))
 	if _, err := installedConfig(release, config.PrivateRoots, config.Endpoints, host); err == nil {

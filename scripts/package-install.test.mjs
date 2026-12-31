@@ -477,6 +477,19 @@ test('initial deployment configuration preserves a private path and cannot be pa
   assert.equal(f.calls().length, 1);
 });
 
+test('online bootstrap uses the installed product and refuses a missing opencsg asset', t => {
+  const f = fixture(t);
+  assert.equal(f.run(['--archive', f.archive]).status, 0);
+  const path = p.join(f.root, 'service.json');
+  const registration = JSON.parse(fs.readFileSync(path));
+  fs.writeFileSync(path, JSON.stringify({ ...registration, profile: 'opencsg', online_profile: 'opencsg', composition: { default: false } }));
+  const result = f.runDefault(['--upgrade', '--version', 'v1.2.3', '--server-root', f.root, '--bin-dir', f.bin]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /opencsg[.]tar[.]gz.*--archive/);
+  assert.equal(fs.readFileSync(f.env.INSTALL_TEST_DOWNLOADS, 'utf8').trim().split('\n').length, 1);
+  assert.equal(f.calls().length, 1);
+});
+
 test('custom installed composition rejects online bootstrap before download and keeps exact offline entry', t => {
   const f = fixture(t);
   assert.equal(f.run(['--archive', f.archive]).status, 0);

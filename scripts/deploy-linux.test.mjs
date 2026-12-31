@@ -19,6 +19,8 @@ function fixture(t, options={}) {
   git(repo,'init','-q');git(repo,'config','user.name','Fixture');git(repo,'config','user.email','fixture@localhost');
   const write=(name,text)=>{const file=p.join(repo,name);fs.mkdirSync(p.dirname(file),{recursive:true});fs.writeFileSync(file,text);};
   write('README.md','committed source');
+  for (const file of ['scripts/package-profiles.mjs','scripts/package-lib.mjs','packaging/dependencies.lock.json','build/recipe/platform-delivery.json'])
+    write(file, fs.readFileSync(new URL('../'+file, import.meta.url)));
   write('scripts/package-progress.mjs',`export const source = 'committed progress';\n`);
   write('scripts/deploy-linux-remote.mjs',`import fs from 'node:fs';import {source} from './package-progress.mjs';
 const request=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
@@ -27,7 +29,10 @@ fs.writeFileSync(request.job+'/runner-executed',source);
   for (const file of ['scripts/package-smoke.mjs','scripts/package-srt.mjs','scripts/check-dsh-native.mjs','scripts/fixtures/acp.mjs','scripts/package-quick.mjs']) write(file,'fixture verifier: '+file);
   write('scripts/package-smoke.mjs',`import fs from 'node:fs';import {createHash} from 'node:crypto';
 const hash=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const report={status:'passed',smoke_level:'full',target:'linux-amd64',profile:'standard',archive_sha256:hash(process.argv[2])};
+import {execFileSync} from 'node:child_process';import p from 'node:path';
+const stem=p.basename(process.argv[2],'.tar.gz');
+const m=JSON.parse(execFileSync('tar',['-xOf',process.argv[2],stem+'/manifest.json']));
+const report={status:'passed',smoke_level:'full',target:m.target,profile:m.profile,source_commit:m.source.commit,composition:m.composition,archive_sha256:hash(process.argv[2])};
 for(const [key,file] of Object.entries({smoke_sha256:'scripts/package-smoke.mjs',srt_check_sha256:'scripts/package-srt.mjs',native_check_sha256:'scripts/check-dsh-native.mjs',fixture_sha256:'scripts/fixtures/acp.mjs'}))report[key]=hash(file);
 fs.writeFileSync(process.argv[process.argv.indexOf('--report')+1],JSON.stringify(report));
 `);
@@ -38,16 +43,27 @@ ${options.failInstaller ? 'exit 7' : ''}
 while [[ $# -gt 0 ]];do
  case "$1" in
   --upgrade) upgrade=true;shift;;
+  --archive) archive=$2;shift 2;;
+  --sha256) sha=$2;shift 2;;
   --server-root) server=$2;shift 2;;
   --bin-dir) bin=$2;shift 2;;
   *) shift 2;;
  esac
 done
 mkdir -p "$server" "$bin"
-touch "$server/service.json"
+
 ${options.noopUpgrade ? 'if [ ! -e "$server/current" ];then' : ''}
-release="releases/$(basename "$(dirname "$0")")"
-mkdir -p "$server/$release"
+stem=$(basename "$archive" .tar.gz)
+name="\${stem#teamx-}-\${sha:0:12}"
+release="releases/$name"
+mkdir -p "$server/$release" "$server/programs/releases"
+tar -xOf "$archive" "$stem/manifest.json" > "$server/$release/manifest.json"
+node -e '
+const fs=require("fs"),[root,release,sha256]=process.argv.slice(1);
+const {profile,composition}=JSON.parse(fs.readFileSync(root+"/releases/"+release+"/manifest.json"));
+fs.writeFileSync(root+"/service.json",JSON.stringify({profile,composition}));
+fs.writeFileSync(root+"/programs/releases/"+release+".json",JSON.stringify({profile,composition,release,sha256}));
+' "$server" "$name" "$sha"
 rm -f "$server/current"
 ln -s "$release" "$server/current"
 ${options.noopUpgrade ? 'fi' : ''}
@@ -72,15 +88,17 @@ import fs from 'node:fs';import p from 'node:path';import {execFileSync} from 'n
 const arg=name=>process.argv[process.argv.indexOf(name)+1];
 fs.appendFileSync(${JSON.stringify(p.join(root,'build-count'))},'build\\n');
 const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-const out=arg('--output-dir'),name='teamx-dev-'+commit.slice(0,12)+'-linux-amd64-standard';
+import {productComposition} from './package-profiles.mjs';
+const profile=arg('--profile'),composition=productComposition(profile),version='dev-'+commit.slice(0,12);
+const out=arg('--output-dir'),name='teamx-'+version+'-linux-amd64-'+profile;
 const stage=p.join(p.dirname(out),'fixture-payload'),bundle=p.join(stage,name);fs.mkdirSync(bundle,{recursive:true});fs.mkdirSync(out);
 const installer=fs.readFileSync('packaging/install.sh','utf8');
 fs.writeFileSync(p.join(bundle,'install.sh'),${options.badInstaller ? "installer.replace('#!/bin/bash', '#!/bin/sh')" : 'installer'});
-fs.writeFileSync(p.join(bundle,'manifest.json'),JSON.stringify({channel:'dev',target:'linux-amd64',profile:'standard',source:{commit,dirty:false}}));
+fs.writeFileSync(p.join(bundle,'manifest.json'),JSON.stringify({channel:'dev',target:'linux-amd64',profile,version,composition,source:{commit,dirty:false}}));
 const archive=p.join(out,name+'.tar.gz');execFileSync('tar',['-czf',archive,'-C',stage,...(${JSON.stringify(!!options.manifestFirst)}?[name+'/manifest.json',name+'/install.sh']:[name])],{env:{...process.env,COPYFILE_DISABLE:'1'}});
 const digest=createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
 fs.writeFileSync(archive+'.sha256',digest+'  '+name+'.tar.gz\\n');
-fs.writeFileSync(p.join(out,name+'-report.json'),JSON.stringify({status:${JSON.stringify(options.badReport?'failed':'passed')},smoke_level:arg('--smoke'),quick_sha256:createHash('sha256').update(fs.readFileSync('scripts/package-quick.mjs')).digest('hex'),archive_sha256:digest,target:'linux-amd64',profile:'standard',
+fs.writeFileSync(p.join(out,name+'-report.json'),JSON.stringify({status:${JSON.stringify(options.badReport?'failed':'passed')},smoke_level:arg('--smoke'),quick_sha256:createHash('sha256').update(fs.readFileSync('scripts/package-quick.mjs')).digest('hex'),archive_sha256:digest,target:'linux-amd64',profile,composition,source_commit:commit,
 ...Object.fromEntries(Object.entries({smoke_sha256:'scripts/package-smoke.mjs',srt_check_sha256:'scripts/package-srt.mjs',native_check_sha256:'scripts/check-dsh-native.mjs',fixture_sha256:'scripts/fixtures/acp.mjs'}).map(([key,file])=>[key,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]))}));
 `);
   git(repo,'add','.');git(repo,'commit','-qm','fixture source');
@@ -137,6 +155,8 @@ test('CLI accepts target flags and rejects missing or malformed values before SS
   for(const [args,message] of [
     [[],/Specify --host/],
     [['--host'],/--host requires/],
+    [['--host','teamx-linux','--profile','full'],/--profile/],
+    [['--host','teamx-linux','--profile'],/--profile/],
     [['--host','teamx-linux','--port'],/--port requires/],
     [['--host','teamx-linux','--port','bad'],/--port requires/],
     [['--host','teamx-linux','--port','65536'],/Invalid SSH --port/]
@@ -220,6 +240,28 @@ test('modified archives, foreign cache identity and changed smoke reports block 
   }
 });
 
+test('profile selection isolates artifacts, preserves installed opencsg and blocks implicit migration',async t=>{
+  const f=fixture(t);
+  const standard=await deployRemote(f.request('default',{build_only:true}),runtime);
+  assert.equal(standard.profile,'standard');
+  assert.equal(standard.target,'linux-amd64');
+  const first=await deployRemote(f.request('install',{profile:'opencsg'}),runtime);
+  assert.notEqual(first.artifact_cache.key,standard.artifact_cache.key);
+  assert.notEqual(first.composition_id,standard.composition_id);
+  const next=await deployRemote(f.request('upgrade'),runtime);
+  assert.equal(next.profile,'opencsg');
+  assert.equal(next.archive_sha256,first.archive_sha256);
+  assert.ok(next.archive.endsWith('-opencsg.tar.gz'));
+  await assert.rejects(deployRemote(f.request('switch',{profile:'standard'}),runtime),/profile or composition differs/);
+  fs.writeFileSync(p.join(f.config.server_root,'service.json'),'{}');
+  fs.writeFileSync(p.join(f.config.server_root,'current/manifest.json'),JSON.stringify({profile:'standard',target:'linux-amd64'}));
+  await assert.rejects(deployRemote(f.request('legacy'),runtime),/explicit migration/);
+  const prepared=await deployRemote(f.request('prepare',{profile:'opencsg',build_only:true}),runtime);
+  assert.equal(prepared.archive_sha256,first.archive_sha256);
+  assert.equal(fs.readFileSync(p.join(f.config.server_root,'service.json'),'utf8'),'{}');
+  assert.equal(f.builds(),2);
+});
+
 test('remote installer automatically selects install then upgrade and preserves private home',async t=>{
   const f=fixture(t);
   const install=f.request('install');
@@ -228,6 +270,7 @@ test('remote installer automatically selects install then upgrade and preserves 
   for(const flag of ['--home','--user','--execution','--deployment-config','--srt-endpoint'])assert.ok(firstArgs.includes(flag));
   assert.ok(!firstArgs.includes('--upgrade'));
   fs.mkdirSync(f.config.home);fs.writeFileSync(p.join(f.config.home,'identity'),'original identity');
+  f.write('README.md','next version');git(f.repo,'add','README.md');git(f.repo,'commit','-qm','upgrade');
   const upgrade=f.request('upgrade');
   const second=await deployRemote(upgrade,runtime);assert.equal(second.action,'upgrade');assert.equal(second.status,'deployed');
   assert.equal(second.agent_acceptance,'not_run');
@@ -290,9 +333,9 @@ test('SSH transport executes the committed runner and helper despite working tre
   fs.writeFileSync(program,`import {spawnSync} from 'node:child_process';import fs from 'node:fs';const cmd=process.argv.at(-1);fs.appendFileSync(${JSON.stringify(p.join(f.root,'ssh-arguments'))},JSON.stringify(process.argv.slice(2))+'\\n');if(!cmd.startsWith('umask '))fs.writeFileSync(${JSON.stringify(p.join(f.root,'remote-command'))},cmd);const r=spawnSync('sh',['-c',cmd],{stdio:'inherit'});process.exit(r.status??1);`);
   fs.writeFileSync(p.join(mock,'ssh'),`#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(program)} "$@"\n`,{mode:0o755});
   const previous=process.env.PATH;process.env.PATH=mock+':'+previous;t.after(()=>{process.env.PATH=previous;});
-  const result=await deployLocal(f.repo,f.config,{...sshTarget,port:2222,buildOnly:true});
+  const result=await deployLocal(f.repo,f.config,{...sshTarget,port:2222,buildOnly:true,profile:'opencsg'});
   const request=JSON.parse(fs.readFileSync(p.join(result.job,'request.json'),'utf8'));
-  assert.equal(request.commit,f.commit);assert.equal(request.build_only,true);
+  assert.equal(request.commit,f.commit);assert.equal(request.build_only,true);assert.equal(request.profile,'opencsg');
   for(const [source,target] of [['scripts/deploy-linux-remote.mjs','runner.mjs'],['scripts/package-progress.mjs','package-progress.mjs']])
     assert.equal(fs.readFileSync(p.join(result.job,target),'utf8').trim(),git(f.repo,'show',`${f.commit}:${source}`));
   assert.equal(fs.readFileSync(p.join(result.job,'runner-executed'),'utf8'),'committed progress');

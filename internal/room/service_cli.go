@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"os"
 	"os/exec"
@@ -19,6 +18,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 func runService(args []string, stdout, stderr io.Writer, catalogs ...*platforms.Catalog) error {
@@ -81,7 +83,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		}
 	}
 	if action == "install" || action == "upgrade" {
-		flags.StringVar(archive, "archive", "", "本机 standard .tar.gz；升级时可省略以联网下载")
+		flags.StringVar(archive, "archive", "", "本机 standard 或 opencsg .tar.gz；升级时可省略以联网下载")
 		flags.StringVar(digest, "sha256", "", "归档 SHA-256；默认读取 FILE.sha256")
 	}
 	if action == "upgrade" {
@@ -255,11 +257,12 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return err
 			}
 		}
-		composition, err := serviceReleaseComposition(release)
+		manifest, err := delivery.Read(release)
 		if err != nil {
 			return err
 		}
-		r.Composition = &composition
+		composition := manifest.Identity()
+		r.Profile, r.Composition = manifest.Profile, &composition
 		if err := selectServiceRelease(*root, release); err != nil {
 			return err
 		}
@@ -354,7 +357,16 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 			return writeJSON(stdout, map[string]any{"registration": r, "execution_compatibility": inventory})
 		}
-		return writeJSON(stdout, r)
+		// The bootstrap installer must not infer today's products from the
+		// historical composition.default flag.
+		online := ""
+		if m, err := serviceCurrentManifest(r.Root); err == nil && m.Profile == recordedServiceProfile(r.Profile) && delivery.IsProductDefault(m.Profile, m.Identity()) && checkManagedComposition(r.Root, m) == nil {
+			online = m.Profile
+		}
+		return writeJSON(stdout, struct {
+			serviceRegistration
+			OnlineProfile string `json:"online_profile"`
+		}{r, online})
 	}
 	if action == "logs" {
 		return writeServiceLogs(ctx, r, *lines, *follow, stdout, stderr)

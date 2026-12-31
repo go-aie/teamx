@@ -271,7 +271,7 @@ def m2b_migrated_families_probe(cell, selected, packages=None):
     return report
 
 
-def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None):
+def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None, model_routing=None):
     home = cell / 'home'
     home.mkdir(mode=0o700)
     native = cell / 'native'
@@ -293,7 +293,10 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
     assert checked['exit'] == 0, checked['stderr']
     catalog = json.loads(checked['stdout'])
     save(cell / 'extensions.json', catalog)
-    assert sorted(catalog['extensions']) == sorted(selected + (['local-example'] if external else [])), catalog
+    expected = selected + (['local-example'] if external else [])
+    if model_routing:
+        expected.append(model_routing)
+    assert sorted(catalog['extensions']) == sorted(expected), catalog
     assert sorted(t.get('provider', '') for t in catalog['tools'] if t.get('provider')) == sorted(selected), catalog
     assert sorted((n['provider'], n['channel']) for n in catalog['notifications']) == sorted(
         (p, channel) for p in selected for channel in CHANNELS[p]), catalog
@@ -306,7 +309,7 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
     assert (projects_help['exit'] == 0) == ('gitlab' in selected), projects_help
     if 'gitlab' in selected:
         assert '--page-token' in projects_help['stdout'], projects_help
-    for args, flag in ((['platforms', 'member', 'notifications', '--help'], 'scion-repository'),
+    for args, flag in ((['platforms', 'member', 'notifications', '--help-all'], 'scion-repository'),
                        (['platforms', 'selection', 'update', '--help'], 'repository-created-at-ms')):
         result = command([str(binary)] + args, cell, runtime_env, 15)
         assert result['exit'] == 0, result

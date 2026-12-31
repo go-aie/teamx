@@ -4,7 +4,7 @@
 
 Linux 维护者从构建到服务器操作的路径、当前生产门槛与 alpha 环境留存信息，见 [Linux 打包、部署与升级](../docs/linux-deployment.zh.md)。
 
-从本地最新 commit 经 SSH 自动构建／部署 Linux amd64 standard，使用 [deploy-linux.sh](../scripts/deploy-linux.sh)；配置示例为 [deploy-linux.example.json](deploy-linux.example.json)，操作见[一条命令部署](../docs/linux-deployment.zh.md#8-一条命令部署本地最新-commit)。脚本只部署已提交 HEAD，支持预演、仅构建、依赖与已验证归档复用，并输出阶段耗时；不更改代理或复制本地运行数据。
+从本地最新 commit 经 SSH 自动构建／部署 Linux amd64 standard 或 opencsg，使用 [deploy-linux.sh](../scripts/deploy-linux.sh)；配置示例为 [deploy-linux.example.json](deploy-linux.example.json)，操作见[一条命令部署](../docs/linux-deployment.zh.md#8-一条命令部署本地最新-commit)。脚本只部署已提交 HEAD，支持预演、仅构建、依赖与已验证归档复用，并输出阶段耗时；不更改代理或复制本地运行数据。
 
 SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 host／port。示例只含占位值，实际目录、工具链及 SRT 上游写在被 Git 忽略的 `.local/deploy-linux.json`；私钥由 SSH 配置管理。
 
@@ -20,12 +20,12 @@ SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 ho
 | --- | --- | --- |
 | `core` | 无平台的基础协作、TeamX、Node/DSH、公开团队模板 | 不含平台业务、专属资源、helper、平台 CLI 或 Git |
 | `standard`（默认） | core 加 GitLab、飞书、glab 和 lark-cli | 不含 Scion、Auto 路由插件或 Git |
-| `opencsg` | standard 加 Scion、scn 和 OpenCSG Auto 路由插件 | 当前可本机构建开发包，暂不支持常驻安装或多用户 SRT |
+| `opencsg` | standard 加 Scion、scn 和 OpenCSG Auto 路由插件 | 可离线安装，Linux amd64 开发包支持多用户 SRT |
 | `full` | opencsg 加 Gmail 和完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
 
 各包均按统一 lock 组装，不从开发机复制运行时或私有状态。opencsg／full 默认包含固定 scn 0.1.33，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
 
-目前仅 `linux-amd64 standard` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
+Linux amd64 的 `standard` 和 `opencsg` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
 
 bwrap、socat、ripgrep 选择为固定宿主前置，版本、`.deb`／程序摘要、下载地址和动态库要求随归档交付，不从构建机复制。显式 SRT 安装按合同选择 Ubuntu 22.04／glibc 2.35 或 Ubuntu 24.04／glibc 2.39 的完整依赖组，核对辅助程序及动态库，生成实际 release 的部署描述和 systemd 权限约束。此增量不改变其他目标的发行基线。普通 native 安装不检查这些依赖。配置、宿主 namespace 前置、安装与升级规则见[安装指南](../docs/installation.zh.md#linux-amd64-的可选-srt-执行)。
 
@@ -47,7 +47,7 @@ bwrap、socat、ripgrep 选择为固定宿主前置，版本、`.deb`／程序�
 先将打包代码及 Workflow 文件提交到 GitHub 仓库。手动入口需要 Workflow 已进入默认分支，所选构建分支也应包含完整打包代码；只推送到其他 Git 托管服务不会触发 GitHub Actions。入口条件见 [GitHub 手动运行说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 
 1. 打开仓库的 **Actions → Package snapshots → Run workflow**。
-2. 选择构建分支和 `profile`，通常使用 `standard`；只需团队协作时选 `core`，依赖齐全时才选 `full`。
+2. 选择构建分支和 `profile`，默认使用 `standard`。需要 Scion 或 Auto 选 `opencsg`，只需团队协作选 `core`。Linux 的 `full` 仍受 Git TLS 限制。
 3. 等待各平台的构建和下载复验完成。一次运行覆盖全部四个目标，不提供单目标选择。
 4. 在该次运行的 **Artifacts** 下载对应平台的 `snapshot-<target>-<profile>-<attempt>`。
 
@@ -57,7 +57,7 @@ bwrap、socat、ripgrep 选择为固定宿主前置，版本、`.deb`／程序�
 gh workflow run package.yml --repo OWNER/REPO --ref BRANCH -f profile=standard
 ```
 
-Artifact 内含 `.tar.gz`、同名 `.sha256`、构建检查报告和 `snapshot.json`。先解开 Artifact 的外层压缩包，再按[使用说明](../docs/installation.zh.md#下载与校验)用安装器消费原始 standard 归档。名称中的 attempt 区分同一次 Workflow 的不同执行轮次。
+Artifact 内含 `.tar.gz`、同名 `.sha256`、构建检查报告和 `snapshot.json`。先解开 Artifact 的外层压缩包，再按[使用说明](../docs/installation.zh.md#下载与校验)用安装器消费原始 standard 或 opencsg 归档。名称中的 attempt 区分同一次 Workflow 的不同执行轮次。
 
 Pull request 也会自动构建快照，默认使用 standard。快照流程不需要模型或平台账号，不执行真实模型回合，也不发布 GitHub Release。它会在匹配架构的 runner 上组装并检查最终归档，再下载同一归档重新检查；结果用于开发预览。快照 Artifact 保留 7 天。
 
@@ -138,7 +138,7 @@ opencsg／full 默认使用 [scn.lock.json](../tools/scion/scn.lock.json) 中固
 
 ## 按需生成单文件离线包
 
-用户无法访问 GitHub、需要直接转交一个压缩包时，在维护者机器上准备已有的 **standard** `.tar.gz` 和同名 `.sha256`，运行：
+用户无法访问 GitHub、需要直接转交一个压缩包时，在维护者机器上准备已有的 **standard 或 opencsg** `.tar.gz` 和同名 `.sha256`，运行：
 
 ```sh
 make package-offline ARCHIVE=/absolute/teamx-vX.Y.Z-darwin-arm64-standard.tar.gz
@@ -146,7 +146,7 @@ make package-offline ARCHIVE=/absolute/teamx-vX.Y.Z-darwin-arm64-standard.tar.gz
 
 文件名替换为实际归档。默认生成 `dist/offline/<原归档名去掉.tar.gz>-offline.zip`；也可用 `OUTPUT=/absolute/delivery.zip` 指定新的输出文件。生成需要 Node、tar 和 zip；测试还需要 unzip。已有输出不会覆盖。
 
-脚本校验原归档 SHA-256、standard 包型及 manifest 中的版本／平台，从该归档提取对应安装器，封装原始归档、摘要、安装器、`install-offline.sh` 和简短使用说明。可在维护者机器上处理其他目标的归档，不执行包内程序，不重新构建或修改原始应用包。输出单独放在 `dist/offline/`，保留候选／快照目录原有内容。
+脚本校验原归档 SHA-256、服务包型及 manifest 中的版本／平台，从该归档提取对应安装器，封装原始归档、摘要、安装器、`install-offline.sh` 和简短使用说明。可在维护者机器上处理其他目标的归档，不执行包内程序，不重新构建或修改原始应用包。输出单独放在 `dist/offline/`，保留候选／快照目录原有内容。
 
 只把生成的 ZIP 发给用户。用户解压 ZIP、在其中的目录打开终端，执行：
 
@@ -166,12 +166,12 @@ bash ./install-offline.sh
 
 通用安装、运行和维护指南统一维护在 [docs/installation.zh.md](../docs/installation.zh.md)。[bundle-files.json](bundle-files.json) 将它原样复制为包内 `README.zh.md`；正式发布脚本也将同一来源复制为 Release 的 `README.zh.md`。指南使用文档内锚点导航，独立下载后可完整阅读，不依赖仓库中的其他文件。不再分别维护 bundle、Release 或 Server 使用说明模板。仓库内的 [Linux 维护者手册](../docs/linux-deployment.zh.md)另负责串联原生构建、部署前置、运维与环境交接，不作为另一份随包 README。
 
-[模型变更与迁移](../docs/reference/model-delivery.zh.md)是打包输入。Linux amd64 和 macOS arm64 的 standard 包使用 `server_deployment.model_delivery_sha256` 关联该文档与验收报告。核对时使用同一候选源码及归档。
+[模型变更与迁移](../docs/reference/model-delivery.zh.md)是打包输入。Linux amd64 和 macOS arm64 的 standard 和 opencsg 包使用 `server_deployment.model_delivery_sha256` 关联该文档与验收报告。核对时使用同一候选源码及归档。
 
 ## 选择性依赖供应的当前边界
 
-配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 和 opencsg 随包供应所选 CLI，full 额外供应 Git。standard 锁中保留 scn，供旧清单与明确选入 Scion 的配方使用。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
+配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 和 opencsg 随包供应所选 CLI，full 额外供应 Git。standard 锁中保留 scn，供旧清单与明确选入 Scion 的配方使用。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。Linux amd64 的 SRT 合同写入实际包型，两个包型即使选择相同的 CLI 也分别缓存。
 
-自定义 selected/v1 配方现可沿原流水线制作归档；standard 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。
+自定义 selected/v1 配方现可沿原流水线制作归档。standard 和 opencsg 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。
 
 smoke、doctor 和服务归档共用供应信息。`build.packaging_contract` 为 `delivery/v1`，安装、程序与备份记录保存组合身份。旧记录缺组合时按默认全集解释。自定义组合在线升级会在下载前提示使用精确离线归档。省略资源变体时使用 `legacy-full/v1`，显式 `selected/v1` 只交付所选资源。切换资源变体也会改变组合。生成运行侧策略使用 `node scripts/generate-delivery-policy.mjs`，打包预检查会拒绝生成物漂移。按[构建指南](../build/README.zh.md)运行 `python3 build/delivery_matrix.py --output NEW_DIR` 验证归档与安装。

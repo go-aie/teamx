@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 type installedContract struct {
@@ -42,7 +44,7 @@ type installedHost struct {
 // It acquires no execution resources and does not change a Session or policy.
 func InstalledConfig(release string, roots, endpoints []string) (Config, error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return Config{}, errors.New("installed SRT requires Linux amd64 standard")
+		return Config{}, errors.New("installed SRT requires Linux amd64 standard or opencsg")
 	}
 	return installedConfig(release, roots, endpoints, checkInstalledHost)
 }
@@ -57,12 +59,20 @@ func installedConfigWithDigest(release string, roots, endpoints []string, checkH
 	if err != nil || physicalRelease != release || !filepath.IsAbs(release) {
 		return c, errors.New("SRT installation requires the physical release path")
 	}
+	manifest, err := delivery.Read(release)
+	if err != nil {
+		return c, err
+	}
+	record := manifest.ExecutionRuntimes.SRT
+	if manifest.SchemaVersion != 1 || manifest.Target != "linux-amd64" || !delivery.ServiceProfile(manifest.Profile) || record == nil || record.DefaultExecution != "native" || record.Contract != "share/teamx/srt-runtime.json" || record.Version != Version || record.LockSHA256 != digest(dependencyLock) {
+		return c, errors.New("installed release lacks matching SRT runtime metadata")
+	}
 	var contract installedContract
 	data, err := os.ReadFile(filepath.Join(release, "share/teamx/srt-runtime.json"))
 	if err != nil {
 		return c, fmt.Errorf("SRT installation contract: %w", err)
 	}
-	if json.Unmarshal(data, &contract) != nil || contract.Schema != 1 || contract.Target != "linux-amd64" || contract.Profile != "standard" || contract.Version != Version || contract.LockSHA256 != digest(dependencyLock) || len(contract.Tools) != 3 {
+	if json.Unmarshal(data, &contract) != nil || contract.Schema != 1 || contract.Target != manifest.Target || contract.Profile != manifest.Profile || contract.Version != record.Version || contract.LockSHA256 != record.LockSHA256 || len(contract.Tools) != 3 {
 		return c, errors.New("SRT installation contract differs from execution contract")
 	}
 	if len(endpoints) == 0 || len(roots) == 0 {

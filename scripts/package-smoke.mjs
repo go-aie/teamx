@@ -365,7 +365,11 @@ try {
   };
   let service = await launch();
   must(service.info.status === 'setup_required', 'Fresh direct start must offer web setup');
-  must((await request(service, '/v1/setup')).writable, 'Fresh web setup unavailable');
+  const setup = await request(service, '/v1/setup');
+  must(setup.writable, 'Fresh web setup unavailable');
+  const routed = manifest.composition?.entries.includes('github.com/go-aie/teamx/builtin/modelrouting/opencsg') ?? false;
+  must(routed === !!setup.model_routing && (!routed || setup.model_routing.model_id === 'auto'),
+    'First-use model routing differs from packaged composition');
   let locked = false;
   try {exec('start', ['--listen','127.0.0.1:0'], {stdio:['ignore','pipe','pipe']});}
   catch(e) {locked = String(e.stderr).includes('state directory already in use');}
@@ -582,6 +586,7 @@ try {
     target: manifest.target,
     profile: manifest.profile,
     composition: manifest.composition,
+    source_commit: manifest.source.commit,
     environment: { os_release: os.release(), process_arch: process.arch, machine: os.machine(), platform: process.platform },
     checks,
     timings,

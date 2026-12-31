@@ -34,7 +34,7 @@ export function dependencyCacheIdentity({ root, lock, target, profile, compositi
   const srt = includesSRT(target, profile);
   // Host-only platform differences and helper binaries are outside this cache.
   // Equal supplied closures can share an entry even across compositions.
-  return { version: 2, target, libc, dependencies: [...plan.bundled_dependencies].sort(), srt,
+  return { version: 2, target, libc, dependencies: [...plan.bundled_dependencies].sort(), srt, ...(srt ? { profile } : {}),
     inputs: dependencyInputs(root, lock, plan, srt) };
 }
 

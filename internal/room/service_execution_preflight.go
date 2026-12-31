@@ -94,6 +94,9 @@ func checkServiceRestoreComposition(r serviceRegistration, b serviceBackup) erro
 		return err
 	}
 	for _, p := range b.Programs {
+		if recordedServiceProfile(p.Profile) != recordedServiceProfile(r.Profile) {
+			return errors.New("backup program profile mismatch")
+		}
 		c, err := recordedServiceComposition(p.Composition)
 		if err != nil {
 			return err

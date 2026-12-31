@@ -48,6 +48,17 @@ func TestPolicyBindsExactScopeWithoutCoreWriteAccess(t *testing.T) {
 			t.Fatal("configuration writable")
 		}
 	}
+	routing := filepath.Join(r.StateDir, "routing.mjs")
+	if slices.Contains(p.Filesystem.AllowRead, routing) {
+		t.Fatal("ordinary session policy changed")
+	}
+	if err := os.WriteFile(routing, []byte("provider"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	routed, err := f.policy(r)
+	if err != nil || !slices.Contains(routed.Filesystem.AllowRead, routing) || !reflect.DeepEqual(routed.Filesystem.AllowWrite, p.Filesystem.AllowWrite) {
+		t.Fatal("missing read-only provider", err)
+	}
 	before, _ := os.ReadDir(r.StateDir)
 	if _, err := f.policy(r); err != nil {
 		t.Fatal(err)
@@ -78,6 +89,18 @@ func TestPolicyRejectsPreExposedPrivateInode(t *testing.T) {
 	private := filepath.Join(f.config.PrivateRoots[0], "secret")
 	if err := os.WriteFile(private, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	routing := filepath.Join(r.StateDir, "routing.mjs")
+	for _, link := range []func(string, string) error{os.Symlink, os.Link} {
+		if err := link(private, routing); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.policy(r); err == nil {
+			t.Fatal("linked routing provider admitted")
+		}
+		if err := os.Remove(routing); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Link(private, filepath.Join(r.Workspace, "alias")); err != nil {
 		t.Fatal(err)

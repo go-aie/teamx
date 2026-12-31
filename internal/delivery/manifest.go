@@ -22,7 +22,17 @@ type Dependency struct {
 	ExpectedVersion       string `json:"expected_version"`
 	ExpectedVersionPrefix string `json:"expected_version_prefix"`
 }
+type SRTRuntime struct {
+	Version          string `json:"version"`
+	LockSHA256       string `json:"npm_lock_sha256"`
+	RuntimeSHA256    string `json:"runtime_sha256"`
+	Contract         string `json:"contract"`
+	DefaultExecution string `json:"default_execution"`
+}
 type Manifest struct {
+	ExecutionRuntimes struct {
+		SRT *SRTRuntime `json:"srt,omitempty"`
+	} `json:"execution_runtimes"`
 	SchemaVersion int    `json:"schema_version"`
 	Version       string `json:"version"`
 	Target        string `json:"target"`
@@ -124,6 +134,16 @@ func (m Manifest) CheckDependencies(p Plan) error {
 	}
 	return nil
 }
+
+func ServiceProfile(profile string) bool {
+	return profile == "standard" || profile == "opencsg"
+}
+
+// Only standard predates the composition and build records.
+func (m Manifest) ServiceArchive() bool {
+	return ServiceProfile(m.Profile) && (m.Profile == "standard" || m.Composition != nil)
+}
+
 func (m Manifest) Identity() Composition {
 	if m.Composition != nil {
 		return *m.Composition

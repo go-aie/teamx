@@ -50,7 +50,7 @@ def main():
         if archive:
             assert any(archive.resolve().is_relative_to(p) for p in ('/archives', '/next', '/other'))
             assert digest(archive) == Path(str(archive) + '.sha256').read_text().split()[0]
-    report = {'status': 'failed', 'target': 'linux-amd64', 'profile': 'standard',
+    report = {'status': 'failed', 'target': 'linux-amd64',
               'archive_sha256': digest(args.archive), 'checks': [],
               'deployment': 'multi-user' if args.srt else 'personal',
               'execution': 'srt' if args.srt else 'native', 'real_platforms': False,
@@ -89,6 +89,9 @@ def main():
             stem = args.archive.name.removesuffix('.tar.gz')
             (evidence / 'install.sh').write_bytes(archive.extractfile(stem + '/install.sh').read())
             manifest = json.load(archive.extractfile(stem + '/manifest.json'))
+        assert manifest['target'] == report['target'] and manifest['profile'] in ('standard', 'opencsg')
+        report['profile'] = manifest['profile']
+        report['source_commit'] = manifest['source']['commit']
         report['composition'] = manifest['composition']
         config = "[server]\nlisten = '127.0.0.1:18088'\n"
         if args.srt:
@@ -117,11 +120,14 @@ allowed_subjects = ['offline-delivery-only']
                    '--user', 'teamx', '--deployment-config', evidence / 'initial.toml']
         if args.srt:
             install += ['--execution', 'srt', '--srt-endpoint', 'http://127.0.0.1:18088']
+            if args.srt_probe:
+                install += ['--srt-endpoint', 'http://127.0.0.1:18089']
         run('install', install)
         report['installation_id'] = read(root / 'installation.json')['instance_id']
         release = (root / 'current').resolve()
         assert cli.resolve() == release / 'bin/teamx'
         assert read(root / 'service.json')['composition'] == report['composition']
+        assert read(root / 'service.json').get('profile', 'standard') == report['profile']
         assert read(release / 'manifest.json') == manifest
         report['installed_binary'] = str(cli.resolve())
         state('initial-status')
@@ -157,6 +163,14 @@ allowed_subjects = ['offline-delivery-only']
                        '--ambient-caps=-all', args.srt_probe, descriptor, physical, target])
             probe = read(target / 'report.json')
             assert probe['status'] == 'passed' and probe['uid'] == account.pw_uid
+            routed = 'github.com/go-aie/teamx/builtin/modelrouting/opencsg' in manifest['composition']['entries']
+            assert probe['profile'] == report['profile'] and probe['mock_auto'] == routed
+            assert probe['model_turns'] == (4 if routed else 2) and probe['real_model'] is False
+            if 'scn' in manifest['dependencies']:
+                version = run(name + '-scion', ['runuser', '-u', 'teamx', '--', 'env',
+                    'PATH=' + str(physical / 'bin') + ':' + str(physical / 'runtime/node/bin'),
+                    physical / 'bin/teamx-scion', '--version'])
+                assert version.stdout.strip() == read(physical / 'manifest.json')['dependencies']['scn']['expected_version']
             report[name] = probe
 
         if args.srt_probe:
@@ -202,6 +216,11 @@ allowed_subjects = ['offline-delivery-only']
             assert (home / 'auth/admin-token').read_bytes() == token
             report['next_archive_sha256'] = digest(args.next)
             report['checks'].append('real second version upgrade; same installation and admin token')
+            selected = read(root / 'current/manifest.json')
+            assert selected['profile'] == report['profile'] and selected['composition'] == report['composition']
+            report['next_commit'] = selected['source']['commit']
+            service('restart-upgraded', 'restart')
+            state('restarted-status')
             probe_execution('srt-upgraded')
         if args.restore:
             service('restore', 'restore', '--from', '/var/lib/acceptance-backup',

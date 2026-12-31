@@ -21,7 +21,7 @@ export function deploymentSmoke(source, baseline, forceFull = false) {
     // An installed acceptance snapshot may have unrelated Git history. Missing
     // baselines require full smoke, without printing an expected Git failure.
     const changed=output('git',['-C',source,'diff','--name-only',baseline,'HEAD'],{stdio:['ignore','pipe','pipe']}).split('\n');
-    return changed.some(file=> /^(?:go\.(?:mod|sum)$|packaging\/|scripts\/(?:package|check-dsh|fixtures\/)|internal\/agent\/(?:dsh|srt)\/|internal\/room\/(?:service_|bundle|first_access|model_migration))/.test(file)) ? 'full' : 'quick';
+    return changed.some(file=> /^(?:go\.(?:mod|sum)$|packaging\/|scripts\/(?:package|check-dsh|fixtures\/)|builtin\/modelrouting\/|build\/recipe\/|internal\/delivery\/|internal\/agent\/(?:dsh|srt)\/|internal\/room\/(?:service_|bundle|first_access|model_migration))/.test(file)) ? 'full' : 'quick';
   } catch { return 'full'; }
 }
 
@@ -74,27 +74,50 @@ export async function deployRemote(request, runtime = { platform: process.platfo
   let receipt;
   const save = () => {if(receipt){receipt.updated_at=new Date().toISOString();saveDeployment(p.join(job,'deployment.json'),receipt);}};
   const timing = progress('deploy',[],save), started = performance.now();
-  receipt = { source_commit: commit, server_root: c.server_root, status: 'preparing', pid:process.pid, started_at:new Date().toISOString(), build_only: !!request.build_only, timings: timing.records };
+  receipt = { source_commit: commit, target: 'linux-amd64', server_root: c.server_root, status: 'preparing', pid:process.pid, started_at:new Date().toISOString(), build_only: !!request.build_only, timings: timing.records };
   save();
   const source = p.join(job, 'source'), dist = p.join(job, 'dist');
   try {
     timing.step('checkout committed source', () => checkoutDeploymentSource(source, p.join(job, 'source.bundle'), commit));
-    let baseline;
-    if(fs.existsSync(p.join(c.server_root,'service.json'))){
-      try {baseline=/commit=([a-f0-9]{40})/.exec(output(p.join(c.bin_dir,'teamx'),['--version']))?.[1];}catch{}
+    const { serviceProfiles, productComposition, packageName, validateComposition } =
+      await import(pathToFileURL(p.join(source, 'scripts/package-profiles.mjs')));
+    const installed = () => {
+      const file = p.join(c.server_root, 'service.json');
+      if (!fs.existsSync(file)) return;
+      const record = json(file), current = fs.realpathSync(p.join(c.server_root, 'current'));
+      check(p.dirname(current) === p.join(c.server_root, 'releases'), 'Invalid installed release path');
+      const manifest = json(p.join(current, 'manifest.json'));
+      check(manifest.target === 'linux-amd64' && serviceProfiles.includes(manifest.profile) &&
+        manifest.profile === (record.profile ?? 'standard') && manifest.composition?.id === record.composition?.id,
+        'Installed registration and release differ');
+      if (record.composition) validateComposition(record.composition);
+      if (manifest.composition) validateComposition(manifest.composition);
+      return manifest;
+    };
+    const previous = installed();
+    const profile = request.profile === undefined ? previous?.profile ?? 'standard' : request.profile;
+    check(serviceProfiles.includes(profile), 'Expected --profile standard or opencsg');
+    const composition = productComposition(profile);
+    receipt.profile = profile;
+    receipt.composition_id = composition.id;
+    const matches = !previous || (previous.profile === profile && previous.composition?.id === composition.id);
+    if (!matches && !(request.build_only && request.profile !== undefined)) {
+      if (!previous.composition || previous.composition.resource_variant === 'legacy-full/v1')
+        throw Error('Historical standard requires explicit migration. Select --profile standard or --profile opencsg with --build-only to prepare the archive. The service was not changed.');
+      throw Error('Installed profile or composition differs. Use an exact offline archive for this installation.');
     }
-    const smoke = deploymentSmoke(source,baseline,request.full_smoke);
+    const smoke = deploymentSmoke(source, matches ? previous?.source?.commit : undefined, request.full_smoke);
     receipt.requested_smoke=smoke;save();
     const env = { ...process.env, PATH: [...c.build_path, process.env.PATH].join(':'), GOMODCACHE: c.go_mod_cache, GOCACHE: c.go_build_cache, GOTOOLCHAIN: 'local' };
     const identity = {
-      version: 1, commit, target: 'linux-amd64', profile: 'standard',
+      version: 2, commit, target: receipt.target, profile, composition_id: composition.id,
       runner: digest(fs.readFileSync(fileURLToPath(import.meta.url))),
       progress: digest(fs.readFileSync(fileURLToPath(new URL('./package-progress.mjs', import.meta.url)))),
       environment: { platform: runtime.platform, arch: runtime.arch, machine: runtime.machine, os_release: os.release(), libc: process.report?.getReport().header.glibcVersionRuntime || null }
     };
     const key = digest(JSON.stringify(identity));
     const artifacts = p.join(c.work_dir, 'artifacts'), cached = p.join(artifacts, key);
-    const name = `teamx-dev-${commit.slice(0, 12)}-linux-amd64-standard`, archiveName = name + '.tar.gz';
+    const name = packageName('dev-' + commit.slice(0, 12), identity.target, profile, composition), archiveName = name + '.tar.gz';
     const archive = p.join(dist, archiveName), reportName = name + '-report.json';
     const files = [archiveName, archiveName + '.sha256', reportName];
     const reused = fs.existsSync(cached);
@@ -110,29 +133,34 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       });
     } else {
       for (const dir of [c.cache_dir, c.go_mod_cache, c.go_build_cache]) fs.mkdirSync(dir, { recursive: true });
-      const args = ['scripts/package.mjs', '--channel', 'dev', '--smoke', smoke, '--target', 'linux-amd64', '--profile', 'standard', '--cache-dir', c.cache_dir, '--output-dir', dist];
+      const args = ['scripts/package.mjs', '--channel', 'dev', '--smoke', smoke, '--target', 'linux-amd64', '--profile', profile, '--cache-dir', c.cache_dir, '--output-dir', dist];
       if (request.offline) args.push('--offline');
       console.log(`Building ${commit} in ${source}`);
       await timing.run(smoke==='full'?'build and full smoke':'build and application check', () => run(process.execPath, args, { cwd: source, env, logFile: p.join(job, 'build.log') }));
     }
     const installer = p.join(job, 'install.sh');
     const archiveDigest = await timing.run('verify archive, report and source', async () => {
-      check(fs.readdirSync(dist).filter(x => x.endsWith('.tar.gz')).length === 1, 'Expected one successful standard archive');
+      check(fs.readdirSync(dist).filter(x => x.endsWith('.tar.gz')).length === 1, 'Expected one successful deployment archive');
       const value = await sha256(archive);
       check(fs.readFileSync(archive + '.sha256', 'utf8') === `${value}  ${archiveName}\n`, 'Archive checksum mismatch');
-      let report = json(p.join(dist, reportName));
-      check(report.status === 'passed' && report.archive_sha256 === value && report.target === 'linux-amd64' && report.profile === 'standard', 'Build report mismatch');
-      check(['quick','full'].includes(report.smoke_level ?? 'full'),'Unknown build check level');
-      for (const [field, file] of Object.entries(verifierFiles)) {
-        check(report[field] === digest(fs.readFileSync(p.join(source, file))), `Smoke verifier mismatch: ${field}`);
-      }
+      const readReport = () => {
+        const report = json(p.join(dist, reportName));
+        check(report.status === 'passed' && report.archive_sha256 === value && report.target === identity.target &&
+          report.profile === profile && report.source_commit === commit && report.composition?.id === composition.id,
+          'Build report mismatch');
+        check(['quick', 'full'].includes(report.smoke_level), 'Unknown build check level');
+        for (const [field, file] of Object.entries(verifierFiles)) {
+          check(report[field] === digest(fs.readFileSync(p.join(source, file))), `Smoke verifier mismatch: ${field}`);
+        }
+        return report;
+      };
+      let report = readReport();
       if (cacheRecord) check(cacheRecord.archive_sha256 === value && cacheRecord.report_sha256 === digest(fs.readFileSync(p.join(dist, reportName))), 'Cached artifact checksum mismatch');
       if(report.smoke_level==='quick')check(report.quick_sha256===digest(fs.readFileSync(p.join(source,'scripts/package-quick.mjs'))),'Quick verifier mismatch');
       if(smoke==='full' && report.smoke_level==='quick'){
         await timing.run('full smoke for cached archive',()=>run(process.execPath,[p.join(source,'scripts/package-smoke.mjs'),archive,'--report',p.join(dist,reportName)],{cwd:source,env,logFile:p.join(job,'smoke.log')}));
-        report=json(p.join(dist,reportName));
-        check(report.status==='passed' && (report.smoke_level ?? 'full')==='full' && report.archive_sha256===value && report.target==='linux-amd64' && report.profile==='standard','Full smoke report mismatch');
-        for(const [field,file] of Object.entries(verifierFiles))check(report[field]===digest(fs.readFileSync(p.join(source,file))),`Smoke verifier mismatch: ${field}`);
+        report = readReport();
+        check(report.smoke_level === 'full', 'Full smoke report mismatch');
         check(await sha256(archive)===value,'Archive changed during full smoke');
         if(cacheRecord){
           fs.copyFileSync(p.join(dist,reportName),p.join(cached,reportName));
@@ -140,7 +168,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
           saveDeployment(p.join(cached,'record.json'),cacheRecord);
         }
       }
-      receipt.smoke_level=report.smoke_level ?? 'full';
+      receipt.smoke_level = report.smoke_level;
       // Read both entries to stdout in one archive pass, restoring no paths or
       // attributes. The installer must match this exact committed source; its
       // known bytes delimit the JSON regardless of archive member ordering.
@@ -151,7 +179,10 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       const last = metadata.subarray(-expectedInstaller.length).equals(expectedInstaller);
       check(first || last, 'Packaged installer differs from committed source');
       const manifest = JSON.parse((first ? metadata.subarray(expectedInstaller.length) : metadata.subarray(0, -expectedInstaller.length)).toString('utf8'));
-      check(manifest.source?.commit === commit && manifest.source?.dirty === false && manifest.channel === 'dev' && manifest.target === 'linux-amd64' && manifest.profile === 'standard', 'Packaged source identity mismatch');
+      check(manifest.source?.commit === commit && manifest.source?.dirty === false && manifest.channel === 'dev' &&
+        manifest.target === identity.target && manifest.profile === profile && manifest.version === 'dev-' + commit.slice(0, 12) &&
+        manifest.composition?.id === composition.id, 'Packaged source identity mismatch');
+      validateComposition(manifest.composition);
       fs.writeFileSync(installer, expectedInstaller, { mode: 0o700 });
       return value;
     });
@@ -175,7 +206,9 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       console.log(`Build only; installed service untouched. Archive: ${archive}`);
       return receipt;
     }
-    const upgrade = fs.existsSync(p.join(c.server_root, 'service.json')), privileged = runtime.uid !== 0;
+    const current = installed();
+    check(current?.profile === previous?.profile && current?.composition?.id === previous?.composition?.id, 'Installation changed during build');
+    const upgrade = !!previous, privileged = runtime.uid !== 0;
     await timing.run('wait for previous retention before installation', () => waitForRetention(request, env, runtime.uid));
     const previousRelease = upgrade ? fs.realpathSync(p.join(c.server_root, 'current')) : undefined;
     const installArgs = [installer, '--archive', archive, '--sha256', archiveDigest, '--server-root', c.server_root, '--bin-dir', c.bin_dir];
@@ -196,6 +229,15 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       const cli = p.join(c.bin_dir, 'teamx');
       const version = output(privileged ? 'sudo' : cli, privileged ? ['-n', cli, '--version'] : ['--version'], { env });
       check(version.includes(`commit=${commit}`) && version.includes('dirty=false'), 'Installed command does not match requested commit');
+      const selected = installed();
+      check(selected?.profile === profile && selected.composition?.id === composition.id && selected.source?.commit === commit &&
+        selected.source.dirty === false, 'Installed delivery differs from the verified archive');
+      const release = p.basename(fs.realpathSync(p.join(c.server_root, 'current')));
+      check(release === name.slice('teamx-'.length) + '-' + archiveDigest.slice(0, 12), 'Installed release identity mismatch');
+      const program = p.join(c.server_root, 'programs/releases', release + '.json');
+      const record = privileged ? jsonOutput('sudo', ['-n', 'cat', program], env) : json(program);
+      check(record.release === release && record.sha256 === archiveDigest && record.profile === profile &&
+        record.composition?.id === composition.id, 'Installed archive registration mismatch');
       const status = jsonOutput(privileged ? 'sudo' : cli, privileged ? ['-n', cli, 'service', 'status', '--server-root', c.server_root] : ['service', 'status', '--server-root', c.server_root], env);
       check(status.authenticated === true, 'Deployment did not authenticate to the installed service');
       check(status.ready === true, 'Installed service is not ready; retention cleanup was skipped');
@@ -317,7 +359,7 @@ export async function superviseDeployment(request, requestFile) {
     check(fs.existsSync(active),'A deployment is starting; retry to follow its receipt');
     const existing=json(active);
     check(existing.commit===request.commit,`Another deployment is running: ${existing.job} (${existing.commit}); inspect it before retrying`);
-    check(existing.build_only===!!request.build_only && (!request.full_smoke || existing.full_smoke),`The running deployment has different build/smoke options: ${existing.job}; retry after it finishes`);
+    check(existing.profile===request.profile && existing.build_only===!!request.build_only && (!request.full_smoke || existing.full_smoke),`The running deployment has different build/smoke options: ${existing.job}; retry after it finishes`);
     job=existing.job;
     saveDeployment(p.join(request.job,'deployment.json'),{status:'following',source_commit:request.commit,followed_job:job});
     console.log('Following existing deployment: '+job);
@@ -329,7 +371,7 @@ export async function superviseDeployment(request, requestFile) {
       process.execPath,fileURLToPath(import.meta.url),requestFile,'--worker'];
     const privileged=process.getuid()!==0;
     output(privileged?'sudo':'systemd-run',privileged?['-n','systemd-run',...args]:args);
-    saveDeployment(active,{job,commit:request.commit,unit,build_only:!!request.build_only,full_smoke:!!request.full_smoke});
+    saveDeployment(active,{job,commit:request.commit,profile:request.profile,unit,build_only:!!request.build_only,full_smoke:!!request.full_smoke});
   }
   let position=0;
   for(;;){

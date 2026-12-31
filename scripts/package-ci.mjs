@@ -86,6 +86,9 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
     const manifest = json(p.join(bundle, 'manifest.json'));
     checkManifestProfile(manifest, json(p.join(sourceRoot, lockPath)));
     checkPackagedBuild(bundle, manifest);
+    must(profile !== 'opencsg' || manifest.composition, 'Missing opencsg composition');
+    if (manifest.composition) must(report.composition?.id === manifest.composition.id && report.source_commit === commit,
+      'Build smoke composition or commit mismatch');
     must(manifest.channel === 'dev' && manifest.target === target && manifest.profile === profile && manifest.source.commit === commit,
       'Snapshot source/target/profile/channel mismatch');
     must(typeof manifest.source.dirty === 'boolean', 'Snapshot dirty state missing');
@@ -156,7 +159,8 @@ export function verifySnapshot(directory, target, profile, commit, reportPath) {
   const receipt = inspectSnapshot(directory, target, profile, commit);
   const smoke = downloadSmoke(directory, receipt, root);
   must(smoke.status === 'passed' && (smoke.smoke_level ?? 'full') === 'full' &&
-    smoke.archive_sha256 === receipt.archive_sha256 && smoke.target === target && smoke.profile === profile,
+    smoke.archive_sha256 === receipt.archive_sha256 && smoke.target === target && smoke.profile === profile &&
+    (!receipt.manifest.composition || (smoke.composition?.id === receipt.manifest.composition.id && smoke.source_commit === commit)),
     'Download smoke report mismatch');
   for (const [key, file] of Object.entries(smokeInputs))
     must(smoke[key] === hash(fs.readFileSync(p.join(root, file))), `Download smoke verifier differs: ${file}`);

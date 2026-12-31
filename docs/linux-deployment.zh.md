@@ -6,7 +6,9 @@
 
 ## 1. 构建输入与目标机
 
-本手册的隔离组合是 **Linux amd64 + standard + SRT**。发行矩阵默认 Linux 基线仍为 Ubuntu 24.04／glibc 2.39；SRT 合同另包含 Ubuntu 22.04／glibc 2.35，已在本轮 Ubuntu 22.04.5 原生 amd64 主机验证。不要将这一结果推广为其他发行版、Alpine/musl 或 Linux ARM64 的多用户验收通过。
+Linux amd64 的 `standard` 和 `opencsg` 开发包都可以选择 SRT。默认的 standard 提供 GitLab 和飞书。需要 Scion 或 OpenCSG Auto 档位时，将下面构建和归档示例中的 `standard` 换成 `opencsg`。OpenCSG 登录和个人 Gateway Key 两种包都支持。
+
+发行矩阵默认 Linux 基线仍为 Ubuntu 24.04／glibc 2.39；SRT 合同另包含 Ubuntu 22.04／glibc 2.35，已在本轮 Ubuntu 22.04.5 原生 amd64 主机验证。不要将这一结果推广为其他发行版、Alpine/musl 或 Linux ARM64 的多用户验收通过。
 
 区分两台机器的要求：
 
@@ -340,9 +342,9 @@ sudo -u teamx /usr/local/bin/teamx access web-admin reset
 
 GitLab CLI 同样使用控制面绑定的 `teamx-gitlab` 与其同目录 `glab`；管理员覆盖分别为 `TEAMX_GITLAB_BIN`、`TEAMX_GLAB_BIN`，必须使用规范化绝对路径并重启服务。可用性检查与执行共享固定的原生路径，安装缺失或覆盖错误不回退到 PATH。CLI 故障只影响外部工具，HTTP 通知、账号核验与内置评论／回复继续使用原账号及权限。
 
-Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 和 Scion 协作的受管副本按下段的部署能力开放，Git 继续限制。新 standard 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
+Scion 与飞书、GitLab 共用个人／多用户的平台目录，不再因部署模式拒绝连接。多用户 Scion 使用 Space 私有凭据，可接入账号、Issue 通知及远端 Issue／Review 工具；普通 Room 和 Scion 协作的受管副本按下段的部署能力开放，Git 继续限制。opencsg 包包含固定原生 `scn 0.1.33`，服务绑定当前物理 release 中的程序，无需管理员另装。旧包仍须提供固定版本及可信程序路径；缺少程序时返回依赖不可用。各平台的真实账号验收与模块开放分别确认，旧 Session 的程序引用仍按原生命周期保留。
 
-新构建在 Linux amd64 standard＋有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH 和 Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。支持范围与发布状态须按实际归档核对。
+新构建在 Linux amd64 上使用有效 SRT、选入 Scion 且部署授权实际 Scion origin 时，沿原普通 Room 提供 Scion Workspace、独立成员 cwd 和通知仓库关联。执行能力绑定真实 User／Space 和当前受信服务 CLI；旧 Agent 的 DSH 和 Session 仍可保留旧 release，Scion 命令独立使用当前服务程序。无新增 Space 开关，缺能力即拒绝，Git 仍受原限制。支持范围与发布状态须按实际归档核对。
 
 Scion 协作还需要真实 owner、私有临时根、账号及成员目录命令，以及 Claims、Deliveries、WorkspaceVersion。验证双 Space 并行、慢准备续租、claim 失效后的结清、依赖集成和副本退役。完整评审和目标合入另行验证。复验方法见 [Scion 执行探针](../scripts/scion_execution_probe/README.zh.md)。
 
@@ -447,6 +449,8 @@ chmod 600 .local/deploy-linux.json
 
 `server_root`／`home`／`bin_dir` 必须指向原安装登记的路径；`node_binary`／`build_path` 指向可用工具链。SRT 的 loopback 端口、模型域名也必须换成实际 origin；`https://model.example.com` 仅为占位值。这些环境参数及初始配置路径也只保存在本地副本中。
 
+通过 `--profile standard` 或 `--profile opencsg` 明确选择包型。省略时新装使用 standard，已有安装沿用原包型。预演不连接远端，因此省略时只显示选择规则。普通升级必须保持包型和组合 ID。旧 standard 含 Scion，遇到迁移提示时可以显式选择目标并加 `--build-only` 准备归档，暂不切换服务。
+
 先确认要交付的代码已提交到本地 Git；不要求 push。脚本在启动时固定 HEAD 的完整 commit，使用 Git bundle 传输已提交对象；远端运行器及其依赖也取自同一 commit，避免与打包脚本的参数协议不一致。工作区未提交修改、未跟踪文件及日常运行 home 不会混入；新增部署能力也须提交后才会在远端生效。Git 中若误提交已知私有运行路径会提前拒绝。构建包内记录的 commit 必须与请求一致。
 
 ```sh
@@ -454,7 +458,7 @@ chmod 600 .local/deploy-linux.json
 ./scripts/deploy-linux.sh --host teamx-linux --config .local/deploy-linux.json --dry-run
 
 # 实际上传并只构建、校验归档，不执行安装／升级。
-./scripts/deploy-linux.sh --host teamx-linux --config .local/deploy-linux.json --build-only
+./scripts/deploy-linux.sh --host teamx-linux --config .local/deploy-linux.json --profile opencsg --build-only --full-smoke
 
 # 上传、构建、校验，并自动选择首次安装或升级。
 ./scripts/deploy-linux.sh --host teamx-linux --config .local/deploy-linux.json
@@ -466,11 +470,11 @@ chmod 600 .local/deploy-linux.json
 缓存完整时可追加 `--offline`；新增固定依赖缺缓存时，使用默认联网模式补齐，不修改 lock。每次调用仍创建新的任务目录，但会自动复用已验证结果：
 
 - **依赖复用**：`<cache_dir>/prepared-dependencies/<key>/` 保存已展开依赖的归档、文件清单与元数据。key 包含目标平台、包型、libc、固定依赖及依赖装配代码摘要；应用源码、主打包流程和压缩模块变化可命中，锁文件／工具版本／依赖装配代码变化会重新准备。复用时核对缓存归档、文件哈希／权限／内部链接，并重新执行原生模块检查；普通应用更新执行快速应用检查；首次部署、无法确定基线、运行时依赖／打包／安装恢复逻辑变化时执行完整 smoke。
-- **同 commit 归档复用**：`<work_dir>/artifacts/<key>/` 保存通过相应检查的原归档、摘要和报告，报告明确标记 `smoke_level: quick|full`。key 包含完整 commit、目标／包型、构建宿主信息及部署运行器摘要。命中后再次核对归档 SHA-256、完整源码身份、报告摘要和 smoke 验证器指纹，复用原字节与原报告。`--build-only` 后可直接执行普通部署；安装失败后重试也不必重新编译和 smoke。
+- **同 commit 归档复用**：`<work_dir>/artifacts/<key>/` 保存通过相应检查的原归档、摘要和报告，报告明确标记 `smoke_level: quick|full`。key 包含完整 commit、目标、包型、组合 ID、构建宿主信息及部署运行器摘要。命中后再次核对归档 SHA-256、完整源码身份、报告摘要和 smoke 验证器指纹，复用原字节与原报告。`--build-only` 后可直接执行普通部署；安装失败后重试也不必重新编译和 smoke。
 
 构建失败或 smoke 未通过的产物不进入可复用归档缓存。缓存损坏／身份不匹配时在安装前拒绝，保留现场；检查后只移走报错指向的缓存项再重试。依赖缓存和归档缓存用途不同：需要同 commit 强制重建时，只移走对应 `artifacts/<key>/`，下一次仍可复用未变化的依赖。旧脚本任务未登记这些缓存，首次执行新脚本仍需构建。
 
-流程为：本地固定 HEAD → SSH 上传 bundle／运行器 → 远端检出同一 commit → 复用 Go／依赖缓存打 `linux-amd64 standard` 开发包 → 核对摘要、smoke 报告和包内源码身份 → **使用新归档内的安装器** → 检查已安装 CLI 的 commit 和认证服务状态 → 排入独立后台留存清理任务，部署命令返回。已有 `service.json` 时升级，不再传首次 home／账号／执行选择；否则新装。升级使用全新备份目录，不跳过备份，不自动回滚。
+流程为：本地固定 HEAD → SSH 上传 bundle／运行器 → 远端检出同一 commit → 复用 Go／依赖缓存打所选 `linux-amd64` 开发包 → 核对摘要、smoke 报告和包内源码身份 → **使用新归档内的安装器** → 核对已安装程序的 commit、包型、组合 ID、归档摘要和认证服务状态 → 排入独立后台留存清理任务，部署命令返回。已有 `service.json` 时升级，不再传首次 home／账号／执行选择；否则新装。升级使用全新备份目录，不跳过备份，不自动回滚。
 
 JSON 配置可设置 `"keep_releases": 2`、`"keep_backups": 2`，省略时均为 2。程序版本至少保留 2 个（当前及上一个成功版本），配置／Space／Room／Session 仍引用的版本额外保留；完整备份至少保留 1 份，默认保留最近两次成功部署的升级前快照。每份新备份收录完整 home 和所需程序归档的引用及只读文件链接；清理安装目录不会改变已发布备份的恢复能力。删除程序登记和旧备份后，仅回收共享池中已无其他硬链接的程序对象；手工及失败部署备份持有的链接同样受到保护。
 

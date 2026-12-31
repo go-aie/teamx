@@ -109,7 +109,7 @@ func validateServiceExecutionSelection(kind string, endpoints []string) error {
 		return nil
 	}
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return errors.New("SRT installation requires Linux amd64 standard")
+		return errors.New("SRT installation requires Linux amd64 standard or opencsg")
 	}
 	if len(endpoints) == 0 {
 		return errors.New("SRT installation requires repeated --srt-endpoint origins including the fixed internal callback and model upstreams")

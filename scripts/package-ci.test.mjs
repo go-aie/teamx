@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { hash, json, run, writeJSON } from './package-lib.mjs';
 import { assertNative, inspectSnapshot, snapshotPlan, verifySnapshot } from './package-ci.mjs';
-import { profileDependencies, releaseProfiles } from './package-profiles.mjs';
+import { dependencyCacheIdentity } from './package-dependencies.mjs';
+import { profileDependencies, releaseProfiles, productComposition } from './package-profiles.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const commit = 'a'.repeat(40);
@@ -124,6 +125,10 @@ test('snapshot cache fingerprint follows the supplied dependencies', (t) => {
     fs.appendFileSync(p.join(f.source, file), '\n');
     assert.notEqual(snapshotPlan(f.source).dependency_key, before);
   }
+  const identity = profile => dependencyCacheIdentity({ root: f.source, lock: json(p.join(f.source, 'packaging/dependencies.lock.json')),
+    target: 'linux-amd64', profile, composition: productComposition('standard') });
+  assert.deepEqual(identity('standard').dependencies, identity('opencsg').dependencies);
+  assert.notDeepEqual(identity('standard'), identity('opencsg'));
   const standard = snapshotPlan(f.source).dependency_key;
   const opencsg = snapshotPlan(f.source, 'opencsg').dependency_key;
   fs.appendFileSync(p.join(f.source, 'tools/scion/scn.lock.json'), '\n');

@@ -15,17 +15,29 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
-func serviceUpdateFixture(t *testing.T, current, target, failure string) (serviceRegistration, serviceReleaseClient, func() []string) {
+func serviceUpdateFixture(t *testing.T, profile, current, target, failure string) (serviceRegistration, serviceReleaseClient, func() []string) {
 	t.Helper()
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := serviceRegistration{Root: filepath.Join(parent, "server"), Home: filepath.Join(parent, "private"), Platform: runtime.GOOS}
+	c, err := delivery.ProductComposition(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := serviceRegistration{Profile: profile, Composition: &c, Root: filepath.Join(parent, "server"), Home: filepath.Join(parent, "private"), Platform: runtime.GOOS}
 	old := filepath.Join(r.Root, "releases", "original")
-	serviceTestFile(t, filepath.Join(old, "manifest.json"), fmt.Sprintf(`{"version":%q,"profile":"standard","target":%q}`, current, runtime.GOOS+"-"+runtime.GOARCH), 0644)
+	manifest := deliveryTestManifest(t, deliveryReleaseWithComposition(t, c, profile, current))
+	if err := os.MkdirAll(old, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeServiceJSON(filepath.Join(old, "manifest.json"), manifest); err != nil {
+		t.Fatal(err)
+	}
 	serviceTestFile(t, filepath.Join(r.Home, "unchanged"), "original data", 0600)
 	if err := os.Symlink("releases/original", filepath.Join(r.Root, "current")); err != nil {
 		t.Fatal(err)
@@ -34,12 +46,12 @@ func serviceUpdateFixture(t *testing.T, current, target, failure string) (servic
 	if failure == "wrong-manifest" {
 		archiveVersion = "v8.0.0"
 	}
-	archive, digest := serviceTestArchive(t, serviceTestRelease(t, archiveVersion))
+	archive, digest := serviceTestArchive(t, deliveryReleaseWithComposition(t, c, profile, archiveVersion))
 	body, err := os.ReadFile(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "teamx-" + target + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-standard.tar.gz"
+	name := "teamx-" + target + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-" + profile + ".tar.gz"
 	var mu sync.Mutex
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -110,31 +122,43 @@ func assertServiceUpdateUnchanged(t *testing.T, r serviceRegistration) {
 }
 
 func TestServiceOnlineUpgradePinsReleaseAndVerifiesBeforeSelection(t *testing.T) {
-	for _, version := range []string{"", "latest", "v1.2.3"} {
-		t.Run("version="+version, func(t *testing.T) {
-			r, client, requests := serviceUpdateFixture(t, "v1.0.0", "v1.2.3", "")
-			var output bytes.Buffer
-			next, err := prepareServiceOnlineUpgrade(context.Background(), r, version, &output, client)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, err := verifyServiceRelease(next); err != nil || got != "v1.2.3-"+runtime.GOOS+"-"+runtime.GOARCH+"-standard" {
-				t.Fatalf("release = %s: %v", got, err)
-			}
-			endpoint := "/releases/latest"
-			if version == "v1.2.3" {
-				endpoint = "/releases/tags/v1.2.3"
-			}
-			want := []string{endpoint, "/downloads/v1.2.3/SHA256SUMS", "/downloads/v1.2.3/teamx-v1.2.3-" + runtime.GOOS + "-" + runtime.GOARCH + "-standard.tar.gz"}
-			if !reflect.DeepEqual(requests(), want) {
-				t.Fatalf("requests: %v", requests())
-			}
-			if !strings.Contains(output.String(), "v1.0.0 → v1.2.3") {
-				t.Fatal(output.String())
-			}
-			assertServiceUpdateUnchanged(t, r)
-		})
+	for _, profile := range []string{"standard", "opencsg"} {
+		for _, version := range []string{"", "latest", "v1.2.3"} {
+			t.Run(profile+"/version="+version, func(t *testing.T) {
+				r, client, requests := serviceUpdateFixture(t, profile, "v1.0.0", "v1.2.3", "")
+				var output bytes.Buffer
+				next, err := prepareServiceOnlineUpgrade(context.Background(), r, version, &output, client)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := verifyServiceRelease(next); err != nil || got != "v1.2.3-"+runtime.GOOS+"-"+runtime.GOARCH+"-"+profile {
+					t.Fatalf("release = %s: %v", got, err)
+				}
+				endpoint := "/releases/latest"
+				if version == "v1.2.3" {
+					endpoint = "/releases/tags/v1.2.3"
+				}
+				want := []string{endpoint, "/downloads/v1.2.3/SHA256SUMS", "/downloads/v1.2.3/teamx-v1.2.3-" + runtime.GOOS + "-" + runtime.GOARCH + "-" + profile + ".tar.gz"}
+				if !reflect.DeepEqual(requests(), want) {
+					t.Fatalf("requests: %v", requests())
+				}
+				if !strings.Contains(output.String(), "v1.0.0 → v1.2.3") {
+					t.Fatal(output.String())
+				}
+				assertServiceUpdateUnchanged(t, r)
+			})
+		}
 	}
+
+}
+
+func TestServiceOnlineUpgradeMissingOpenCSGAssetRequiresOfflineArchive(t *testing.T) {
+	r, client, requests := serviceUpdateFixture(t, "opencsg", "v1.0.0", "v1.2.3", "missing-digest")
+	_, err := prepareServiceOnlineUpgrade(t.Context(), r, "latest", &bytes.Buffer{}, client)
+	if err == nil || !strings.Contains(err.Error(), "opencsg.tar.gz") || !strings.Contains(err.Error(), "--archive") || len(requests()) != 2 {
+		t.Fatal(err, requests())
+	}
+	assertServiceUpdateUnchanged(t, r)
 }
 
 func TestServiceOnlineUpgradeNoopAndFailuresLeaveCurrentAndHomeUntouched(t *testing.T) {
@@ -147,7 +171,7 @@ func TestServiceOnlineUpgradeNoopAndFailuresLeaveCurrentAndHomeUntouched(t *test
 			if scenario == "older" {
 				current = "v1.3.0"
 			}
-			r, client, requests := serviceUpdateFixture(t, current, "v1.2.3", scenario)
+			r, client, requests := serviceUpdateFixture(t, "standard", current, "v1.2.3", scenario)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if scenario == "cancelled" {

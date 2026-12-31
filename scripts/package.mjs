@@ -11,7 +11,7 @@ import {
   inventoryFile
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
-import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName, productSelection } from './package-profiles.mjs';
+import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName, productSelection, serviceProfiles } from './package-profiles.mjs';
 import { checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
@@ -273,7 +273,7 @@ try {
       teams: selectedAssets.filter(asset => asset.destination.endsWith('/team.json')).map(asset => p.basename(p.dirname(asset.destination))).sort(),
       system_requirements: lock.system_requirements,
       qualification_baseline: lock.targets[opts.target].qualification_baseline,
-      ...(opts.profile === 'standard' && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {
+      ...(serviceProfiles.includes(opts.profile) && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {
         server_deployment: { contract: 1,
           model_delivery_sha256: packagingInputs.find(input => input.path === modelDeliveryPath).sha256,
         }

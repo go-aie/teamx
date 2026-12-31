@@ -146,21 +146,15 @@ func resolveServerLayout(root, home string) (layout serverLayout, err error) {
 		if filepath.Dir(layout.Release) != filepath.Join(layout.Root, "releases") {
 			return layout, errors.New("current must select a direct version directory under server-root/releases")
 		}
-		if _, err := delivery.Read(layout.Release); err != nil {
+		manifest, err := delivery.Read(layout.Release)
+		if err != nil {
 			return layout, err
 		}
-		if err := checkManagedComposition(layout); err != nil {
+		if manifest.SchemaVersion != 1 || manifest.Version == "" || !manifest.ServiceArchive() || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH {
+			return layout, errors.New("current requires a standard or opencsg manifest for this server platform")
+		}
+		if err := checkManagedComposition(layout.Root, manifest); err != nil {
 			return layout, err
-		}
-		var manifest struct {
-			Schema  int    `json:"schema_version"`
-			Version string `json:"version"`
-			Profile string `json:"profile"`
-			Target  string `json:"target"`
-		}
-		b, e := os.ReadFile(filepath.Join(layout.Release, "manifest.json"))
-		if e != nil || json.Unmarshal(b, &manifest) != nil || manifest.Schema != 1 || manifest.Version == "" || manifest.Profile != "standard" || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH {
-			return layout, errors.New("current requires a standard manifest for this server platform")
 		}
 	}
 	if home == "" {

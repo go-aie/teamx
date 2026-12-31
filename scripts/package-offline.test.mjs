@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { hash, run, writeJSON } from './package-lib.mjs';
 import { packageOffline } from './package-offline.mjs';
 import { composition } from './fixtures/composition.mjs';
-import { packageName } from './package-profiles.mjs';
+import { packageName, productComposition } from './package-profiles.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -61,6 +61,12 @@ test('offline ZIP preserves the original archive and carries only the fixed inst
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(fs.readFileSync(record, 'utf8').trimEnd().split('\n'),
     ['--archive', p.join(directory, p.basename(f.archive)), '--home', '/private path']);
+});
+
+test('opencsg offline installation keeps the product archive name and profile', t => {
+  const f = fixture(t, 'opencsg', productComposition('opencsg'));
+  assert.ok(f.name.endsWith('-opencsg'));
+  assert.equal(f.build().profile, 'opencsg');
 });
 
 test('custom offline deliveries retain the exact composition name and reject a different manifest identity', t => {

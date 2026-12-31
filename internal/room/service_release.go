@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/go-aie/teamx/internal/delivery"
 )
 
 var serviceStableVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -111,15 +113,15 @@ func serviceArchiveDigest(sums, name string) (string, error) {
 		return "", err
 	}
 	if digest == "" {
-		return "", fmt.Errorf("发行摘要缺少本机 standard 包：%s", name)
+		return "", fmt.Errorf("发行摘要缺少 %s", name)
 	}
 	return digest, nil
 }
 
-func (c serviceReleaseClient) download(ctx context.Context, version, directory string) (archive, digest string, err error) {
+func (c serviceReleaseClient) download(ctx context.Context, version, profile, directory string) (archive, digest string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	name := "teamx-" + version + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-standard.tar.gz"
+	name := "teamx-" + version + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-" + profile + ".tar.gz"
 	base := c.downloadRoot + "/" + version + "/"
 	var sums strings.Builder
 	if err := c.get(ctx, base+"SHA256SUMS", &sums, 8<<20); err != nil {
@@ -145,32 +147,6 @@ func (c serviceReleaseClient) download(ctx context.Context, version, directory s
 	return archive, digest, nil
 }
 
-func selectedServiceVersion(r serviceRegistration) (string, error) {
-	release, err := filepath.EvalSymlinks(filepath.Join(r.Root, "current"))
-	if err != nil {
-		return "", err
-	}
-	if filepath.Dir(release) != filepath.Join(r.Root, "releases") {
-		return "", errors.New("当前版本目录不属于此安装")
-	}
-	body, err := os.ReadFile(filepath.Join(release, "manifest.json"))
-	if err != nil {
-		return "", err
-	}
-	var manifest struct {
-		Version string `json:"version"`
-		Profile string `json:"profile"`
-		Target  string `json:"target"`
-	}
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		return "", err
-	}
-	if manifest.Version == "" || manifest.Profile != "standard" || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH {
-		return "", errors.New("当前版本清单与本机 standard 安装不符")
-	}
-	return manifest.Version, nil
-}
-
 // Compare stable versions without integer overflow or lexical 9 > 10 mistakes.
 func compareServiceVersions(a, b string) (int, bool) {
 	if !serviceStableVersion.MatchString(a) || !serviceStableVersion.MatchString(b) {
@@ -192,17 +168,20 @@ func compareServiceVersions(a, b string) (int, bool) {
 }
 
 func prepareServiceOnlineUpgrade(ctx context.Context, r serviceRegistration, version string, stderr io.Writer, client serviceReleaseClient) (string, error) {
-	composition, err := serviceCurrentComposition(r.Root)
+	manifest, err := serviceCurrentManifest(r.Root)
 	if err != nil {
 		return "", err
 	}
-	if !composition.Default {
-		return "", errors.New("custom compositions require an exact offline archive; use service upgrade --archive FILE")
+	if manifest.Version == "" || !manifest.ServiceArchive() || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH {
+		return "", errors.New("当前版本清单与本机安装不符")
 	}
-	current, err := selectedServiceVersion(r)
-	if err != nil {
+	if !delivery.IsProductDefault(manifest.Profile, manifest.Identity()) {
+		return "", errors.New("historical or custom compositions require an exact offline archive; use service upgrade --archive FILE")
+	}
+	if err := checkManagedComposition(r.Root, manifest); err != nil {
 		return "", err
 	}
+	current := manifest.Version
 	fmt.Fprintln(stderr, "正在查询 TeamX 正式版本…")
 	target, err := client.resolve(ctx, version)
 	if err != nil {
@@ -221,15 +200,15 @@ func prepareServiceOnlineUpgrade(ctx context.Context, r serviceRegistration, ver
 		return "", err
 	}
 	defer os.RemoveAll(directory)
-	archive, digest, err := client.download(ctx, target, directory)
+	archive, digest, err := client.download(ctx, target, manifest.Profile, directory)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w（可用 service upgrade --archive FILE 指定 %s 同组合的精确离线归档）", err, manifest.Profile)
 	}
 	next, err := publishServiceArchive(r.Root, archive, digest)
 	if err != nil {
 		return "", err
 	}
-	expected := target + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-standard-" + digest[:12]
+	expected := target + "-" + runtime.GOOS + "-" + runtime.GOARCH + "-" + manifest.Profile + "-" + digest[:12]
 	if filepath.Base(next) != expected {
 		return "", errors.New("归档清单版本与目标发行不符，尚未切换版本")
 	}

@@ -3,7 +3,7 @@ import * as p from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { must, run } from './package-lib.mjs';
-import { packageName } from './package-profiles.mjs';
+import { packageName, serviceProfiles } from './package-profiles.mjs';
 
 const targets = ['darwin-arm64', 'darwin-amd64', 'linux-arm64', 'linux-amd64'];
 function fileDigest(file) {
@@ -40,10 +40,10 @@ export function packageOffline(archive, { output, sha256 } = {}) {
   for (const file of ['manifest.json', 'install.sh', 'bin/teamx'])
     must(entries.includes(`${stem}/${file}`), `Archive is missing ${file}`);
   const manifest = JSON.parse(run('tar', ['-xOzf', archive, `${stem}/manifest.json`]));
-  must(manifest.schema_version === 1 && manifest.profile === 'standard', 'Offline installation requires a standard archive');
+  must(manifest.schema_version === 1 && serviceProfiles.includes(manifest.profile) && (manifest.profile === 'standard' || manifest.composition), 'Offline installation requires a standard or opencsg archive');
   must(targets.includes(manifest.target) && typeof manifest.version === 'string' &&
     /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(manifest.version) &&
-    stem === packageName(manifest.version, manifest.target, 'standard', manifest.composition), 'Archive name and manifest identity differ');
+    stem === packageName(manifest.version, manifest.target, manifest.profile, manifest.composition), 'Archive name and manifest identity differ');
   const installer = run('tar', ['-xOzf', archive, `${stem}/install.sh`]);
   must(installer.startsWith('#!') && !installer.includes('\0'), 'Archive installer must be a nonempty shell script');
 
@@ -77,7 +77,7 @@ exec /bin/bash "$ROOT/install.sh" --archive "$ROOT/${name}" "$@"
 bash ./install-offline.sh
 \x60\x60\x60
 
-脚本校验本目录的原始 standard 归档，然后安装并启动常驻服务。无需访问 GitHub、另装 Go／Node、再次解压内层归档或执行 init。请保留此目录中的全部文件。
+脚本校验本目录的原始 ${manifest.profile} 归档，然后安装并启动常驻服务。无需访问 GitHub、另装 Go／Node、再次解压内层归档或执行 init。请保留此目录中的全部文件。
 
 macOS 使用已登录普通用户，不加 sudo；Linux 需要 systemd，安装器按需使用 sudo 并准备专用普通账号。按安装输出打开网页、读取本机管理 token 并登录，在网页配置模型。模型服务和平台连接仍需相应网络。
 

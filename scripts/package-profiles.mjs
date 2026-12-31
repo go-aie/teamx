@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { hash, json, must } from './package-lib.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
+export const serviceProfiles = ['standard', 'opencsg'];
 export const profileNames = ['core', 'standard', 'opencsg', 'full'];
 const autoRouting = 'opencsg-auto';
 const routingPrefix = 'github.com/go-aie/teamx/builtin/modelrouting/';

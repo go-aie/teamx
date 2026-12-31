@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-aie/teamx/internal/delivery"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -350,7 +351,7 @@ func readServiceBackupMetadata(ctx context.Context, dir string, r serviceRegistr
 	if err := readSnapshot(filepath.Join(dir, "backup.json"), &b, maxServiceBackupManifestBytes); err != nil {
 		return b, err
 	}
-	if (b.Version != 1 && b.Version != 2 && b.Version != 3) || b.Registration.Root != r.Root || b.Registration.Home != r.Home || b.Registration.InstallationID != r.InstallationID || b.Registration.UID != r.UID || !serviceProgramRelease.MatchString(b.Current) {
+	if (b.Version != 1 && b.Version != 2 && b.Version != 3) || recordedServiceProfile(b.Registration.Profile) != recordedServiceProfile(r.Profile) || b.Registration.Root != r.Root || b.Registration.Home != r.Home || b.Registration.InstallationID != r.InstallationID || b.Registration.UID != r.UID || !serviceProgramRelease.MatchString(b.Current) {
 		return b, errors.New("backup does not belong to this registered instance and original paths")
 	}
 	if b.Version == 3 {
@@ -426,11 +427,14 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 		if !entry.IsDir() {
 			return errors.New("backup releases must be directories")
 		}
-		actual, err := serviceReleaseComposition(filepath.Join(releases, entry.Name()))
+		manifest, err := delivery.Read(filepath.Join(releases, entry.Name()))
 		if err != nil {
 			return err
 		}
-		if err := requireSameServiceComposition(expectedComposition, actual); err != nil {
+		if manifest.Profile != recordedServiceProfile(b.Registration.Profile) {
+			return errors.New("backup release profile mismatch")
+		}
+		if err := requireSameServiceComposition(expectedComposition, manifest.Identity()); err != nil {
 			return err
 		}
 	}

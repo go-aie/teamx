@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/go-aie/teamx/internal/delivery"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -331,7 +332,7 @@ func pruneServiceDeploymentContext(ctx context.Context, r serviceRegistration, b
 		}
 		if !slices.Contains(state.DeletingReleases, name) {
 			b, err := os.ReadFile(filepath.Join(r.Root, "releases", name, "manifest.json"))
-			if err != nil || json.Unmarshal(b, &manifest) != nil || manifest.Profile != "standard" {
+			if err != nil || json.Unmarshal(b, &manifest) != nil || !delivery.ServiceProfile(manifest.Profile) {
 				continue
 			}
 		}

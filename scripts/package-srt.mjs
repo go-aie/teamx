@@ -1,8 +1,11 @@
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { serviceProfiles } from './package-profiles.mjs';
 import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, inventory, inventorySubset, json, must, run, writeJSON } from './package-lib.mjs';
 
-export const includesSRT = (target, profile) => target === 'linux-amd64' && profile === 'standard';
+export const includesSRT = (target, profile) => target === 'linux-amd64' && serviceProfiles.includes(profile);
 
 export function checkSRTHosts(lock) {
   const seen = new Set();
@@ -24,6 +27,7 @@ export function checkSRTHosts(lock) {
 export function checkSRTLock(root) {
   const lock = json(p.join(root, 'packaging/srt/runtime.lock.json'));
   checkSRTHosts(lock);
+  must(lock.schema_version === 1 && lock.target === 'linux-amd64', 'Invalid SRT lock identity');
   const npm = fs.readFileSync(p.join(root, lock.npm_lock));
   must(hash(npm) === lock.npm_lock_sha256 &&
     npm.equals(fs.readFileSync(p.join(root, 'internal/agent/srt/package-lock.json'))),
@@ -62,7 +66,7 @@ export function assembleSRT({ root, bundle, target, profile, cache, buildHome, o
   // when building a fresh prepared-dependency cache. Own our output parents.
   for (const directory of ['share/teamx', 'THIRD_PARTY_NOTICES'])
     fs.mkdirSync(p.join(bundle, directory), { recursive: true });
-  writeJSON(p.join(bundle, 'share/teamx/srt-runtime.json'), lock);
+  writeJSON(p.join(bundle, 'share/teamx/srt-runtime.json'), { ...lock, profile });
   const items = inventory(runtime);
   writeJSON(p.join(bundle, 'THIRD_PARTY_NOTICES/srt-dependencies.json'), {
     packages: Object.entries(json(p.join(runtime, 'package-lock.json')).packages)
@@ -83,7 +87,8 @@ export function checkSRTArchive(bundle, manifest, bundleInventory) {
   must(record?.default_execution === 'native' && record.contract === 'share/teamx/srt-runtime.json',
     'Missing SRT resource contract');
   const lock = json(p.join(bundle, record.contract));
-  checkSRTHosts(lock);
+  const pinned = checkSRTLock(fileURLToPath(new URL('../', import.meta.url)));
+  must(isDeepStrictEqual(lock, { ...pinned, profile: manifest.profile }), 'SRT contract differs from locked runtime or host baseline');
   must(lock.target === manifest.target && lock.profile === manifest.profile && lock.version === record.version &&
     lock.npm_lock_sha256 === record.npm_lock_sha256, 'SRT contract identity mismatch');
   must(hash(fs.readFileSync(p.join(bundle, 'runtime/srt/package-lock.json'))) === record.npm_lock_sha256 &&

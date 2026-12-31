@@ -10,9 +10,9 @@ installer_version=$release_version
 fail() { printf 'TeamX: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'EOF'
-TeamX 安装：下载并校验 standard 包，安装和启动常驻服务。
+TeamX 安装：联网新装默认下载并校验 standard 包，安装和启动常驻服务。
   --version vX.Y.Z     指定正式版本（发行脚本默认安装其所属版本）
-  --archive FILE       使用已下载的本机 standard 归档，无需联网
+  --archive FILE       使用已下载的本机 standard 或 opencsg 归档，无需联网
   --upgrade            显式升级已有安装（旧版 CLI 的过渡入口）
   --backup-dir DIR     升级备份目标；省略时在登记 home 旁自动生成
   --repair             使用原版本归档重新登记服务（配合 --archive）
@@ -30,6 +30,7 @@ TeamX 安装：下载并校验 standard 包，安装和启动常驻服务。
 macOS 不加 sudo；Linux 管理命令前加 sudo。
 EOF
 }
+download_profile=standard
 archive='' expected_sha='' bin_dir='' server_root='' data_home='' service_user='teamx'
 upgrade=false repair=false backup_dir='' explicit_server_root=false
 execution_args=()
@@ -112,17 +113,20 @@ shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 installed=false
 if [[ -e $server_root/service.json || -L $server_root/service.json ]]; then
   [[ -f $server_root/service.json && ! -L $server_root/service.json && -x $command_target ]] || fail '安装登记或当前程序不完整；请保留安装目录并检查 current 和 service.json'
-  run_privileged "$command_target" service inspect --server-root "$server_root" >/dev/null || fail '安装登记验证失败；请核对安装目录和部署账号，尚未下载应用包或更改服务'
+  registration=$(run_privileged "$command_target" service inspect --server-root "$server_root") || fail '安装登记验证失败；请核对安装目录和部署账号，尚未下载应用包或更改服务'
   installed=true
   # Only distribution metadata is read. The registered CLI has already checked
   # its schema; custom compositions use exact offline archives, never the
   # default online channel (including this legacy transition entry).
   if [[ $upgrade == true && -z $archive ]]; then
-    run_privileged "$server_root/current/runtime/node/bin/node" -e '
-      const fs = require("node:fs");
-      const record = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      if (record.composition && record.composition.default !== true) process.exit(1);
-    ' "$server_root/service.json" || fail '自定义组合升级请使用 --archive 指定同组合的精确离线归档；尚未下载应用包或更改服务'
+    download_profile=$(printf '%s' "$registration" | run_privileged "$server_root/current/runtime/node/bin/node" -e '
+      const record = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      // Only legacy standard installations predate online_profile.
+      if (!Object.hasOwn(record, "online_profile") && !record.profile && !record.composition) process.stdout.write("standard");
+      else if (["standard", "opencsg"].includes(record.online_profile) && record.online_profile === record.profile)
+        process.stdout.write(record.profile);
+      else process.exit(1);
+    ') || fail '旧版或自定义组合升级请使用 --archive 指定同包型、同组合的精确离线归档；尚未下载应用包或更改服务'
   fi
   if [[ $upgrade == false && $repair == false ]]; then
     installed_version=$("$command_target" --version) || fail '无法读取当前版本，请检查已有安装'
@@ -145,7 +149,7 @@ if [[ -e $server_root/service.json || -L $server_root/service.json ]]; then
         fi
       else
         # Legacy CLIs require --backup-dir. Read the validated registration with
-        # the standard bundle's Node so users need no extra JSON tools or paths.
+        # the installed bundle's Node so users need no extra JSON tools or paths.
         backup_parent=$(run_privileged "$server_root/current/runtime/node/bin/node" -e '
           const fs = require("node:fs"), path = require("node:path");
           const { home } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -206,16 +210,16 @@ download() {
   local output_flags=(-sS)
   # stdin is a pipe for curl | bash; curl writes its progress meter to stderr.
   if [[ ${3:-} == progress && -t 2 ]]; then output_flags=(-S --progress-bar); fi
-  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "${output_flags[@]}" --retry 2 --connect-timeout 15 "$1" -o "$2" || fail "下载失败：$1；尚未停止服务或切换版本，可重新执行原命令"
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "${output_flags[@]}" --retry 2 --connect-timeout 15 "$1" -o "$2" || fail "下载失败：$1；可用 --archive 指定同包型、同组合的精确离线归档。尚未停止服务或切换版本，可重新执行原命令"
 }
 if [[ -z $archive ]]; then
   [[ $release_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail '源码脚本联网安装需指定 --version vX.Y.Z；也可使用 --archive'
   command -v curl >/dev/null || fail '请先安装 curl'
-  archive_name="teamx-$release_version-$target-standard.tar.gz"
+  archive_name="teamx-$release_version-$target-$download_profile.tar.gz"
   release_url="https://github.com/$release_repository/releases/download/$release_version"
   printf '正在下载 TeamX %s（%s）…\n' "$release_version" "$target"
   download "$release_url/SHA256SUMS" "$work/SHA256SUMS"
-  recorded_sha=$(awk -v name="$archive_name" '$2 == name { print $1; count++ } END { if (count != 1) exit 1 }' "$work/SHA256SUMS") || fail '发行摘要缺失或存在重复归档记录'
+  recorded_sha=$(awk -v name="$archive_name" '$2 == name { print $1; count++ } END { if (count != 1) exit 1 }' "$work/SHA256SUMS") || fail "发行摘要缺失或存在重复归档记录：${archive_name}；请使用 --archive 指定同包型、同组合的精确离线归档"
   [[ -z $expected_sha || $expected_sha == "$recorded_sha" ]] || fail '指定摘要与发行摘要不一致'
   expected_sha=$recorded_sha
   archive="$work/$archive_name"

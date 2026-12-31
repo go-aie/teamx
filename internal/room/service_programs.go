@@ -25,6 +25,7 @@ import (
 // runtime file. Backups own read-only links under programs/, independently of
 // installed releases and the disposable build cache.
 type serviceProgram struct {
+	Profile     string                `json:"profile,omitempty"`
 	Composition *delivery.Composition `json:"composition,omitempty"`
 	Release     string                `json:"release"`
 	SHA256      string                `json:"sha256"`
@@ -36,7 +37,7 @@ var serviceProgramDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var serviceProgramRelease = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$`)
 
 func (p serviceProgram) valid() bool {
-	return serviceProgramRelease.MatchString(p.Release) && serviceProgramDigest.MatchString(p.SHA256) && p.Size > 0
+	return delivery.ServiceProfile(recordedServiceProfile(p.Profile)) && serviceProgramRelease.MatchString(p.Release) && serviceProgramDigest.MatchString(p.SHA256) && p.Size > 0
 }
 
 func (p serviceProgram) archive(dir string) string { return filepath.Join(dir, p.SHA256+".tar.gz") }
@@ -126,11 +127,12 @@ func registerServiceProgram(ctx context.Context, root, release, archive, digest 
 	if err != nil {
 		return err
 	}
-	composition, err := serviceReleaseComposition(release)
+	manifest, err := delivery.Read(release)
 	if err != nil {
 		return err
 	}
-	p := serviceProgram{Release: filepath.Base(release), SHA256: digest, Size: info.Size(), Composition: &composition}
+	composition := manifest.Identity()
+	p := serviceProgram{Profile: manifest.Profile, Release: filepath.Base(release), SHA256: digest, Size: info.Size(), Composition: &composition}
 	store := filepath.Join(root, "programs")
 	if err := copyServiceProgram(ctx, archive, store, p); err != nil {
 		return err
@@ -167,12 +169,12 @@ func installedServiceProgram(root, release string) (serviceProgram, error) {
 	if err != nil {
 		return p, err
 	}
-	actual, err := serviceReleaseComposition(filepath.Join(root, "releases", release))
+	actual, err := delivery.Read(filepath.Join(root, "releases", release))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return p, err
 	}
 	if err == nil {
-		if err := requireSameServiceComposition(recorded, actual); err != nil {
+		if err := requireSameServiceDelivery(delivery.Manifest{Profile: recordedServiceProfile(p.Profile), Composition: &recorded}, actual); err != nil {
 			return p, err
 		}
 	}
@@ -358,7 +360,7 @@ func checkServiceBackupPrograms(ctx context.Context, dir string, b serviceBackup
 	}
 	seen := map[string]bool{}
 	for _, p := range b.Programs {
-		if !p.valid() || seen[p.Release] {
+		if !p.valid() || recordedServiceProfile(p.Profile) != recordedServiceProfile(b.Registration.Profile) || seen[p.Release] {
 			return errors.New("invalid or duplicate program reference")
 		}
 		if _, err := recordedServiceComposition(p.Composition); err != nil {
@@ -400,11 +402,11 @@ func restoreServicePrograms(ctx context.Context, dir string, b serviceBackup, st
 		if err != nil {
 			return err
 		}
-		actual, err := serviceReleaseComposition(release)
+		actual, err := delivery.Read(release)
 		if err != nil {
 			return err
 		}
-		if err := requireSameServiceComposition(recorded, actual); err != nil {
+		if err := requireSameServiceDelivery(delivery.Manifest{Profile: recordedServiceProfile(p.Profile), Composition: &recorded}, actual); err != nil {
 			return err
 		}
 		if !strings.HasPrefix(p.Release, id+"-") {

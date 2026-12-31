@@ -7,7 +7,7 @@ on:
       profile:
         description: Development snapshot profile (Linux full remains blocked until its TLS runtime is bundled)
         type: choice
-        options: [core, standard, full]
+        options: [core, standard, opencsg, full]
         default: standard
 
 permissions:

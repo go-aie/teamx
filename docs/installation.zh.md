@@ -4,7 +4,7 @@
 
 自行部署只需运行一次安装脚本。脚本下载完整的 standard 包并安装常驻服务，无需另装 Go 或 Node，也不要求提前配置模型或 export Key。安装完成后统一使用 `teamx` 管理，模型在网页设置。
 
-安装前准备模型服务的地址、模型 ID 和 API Key。发行矩阵默认基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；Linux amd64 standard 的可选 SRT 组合另有 Ubuntu 22.04／glibc 2.35 的固定依赖合同与实机证据，范围见 [SRT 执行](#linux-amd64-的可选-srt-执行)。Linux 常驻安装需要 systemd；支持的架构及具体依赖见[下载与校验](#下载与校验)。
+安装前准备模型服务的地址、模型 ID 和 API Key。发行矩阵默认基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；Linux amd64 standard 和 opencsg 的可选 SRT 组合另有 Ubuntu 22.04／glibc 2.35 的固定依赖合同与实机证据，范围见 [SRT 执行](#linux-amd64-的可选-srt-执行)。Linux 常驻安装需要 systemd；支持的架构及具体依赖见[下载与校验](#下载与校验)。
 
 | 你要做什么 | 阅读位置 |
 | --- | --- |
@@ -108,7 +108,7 @@ backend = "claude"
 
 ## 下载与校验
 
-无法访问 GitHub 时，可以让维护者提供与你的系统和架构匹配的 `*-standard-offline.zip`。解压 ZIP，在其中的目录打开终端，执行：
+无法访问 GitHub 时，可以让维护者提供与你的系统和架构匹配的 `*-standard-offline.zip` 或 `*-opencsg-offline.zip`。解压 ZIP，在其中的目录打开终端，执行：
 
 ```sh
 bash ./install-offline.sh
@@ -120,13 +120,14 @@ bash ./install-offline.sh
 
 | 包 | 包含内容与选择建议 |
 | --- | --- |
-| `standard`（安装脚本使用） | 默认保留 GitLab、飞书、Scion，以及 Node／DSH、模板和所需平台 CLI；Git Workspace 仍需自行安装 Git |
+| `standard`（联网新装默认） | GitLab、飞书、Node／DSH、模板及所需平台 CLI。Git Workspace 仍需自行安装 Git |
+| `opencsg`（开发快照） | 在 standard 基础上增加 Scion、scn 和 OpenCSG Auto 档位选择。使用对应快照的安装器和离线归档 |
 | `core` | 默认只提供无平台的基础协作、Node／DSH 和模板；不带平台业务、专属资源、helper 或平台 CLI，不用于常驻安装脚本 |
-| `full` | 默认在 standard 基础上增加完整 Git 和 Gmail（仅个人部署）；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
+| `full` | 默认在 opencsg 基础上增加完整 Git 和 Gmail（仅个人部署）；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
 
-表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，已有 standard 的安装与同组合升级不受影响。
+表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，常规升级须保持包型和组合 ID。旧 standard 含 Scion，无法直接升级到新 standard 或 opencsg，请保留旧程序与数据，等待定向迁移支持。
 
-模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
+模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。opencsg／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
 归档有 `darwin-arm64`（Apple Silicon Mac）、`darwin-amd64`（Intel Mac）、`linux-amd64` 和 `linux-arm64` 四个构建目标。基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；常驻部署首期验收目标为 macOS arm64、Linux amd64 standard，其他目标的局部验证不扩大此声明。不支持 Windows 或 Alpine/musl。
 
@@ -157,7 +158,7 @@ bash ./install.sh --archive /absolute/teamx-standard.tar.gz
 
 ### Linux amd64 的可选 SRT 执行
 
-Linux amd64 standard 包另含固定 SRT `0.0.83` 及完整 npm 依赖，复用包内 Node。默认安装继续使用原生 DSH；个人安装不需要 SRT 辅助程序或 namespace 权限。
+Linux amd64 的 standard 和 opencsg 包另含固定 SRT `0.0.83` 及完整 npm 依赖，复用包内 Node。默认安装继续使用原生 DSH；个人安装不需要 SRT 辅助程序或 namespace 权限。
 
 显式选择 SRT 时，交付合同包含 **Ubuntu 22.04 amd64／glibc 2.35** 和 **Ubuntu 24.04 amd64／glibc 2.39** 两组宿主依赖。安装器按实际系统选择对应工具，不将新版 Ubuntu 的程序直接用于旧版系统；实际执行与多用户支持仍按下文验收边界判断。宿主须预先准备对应的固定系统包及其依赖；安装器不安装系统软件，也不接受未登记版本或同名替代程序：
 
@@ -341,7 +342,7 @@ teamx service uninstall
 teamx service upgrade
 ```
 
-Linux 命令前加 sudo，macOS 不加 sudo。升级先查询 GitHub 最新正式稳定 Release，固定目标 tag，再下载对应本机 standard 包和同一 tag 的摘要。显示当前与目标版本，校验完成后停服、创建一致备份、切换版本并检查启动。已是目标稳定版本时不下载应用包、不停服；目标比当前稳定版本更旧时拒绝联网降级。下载、校验和备份路径检查失败时尚未停服。
+Linux 命令前加 sudo，macOS 不加 sudo。升级先查询 GitHub 最新正式稳定 Release，固定目标 tag，再按当前包型和本机平台选择归档并核对同一 tag 的摘要。正式发行暂不提供 opencsg。若无匹配资产，请用 `teamx service upgrade --archive FILE` 指定同包型、同组合的离线归档。显示当前与目标版本，校验完成后停服、创建一致备份、切换版本并检查启动。已是目标稳定版本时不下载应用包、不停服；目标比当前稳定版本更旧时拒绝联网降级。下载、校验和备份路径检查失败时尚未停服。
 
 升级会先检查监听地址：属于当前安装的旧服务会自动停止，再启动新版；被其他程序或另一 TeamX 实例占用时，直接提示冲突，保留原服务。认证或安装身份不匹配会及时报错，暂时无法连接等情况才继续等待。若切换后启动失败，保留新版本和备份，先按提示排查端口、状态和日志，再决定继续启动或恢复备份。
 

@@ -10,8 +10,8 @@ import { preparedDependencies } from './package-cache.mjs';
 
 const source = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('SRT is limited to Linux amd64 standard and shares the exact execution lock', () => {
-  assert.equal(includesSRT('linux-amd64', 'standard'), true);
+test('SRT is limited to Linux amd64 service profiles and shares the exact execution lock', () => {
+  for (const profile of ['standard', 'opencsg']) assert.equal(includesSRT('linux-amd64', profile), true);
   for (const [target, profile] of [['linux-arm64', 'standard'], ['darwin-arm64', 'standard'], ['linux-amd64', 'core'], ['linux-amd64', 'full']])
     assert.equal(includesSRT(target, profile), false);
   assert.equal(checkSRTLock(source).version, '0.0.83');
@@ -38,7 +38,7 @@ test('SRT dependency cache builds and reuses its contract before public asset as
   const cache = p.join(directory, 'cache'), buildHome = p.join(directory, 'build-home');
   fs.mkdirSync(buildHome);
   let builds = 0;
-  const identity = { target: 'linux-amd64', profile: 'standard', test: 'SRT assembly before public assets' };
+  const identity = { target: 'linux-amd64', profile: 'opencsg', test: 'SRT assembly before public assets' };
   const prepare = name => {
     const bundle = p.join(directory, name);
     return preparedDependencies({ cache, identity, destination: bundle,
@@ -51,10 +51,10 @@ test('SRT dependency cache builds and reuses its contract before public asset as
         fs.writeFileSync(node, '#!/bin/sh\nset -eu\ncase "$1" in\n */npm-cli.js) test "$2" = ci;;\n *) exit 2;;\nesac\nmkdir -p node_modules\nprintf synthetic > node_modules/fixture\nprintf "npm-ci\\n" >> "$HOME/npm-invocations"\n', { mode: 0o755 });
         assert.equal(fs.existsSync(p.join(bundle, 'share')), false);
         assert.equal(fs.existsSync(p.join(bundle, 'THIRD_PARTY_NOTICES')), false);
-        return { srt: assembleSRT({ root: source, bundle, target: 'linux-amd64', profile: 'standard', cache, buildHome, offline: true }) };
+        return { srt: assembleSRT({ root: source, bundle, target: 'linux-amd64', profile: identity.profile, cache, buildHome, offline: true }) };
       },
       validate: (bundle, metadata) => {
-        assert.deepEqual(json(p.join(bundle, metadata.srt.contract)), checkSRTLock(source));
+        assert.deepEqual(json(p.join(bundle, metadata.srt.contract)), { ...checkSRTLock(source), profile: identity.profile });
         assert.equal(metadata.srt.runtime_sha256, hash(JSON.stringify(inventory(p.join(bundle, 'runtime/srt')))));
         assert.ok(json(p.join(bundle, 'THIRD_PARTY_NOTICES/srt-dependencies.json')).packages.length > 0);
       }
@@ -81,6 +81,10 @@ test('archive rejects missing, mismatched or modified SRT resources before launc
   assert.throws(() => checkSRTArchive(bundle, manifest), /Missing SRT/);
   manifest.execution_runtimes = { srt: { version: lock.version, npm_lock_sha256: lock.npm_lock_sha256,
     contract: 'share/teamx/srt-runtime.json', default_execution: 'native', runtime_sha256: hash(JSON.stringify(inventory(runtime))) } };
+  assert.throws(() => checkSRTArchive(bundle, { ...manifest, profile: 'opencsg' }), /contract differs/);
+  writeJSON(p.join(bundle, 'share/teamx/srt-runtime.json'), { ...lock, additional_hosts: [] });
+  assert.throws(() => checkSRTArchive(bundle, manifest), /host baseline/);
+  writeJSON(p.join(bundle, 'share/teamx/srt-runtime.json'), lock);
   fs.writeFileSync(p.join(runtime, 'extra'), 'unreviewed');
   assert.throws(() => checkSRTArchive(bundle, manifest), /digest mismatch/);
   fs.rmSync(p.join(runtime, 'extra'));

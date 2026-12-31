@@ -204,7 +204,7 @@ python3 build/resource_matrix.py --output .local/acceptance/teamx-resource-matri
 
 自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；只有当前产品默认组合保留原名。`legacy-full/v1` 仍允许原三平台且无附加扩展的历史组合归档，其他旧资源配方仅支持 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
 
-standard 使用包内 `install.sh --archive FILE` 或原 `service install`；已有同组合安装用 `service upgrade --archive FILE`，自定义组合不使用默认在线渠道。core 只验包、隔离 init／启动及宿主依赖，不增加常驻服务安装范围。离线 ZIP 保留同一组合名和原归档字节。
+standard 和 opencsg 使用包内 `install.sh --archive FILE` 或原 `service install`；已有同组合安装用 `service upgrade --archive FILE`，自定义组合不使用默认在线渠道。core 只验包、隔离 init／启动及宿主依赖，不增加常驻服务安装范围。离线 ZIP 保留同一组合名和原归档字节。
 
 macOS 原生联合验收会创建独立目录、端口及临时 launchd 标签，并在结束后停止这些任务：
 
@@ -216,7 +216,7 @@ python3 build/delivery_matrix.py --output .local/acceptance/teamx-delivery-matri
 
 分别验证各选择的归档、standard 安装与停止、浏览器页面、同组合升级及备份恢复。其他原生目标、签名及正式发布仍需独立验证。
 
-Linux 服务采用前优先补实际部署组合的关键差异，复用已验证的八组合选择逻辑。两份同组合 standard 归档均须先在原生 Linux 完整 smoke；再通过独立 systemd 环境验证 SRT、升级和恢复：
+Linux 服务采用前优先补实际部署组合的关键差异，复用已验证的八组合选择逻辑。两份同包型、同组合的 standard 或 opencsg 归档均须先在原生 Linux 完整 smoke；再通过独立 systemd 环境验证 SRT、升级和恢复：
 
 ```sh
 go build -o /PRIVATE/tools/srt-installed-probe ./testdata/linux-delivery
@@ -228,7 +228,7 @@ sudo python3 build/linux_delivery_matrix.py \
   --image EXISTING_SYSTEMD_IMAGE
 ```
 
-使用独立的 systemd 容器、受保护的源码快照和普通服务账号，不挂载日常 Home，不操作宿主的 `teamx.service`。Linux 重点检查实际部署组合及必要的拒绝场景。无模型 ACP 探针只证明服务与协议可用。
+使用独立的 systemd 容器、受保护的源码快照和普通服务账号，不挂载日常 Home，不操作宿主的 `teamx.service`。Linux 重点检查实际部署组合及必要的拒绝场景。探针在容器内用回环模拟网关对普通模型执行两轮。opencsg 产品另验 Auto 插件的私有文件、依赖加载、档位和跨轮标识。探针使用同一源码和安装包内的 DSH，未调用真实模型。容器镜像须包含 `libatomic1`，用于运行包内 Node 26。
 
 
 ## 产品默认值与交付

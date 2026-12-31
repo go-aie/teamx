@@ -16,16 +16,40 @@ func serviceReleaseComposition(release string) (delivery.Composition, error) {
 	}
 	return m.Identity(), nil
 }
-func serviceCurrentComposition(root string) (delivery.Composition, error) {
+func serviceCurrentManifest(root string) (delivery.Manifest, error) {
 	release, err := filepath.EvalSymlinks(filepath.Join(root, "current"))
 	if err != nil {
-		return delivery.Composition{}, err
+		return delivery.Manifest{}, err
 	}
 	if filepath.Dir(release) != filepath.Join(root, "releases") {
-		return delivery.Composition{}, errors.New("current release escapes installation")
+		return delivery.Manifest{}, errors.New("current release escapes installation")
 	}
-	return serviceReleaseComposition(release)
+	return delivery.Read(release)
 }
+
+func serviceCurrentComposition(root string) (delivery.Composition, error) {
+	m, err := serviceCurrentManifest(root)
+	return m.Identity(), err
+}
+
+// Before profiles were recorded only standard could be installed.
+func recordedServiceProfile(profile string) string {
+	if profile == "" {
+		return "standard"
+	}
+	return profile
+}
+
+func requireSameServiceDelivery(a, b delivery.Manifest) error {
+	if err := requireSameServiceComposition(a.Identity(), b.Identity()); err != nil {
+		return err
+	}
+	if !delivery.ServiceProfile(a.Profile) || a.Profile != b.Profile {
+		return errors.New("cross-profile replacement is not supported; use an exact offline archive with the installed profile and composition")
+	}
+	return nil
+}
+
 func recordedServiceComposition(c *delivery.Composition) (delivery.Composition, error) {
 	if c == nil {
 		return delivery.DefaultComposition(), nil
@@ -48,11 +72,11 @@ func requireSameServiceComposition(a, b delivery.Composition) error {
 // Both publication and selection check the boundary. This rejects before
 // backup/stop, and repeats before the final switch under maintenance locks.
 func checkServiceReplacement(root, next string) error {
-	saved, registered, err := serviceRecordedComposition(root)
+	saved, registered, err := serviceRecordedDelivery(root)
 	if err != nil {
 		return err
 	}
-	current, err := serviceCurrentComposition(root)
+	current, err := serviceCurrentManifest(root)
 	if errors.Is(err, os.ErrNotExist) {
 		// A lost current target must not erase the recorded upgrade boundary.
 		if _, statErr := os.Stat(filepath.Join(root, "current")); errors.Is(statErr, os.ErrNotExist) {
@@ -67,44 +91,42 @@ func checkServiceReplacement(root, next string) error {
 		return err
 	}
 	if registered {
-		if err := requireSameServiceComposition(saved, current); err != nil {
+		if err := requireSameServiceDelivery(saved, current); err != nil {
 			return err
 		}
 	}
-	target, err := serviceReleaseComposition(next)
+	target, err := delivery.Read(next)
 	if err != nil {
 		return err
 	}
-	return requireSameServiceComposition(current, target)
+	return requireSameServiceDelivery(current, target)
 }
 
-func serviceRecordedComposition(root string) (delivery.Composition, bool, error) {
+func serviceRecordedDelivery(root string) (delivery.Manifest, bool, error) {
+	var record delivery.Manifest
 	raw, err := os.ReadFile(filepath.Join(root, "service.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return delivery.Composition{}, false, nil
+		return record, false, nil
 	}
 	if err != nil {
-		return delivery.Composition{}, false, err
+		return record, false, err
 	}
-	var record struct {
+	var fields struct {
+		Profile     string                `json:"profile"`
 		Composition *delivery.Composition `json:"composition"`
 	}
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return delivery.Composition{}, true, err
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return record, true, err
 	}
-	c, err := recordedServiceComposition(record.Composition)
-	return c, true, err
+	record.Profile, record.Composition = recordedServiceProfile(fields.Profile), fields.Composition
+	return record, true, record.Identity().Validate()
 }
 
 // Run before creating Home or opening business state on managed startup.
-func checkManagedComposition(layout serverLayout) error {
-	saved, registered, err := serviceRecordedComposition(layout.Root)
+func checkManagedComposition(root string, selected delivery.Manifest) error {
+	saved, registered, err := serviceRecordedDelivery(root)
 	if err != nil || !registered {
 		return err
 	}
-	selected, err := serviceReleaseComposition(layout.Release)
-	if err != nil {
-		return err
-	}
-	return requireSameServiceComposition(saved, selected)
+	return requireSameServiceDelivery(saved, selected)
 }

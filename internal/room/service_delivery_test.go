@@ -50,8 +50,11 @@ func deliveryTestManifest(t *testing.T, root string) map[string]any {
 }
 func deliveryTestRelease(t *testing.T, selected []string, profile, version string) string {
 	t.Helper()
+	return deliveryReleaseWithComposition(t, deliveryTestComposition(selected), profile, version)
+}
+func deliveryReleaseWithComposition(t *testing.T, c delivery.Composition, profile, version string) string {
+	t.Helper()
 	root := serviceTestRelease(t, version)
-	c := deliveryTestComposition(selected)
 	plan, err := delivery.Resolve(profile, &c)
 	if err != nil {
 		t.Fatal(err)
@@ -189,8 +192,36 @@ func TestServiceDeliveryArchiveMatrixAndUpgradeBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceDeliverySameCompositionCannotSwitchProfile(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := delivery.ProductComposition("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"standard", "opencsg"} {
+		archive, sum := serviceTestArchive(t, deliveryReleaseWithComposition(t, c, profile, "v1.2.3"))
+		release, err := publishServiceArchive(root, archive, sum)
+		if profile == "opencsg" {
+			if err == nil || !strings.Contains(err.Error(), "cross-profile") {
+				t.Fatal("custom cross-profile replacement admitted", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = selectServiceRelease(root, release); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestServiceDeliveryRejectsWrongContractAndSupply(t *testing.T) {
-	for _, fault := range []string{"missing-cli", "missing-helper", "extra-cli", "extra-helper", "missing-dep", "extra-dep", "delivery-schema", "composition-schema", "composition-id", "default", "contract", "build-schema", "record", "helper-plan"} {
+	for _, fault := range []string{"missing-cli", "missing-helper", "extra-cli", "extra-helper", "missing-dep", "extra-dep", "srt-inventory", "delivery-schema", "composition-schema", "composition-id", "default", "contract", "build-schema", "record", "helper-plan"} {
 		t.Run(fault, func(t *testing.T) {
 			root := deliveryTestRelease(t, []string{"scion"}, "standard", "v1.0.0")
 			m := deliveryTestManifest(t, root)
@@ -207,6 +238,9 @@ func TestServiceDeliveryRejectsWrongContractAndSupply(t *testing.T) {
 				delete(m["dependencies"].(map[string]any), "scn")
 			case "extra-dep":
 				m["dependencies"].(map[string]any)["glab"] = map[string]any{}
+			case "srt-inventory":
+				serviceTestFile(t, filepath.Join(root, "runtime/srt/package-lock.json"), "altered", 0644)
+				m["execution_runtimes"] = map[string]any{"srt": map[string]any{"runtime_sha256": strings.Repeat("0", 64)}}
 			case "delivery-schema":
 				m["delivery"].(map[string]any)["schema_version"] = 2
 			case "composition-schema":
@@ -350,7 +384,7 @@ func TestServiceDeliveryRestoreAndOnlineRejectBeforeMutation(t *testing.T) {
 func TestServiceDeliveryRealArchive(t *testing.T) {
 	archive := os.Getenv("TEAMX_DELIVERY_ARCHIVE")
 	if archive == "" {
-		t.Skip("set TEAMX_DELIVERY_ARCHIVE to an isolated native standard archive")
+		t.Skip("set TEAMX_DELIVERY_ARCHIVE to an isolated native service archive")
 	}
 	f, err := os.Open(archive)
 	if err != nil {
