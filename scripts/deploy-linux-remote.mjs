@@ -79,7 +79,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
   const source = p.join(job, 'source'), dist = p.join(job, 'dist');
   try {
     timing.step('checkout committed source', () => checkoutDeploymentSource(source, p.join(job, 'source.bundle'), commit));
-    const { serviceProfiles, productComposition, packageName, validateComposition } =
+    const { serviceProfiles, historicalComposition, productComposition, packageName, validateComposition } =
       await import(pathToFileURL(p.join(source, 'scripts/package-profiles.mjs')));
     const installed = () => {
       const file = p.join(c.server_root, 'service.json');
@@ -101,10 +101,11 @@ export async function deployRemote(request, runtime = { platform: process.platfo
     receipt.profile = profile;
     receipt.composition_id = composition.id;
     const matches = !previous || (previous.profile === profile && previous.composition?.id === composition.id);
+    const historical = previous?.profile === 'standard' && previous.composition?.id === historicalComposition().id;
     if (!matches && !(request.build_only && request.profile !== undefined)) {
-      if (!previous.composition || previous.composition.resource_variant === 'legacy-full/v1')
-        throw Error('Historical standard requires explicit migration. Select --profile standard or --profile opencsg with --build-only to prepare the archive. The service was not changed.');
-      throw Error('Installed profile or composition differs. Use an exact offline archive for this installation.');
+      if ((historical || !previous.composition) && request.profile === undefined)
+        throw Error('Historical standard requires explicit migration. Select --profile standard or --profile opencsg. The service was not changed.');
+      check(historical, 'Installed profile or composition differs. Use an exact offline archive for this installation.');
     }
     const smoke = deploymentSmoke(source, matches ? previous?.source?.commit : undefined, request.full_smoke);
     receipt.requested_smoke=smoke;save();
@@ -217,6 +218,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       else fs.mkdirSync(c.backup_root, { recursive: true, mode: 0o700 });
       receipt.backup = p.join(c.backup_root, 'before-' + p.basename(job));
       installArgs.push('--upgrade', '--backup-dir', receipt.backup);
+      if (request.profile !== undefined) installArgs.push('--profile', request.profile);
     } else {
       installArgs.push('--home', c.home, '--user', c.service_user, '--execution', c.execution);
       if (c.deployment_config) installArgs.push('--deployment-config', c.deployment_config);
@@ -259,7 +261,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
     // A separate systemd service owns cleanup and its receipt. Deployment
     // completion and SSH lifetime no longer include backup verification/GC.
     try {
-      receipt.retention = timing.step('queue release and backup retention', () => scheduleRetention(request, receipt.backup, env, runtime.uid));
+      receipt.retention = timing.step('queue release and backup retention', () => scheduleRetention(request, historical ? undefined : receipt.backup, env, runtime.uid));
     } catch (error) {
       receipt.retention = { status: 'failed', error: error.message, receipt: p.join(job, 'retention.json') };
       console.error(`Deployment succeeded; retention could not be queued: ${error.message}. Service remains on the deployed version.`);

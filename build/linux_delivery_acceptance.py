@@ -28,11 +28,48 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def migration_space(home, release, account, profile):
+    """Seed a suspended Space while the isolated source service is stopped."""
+    users, spaces = read(home / 'users.json'), read(home / 'spaces.json')
+    assert not users['users'] and not spaces['spaces']
+    owner, sid = 'owner_' + '1' * 32, '2' * 32
+    root = home / 'spaces' / sid
+    for directory in (home / 'spaces', root, root / 'data', root / 'teams'):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        os.chown(directory, account.pw_uid, account.pw_gid)
+    record = dict(id=sid, owner_user_id=owner, name='Offline migration', version=1, status='active',
+                  roots=dict(home=str(root), data=str(root / 'data'), teams=str(root / 'teams')))
+    users['source'] = ['opencsg', 'https://iam.opencsg.com']
+    users['users'] = [dict(id=owner, auth_version=1, status='active', default_space=record,
+                           external_identity=dict(provider=users['source'][0], authority=users['source'][1],
+                                                  subject='offline-delivery-only'))]
+    spaces['spaces'] = [dict(record, status='suspended', version=2)]
+    files = {home / 'users.json': json.dumps(users), home / 'spaces.json': json.dumps(spaces),
+             root / 'config.toml': f"""[server]
+data_dir = './data'
+teams_dir = './teams'
+[models]
+schema_version = 1
+version = 1
+[runtime.dsh]
+binary_path = '{release}/bin/dsh'
+"""}
+    if profile == 'opencsg':
+        # Synthetic unverified CLI profile, no login or external platform calls.
+        files[root / 'data/platform-connections.json'] = Path('/source/testdata/linux-delivery/scion.json').read_text()
+    for path, content in files.items():
+        path.write_text(content)
+        path.chmod(0o600)
+        os.chown(path, account.pw_uid, account.pw_gid)
+    return {path: digest(path) for path in files}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', required=True, type=Path)
     parser.add_argument('--other', type=Path, help='cross-composition refusal on representative installations')
     parser.add_argument('--next', type=Path)
+    parser.add_argument('--migrate-profile', choices=('standard', 'opencsg'))
     parser.add_argument('--srt', action='store_true', help='multi-user SRT instead of personal native')
     parser.add_argument('--srt-probe', type=Path, help='explicit compiled installed DSH/ACP probe')
     parser.add_argument('--restore', action='store_true')
@@ -150,11 +187,11 @@ allowed_subjects = ['offline-delivery-only']
         report['systemd'] = props
         report['checks'].append('original installer; authenticated status; physical binary and ordinary UID')
 
-        def probe_execution(name):
+        def probe_execution(name, expected, retained=None):
             if not args.srt_probe:
                 return
             assert args.srt and any(args.srt_probe.is_relative_to(p) for p in ('/gate', '/probe'))
-            physical = cli.resolve().parent.parent
+            physical = retained or cli.resolve().parent.parent
             descriptor = home / 'execution' / (physical.name + '.json')
             target = evidence / name
             # Apply the same kernel constraints as the installed systemd unit.
@@ -163,10 +200,10 @@ allowed_subjects = ['offline-delivery-only']
                        '--ambient-caps=-all', args.srt_probe, descriptor, physical, target])
             probe = read(target / 'report.json')
             assert probe['status'] == 'passed' and probe['uid'] == account.pw_uid
-            routed = 'github.com/go-aie/teamx/builtin/modelrouting/opencsg' in manifest['composition']['entries']
-            assert probe['profile'] == report['profile'] and probe['mock_auto'] == routed
+            routed = 'github.com/go-aie/teamx/builtin/modelrouting/opencsg' in expected['composition']['entries']
+            assert probe['profile'] == expected['profile'] and probe['mock_auto'] == routed
             assert probe['model_turns'] == (4 if routed else 2) and probe['real_model'] is False
-            if 'scn' in manifest['dependencies']:
+            if 'scn' in expected['dependencies']:
                 version = run(name + '-scion', ['runuser', '-u', 'teamx', '--', 'env',
                     'PATH=' + str(physical / 'bin') + ':' + str(physical / 'runtime/node/bin'),
                     physical / 'bin/teamx-scion', '--version'])
@@ -175,7 +212,7 @@ allowed_subjects = ['offline-delivery-only']
 
         if args.srt_probe:
             os.chown(evidence, account.pw_uid, account.pw_gid)
-            probe_execution('srt-initial')
+            probe_execution('srt-initial', manifest)
         if not args.runtime_only:
             # The same installed binary gets an independent offline ACP context to
             # expose ready UI resources and actual member-bound Skills. It never
@@ -190,7 +227,7 @@ allowed_subjects = ['offline-delivery-only']
                 '/source/build/installed_resources.py', '--release', release, '--output', resource_output])
             report['installed_guidance'] = read(resource_output / 'installed-resources.json')
             report['checks'].append('installed HTTP bytes match SDK; omitted resources 404; effective offline Skills')
-        if args.other:
+        if args.other and not args.migrate_profile:
             report['other_archive_sha256'] = digest(args.other)
             before, current = inventory(), os.readlink(root / 'current')
             refused = service('cross-composition-refusal', 'upgrade', '--archive', args.other,
@@ -206,22 +243,87 @@ allowed_subjects = ['offline-delivery-only']
             service('backup', 'backup', '--backup-dir', '/var/lib/acceptance-backup')
             stopped = run('stopped-after-backup', ['systemctl', 'is-active', 'teamx.service'], ok=False)
             assert stopped.stdout.strip() == 'inactive'
+            if args.migrate_profile:
+                saved = migration_space(home, release, account, args.migrate_profile)
+                report['space_files'] = {str(path): value for path, value in saved.items()}
             service('start-after-backup', 'start')
             state('status-after-backup')
         if args.next:
-            service('same-composition-upgrade', 'upgrade', '--archive', args.next,
-                    '--backup-dir', '/var/lib/upgrade-backup')
+            if args.migrate_profile:
+                report['migration_target'] = args.migrate_profile
+                assert args.restore and args.srt
+                with tarfile.open(args.next, 'r:gz') as target:
+                    stem = args.next.name.removesuffix('.tar.gz')
+                    installer = evidence / 'target-install.sh'
+                    installer.write_bytes(target.extractfile(stem + '/install.sh').read())
+                    product = json.load(target.extractfile(stem + '/manifest.json'))
+                assert product['profile'] == args.migrate_profile
+                upgrade = ['bash', installer, '--upgrade', '--archive', args.next, '--server-root', root,
+                           '--backup-dir', '/var/lib/upgrade-backup']
+                before = inventory()
+                pid = ['systemctl', 'show', 'teamx.service', '-p', 'MainPID', '--value']
+                original_pid = run('before-implicit-pid', pid).stdout.strip()
+                rejected = run('implicit-migration', upgrade, ok=False)
+                assert rejected.returncode and 'cross-composition' in rejected.stderr
+                assert (root / 'current').resolve() == release and not Path('/var/lib/upgrade-backup').exists()
+                assert inventory() == before
+                assert run('after-implicit-pid', pid).stdout.strip() == original_pid
+                state('after-implicit-refusal')
+                if args.other:
+                    assert args.migrate_profile == 'opencsg'
+                    report['other_archive_sha256'] = digest(args.other)
+                    refused = run('scion-dependency', ['bash', installer, '--upgrade', '--archive', args.other,
+                                  '--profile', 'standard', '--server-root', root, '--backup-dir', '/var/lib/rejected-backup'], ok=False)
+                    assert refused.returncode and 'platform-connections.json' in refused.stderr, refused.stderr
+                    assert not Path('/var/lib/rejected-backup').exists()
+                    assert (root / 'current').resolve() == release and inventory() == before
+                    assert run('after-scion-pid', pid).stdout.strip() == original_pid
+                    state('after-scion-refusal')
+                    report['checks'].append('standard refused Scion in suspended Space before stop or backup')
+                run('migrate', [*upgrade, '--profile', args.migrate_profile])
+            else:
+                product = manifest
+                service('same-composition-upgrade', 'upgrade', '--archive', args.next,
+                        '--backup-dir', '/var/lib/upgrade-backup')
             assert (root / 'current').resolve() != release
             state('upgraded-status')
             assert (home / 'auth/admin-token').read_bytes() == token
             report['next_archive_sha256'] = digest(args.next)
             report['checks'].append('real second version upgrade; same installation and admin token')
             selected = read(root / 'current/manifest.json')
-            assert selected['profile'] == report['profile'] and selected['composition'] == report['composition']
+            assert selected['profile'] == product['profile'] and selected['composition'] == product['composition']
+            registered = read(root / 'service.json')
+            assert registered.get('profile', 'standard') == selected['profile'] and registered['composition'] == selected['composition']
             report['next_commit'] = selected['source']['commit']
             service('restart-upgraded', 'restart')
             state('restarted-status')
-            probe_execution('srt-upgraded')
+            probe_execution('srt-upgraded', selected)
+        if args.migrate_profile:
+            assert all(digest(path) == value for path, value in saved.items())
+            probe_execution('srt-retained', manifest, release)
+            service('backup-migrated', 'backup', '--backup-dir', '/var/lib/migrated-backup')
+            migrated = read(Path('/var/lib/migrated-backup/backup.json'))
+            assert migrated['current'] == (root / 'current').resolve().name
+            assert {p['release'] for p in migrated['programs']} == {release.name, migrated['current']}
+            service('restore-migrated', 'restore', '--from', '/var/lib/migrated-backup',
+                    '--backup-dir', '/var/lib/pre-migrated-restore')
+            state('after-migrated-restore')
+            assert all(digest(path) == value for path, value in saved.items())
+            rejected = service('unrelated-rollback', 'restore', '--rollback-migration', '--from',
+                               '/var/lib/acceptance-backup', '--backup-dir', '/var/lib/unrelated', ok=False)
+            assert rejected.returncode and not Path('/var/lib/unrelated').exists()
+            state('after-rollback-refusal')
+            service('rollback', 'restore', '--rollback-migration', '--from', '/var/lib/upgrade-backup',
+                    '--backup-dir', '/var/lib/pre-rollback')
+            assert (root / 'current').resolve() == release
+            assert read(root / 'service.json')['composition'] == manifest['composition']
+            assert (home / 'auth/admin-token').read_bytes() == token
+            state('after-rollback')
+            service('restart-original', 'restart')
+            state('restarted-original-status')
+            assert all(digest(path) == value for path, value in saved.items())
+            probe_execution('srt-rollback', manifest)
+            report['checks'].append('explicit migration, restart, migrated restore and bound rollback')
         if args.restore:
             service('restore', 'restore', '--from', '/var/lib/acceptance-backup',
                     '--backup-dir', '/var/lib/pre-restore-backup')

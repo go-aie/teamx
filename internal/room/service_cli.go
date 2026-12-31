@@ -66,6 +66,8 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	lines, follow := new(int), new(bool)
 	execution := new(string)
 	executionCompatibility := new(bool)
+	var profile string
+	var rollback bool
 	if action == "inspect" {
 		flags.BoolVar(executionCompatibility, "execution-compatibility", false, "按本程序检查 SRT 兼容性并列出不兼容引用；只读且包含暂停／归档空间")
 	}
@@ -87,12 +89,20 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		flags.StringVar(digest, "sha256", "", "归档 SHA-256；默认读取 FILE.sha256")
 	}
 	if action == "upgrade" {
+		flags.Func("profile", "离线归档的目标包型 standard 或 opencsg；从旧 standard 迁移时必填", func(value string) error {
+			if profile != "" || !delivery.ServiceProfile(value) {
+				return errors.New("请仅指定一次 standard 或 opencsg")
+			}
+			profile = value
+			return nil
+		})
 		flags.StringVar(version, "version", "", "正式版本 vX.Y.Z；省略或 latest 使用最新稳定版")
 	}
 	if action == "backup" || action == "upgrade" || action == "restore" {
 		flags.StringVar(backup, "backup-dir", "", "安装根和 home 外的新目录；升级默认自动生成")
 	}
 	if action == "restore" {
+		flags.BoolVar(&rollback, "rollback-migration", false, "仅回退本次定向迁移，须先隔离写入并核对未决操作")
 		flags.StringVar(source, "from", "", "同一实例、原路径的一致备份目录")
 	}
 	if action == "prune" {
@@ -140,6 +150,9 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	if action == "restore" && *source == "" {
 		return errors.New("恢复需要 --from DIR 和 --backup-dir DIR；使用 teamx service restore --help 查看示例")
 	}
+	if profile != "" && *archive == "" {
+		return errors.New("--profile 需要 --archive 指定已校验的离线包")
+	}
 	if *archive != "" && *version != "" || *digest != "" && *archive == "" {
 		return errors.New("--version 与 --archive 不能同时使用；--sha256 需要 --archive")
 	}
@@ -177,7 +190,9 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	// A long-running log reader must not block lifecycle/upgrade commands.
-	if action != "logs" {
+	// Target inspection is read-only and can run inside the parent upgrade's
+	// maintenance lock. The caller repeats it with the service stopped.
+	if action != "logs" && !*executionCompatibility {
 		lock, err := acquireServiceMaintenance(ctx, *root, action == "install" || action == "prune" || action == "upgrade" || action == "backup" || action == "restore", stderr)
 		if err != nil {
 			return fmt.Errorf("无法锁定安装根 %s；请核对 --server-root、部署账号及是否有其他维护命令运行。首次安装请运行官方 install.sh: %w", *root, err)
@@ -355,7 +370,24 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			if err != nil {
 				return err
 			}
-			return writeJSON(stdout, map[string]any{"registration": r, "execution_compatibility": inventory})
+			report := serviceCompatibilityReport{Registration: r, Inventory: inventory}
+			if historicalStandard(delivery.Manifest{Profile: recordedServiceProfile(r.Profile), Composition: r.Composition}) {
+				current, err := serviceCurrentManifest(r.Root)
+				if err != nil {
+					return err
+				}
+				if !historicalStandard(current) {
+					return errors.New("historical standard registration and current release differ")
+				}
+				if len(catalogs) == 0 {
+					return errors.New("target platform catalog unavailable")
+				}
+				report.Platforms, err = checkMigrationSpaces(r, catalogs[0])
+				if err != nil {
+					return err
+				}
+			}
+			return writeJSON(stdout, report)
 		}
 		// The bootstrap installer must not infer today's products from the
 		// historical composition.default flag.
@@ -437,6 +469,13 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	case "stop", "uninstall", "backup", "upgrade", "restore":
 		// Validate all input material before taking a working service down.
 		var next string
+		var migration *serviceMigration
+		checkTarget := func() error {
+			if migration != nil {
+				return migration.preflight(ctx)
+			}
+			return checkUpgradeExecution(ctx, r, next)
+		}
 		var applyNextExecution func() error
 		stopped, backedUp, selected := false, false, false
 		defer func() {
@@ -452,7 +491,12 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 			fmt.Fprintln(stderr, state+"。")
 			if backedUp {
-				fmt.Fprintf(stderr, "一致备份：%s\n恢复命令：%s\n", *backup, serviceRestoreCommand(r, *backup))
+				command := serviceRestoreCommand(r, *backup)
+				if migration != nil && selected {
+					command += " --rollback-migration"
+					fmt.Fprintln(stderr, "回退前请先隔离写入，核对未决操作；回退会另存当前状态。")
+				}
+				fmt.Fprintf(stderr, "一致备份：%s\n恢复命令：%s\n", *backup, command)
 			}
 			fmt.Fprintf(stderr, "查看状态：%s\n查看日志：%s\n", serviceDisplayCommand(r, "status"), serviceDisplayCommand(r, "logs"))
 			if stopped && !selected {
@@ -477,7 +521,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 		}
 		if action == "restore" {
-			if _, err := verifyServiceRestoreContext(ctx, *source, r); err != nil {
+			if _, err := verifyServiceRecovery(ctx, *source, r, rollback); err != nil {
 				return err
 			}
 		}
@@ -497,7 +541,18 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 					next, err = prepareServiceOnlineUpgrade(ctx, r, *version, stderr, officialServiceReleases())
 				} else {
 					fmt.Fprintln(stderr, "正在校验离线升级包…")
-					next, err = publishServiceArchive(*root, *archive, *digest)
+					next, err = publishServiceArchiveForProfile(*root, *archive, *digest, profile)
+					if err == nil && profile != "" && historicalStandard(delivery.Manifest{Profile: recordedServiceProfile(r.Profile), Composition: r.Composition}) {
+						name, err := serviceCurrentName(r.Root)
+						if err != nil {
+							return err
+						}
+						target, err := installedServiceProgram(r.Root, filepath.Base(next))
+						if err != nil {
+							return err
+						}
+						migration = &serviceMigration{Before: r, Source: name, Target: target}
+					}
 					if err == nil {
 						if current, linkErr := filepath.EvalSymlinks(filepath.Join(r.Root, "current")); linkErr == nil && current == next {
 							fmt.Fprintln(stderr, "已选用同一归档，无需升级；未停止服务。")
@@ -514,7 +569,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return nil
 			}
 			if err := serviceOperationStep(stderr, "准备执行环境（服务继续运行）", func() error {
-				if err := checkUpgradeExecution(ctx, r, next); err != nil {
+				if err := checkTarget(); err != nil {
 					return err
 				}
 				applyNextExecution, err = prepareServiceExecution(r, next)
@@ -591,7 +646,18 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				return err
 			}
 		}
-		if err := createServiceArchiveBackup(ctx, r, *backup, stderr); err != nil {
+		backupRegistration := r
+		if rollback {
+			// A crash can leave current on the target with the old registration.
+			// Snapshot the actual selected program and preserve the original
+			// on-disk registration in the data archive before recovering it.
+			m, err := loadServiceMigration(r)
+			if err != nil {
+				return err
+			}
+			backupRegistration = m.after()
+		}
+		if err := createServiceArchiveBackup(ctx, backupRegistration, *backup, stderr); err != nil {
 			return fmt.Errorf("service remains stopped; backup: %w", err)
 		}
 		backedUp = true
@@ -600,7 +666,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		}
 		if action == "restore" {
 			selected = true // Restore may partially replace data before returning an error.
-			if err := restoreServiceBackup(ctx, r, *source); err != nil {
+			if err := restoreServiceRecovery(ctx, r, *source, rollback); err != nil {
 				return fmt.Errorf("service remains stopped; restore: %w", err)
 			}
 		} else {
@@ -609,8 +675,17 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 
 			if err := serviceOperationStep(stderr, "配置执行环境并切换版本", func() error {
-				if err := checkUpgradeExecution(ctx, r, next); err != nil {
+				if err := checkTarget(); err != nil {
 					return err
+				}
+				if migration != nil {
+					if err := migration.selectTarget(ctx, *backup); err != nil {
+						name, linkErr := serviceCurrentName(r.Root)
+						selected = linkErr != nil || name != migration.Source
+						return err
+					}
+					selected = true
+					return applyNextExecution()
 				}
 				selected = true // Configuration and release switching can partially succeed.
 				if err := applyNextExecution(); err != nil {
@@ -622,6 +697,15 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 		}
 		selected = true
+		if migration != nil {
+			r = migration.after()
+		}
+		if rollback {
+			r, err = loadServiceRegistration(*root)
+			if err != nil {
+				return err
+			}
+		}
 		release()
 		release = nil
 		if err := checkServicePort(ctx, r, false); err != nil {
@@ -639,6 +723,20 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		if err != nil {
 			_ = manager("stop")
 			return fmt.Errorf("新版已选用，服务启动失败并已停止；备份保留在 %s: %w", *backup, err)
+		}
+		if migration != nil {
+			if err := checkMigrationSelection(r, migration.Target.Release); err != nil {
+				return err
+			}
+		}
+		if rollback {
+			m, err := loadServiceMigration(r)
+			if err != nil {
+				return err
+			}
+			if err := checkMigrationSelection(m.Before, m.Source); err != nil {
+				return err
+			}
 		}
 		if checkApplications != nil {
 			if err := serviceOperationStep(stderr, "核对服务应用保留", checkApplications); err != nil {

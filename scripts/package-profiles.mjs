@@ -110,6 +110,9 @@ export function productSelection(profile, policy = readDeliveryPolicy()) {
   return structuredClone(policy.product_defaults?.[profile] ??
     { platforms: policy.default_platforms, resource_variant: 'legacy-full/v1' });
 }
+export function historicalComposition() {
+  return productComposition('standard', { ...readDeliveryPolicy(), product_defaults: undefined });
+}
 export function productComposition(profile, policy = readDeliveryPolicy()) {
   const selected = productSelection(profile, policy);
   const entries = selected.platforms.map(name => 'github.com/go-aie/teamx/builtin/platforms/' + name);

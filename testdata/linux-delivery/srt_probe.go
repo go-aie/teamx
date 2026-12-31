@@ -134,13 +134,20 @@ func main() {
 	for _, path := range []string{workspace, state} {
 		must(os.Mkdir(path, 0700))
 	}
+	manifest, err := delivery.Read(release)
+	must(err)
+	version := dsh.ProbeVersion
+	// Exercise the actual historical runtime on both sides of a rollback.
+	if manifest.Profile == "standard" && manifest.Identity().ID == delivery.DefaultComposition().ID && manifest.Dependencies["dsh"].Version == "0.2.3-alpha.4" {
+		version = "0.2.3-alpha.4"
+	}
 	opts := dsh.Options{
 		Execution: factory.ForSpace("p5b4-user", "p5b4-space"),
 		ExecutionBinding: agent.ExecutionBinding{UserID: "p5b4-user", SpaceID: "p5b4-space", Generation: "generation",
 			MemberIdentity: agent.MemberIdentity{RoomIdentity: agent.RoomIdentity{RoomID: "probe-room", RoomInstance: "probe-instance"}, AgentID: "probe-agent", MembershipID: "probe-member"}},
 		BinaryPath: config.Node.Path,
 		BinaryArgs: []string{filepath.Join(release, "runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")},
-		Artifact:   dsh.Artifact{Source: "npm:@deepseek-ai/dsh", Version: dsh.ProbeVersion},
+		Artifact:   dsh.Artifact{Source: "npm:@deepseek-ai/dsh", Version: version},
 		Workspace:  workspace, StateDir: state,
 		Model:       dsh.ModelConfig{Protocol: "openai-completions", BaseURL: config.Endpoints[0] + "/v1", ModelID: "offline-fixture", APIKeyEnv: "P5B4_MODEL_KEY"},
 		Credential:  &dsh.Credential{Value: "synthetic-offline-only"},
@@ -149,11 +156,9 @@ func main() {
 	}
 	identity, err := dsh.InspectRuntime(ctx, opts)
 	must(err)
-	if identity.Version != dsh.ProbeVersion || identity.Execution == nil || identity.Execution.Kind != "srt" {
+	if identity.Version != version || identity.Execution == nil || identity.Execution.Kind != "srt" {
 		panic("installed DSH/SRT identity differs")
 	}
-	manifest, err := delivery.Read(release)
-	must(err)
 	checkModel(ctx, opts, false)
 	turns := 2
 	if manifest.Profile == "opencsg" && delivery.IsProductDefault(manifest.Profile, manifest.Identity()) {

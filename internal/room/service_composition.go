@@ -72,12 +72,20 @@ func requireSameServiceComposition(a, b delivery.Composition) error {
 // Both publication and selection check the boundary. This rejects before
 // backup/stop, and repeats before the final switch under maintenance locks.
 func checkServiceReplacement(root, next string) error {
+	return checkServiceUpgradeTarget(root, next, "")
+}
+
+func historicalStandard(m delivery.Manifest) bool {
+	return m.Profile == "standard" && m.Composition != nil && m.Composition.Validate() == nil && m.Composition.ID == delivery.DefaultComposition().ID
+}
+
+func checkServiceUpgradeTarget(root, next, profile string) error {
 	saved, registered, err := serviceRecordedDelivery(root)
 	if err != nil {
 		return err
 	}
 	current, err := serviceCurrentManifest(root)
-	if errors.Is(err, os.ErrNotExist) {
+	if profile == "" && errors.Is(err, os.ErrNotExist) {
 		// A lost current target must not erase the recorded upgrade boundary.
 		if _, statErr := os.Stat(filepath.Join(root, "current")); errors.Is(statErr, os.ErrNotExist) {
 			if registered {
@@ -98,6 +106,17 @@ func checkServiceReplacement(root, next string) error {
 	target, err := delivery.Read(next)
 	if err != nil {
 		return err
+	}
+	if profile != "" {
+		if !registered || !delivery.ServiceProfile(profile) || target.Profile != profile || !delivery.IsProductDefault(profile, target.Identity()) {
+			return errors.New("--profile requires a registered installation and the exact selected product archive")
+		}
+		if historicalStandard(saved) && historicalStandard(current) {
+			return nil
+		}
+	}
+	if historicalStandard(current) && delivery.IsProductDefault(target.Profile, target.Identity()) {
+		return errors.New("cross-composition replacement requires explicit migration: use the target install.sh --upgrade --archive FILE --profile standard or opencsg")
 	}
 	return requireSameServiceDelivery(current, target)
 }

@@ -226,21 +226,7 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 			return nil
 		}
 		read := func(name string, optional bool) (map[string]any, error) {
-			var value map[string]any
-			physical, err := filepath.EvalSymlinks(name)
-			if optional && errors.Is(err, os.ErrNotExist) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			if physical != name || !pathWithin(r.Home, physical) {
-				return nil, errors.New("execution metadata must be physical and inside Home")
-			}
-			if err := readSnapshot(name, &value, maxRoomsFileBytes); err != nil {
-				return nil, err
-			}
-			return value, nil
+			return readServiceExecutionMetadata(r.Home, name, optional)
 		}
 		scan := func(name string, optional bool) error {
 			v, err := read(name, optional)
@@ -442,36 +428,9 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 					}
 				}
 			}
-			paths, err := serviceMetadataPaths(dataRoot, prefix+"agents/*/rotation.json")
-			if err != nil {
-				return inventory, err
-			}
-			for _, name := range paths {
-				v, err := read(name, false)
-				if err != nil {
-					return inventory, err
-				}
-				if v["phase"] != "completed" {
-					if err := collect(v, name); err != nil {
-						return inventory, err
-					}
-				}
-			}
 		}
-		paths, err := serviceMetadataPaths(h.path, "model-operations/*.json")
-		if err != nil {
+		if err := collectPendingExecutionReferences(r.Home, h.path, dataRoot, collect); err != nil {
 			return inventory, err
-		}
-		for _, name := range paths {
-			v, err := read(name, false)
-			if err != nil {
-				return inventory, err
-			}
-			if v["status"] != "completed" && v["status"] != "cancelled" {
-				if err := collect(v, name); err != nil {
-					return inventory, err
-				}
-			}
 		}
 	}
 	if len(inventory.Descriptors) > 128 {
@@ -518,4 +477,48 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		return a.Object+a.RuntimeSHA256 < b.Object+b.RuntimeSHA256
 	})
 	return inventory, nil
+}
+
+func readServiceExecutionMetadata(root, name string, optional bool) (map[string]any, error) {
+	var value map[string]any
+	physical, err := filepath.EvalSymlinks(name)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if physical != name || !pathWithin(root, physical) {
+		return nil, errors.New("execution metadata must be physical and inside Home")
+	}
+	if err := readSnapshot(name, &value, maxRoomsFileBytes); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// Both compatibility inspection and retention must account for execution
+// identities that a pending operation can still publish.
+func collectPendingExecutionReferences(root, home, data string, collect func(any, string) error) error {
+	for _, pending := range []struct{ dir, pattern, field string }{
+		{data, "agents/*/rotation.json", "phase"}, {data, "rooms/*/agents/*/rotation.json", "phase"}, {home, "model-operations/*.json", "status"},
+	} {
+		paths, err := serviceMetadataPaths(pending.dir, pending.pattern)
+		if err != nil {
+			return err
+		}
+		for _, name := range paths {
+			v, err := readServiceExecutionMetadata(root, name, false)
+			if err != nil {
+				return err
+			}
+			if v[pending.field] == "completed" || pending.field == "status" && v["status"] == "cancelled" {
+				continue
+			}
+			if err := collect(v, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

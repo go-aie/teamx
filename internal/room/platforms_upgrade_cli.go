@@ -43,14 +43,6 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 	if resumed, err := resumePlatformUpgrade(store); resumed || err != nil {
 		return err
 	}
-	catalog := assembly.Types()
-	connections := make(map[string]connectionProvider)
-	for _, d := range assembly.Definitions() {
-		if d.Connection != nil {
-			c := d.Connection
-			connections[d.Type.Provider] = staticConnectionProvider(c)
-		}
-	}
 	candidates := map[string]json.RawMessage{}
 	capture := func(path string, value any, limit int64) error {
 		b, err := json.Marshal(value)
@@ -62,7 +54,30 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 		}
 		return err
 	}
-	m := registry.New(registry.Store{Path: filepath.Join(abs, "platform-connections.json"), Check: store.check, Save: capture}, func(name, provider, origin string) (string, string, error) {
+	m := offlinePlatformRegistry(assembly, registry.Store{Path: filepath.Join(abs, "platform-connections.json"), Check: store.check, Save: capture})
+	count, err := m.Upgrade()
+	if err != nil {
+		return err
+	}
+	if err := upgradePlatformModel(store, candidates); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "Platform configuration version %d; %d legacy platforms require login through the selected provider. Platform IDs and existing authorizations are preserved. Any upgraded snapshot has a private platform-connections.json.vN.bak backup beside it. Room platform references are converted without changing notification progress or tool authorization. platform-model-upgrade.json retains the private preimages and recovery status.\n", registry.ConfigurationVersion, count)
+	return err
+}
+
+// Offline readers need the selected schemas and validators without starting
+// account runtimes, executing platform tools or opening a writer.
+func offlinePlatformRegistry(assembly *platforms.Catalog, storage registry.Store) *registry.Manager {
+	catalog := assembly.Types()
+	connections := make(map[string]connectionProvider)
+	for _, d := range assembly.Definitions() {
+		if d.Connection != nil {
+			c := d.Connection
+			connections[d.Type.Provider] = staticConnectionProvider(c)
+		}
+	}
+	m := registry.New(storage, func(name, provider, origin string) (string, string, error) {
 		if connections[provider].Normalize == nil {
 			return "", "", registry.ErrRequest
 		}
@@ -88,13 +103,5 @@ func runPlatformsUpgradeWithCatalog(args []string, stdout, stderr io.Writer, ass
 		valid := connections[provider].ValidProfile
 		return valid != nil && valid(origin, p)
 	}, nil)
-	count, err := m.Upgrade()
-	if err != nil {
-		return err
-	}
-	if err := upgradePlatformModel(store, candidates); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "Platform configuration version %d; %d legacy platforms require login through the selected provider. Platform IDs and existing authorizations are preserved. Any upgraded snapshot has a private platform-connections.json.vN.bak backup beside it. Room platform references are converted without changing notification progress or tool authorization. platform-model-upgrade.json retains the private preimages and recovery status.\n", registry.ConfigurationVersion, count)
-	return err
+	return m
 }

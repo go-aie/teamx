@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +22,10 @@ import (
 // including archived Spaces. Unused descriptors and user workspace files are
 // not roots: retaining every descriptor would retain every release forever.
 func serviceRequiredReleases(r serviceRegistration) ([]string, error) {
+	return inspectServiceReleases(r, nil)
+}
+
+func inspectServiceReleases(r serviceRegistration, inspect func(home, data string, space SpaceRecord) error) ([]string, error) {
 	releases := filepath.Join(r.Root, "releases")
 	required := map[string]bool{}
 	add := func(path, base string) error {
@@ -88,6 +93,7 @@ func serviceRequiredReleases(r serviceRegistration) ([]string, error) {
 		return collect(value, base)
 	}
 	homes := []string{r.Home}
+	spaces := map[string]SpaceRecord{}
 	var directory spaceDirectory
 	identityPath := filepath.Join(r.Home, "spaces.json")
 	if err := readIdentitySnapshotForUID(identityPath, &directory, uint32(r.UID)); err == nil {
@@ -100,6 +106,10 @@ func serviceRequiredReleases(r serviceRegistration) ([]string, error) {
 					return nil, errors.New("external Space roots require a separate backup and retention recipe")
 				}
 			}
+			if _, duplicate := spaces[space.Roots.Home]; duplicate {
+				return nil, fmt.Errorf("duplicate Space home: %s", space.Roots.Home)
+			}
+			spaces[space.Roots.Home] = space
 			if !slices.Contains(homes, space.Roots.Home) {
 				homes = append(homes, space.Roots.Home)
 			}
@@ -148,6 +158,11 @@ func serviceRequiredReleases(r serviceRegistration) ([]string, error) {
 				return nil, errors.New("external data or templates require a separate backup and retention recipe")
 			}
 		}
+		if inspect != nil {
+			if err := inspect(home, dataRoot, spaces[home]); err != nil {
+				return nil, err
+			}
+		}
 		patterns := []struct{ root, pattern string }{{teams, "*/team.json"}, {dataRoot, "rooms.json"}}
 		for _, room := range []string{"", "rooms/*/"} {
 			for _, suffix := range []string{"room-config.json", "agents/*/*.model.json", "agents/*/session.json.dsh*/backend.json"} {
@@ -158,6 +173,11 @@ func serviceRequiredReleases(r serviceRegistration) ([]string, error) {
 			for _, entry := range c.Models.Entries {
 				patterns = append(patterns, struct{ root, pattern string }{home, "model-validations/" + entry.executionDigest() + ".json"})
 			}
+		}
+		if err := collectPendingExecutionReferences(r.Home, home, dataRoot, func(value any, _ string) error {
+			return collect(value, home)
+		}); err != nil {
+			return nil, err
 		}
 		for _, pattern := range patterns {
 			paths, err := serviceMetadataPaths(pattern.root, pattern.pattern)
@@ -274,6 +294,19 @@ func pruneServiceDeploymentContext(ctx context.Context, r serviceRegistration, b
 	if filepath.Dir(current) != filepath.Join(r.Root, "releases") {
 		return result, errors.New("invalid current release")
 	}
+	// Pre-migration snapshots already enrolled by earlier deployments retain
+	// their original verification context. Never enroll the rollback anchor.
+	migration, err := loadServiceMigration(r)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, err
+	}
+	migrated := err == nil && reflect.DeepEqual(migration.after(), r)
+	if migrated {
+		state.Backups = withoutServiceValue(state.Backups, migration.Backup)
+		if backup == migration.Backup {
+			backup = ""
+		}
+	}
 	previous := ""
 	verified := map[string]bool{}
 	programObjects := map[string][]os.FileInfo{}
@@ -301,6 +334,9 @@ func pruneServiceDeploymentContext(ctx context.Context, r serviceRegistration, b
 		return result, err
 	}
 	keep := map[string]bool{}
+	if migrated && filepath.Base(current) == migration.Target.Release {
+		keep[migration.Source] = true
+	}
 	for _, name := range required {
 		keep[name] = true
 	}
@@ -372,7 +408,11 @@ func pruneServiceDeploymentContext(ctx context.Context, r serviceRegistration, b
 		}
 		if i < keepBackups {
 			if !verified[name] {
-				checked, err := verifyServiceBackupContext(ctx, name, r)
+				registration := r
+				if migrated && historicalStandard(delivery.Manifest{Profile: recordedServiceProfile(b.Registration.Profile), Composition: b.Registration.Composition}) {
+					registration = migration.Before
+				}
+				checked, err := verifyServiceBackupContext(ctx, name, registration)
 				if err != nil {
 					return result, err
 				}

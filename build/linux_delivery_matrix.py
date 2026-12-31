@@ -49,10 +49,14 @@ def main():
     parser.add_argument('--only', nargs='+', help='run named available cells early; receipt remains explicitly partial')
     parser.add_argument('--deployment-only', action='store_true', help='qualify the actual service profile with SRT, without repeating all selections')
     parser.add_argument('--next-archive', type=Path, help='real second version of the actual deployment composition')
+    parser.add_argument('--migrate-profile', choices=('standard', 'opencsg'),
+                        help='upgrade the historical standard archive using the selected target installer, then roll back')
     parser.add_argument('--other-archive', type=Path, help='exact service archive of a different composition for deployment-only refusal')
     parser.add_argument('--srt-probe', type=Path, help='compiled testdata/linux-delivery SRT/DSH/ACP probe')
     parser.add_argument('--retain-failed', action='store_true', help='stop but retain a failed disposable container for diagnosis')
     args = parser.parse_args()
+    if args.migrate_profile:
+        assert args.deployment_only and args.archive and args.next_archive
     assert os.uname().sysname == 'Linux' and os.geteuid() == 0
     archives = args.archives.resolve() if args.archives else args.archive.resolve().parent
     source, out = args.source.resolve(), args.output.resolve()
@@ -65,7 +69,8 @@ def main():
         with tarfile.open(archive, 'r|gz') as tar:
             for member in tar:
                 if member.name == stem + '/manifest.json':
-                    manifest = json.load(tar.extractfile(member))
+                    manifest_bytes = tar.extractfile(member).read()
+                    manifest = json.loads(manifest_bytes)
                     break
             else:
                 raise AssertionError('missing archive manifest')
@@ -73,7 +78,12 @@ def main():
         assert smoke['status'] == 'passed' and smoke['smoke_level'] == 'full'
         assert manifest['profile'] in ('standard', 'opencsg') and manifest['target'] == 'linux-amd64'
         assert smoke['profile'] == manifest['profile'] and smoke['composition'] == manifest['composition']
-        assert smoke['target'] == manifest['target'] and smoke['source_commit'] == manifest['source']['commit']
+        assert smoke['target'] == manifest['target']
+        if args.migrate_profile and 'source_commit' not in smoke:
+            # Legacy reports bind the commit through the whole manifest.
+            assert smoke['manifest_sha256'] == hashlib.sha256(manifest_bytes).hexdigest()
+        else:
+            assert smoke['source_commit'] == manifest['source']['commit']
         matrix = {'status': 'passed', 'archives': [{
             'name': '-'.join(manifest['composition']['platforms']), 'status': 'passed',
             'archive': str(archive), 'sha256': smoke['archive_sha256'],
@@ -121,8 +131,19 @@ def main():
                     'sha256': hashlib.sha256(args.next_archive.read_bytes()).hexdigest()}
         next_smoke = json.loads(args.next_archive.with_name(args.next_archive.name.removesuffix('.tar.gz') + '-report.json').read_text())
         assert next_smoke['status'] == 'passed' and next_smoke['smoke_level'] == 'full'
-        assert next_smoke['profile'] == default['profile'] and next_smoke['target'] == default['target']
-        assert next_smoke['composition'] == default['composition'] and next_smoke['archive_sha256'] == next_row['sha256']
+        assert next_smoke['target'] == default['target'] and next_smoke['archive_sha256'] == next_row['sha256']
+        if args.migrate_profile:
+            assert default['profile'] == 'standard' and default['composition']['default']
+            assert default['composition']['resource_variant'] == 'legacy-full/v1'
+            assert next_smoke['profile'] == args.migrate_profile and next_smoke['composition'] != default['composition']
+            summary['migration_target'] = args.migrate_profile
+            summary['scope'] = 'historical standard migration, retained SRT runtime and rollback'
+            summary['limits'][-1] = 'Resource checks use full archive smoke. No browser or IAM login.'
+            if args.migrate_profile == 'opencsg':
+                summary['verifier_sha256']['scion.json'] = hashlib.sha256(
+                    (source / 'testdata/linux-delivery/scion.json').read_bytes()).hexdigest()
+        else:
+            assert next_smoke['profile'] == default['profile'] and next_smoke['composition'] == default['composition']
         cells = [(default, True)]
         summary['srt_probe_sha256'] = hashlib.sha256(args.srt_probe.read_bytes()).hexdigest()
     if args.only:
@@ -139,9 +160,12 @@ def main():
                 assert subprocess.run(['docker', 'inspect', cleanup['container']], capture_output=True).returncode != 0
             if args.resume and (cell / 'report.json').exists():
                 prior = json.loads((cell / 'report.json').read_text())
-                same_driver = prior.get('verifier_sha256', {}).get('linux_delivery_acceptance.py') == summary['verifier_sha256']['linux_delivery_acceptance.py']
+                same_driver = prior.get('verifier_sha256') == summary['verifier_sha256']
+                if args.migrate_profile and args.other_archive:
+                    same_driver = same_driver and prior.get('other_archive_sha256') == hashlib.sha256(args.other_archive.read_bytes()).hexdigest()
                 if prior['status'] == 'passed' and same_driver:
                     assert prior['archive_sha256'] == row['sha256'] and prior['composition'] == row['composition']
+                    assert prior.get('migration_target') == args.migrate_profile
                     assert prior['execution'] == ('srt' if srt else 'native')
                     if row in (default, empty):
                         assert any('consistent backup and original-path restore' in check for check in prior['checks'])
@@ -156,6 +180,8 @@ def main():
             container = 'teamx-p5b4-' + str(os.getpid()) + '-' + name
             other = empty if row['composition']['platforms'] else default
             argv = ['python3', '/gate/linux_delivery_acceptance.py', '--archive', archived(row)]
+            if args.migrate_profile:
+                argv += ['--migrate-profile', args.migrate_profile, '--runtime-only']
             if args.deployment_only and args.other_archive:
                 assert args.other_archive.is_file()
                 other_row = {'archive': str(args.other_archive.resolve()), 'sha256': hashlib.sha256(args.other_archive.read_bytes()).hexdigest()}
@@ -197,7 +223,11 @@ def main():
                 assert report['status'] == 'passed' and report['archive_sha256'] == row['sha256']
                 if args.deployment_only:
                     assert report['next_archive_sha256'] == next_row['sha256']
-                    assert all(report[name]['real_dsh_acp'] and report[name]['normal_close'] for name in ('srt-initial', 'srt-upgraded'))
+                    probes = ['srt-initial', 'srt-upgraded']
+                    if args.migrate_profile:
+                        assert report['next_commit'] == next_smoke['source_commit']
+                        probes.extend(('srt-retained', 'srt-rollback'))
+                    assert all(report[probe]['real_dsh_acp'] and report[probe]['normal_close'] for probe in probes)
                 report['verifier_sha256'] = summary['verifier_sha256']
                 (cell / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
                 summary['installations'].append(dict(report, name=name))

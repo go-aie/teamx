@@ -506,3 +506,23 @@ test('custom installed composition rejects online bootstrap before download and 
   assert.equal(offline.status, 0, offline.stderr);
   assert.equal(f.calls().length, 2); // Go owns archive identity/compatibility validation.
 });
+
+test('only an explicit offline upgrade forwards the selected product', t => {
+  const f = fixture(t);
+  assert.equal(f.run(['--archive', f.archive]).status, 0);
+  const args = ['--upgrade', '--server-root', f.root, '--bin-dir', f.bin];
+  for (const invalid of [['--profile','standard'], ['--archive',f.archive,'--profile','full'],
+    ['--archive',f.archive,'--profile','standard','--profile','opencsg']]) {
+    assert.notEqual(f.runDefault([...args, ...invalid]).status, 0);
+  }
+  assert.equal(f.calls().length, 1);
+  for (const profile of [undefined, 'standard', 'opencsg']) {
+    const explicit = profile ? ['--profile', profile] : [];
+    const upgraded = f.runDefault([...args, '--archive', f.archive, ...explicit]);
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    const call = f.calls().at(-1);
+    assert.deepEqual(call.slice(0, 2), ['service', 'upgrade']);
+    assert.equal(call.includes('--profile'), Boolean(profile));
+    if (profile) assert.equal(call[call.indexOf('--profile') + 1], profile);
+  }
+});

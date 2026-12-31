@@ -125,7 +125,7 @@ bash ./install-offline.sh
 | `core` | 默认只提供无平台的基础协作、Node／DSH 和模板；不带平台业务、专属资源、helper 或平台 CLI，不用于常驻安装脚本 |
 | `full` | 默认在 opencsg 基础上增加完整 Git 和 Gmail（仅个人部署）；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
 
-表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，常规升级须保持包型和组合 ID。旧 standard 含 Scion，无法直接升级到新 standard 或 opencsg，请保留旧程序与数据，等待定向迁移支持。
+表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，常规升级须保持包型和组合 ID。旧 standard 含 Scion。首次迁移须使用目标版本的 `install.sh --upgrade --archive FILE --profile standard` 或将目标改为 `opencsg`。有 Scion 连接、授权或历史输入依赖时选 opencsg。请先阅读[迁移预检和回退条件](linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
 
 模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。opencsg／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
@@ -384,7 +384,7 @@ teamx service restore \
   --backup-dir /absolute/private-backups/before-restore
 ```
 
-备份包含整个 home、全部 releases、原 current 和安装登记：覆盖配置、首启状态、托管 Key 历史、模型操作／验证／迁移备份、用户模板、Room／Session／rotation 与 Workspace。发布备份和恢复前均核对文件摘要、模式与内部链接。备份是私密明文材料，目录 0700；自行安排受控介质、加密和保留策略。
+新版备份包含整个 home、当前及仍被引用的程序归档和安装登记，覆盖配置、首启状态、托管 Key 历史、模型操作／验证／迁移备份、用户模板、Room／Session／rotation 与 Workspace。发布备份和恢复前均核对文件摘要、模式与内部链接。备份是私密明文材料，目录 0700；自行安排受控介质、加密和保留策略。
 
 此入口只覆盖受管目录，外部 data／teams／token／Runtime 或越界链接会明确拒绝。Workspace 外部依赖、挂载和 Git worktree 外部仓库需单独一致保存。**平台官方凭据位于账号 HOME／Keychain，TeamX home 备份不覆盖它们**，按官方后端另行保存或恢复后重新授权。
 

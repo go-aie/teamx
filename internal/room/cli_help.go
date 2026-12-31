@@ -39,7 +39,7 @@ const serviceCLIHelp = `Usage: teamx service COMMAND [OPTIONS]
   disable | enable              禁用或启用自启动（disable 不停止当前服务）
   upgrade                       升级到最新稳定版，自动创建一致备份
   upgrade --version vX.Y.Z       升级到指定正式版本
-  upgrade --archive FILE        离线升级；摘要读取 FILE.sha256
+  upgrade --archive FILE        离线升级；摘要读取 FILE.sha256，旧 standard 迁移须指定 --profile
   backup --backup-dir DIR       停服并创建一致备份，完成后保持停止
   restore --from DIR --backup-dir DIR  恢复备份，并保存恢复前状态
   prune                         成功部署后清理旧版本和已登记备份

@@ -54,7 +54,14 @@ func deliveryTestRelease(t *testing.T, selected []string, profile, version strin
 }
 func deliveryReleaseWithComposition(t *testing.T, c delivery.Composition, profile, version string) string {
 	t.Helper()
+	return deliveryReleaseWithProgram(t, c, profile, version, "")
+}
+func deliveryReleaseWithProgram(t *testing.T, c delivery.Composition, profile, version, program string) string {
+	t.Helper()
 	root := serviceTestRelease(t, version)
+	if program != "" {
+		serviceTestFile(t, filepath.Join(root, "bin/teamx"), program, 0755)
+	}
 	plan, err := delivery.Resolve(profile, &c)
 	if err != nil {
 		t.Fatal(err)

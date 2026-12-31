@@ -1,0 +1,28 @@
+{
+  "version": 7,
+  "platforms": [
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "name": "Scion",
+      "provider": "scion",
+      "tool_entry_id": "scion-6a7b73f2080b98634668dd3976c78670",
+      "url": "https://scion.invalid",
+      "version": 1,
+      "credential_version": 1,
+      "credential_kind": "cli_profile",
+      "cli_profile": {
+        "version": 1,
+        "executable": "/absent/scn",
+        "profile": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "brand": "scion",
+        "cli_version": "0.1.33"
+      },
+      "credential_configured": true,
+      "validation": {
+        "status": "unverified"
+      },
+      "generation": "0b9367b2d758764a67040712fda7ace0"
+    }
+  ],
+  "installation_id": "b607e7fd7b097a92ae5815ba595e8b8a"
+}

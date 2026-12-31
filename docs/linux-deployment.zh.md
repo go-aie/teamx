@@ -336,6 +336,38 @@ sudo -u teamx /usr/local/bin/teamx access web-admin reset
 
 ## 6. 升级、备份与恢复
 
+### 旧 standard 的定向迁移与回退
+
+仅适用于安装登记和物理 release 都能证明原组合为 GitLab、飞书、Scion 和 `legacy-full/v1` 资源的 standard。先按需求选择目标。还要使用 Scion 或恢复依赖它的历史输入时选 `opencsg`。确认各空间都不再依赖它时可选 `standard`。即使名称相同，也必须明确指定目标。普通在线升级、自定义包和两个新产品之间的互换不走此入口。缺少完整组合记录时，保留现有服务和程序，先核实来源。
+
+1. 准备目标包、可信的 SHA-256 和**目标版本的安装器**。核对归档来源、摘要和完整冒烟报告。下面假设已将核验过的归档解到独立的 `$candidate`，`$archive` 指向原始归档且旁边有同名 `.sha256`。设置实际安装根和两个尚不存在的备份路径。备份父目录须已经存在且仅维护账号可访问。
+2. 暂停外部写入和任务提交，核对进行中的平台操作、模型变更和会话。先用候选程序只读检查。确认 `checked_platforms`、执行身份、描述文件和原 release，检查下文三类不兼容项。无法读取、平台缺失或执行不兼容时，修复权限、改选能恢复原状态的产品或按下文在隔离副本处理。不要删除历史输入、改写摘要或放宽沙箱策略。
+
+```sh
+root=/opt/teamx
+before=/var/backups/teamx/before-migration
+delta=/var/backups/teamx/before-rollback
+profile=opencsg
+sudo "$candidate/bin/teamx" service inspect --server-root "$root" --execution-compatibility
+sudo bash "$candidate/install.sh" --upgrade --server-root "$root" \
+  --archive "$archive" --profile "$profile" --backup-dir "$before"
+sudo "$root/current/bin/teamx" service status --server-root "$root"
+```
+
+3. 安装器自动复验目标和现有空间，包括暂停和归档空间。通过后才停服并回读备份，切换前在维护锁下再次检查。核对 `service.json` 与 `current/manifest.json` 的包型和完整组合 ID，确认实际进程、认证与就绪状态，再核对登录、原空间、凭据、平台连接、模型、旧会话和未决操作。升级不会自动选档、重放任务或替换历史执行身份。首次迁移的备份单独保留，安装根的 `profile-migration.json` 记录对应关系。两者都要保留，完成验收再开放业务。
+4. 停服前拒绝时原服务继续运行。如果停服后复核被拒，先核对仍选用原版且登记一致，再用原版 `service start`。若已经切到目标程序，包含更新登记前中断、启动失败或重启验收失败，先保持业务隔离，使用**目标程序**执行下列回退。若已有写入，先停止接收新任务并保存增量，逐项核对未决操作和外部结果，确认可恢复到迁移前时点。命令会另存当前状态到 `$delta`，不会自动合并增量或撤销外部操作。
+
+```sh
+sudo "$candidate/bin/teamx" service restore --server-root "$root" \
+  --rollback-migration --from "$before" --backup-dir "$delta"
+sudo "$root/current/bin/teamx" service restart --server-root "$root"
+sudo "$root/current/bin/teamx" service status --server-root "$root"
+```
+
+回退仅接受本次迁移记录中的目标 release 和原路径、原摘要的备份。回退后核对原版本、登记、服务应用、账号、权限、数据及未决操作。按普通恢复规则重新检查分享授权。完成后续版本升级或迁移记录与当前程序不一致时，不要强行切换链接，先在隔离副本核对恢复方案。迁移后的普通备份只附带仍被引用、来源经过核实的旧程序，当前程序始终须匹配登记的产品组合。
+
+### 常规升级和备份
+
 已安装的 Linux 多用户 SRT 服务升级后，Room 和私信中的 Agent 启动或恢复时，`TEAMX_CLI` 指向本次服务的实际可执行文件。保留历史 DSH 时，沙箱只额外授予当前已校验发行包的 `bin/teamx` 只读权限。当前 CLI 缺失或未通过校验时停止加载该空间。升级无需改写旧 Room、模型验证记录或 Session，也不会自动更换 DSH。恢复仍检查原成员、目录、端点和运行时兼容性。
 
 飞书平台程序随接收调用的控制面绑定到物理 release，升级不再要求连接中记录的历史 executable 与新 release 相同。原连接和 Space 私有凭据保持原样；管理员覆盖使用服务启动环境的 `TEAMX_LARK_BIN` 绝对路径，修改后需重启。完整安装中的程序缺失不会选择 PATH 中的其他版本。旧 Space／Session 的 DSH、执行描述及 release 留存规则继续独立生效。
@@ -449,7 +481,7 @@ chmod 600 .local/deploy-linux.json
 
 `server_root`／`home`／`bin_dir` 必须指向原安装登记的路径；`node_binary`／`build_path` 指向可用工具链。SRT 的 loopback 端口、模型域名也必须换成实际 origin；`https://model.example.com` 仅为占位值。这些环境参数及初始配置路径也只保存在本地副本中。
 
-通过 `--profile standard` 或 `--profile opencsg` 明确选择包型。省略时新装使用 standard，已有安装沿用原包型。预演不连接远端，因此省略时只显示选择规则。普通升级必须保持包型和组合 ID。旧 standard 含 Scion，遇到迁移提示时可以显式选择目标并加 `--build-only` 准备归档，暂不切换服务。
+通过 `--profile standard` 或 `--profile opencsg` 明确选择包型。省略时新装使用 standard，已有安装沿用原包型。预演不连接远端，因此省略时只显示选择规则。普通升级必须保持包型和组合 ID。带完整组合登记的旧 standard 必须显式选择迁移目标。先加 `--build-only` 只准备归档，按[定向迁移](#旧-standard-的定向迁移与回退)完成检查和写入隔离。去掉 `--build-only` 后会实际执行迁移，安装器仅接收命令行明确指定的目标。
 
 先确认要交付的代码已提交到本地 Git；不要求 push。脚本在启动时固定 HEAD 的完整 commit，使用 Git bundle 传输已提交对象；远端运行器及其依赖也取自同一 commit，避免与打包脚本的参数协议不一致。工作区未提交修改、未跟踪文件及日常运行 home 不会混入；新增部署能力也须提交后才会在远端生效。Git 中若误提交已知私有运行路径会提前拒绝。构建包内记录的 commit 必须与请求一致。
 

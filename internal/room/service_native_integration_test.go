@@ -89,8 +89,17 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 	}
 	address := listener.Addr().String()
 	listener.Close()
-	config.Server.Listen = &address
-	data, err := toml.Marshal(config)
+	// Preserve the source version's schema when testing older supervisors.
+	raw, err := os.ReadFile(config.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := toml.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["server"].(map[string]any)["listen"] = address
+	data, err := toml.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +142,55 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 	})
 	checks := []string{}
 	relatedArchives := map[string]string{}
+	if profile := os.Getenv("TEAMX_TEST_SERVICE_MIGRATION_PROFILE"); profile != "" {
+		// Keep the old registration schema. Reinstalling with today's CLI
+		// would add fields the historical supervisor does not understand.
+		if profile == "opencsg" {
+			migrationScionConnection(t, filepath.Join(r.Home, "data"))
+		}
+		if err := manager("start"); err != nil {
+			t.Fatal(err)
+		}
+		if status, err := waitServiceStatus(ctx, r); err != nil || status["status"] != "setup_required" {
+			t.Fatal(status, err)
+		}
+		next := os.Getenv("TEAMX_TEST_SERVICE_NEXT_ARCHIVE")
+		backup := filepath.Join(output, "migration-backup")
+		run := func(args ...string) {
+			t.Helper()
+			if err := runServiceWithManager(append(args, "--server-root", r.Root), io.Discard, os.Stderr, runner); err != nil {
+				t.Fatal(err)
+			}
+			token, err := os.ReadFile(filepath.Join(r.Home, "auth/admin-token"))
+			if err != nil || string(token) != string(initialToken) {
+				t.Fatal("operator token changed", err)
+			}
+		}
+		run("upgrade", "--archive", next, "--profile", profile, "--backup-dir", backup)
+		m, err := loadServiceMigration(r)
+		if err != nil || m.Target.Profile != profile || m.Source != filepath.Base(release) {
+			t.Fatal("migration record", err)
+		}
+		run("restart")
+		if err := checkMigrationSelection(m.after(), m.Target.Release); err != nil {
+			t.Fatal(err)
+		}
+		run("restore", "--rollback-migration", "--from", backup, "--backup-dir", filepath.Join(output, "delta"))
+		run("restart")
+		if err := checkMigrationSelection(r, m.Source); err != nil {
+			t.Fatal(err)
+		}
+		if profile == "opencsg" {
+			if err := checkMigrationPlatforms(filepath.Join(r.Home, "data"), migrationCatalog(t, "standard")); err == nil || !strings.Contains(err.Error(), "platform-connections.json") {
+				t.Fatal("lost Scion connection", err)
+			}
+		}
+		run("stop")
+		if err := writeServiceJSON(filepath.Join(output, "report.json"), map[string]any{"status": "passed", "source_sha256": digest, "target_sha256": m.Target.SHA256, "profile": profile, "scope": "isolated launchd migration, restart, rollback and restart; no real models or platforms"}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	// Run the supported CLI installation entry against the isolated registered
 	// scaffold. Only the OS job label/path is translated by the runner.
 	if err := runServiceWithManager([]string{"install", "--server-root", r.Root, "--home", r.Home,

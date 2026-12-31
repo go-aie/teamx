@@ -390,7 +390,11 @@ func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegist
 // Restore only the same installation at the same absolute paths. Keep the
 // replaced home, every existing release and a pre-restore backup for recovery.
 func restoreServiceBackup(ctx context.Context, r serviceRegistration, source string) error {
-	b, err := verifyServiceRestoreContext(ctx, source, r)
+	return restoreServiceRecovery(ctx, r, source, false)
+}
+
+func restoreServiceRecovery(ctx context.Context, r serviceRegistration, source string, rollback bool) error {
+	b, err := verifyServiceRecovery(ctx, source, r, rollback)
 	if err != nil {
 		return err
 	}
@@ -426,6 +430,11 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			return errors.New("backup releases must be directories")
+		}
+		// V3 has just unpacked only checked program references into a fresh
+		// stage, verifying the physical profile and composition of each one.
+		if b.Version == 3 {
+			continue
 		}
 		manifest, err := delivery.Read(filepath.Join(releases, entry.Name()))
 		if err != nil {
@@ -472,7 +481,7 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 		if b.Version == 3 {
 			for _, p := range b.Programs {
 				if p.Release == entry.Name() {
-					if err := registerServiceProgram(ctx, r.Root, dest, p.archive(filepath.Join(backupSource, "programs")), p.SHA256); err != nil {
+					if err := storeServiceProgram(ctx, r.Root, p.archive(filepath.Join(backupSource, "programs")), p); err != nil {
 						return err
 					}
 				}
@@ -528,5 +537,15 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 	if err := os.Rename(newHome, r.Home); err != nil {
 		return errors.Join(err, os.Rename(oldHome, r.Home))
 	}
-	return selectServiceRestoreRelease(r, filepath.Join(r.Root, "releases", b.Current))
+	release := filepath.Join(r.Root, "releases", b.Current)
+	if rollback {
+		if err := writeServiceRegistration(b.Registration); err != nil {
+			return err
+		}
+		if err := writeServiceReleaseSelection(r.Root, release); err != nil {
+			return err
+		}
+		return syncDirectory(r.Root)
+	}
+	return selectServiceRestoreRelease(r, release)
 }

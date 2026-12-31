@@ -6,6 +6,7 @@ import p from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deploymentConfig, sourceCommit, makeSourceBundle, deployLocal, shellQuote } from './deploy-linux.mjs';
+import { historicalComposition } from './package-profiles.mjs';
 import { deployRemote, deploymentSmoke, saveDeployment, runRetention, waitForRetention } from './deploy-linux-remote.mjs';
 
 const git=(repo,...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();
@@ -260,6 +261,20 @@ test('profile selection isolates artifacts, preserves installed opencsg and bloc
   assert.equal(prepared.archive_sha256,first.archive_sha256);
   assert.equal(fs.readFileSync(p.join(f.config.server_root,'service.json'),'utf8'),'{}');
   assert.equal(f.builds(),2);
+  await assert.rejects(deployRemote(f.request('unverified',{profile:'opencsg'}),runtime),/profile or composition differs/);
+  const legacy = {profile:'standard',target:'linux-amd64',composition:historicalComposition()};
+  for (const profile of ['standard','opencsg']) {
+    fs.writeFileSync(p.join(f.config.server_root,'service.json'), JSON.stringify({composition:legacy.composition}));
+    fs.writeFileSync(p.join(f.config.server_root,'current/manifest.json'),JSON.stringify(legacy));
+    await assert.rejects(deployRemote(f.request('implicit-'+profile),runtime),/explicit migration/);
+    const req=f.request('migrate-'+profile,{profile});
+    const migrated=await deployRemote(req,runtime);
+    assert.equal(migrated.profile,profile);
+    assert.equal(migrated.action,'upgrade');
+    const args=fs.readFileSync(p.join(req.job,'installer-args'),'utf8').split('\0');
+    assert.equal(args[args.indexOf('--profile')+1],profile);
+    assert.equal(migrated.requested_smoke,'full');
+  }
 });
 
 test('remote installer automatically selects install then upgrade and preserves private home',async t=>{

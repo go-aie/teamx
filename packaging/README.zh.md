@@ -100,7 +100,7 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 
 使用显式配方时，`profile` 决定可供应的依赖。省略 `platforms` 仍选择 GitLab、飞书和 Scion，空数组表示不选平台。省略 `resource_variant` 仍为 `legacy-full/v1`。只有写入 `"model_routing": "opencsg-auto"` 才会选入插件，可以与 Scion 独立选择。
 
-**旧 standard 无法直接升级到新 standard 或 opencsg。** 历史清单缺少 `composition` 时仍按原三平台解释。新 standard、opencsg 和 full 各有独立的组合 ID，跨组合升级仍会被拒绝。已有安装请保留原包和数据，等待定向迁移支持。
+**旧 standard 首次迁移必须显式指定目标。** 对登记与清单都具备完整历史组合的安装，使用目标包的 `install.sh --upgrade --archive FILE --profile standard` 或 `--profile opencsg`。清单缺少 `composition` 时仍按原三平台读取，不能凭缺省值授权迁移。常规升级保持包型和组合 ID。发布前在隔离环境核对两条迁移路径、拒绝和回退，保留归档、对应摘要、原程序及迁移前备份。操作见[Linux 部署手册](../docs/linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
 
 默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；旧资源配方仅允许原三平台且无附加扩展的历史组合归档，其他组合仅限接纳检查。
 

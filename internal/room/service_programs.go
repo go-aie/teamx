@@ -133,6 +133,15 @@ func registerServiceProgram(ctx context.Context, root, release, archive, digest 
 	}
 	composition := manifest.Identity()
 	p := serviceProgram{Profile: manifest.Profile, Release: filepath.Base(release), SHA256: digest, Size: info.Size(), Composition: &composition}
+	if historicalStandard(manifest) {
+		p.Profile = "" // Keep a reconstructed legacy record readable after rollback.
+	}
+	return storeServiceProgram(ctx, root, archive, p)
+}
+
+// Restore keeps the verified registration verbatim. Historical CLIs use a
+// strict decoder and cannot read a newly added profile field.
+func storeServiceProgram(ctx context.Context, root, archive string, p serviceProgram) error {
 	store := filepath.Join(root, "programs")
 	if err := copyServiceProgram(ctx, archive, store, p); err != nil {
 		return err
@@ -360,10 +369,10 @@ func checkServiceBackupPrograms(ctx context.Context, dir string, b serviceBackup
 	}
 	seen := map[string]bool{}
 	for _, p := range b.Programs {
-		if !p.valid() || recordedServiceProfile(p.Profile) != recordedServiceProfile(b.Registration.Profile) || seen[p.Release] {
+		if !p.valid() || seen[p.Release] {
 			return errors.New("invalid or duplicate program reference")
 		}
-		if _, err := recordedServiceComposition(p.Composition); err != nil {
+		if err := checkBackupProgramDelivery(b, p); err != nil {
 			return err
 		}
 		seen[p.Release] = true

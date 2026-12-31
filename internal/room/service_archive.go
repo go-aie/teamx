@@ -281,6 +281,10 @@ func unpackServiceArchive(archive, stage, digest string) (string, error) {
 }
 
 func publishServiceArchive(root, archive, digest string) (string, error) {
+	return publishServiceArchiveForProfile(root, archive, digest, "")
+}
+
+func publishServiceArchiveForProfile(root, archive, digest, profile string) (string, error) {
 	stage, err := os.MkdirTemp(root, ".unpack-*")
 	if err != nil {
 		return "", err
@@ -294,7 +298,7 @@ func publishServiceArchive(root, archive, digest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := checkServiceReplacement(root, bundle); err != nil {
+	if err := checkServiceUpgradeTarget(root, bundle, profile); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Join(root, "releases"), 0755); err != nil {

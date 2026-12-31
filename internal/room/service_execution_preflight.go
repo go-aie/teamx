@@ -36,20 +36,33 @@ func checkServiceExecutionReferences(r serviceRegistration) error {
 // its Home. Backup format versions alone do not establish runtime compatibility.
 // Archive integrity and extraction protections remain owned by the backup reader.
 func verifyServiceRestoreContext(ctx context.Context, source string, r serviceRegistration) (serviceBackup, error) {
-	metadata, err := readServiceBackupMetadata(ctx, source, r)
-	if err != nil {
-		return metadata, err
-	}
-	if err := checkServiceRestoreComposition(r, metadata); err != nil {
-		return metadata, err
-	}
+	return verifyServiceRecovery(ctx, source, r, false)
+}
 
-	if r.Execution != "srt" {
-		return verifyServiceBackupContext(ctx, source, r)
+func verifyServiceRecovery(ctx context.Context, source string, r serviceRegistration, rollback bool) (serviceBackup, error) {
+	if rollback {
+		m, err := loadServiceMigration(r)
+		if err != nil {
+			return serviceBackup{}, err
+		}
+		r, err = m.rollbackRegistration(r, source)
+		if err != nil {
+			return serviceBackup{}, err
+		}
 	}
 	b, err := readServiceBackupMetadata(ctx, source, r)
 	if err != nil {
 		return b, err
+	}
+	if rollback {
+		if err := verifyServiceBackupProgramContent(ctx, source, b, map[string][]os.FileInfo{}); err != nil {
+			return b, err
+		}
+	} else if err := checkServiceRestoreComposition(r, b); err != nil {
+		return b, err
+	}
+	if r.Execution != "srt" {
+		return verifyServiceBackupContext(ctx, source, r)
 	}
 	stagedHome := filepath.Join(source, "home")
 	if b.Version >= 2 {
@@ -86,6 +99,11 @@ func checkServiceRestoreComposition(r serviceRegistration, b serviceBackup) erro
 	if err != nil {
 		return err
 	}
+	if r.Composition != nil {
+		if err := requireSameServiceComposition(current, *r.Composition); err != nil {
+			return err
+		}
+	}
 	target, err := recordedServiceComposition(b.Registration.Composition)
 	if err != nil {
 		return err
@@ -93,18 +111,8 @@ func checkServiceRestoreComposition(r serviceRegistration, b serviceBackup) erro
 	if err := requireSameServiceComposition(current, target); err != nil {
 		return err
 	}
-	for _, p := range b.Programs {
-		if recordedServiceProfile(p.Profile) != recordedServiceProfile(r.Profile) {
-			return errors.New("backup program profile mismatch")
-		}
-		c, err := recordedServiceComposition(p.Composition)
-		if err != nil {
-			return err
-		}
-		if err := requireSameServiceComposition(current, c); err != nil {
-			return err
-		}
-	}
+	// Version 3 programs were checked against the backup registration
+	// (including any pinned historical references) by the metadata reader.
 	return nil
 }
 

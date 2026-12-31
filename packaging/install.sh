@@ -14,6 +14,7 @@ TeamX 安装：联网新装默认下载并校验 standard 包，安装和启动�
   --version vX.Y.Z     指定正式版本（发行脚本默认安装其所属版本）
   --archive FILE       使用已下载的本机 standard 或 opencsg 归档，无需联网
   --upgrade            显式升级已有安装（旧版 CLI 的过渡入口）
+  --profile NAME       离线升级明确选择目标 standard 或 opencsg，旧 standard 迁移必填
   --backup-dir DIR     升级备份目标；省略时在登记 home 旁自动生成
   --repair             使用原版本归档重新登记服务（配合 --archive）
   --sha256 HEX         归档摘要；离线默认读取 FILE.sha256
@@ -31,6 +32,7 @@ macOS 不加 sudo；Linux 管理命令前加 sudo。
 EOF
 }
 download_profile=standard
+upgrade_profile=''
 archive='' expected_sha='' bin_dir='' server_root='' data_home='' service_user='teamx'
 upgrade=false repair=false backup_dir='' explicit_server_root=false
 execution_args=()
@@ -38,6 +40,9 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --help|-h) usage; exit 0 ;;
     --upgrade) upgrade=true; shift ;;
+    --profile)
+      [[ -z $upgrade_profile && ( ${2:-} == standard || ${2:-} == opencsg ) ]] || fail '--profile 仅可指定一次 standard 或 opencsg'
+      upgrade_profile=$2; shift 2 ;;
     --repair) repair=true; shift ;;
     --execution|--srt-endpoint)
       [[ $# -ge 2 && -n $2 ]] || fail "$1 缺少参数"
@@ -56,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     *) fail "未知参数：$1（使用 --help 查看帮助）" ;;
   esac
 done
+[[ -z $upgrade_profile || ( $upgrade == true && -n $archive ) ]] || fail '--profile 需要 --upgrade 和 --archive'
 [[ $upgrade == false || $repair == false ]] || fail '--upgrade 与 --repair 不能同时使用'
 [[ $upgrade == true || -z $backup_dir ]] || fail '--backup-dir 仅用于 --upgrade'
 [[ $upgrade == false || ( -z $data_home && $service_user == teamx ) ]] || fail '升级复用登记的 home 和账号，不接受 --home 或 --user'
@@ -275,6 +281,7 @@ install_args=(service "$service_action" --archive "$archive" --sha256 "$expected
 if [[ ${#execution_args[@]} -gt 0 ]]; then install_args+=("${execution_args[@]}"); fi
 if [[ -n $data_home ]]; then install_args+=(--home "$data_home"); fi
 if [[ $platform == Linux && $upgrade == false ]]; then install_args+=(--user "$service_user"); fi
+if [[ -n $upgrade_profile ]]; then install_args+=(--profile "$upgrade_profile"); fi
 if [[ -n $backup_dir ]]; then install_args+=(--backup-dir "$backup_dir"); fi
 # The private download directory stays 0700, while the managed executable tree
 # must be traversable by Linux's ordinary service account. Go creates home and
