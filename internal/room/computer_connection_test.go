@@ -353,6 +353,7 @@ func TestComputerConcurrentSaveAdmitsOnePendingOperation(t *testing.T) {
 }
 
 func TestComputerConnectionResumesEveryDurableStep(t *testing.T) {
+	parallelFixtureTest(t)
 	for boundary := 0; boundary < 8; boundary++ {
 		t.Run(string(rune('0'+boundary)), func(t *testing.T) {
 			old, driver, url := connectionRuntime(t)
@@ -676,6 +677,7 @@ func TestComputerOfflineDisableAcceptsIntentWithoutClaimingSettlement(t *testing
 }
 
 func TestComputerConnectionChangeVerifiesBlockedScreenStop(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, disable := range []bool{false, true} {
 		name := "replace"
 		if disable {
@@ -733,6 +735,7 @@ func TestComputerConnectionChangeVerifiesBlockedScreenStop(t *testing.T) {
 }
 
 func TestComputerStopReceiptLossResumesWithoutRestartingDesktop(t *testing.T) {
+	parallelFixtureTest(t)
 	engine, driver, url := connectionRuntime(t)
 	_, _, replacement := connectionRuntime(t)
 	var connections atomic.Int32

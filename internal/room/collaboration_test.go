@@ -141,6 +141,7 @@ func collaborationMemberTestRequest(m *roomManager, r roomSummary, id string) co
 	return collaborationMemberRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: r.RoomIdentity, OperationID: id}
 }
 func TestCollaborationMembersCreatePrepareRetireAndNewIdentity(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, dir := collaborationMembersFixture(t)
 	before, err := readPublishedRoom(m.roomDir(req.Source.RoomID), req.Source)
 	if err != nil {
@@ -265,7 +266,8 @@ func TestCollaborationMembersMissingSourceAndAdmission(t *testing.T) {
 }
 
 func TestCollaborationMembersSingleSlotAndFailedPreparation(t *testing.T) {
-	m, req, _ := collaborationMembersFixture(t)
+	parallelFixtureTest(t)
+	m, req, _ := assignmentRoomSource(t)
 	req.MaxParallelWorkers = 1
 	r := createCollaborationRoom(t, m, req)
 	prepare := collaborationMemberTestRequest(m, r, "prepare-one")
@@ -314,10 +316,11 @@ func TestCollaborationMembersSingleSlotAndFailedPreparation(t *testing.T) {
 }
 
 func TestCollaborationMembersTransactionRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, action := range []string{"prepare", "retire"} {
 		for _, window := range []string{"config", "receipt", "unknown-config"} {
 			t.Run(action+"/"+window, func(t *testing.T) {
-				m, req, _ := collaborationMembersFixture(t)
+				m, req, _ := assignmentRoomSource(t)
 				r := createCollaborationRoom(t, m, req)
 				q := collaborationMemberTestRequest(m, r, "prepare-one")
 				q.Task = req.Integration
@@ -389,7 +392,8 @@ func TestCollaborationMembersTransactionRecovery(t *testing.T) {
 }
 
 func TestCollaborationMembersRemovedContributionBlocksActivation(t *testing.T) {
-	m, req, _ := collaborationMembersFixture(t)
+	parallelFixtureTest(t)
+	m, req, _ := assignmentRoomSource(t)
 	r := createCollaborationRoom(t, m, req)
 	defs := m.platformCatalog.Definitions()
 	factories := []platforms.Factory{}
@@ -414,6 +418,7 @@ func TestCollaborationMembersRemovedContributionBlocksActivation(t *testing.T) {
 }
 
 func TestCollaborationMembersCreationRecoveryKeepsReservation(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, window := range []string{"journal", "ready-receipt"} {
 		t.Run(window, func(t *testing.T) {
 			m, req, dir := collaborationMembersFixture(t)
@@ -466,7 +471,8 @@ func TestCollaborationMembersCreationRecoveryKeepsReservation(t *testing.T) {
 }
 
 func TestCollaborationMembersArchiveRetainsNativeHistoryAndProof(t *testing.T) {
-	m, req, _ := collaborationMembersFixture(t)
+	parallelFixtureTest(t)
+	m, req, _ := assignmentRoomSource(t)
 	r := createCollaborationRoom(t, m, req)
 	prepare := collaborationMemberTestRequest(m, r, "prepare-proof")
 	prepare.Task = req.Integration
@@ -551,6 +557,7 @@ func TestCollaborationMembersArchiveRetainsNativeHistoryAndProof(t *testing.T) {
 }
 
 func TestCollaborationMembersNativeWorkspaceAndHistoricalRoster(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, dir := collaborationMembersFixture(t)
 	r := createCollaborationRoom(t, m, req)
 	apply := workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: r.RoomIdentity, OperationID: strings.Repeat("a", 32), ExpectedVersion: 1, PlatformVersion: req.PlatformVersion,
@@ -616,7 +623,8 @@ func TestCollaborationMembersNativeWorkspaceAndHistoricalRoster(t *testing.T) {
 }
 
 func TestCollaborationMembersConcurrentReservationAndUnsettledRetirement(t *testing.T) {
-	m, req, _ := collaborationMembersFixture(t)
+	parallelFixtureTest(t)
+	m, req, _ := assignmentRoomSource(t)
 	req.MaxParallelWorkers = 1
 	r := createCollaborationRoom(t, m, req)
 	q := collaborationMemberTestRequest(m, r, "racing-one")
@@ -678,6 +686,7 @@ func TestCollaborationMembersConcurrentReservationAndUnsettledRetirement(t *test
 }
 
 func TestCollaborationMembersRejectsIncompleteScope(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, dir := collaborationMembersFixture(t)
 	path := filepath.Join(dir, "ls.json")
 	body, err := os.ReadFile(path)

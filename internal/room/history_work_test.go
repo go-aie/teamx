@@ -93,6 +93,7 @@ func TestHistoryRecoveryFixedViewDirectoryAndContext(t *testing.T) {
 }
 
 func TestHistoryRecoverySurvivesUnrelatedPrefixReclamation(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 3)
 	ref := receiveHistoryItem(t, s, storedGitLab(s.storage.id, "old-prefix", "events", "7", "42", "unrelated prefix"))
 	receiveHistoryItem(t, s, storedGitLab(s.storage.id, "kept", "events", "7", "42", "exact kept"))
@@ -153,6 +154,7 @@ func TestHistoryRecoverySurvivesUnrelatedPrefixReclamation(t *testing.T) {
 }
 
 func TestHistoryRecoveryReplayImagesAndRevocation(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 0)
 	text := "![one](/uploads/524bb5cf042cd0bb3ef9a7a117a744b7/one.png)"
 	ref := receiveHistoryItem(t, s, historyImageItem(s, "one", text))
@@ -246,6 +248,7 @@ func TestHistoryRecoveryReplayImagesAndRevocation(t *testing.T) {
 }
 
 func TestHistoryRecoverySharedIdentityAndGrant(t *testing.T) {
+	parallelFixtureTest(t)
 	h, a, b, _ := sharedReaders(t)
 	receiveSharedFixture(t, a, "shared", "42")
 	a = admitContinuationTest(t, h, a, false)
@@ -322,6 +325,7 @@ func TestHistoryRecoveryContextKeepsMandatoryEntries(t *testing.T) {
 }
 
 func TestHistoryRecoveryOwnPublicationsDuringWork(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	self := agentCallerIdentity(s.storage.id)
 	roomCall[PostReceipt](t, h, h.post(self, "prior", "earlier work"))
@@ -425,6 +429,7 @@ func TestHistoryRecoveryBeforeFirstDeliveryUsesNormalInbox(t *testing.T) {
 }
 
 func TestWorkContinuationDSHPromptUsesOneWorkContextEveryAttempt(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 1)
 	s = admitContinuationTest(t, h, s, false)
 	readInputStream(t, s, "original", roomStreamRef(s.storage.id), 1, true)
@@ -504,6 +509,7 @@ func TestWorkContinuationDSHPromptUsesOneWorkContextEveryAttempt(t *testing.T) {
 }
 
 func TestHistoryRecoveryRechecksStopAfterImagePreparation(t *testing.T) {
+	parallelFixtureTest(t)
 	h, s := unifiedReaderFixture(t, 0)
 	ref := receiveHistoryItem(t, s, historyImageItem(s, "saved", "![one](/uploads/524bb5cf042cd0bb3ef9a7a117a744b7/one.png)"))
 	s = nextHistoryTurn(t, h, s)

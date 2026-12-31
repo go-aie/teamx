@@ -221,6 +221,7 @@ func TestComputerLocalTargetMCPAndAIOIndependence(t *testing.T) {
 }
 
 func TestComputerLocalFreezeAuthorizationModelAndOffline(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	noTools := func() {
 		t.Helper()
@@ -278,6 +279,7 @@ func TestComputerLocalFreezeAuthorizationModelAndOffline(t *testing.T) {
 }
 
 func TestComputerLocalMemberHTTPCompatibilityAndPersistence(t *testing.T) {
+	parallelFixtureTest(t)
 	f, _ := localComputerFixture(t)
 	id := f.opts.MemberIdentity
 	m, err := f.x.preference(id, f.h.store.dir)
@@ -324,6 +326,7 @@ func TestComputerLocalMemberHTTPCompatibilityAndPersistence(t *testing.T) {
 }
 
 func TestComputerLocalManagedRotationAndAIOPreservation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, c, x, _ := managedComputerFixture(t)
 	room := createDirectConversation(t, m, directSelection("local-member"))
 	id := modelMember(t, m, room)
@@ -415,6 +418,7 @@ func TestComputerLocalManagedRotationAndAIOPreservation(t *testing.T) {
 }
 
 func TestComputerLocalRejectsSharedRoomAndMissingGrant(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newComputerAgentFixture(t, "aio", "native_action")
 	newFakeLocalComputer(t, f.x, f.opts.MemberIdentity)
 	_, err := f.x.localCapability(f.opts.MemberIdentity, f.h.store.dir, "test-mac", true, "")
@@ -424,6 +428,7 @@ func TestComputerLocalRejectsSharedRoomAndMissingGrant(t *testing.T) {
 }
 
 func TestComputerAIOCapabilitySerializationCompatibility(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newComputerAgentFixture(t, "aio", "native_action")
 	legacy := struct {
 		Enabled        bool   `json:"enabled"`
@@ -451,6 +456,7 @@ func TestComputerAIOCapabilitySerializationCompatibility(t *testing.T) {
 }
 
 func TestComputerLocalSwitchReconcilesLostAIOStart(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, deleting := range []bool{false, true} {
 		name := "switch"
 		if deleting {
@@ -514,6 +520,7 @@ func TestComputerLocalSwitchReconcilesLostAIOStart(t *testing.T) {
 }
 
 func TestComputerLocalPreferenceOperationRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	id := f.opts.MemberIdentity
 	pref, err := f.x.preference(id, f.h.store.dir)
@@ -560,6 +567,7 @@ func TestComputerLocalPreferenceOperationRecovery(t *testing.T) {
 }
 
 func TestComputerBrowserOnlySession(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	id := f.opts.MemberIdentity
 	gen := f.input.execution.Generation
@@ -645,6 +653,7 @@ func TestComputerBrowserOnlySession(t *testing.T) {
 }
 
 func TestComputerCombinedSession(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	native := fake.grant.Contract
 	combined, err := browser.WithDesktop(native)
@@ -752,6 +761,7 @@ func TestComputerBrowserPromptUpdates(t *testing.T) {
 }
 
 func TestComputerBrowserClosedReply(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	id, gen := f.opts.MemberIdentity, f.input.execution.Generation
 	fake.grant.Contract = browser.Contract()
@@ -853,6 +863,7 @@ func TestComputerBrowserClosedReply(t *testing.T) {
 }
 
 func TestComputerBrowserCatalogRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	f, fake := localComputerFixture(t)
 	id := f.opts.MemberIdentity
 	fake.grant.Contract = browser.Contract()

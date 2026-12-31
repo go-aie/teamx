@@ -22,6 +22,7 @@ import (
 )
 
 func TestCollaborationSubmissionAuthenticatedCLIAndBackground(t *testing.T) {
+	parallelFixtureTest(t)
 	t.Run("lead-finish", func(t *testing.T) { testSubmissionBackground(t, 4) })
 	t.Run("service-finish", func(t *testing.T) { testSubmissionBackground(t, 5) })
 }
@@ -273,6 +274,7 @@ func TestCollaborationSubmissionManagedWorker(t *testing.T) {
 }
 
 func TestCollaborationSubmissionConfirmedNotice(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"publication", "review", "delivery", "scope-denied"} {
 		t.Run(scenario, func(t *testing.T) {
 			step := scenario

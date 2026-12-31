@@ -17,6 +17,7 @@ import (
 )
 
 func TestCollaborationDefaultCodePolicyCannotFallBack(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir := scionCodeInput(t)
 	in.CodePolicy = nil
 	in.DeliveryMode = ""
@@ -62,6 +63,7 @@ func TestCollaborationDefaultCodePolicyCannotFallBack(t *testing.T) {
 }
 
 func TestCollaborationDefaultCodePolicyAuthenticatedCLI(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, env := collaborationSourceCLIFixture(t)
 	in.DeliveryMode = ""
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
@@ -216,6 +218,7 @@ func TestCollaborationStartupCardPersistsAndCannotBeBypassed(t *testing.T) {
 }
 
 func TestCollaborationStartupCardExplicitBranchLaunchReusesOriginalOwner(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, card := startupPolicyFixture(t)
 	req := collaborationStartupRequest{ServiceInfo: ServiceInfo{RoomIdentity: in.Source, ServiceEpoch: m.epoch}, Caller: in.Caller, OperationID: card.ID, Version: card.Version, DeliveryMode: "task_branch", Integration: card.Selection.Integration, MaxParallelWorkers: 1}
 	value, err := m.controlCollaborationStartup(t.Context(), req, "startup-confirm")

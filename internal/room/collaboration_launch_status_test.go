@@ -62,6 +62,7 @@ func launchStatusFiles(t *testing.T, roots ...string) map[string]string {
 }
 
 func TestCollaborationLaunchStatusPendingInitializationIsReadOnlyAndRecoverable(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, nativeDir, env := collaborationSourceCLIFixture(t)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	room := createCollaborationRoom(t, m, in)
@@ -142,6 +143,7 @@ func TestCollaborationLaunchStatusPendingInitializationIsReadOnlyAndRecoverable(
 }
 
 func TestCollaborationLaunchPartialErrorAndOriginalRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	// Existing partial Rooms bypass the new preflight and keep the original
 	// final Workspace check and recovery owner, even if the baseline is now gone.
@@ -220,6 +222,7 @@ func TestCollaborationLaunchPartialErrorAndOriginalRecovery(t *testing.T) {
 }
 
 func TestCollaborationLaunchStatusSourceSearchAndAdmission(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	first := createCollaborationRoom(t, m, in)
@@ -320,6 +323,7 @@ func TestCollaborationLaunchErrorEnvelopeRetainsPartialForKnownCauses(t *testing
 }
 
 func TestCollaborationLaunchStatusWorkspaceFailureRunningAndRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	bin := filepath.Join(dir, "scn")
 	script, err := os.ReadFile(bin)

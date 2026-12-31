@@ -44,6 +44,7 @@ func pauseGroupMember(t *testing.T, s *service, v MemberState) {
 }
 
 func TestGroupMemberHistoryAndRejoin(t *testing.T) {
+	parallelFixtureTest(t)
 	m, group, s, items, dm := groupFixture(t, nil)
 	_, state := readManagedRoom(t, m, group)
 	first := state.Members[0]
@@ -202,6 +203,7 @@ func TestGroupMemberHistoryAndRejoin(t *testing.T) {
 }
 
 func TestGroupMemberRemoveDuringTurn(t *testing.T) {
+	parallelFixtureTest(t)
 	started := make(chan MemberIdentity, 2)
 	stopped := make(chan struct{})
 	m, g, s, items, _ := groupFixture(t, func(id MemberIdentity, ctx context.Context) error {
@@ -258,6 +260,7 @@ func TestGroupMemberRemoveDuringTurn(t *testing.T) {
 }
 
 func TestGroupMemberCommitRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, stage := range []string{"before publication", "after publication", "after configuration"} {
 		t.Run(stage, func(t *testing.T) {
 			m, g, s, items, _ := groupFixture(t, nil)
@@ -344,6 +347,7 @@ func TestGroupMemberCommitRecovery(t *testing.T) {
 }
 
 func TestGroupMemberRemovalRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, g, s, items, _ := groupFixture(t, nil)
 	q := groupChangeRequest{ServiceInfo: s.info, Caller: humanCaller, RosterVersion: 1, Invite: items[1].Source}
 	changeGroupForTest(t, m, q, 200)

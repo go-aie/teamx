@@ -48,6 +48,7 @@ func importConnectApplication(t *testing.T, m *roomManager, req platformConnectR
 	return view.ClientImportID
 }
 func TestGitLabConnectFirstApplicationReturnAndContinuation(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"owned", "foreign_owner", "remote_callback", "remote_scope", "receipt_interrupted"} {
 		t.Run(scenario, func(t *testing.T) {
 			g, svc, member, req := gitlabConnectSetupFixture(t)
@@ -202,6 +203,7 @@ func TestGitLabConnectFirstApplicationReturnAndContinuation(t *testing.T) {
 }
 
 func TestGitLabConnectApplicationSetupBoundaries(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"callback", "cancelled", "wrong_human", "agent"} {
 		t.Run(scenario, func(t *testing.T) {
 			g, _, _, req := gitlabConnectSetupFixture(t)

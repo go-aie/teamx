@@ -15,6 +15,7 @@ import (
 )
 
 func TestCollaborationAcceptanceTechnicalRequestRunsOriginalMember(t *testing.T) {
+	parallelFixtureTest(t)
 	technicalRequestJourney(t, collaborationConsumeInput)
 }
 
@@ -110,6 +111,7 @@ func technicalRequestJourney(t *testing.T, consume func(context.Context, *servic
 }
 
 func TestCollaborationAcceptancePrewriteFailureReusesSettledMember(t *testing.T) {
+	parallelFixtureTest(t)
 	var turns atomic.Int32
 	m, _, req, dir := collaborationExecutionFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		if err := collaborationConsumeInput(ctx, s, id); err != nil {

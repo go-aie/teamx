@@ -41,6 +41,7 @@ func (b *parallelStartBackend) Prepare(ctx context.Context, q codeapi.PrepareReq
 }
 
 func TestCollaborationDispatchParallelCodePreparation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _ := scionCodeInput(t)
 	in.MaxParallelWorkers = 2
 	in.OperationScope = []string{"code-workflow"}

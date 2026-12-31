@@ -12,6 +12,7 @@ import (
 )
 
 func TestCollaborationRestrictedDeploymentRejectsBeforeResponsibility(t *testing.T) {
+	parallelFixtureTest(t)
 	t.Run("create", func(t *testing.T) {
 		m, req, dir := collaborationMembersFixture(t)
 		m.config.hostTools.restricted = true
@@ -48,6 +49,7 @@ func TestCollaborationRestrictedDeploymentRejectsBeforeResponsibility(t *testing
 }
 
 func TestCollaborationStartPreservesExplicitToolRevocation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req, _ := collaborationExecutionFixture(t, nil, nil)
 	c, _ := readManagedRoom(t, m, room)
 	view := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))

@@ -123,6 +123,7 @@ func authorizeGitlabConnect(t *testing.T, g *gitlabLoginHarness, req platformCon
 	return v, cookies[0]
 }
 func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
+	parallelFixtureTest(t)
 	g, svc, member, req := gitlabConnectFixture(t)
 	m := g.h.m
 	mode := "inbox"
@@ -226,6 +227,7 @@ func TestGitLabConnectCallbackReceiptInboxAndCLI(t *testing.T) {
 	}
 }
 func TestGitLabConnectBrowserAndAccountBoundaries(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"wrong_browser", "wrong_origin", "wrong_actor", "agent", "mismatch", "denied", "cancelled", "expired", "member_removed", "app_changed", "already_connected"} {
 		t.Run(scenario, func(t *testing.T) {
 			g, svc, _, req := gitlabConnectFixture(t)
@@ -385,6 +387,7 @@ func TestGitLabConnectMissingApplicationAndFixedInputs(t *testing.T) {
 	}
 }
 func TestGitLabConnectRestartReconcilesOnlyExactSavedTarget(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, saved := range []bool{false, true} {
 		t.Run(map[bool]string{false: "lost_session", true: "committed_before_receipt"}[saved], func(t *testing.T) {
 			g, _, _, req := gitlabConnectFixture(t)
@@ -440,6 +443,7 @@ func TestGitLabConnectCancelledDuringExchangeCannotCommit(t *testing.T) {
 	}
 }
 func TestGitLabConnectReceiptInterruptionDoesNotReplayOrRevokeSavedToken(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, replaced := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before_replace", true: "after_replace"}[replaced], func(t *testing.T) {
 			g, _, _, req := gitlabConnectFixture(t)
@@ -487,6 +491,7 @@ func TestGitLabConnectReceiptInterruptionDoesNotReplayOrRevokeSavedToken(t *test
 	}
 }
 func TestGitLabConnectCallbackAutomaticallyContinuesThroughOrdinaryInbox(t *testing.T) {
+	parallelFixtureTest(t)
 	g, svc, _, req := gitlabConnectFixture(t)
 	m := g.h.m
 	op := connectHTTP(t, m, "start", req)
@@ -547,6 +552,7 @@ func TestDefaultAssistantGitLabConnectBrowserBridge(t *testing.T) {
 }
 
 func TestGitLabConnectBridgeIdentifiesStalePageAndNoncanonicalOrigin(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"service_epoch", "service_origin"} {
 		t.Run(scenario, func(t *testing.T) {
 			g, _, _, req := gitlabConnectFixture(t)

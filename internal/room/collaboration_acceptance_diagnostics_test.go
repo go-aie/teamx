@@ -75,6 +75,7 @@ func workerDiagnosticDelivery(t *testing.T, m *roomManager, req collaborationExe
 }
 
 func TestCollaborationMissingIndicesHTTPAndProductionCLI(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, svc := collaborationDiagnosticFixture(t, "first check", "second check", "third check")
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	binary := productionFixtureCLI(t)
@@ -183,6 +184,7 @@ func collaborationDiagnosticEndpoint(t *testing.T, m *roomManager, svc *service,
 }
 
 func TestCollaborationAcceptanceDiagnosticHTTPAndProductionCLI(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, dir, svc := nativeDiagnosticFixture(t)
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
 	binary := productionFixtureCLI(t)
@@ -224,6 +226,7 @@ func TestCollaborationAcceptanceDiagnosticHTTPAndProductionCLI(t *testing.T) {
 }
 
 func TestCollaborationAcceptanceDiagnosticNativeUnknownSurvivesHTTP(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, _, _ := nativeDiagnosticFixture(t)
 	operator := req
 	operator.Caller = humanCaller
@@ -302,6 +305,7 @@ func TestCollaborationAcceptanceDiagnosticTransportPreservesSentinels(t *testing
 }
 
 func TestCollaborationAcceptanceDiagnosticRevokedWorkerNamesExactTarget(t *testing.T) {
+	parallelFixtureTest(t)
 	m, _, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
 	})

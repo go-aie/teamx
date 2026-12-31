@@ -110,6 +110,7 @@ func TestCollaborationExecutionGuidanceKeepsAllUnresolvedReceipts(t *testing.T) 
 }
 
 func TestCollaborationExecutionGuidanceAuthenticatedCLI(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, svc := collaborationDiagnosticFixture(t)
 	runner := svc.collaborationExecution(req.AssignmentID)
 	before := runner.Snapshot()
@@ -185,6 +186,7 @@ func TestCollaborationExecutionGuidanceAuthenticatedCLI(t *testing.T) {
 }
 
 func TestCollaborationExecutionGuidanceControlReadFailure(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, _ := collaborationDiagnosticFixture(t)
 	req = collaborationTestAccept(t, m, req)
 	path := m.collaborationControlPath(req.RoomIdentity)
@@ -207,6 +209,7 @@ func TestCollaborationExecutionGuidanceControlReadFailure(t *testing.T) {
 }
 
 func TestCollaborationExecutionGuidanceAuthorConclusionIsNotFinish(t *testing.T) {
+	parallelFixtureTest(t)
 	m, svc, req, backend := collaborationAcceptanceInputFixture(t)
 	e := svc.collaborationExecution(req.AssignmentID).Snapshot()
 	req.OperationID, req.ExpectedRevision = "guidance-author-acceptance", e.Revision
@@ -359,6 +362,7 @@ func TestAutomaticUnverifiedGuidance(t *testing.T) {
 }
 
 func TestCollaborationReviewedSnapshot(t *testing.T) {
+	parallelFixtureTest(t)
 	svc, d, e := liveReviewedRoomSnapshot(t)
 	n := e.CodeReviewNext(d, time.Now())
 	g := localCollaborationExecutionGuidance(e, e.View(), collaborationControl{}, d)

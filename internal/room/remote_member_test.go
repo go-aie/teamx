@@ -799,9 +799,16 @@ func connectMixedMember(t *testing.T, ts *httptest.Server, p *server.Proxy, key 
 // Simulate losing the proof response before the native work gate opened.
 // The device still has the original body. A second page would double-consume it.
 func TestRemoteMemberProofContinuation(t *testing.T) {
-	t.Run("without-thread", testRemoteWithoutThread)
+	// Only the subtests own fixtures. Holding a slot in the parent would
+	// prevent its children from progressing when all slots are occupied.
+	t.Parallel()
+	t.Run("without-thread", func(t *testing.T) {
+		parallelFixtureTest(t)
+		testRemoteWithoutThread(t)
+	})
 	for _, mode := range []string{"reply", "inbox", "fresh", "oversized", "fresh-correction", "threshold", "missing", "hold-pause", "hold-stop", "hold-revoke", "hold-input", "unsupported", "codex-fresh", "codex-missing", "codex-threshold", "codex-fresh-correction", "codex-unsupported"} {
 		t.Run(mode, func(t *testing.T) {
+			parallelFixtureTest(t)
 			code := rand.Text()[:8]
 			if mode == "inbox" {
 				// An incomplete preview requires active reading. Verify
@@ -812,6 +819,7 @@ func TestRemoteMemberProofContinuation(t *testing.T) {
 		})
 	}
 	t.Run("silent", func(t *testing.T) {
+		parallelFixtureTest(t)
 		testRemoteProofContinuation(t, "请保持静默，不要回复。", "", "silent")
 	})
 }
@@ -1732,8 +1740,12 @@ func runRemoteMemberRunningInput(t *testing.T, scenario string, serve func(http.
 // The executor is a controlled WorkerLink peer. Keep the real scheduler,
 // operation journal, owner, publication target and restart checkpoints.
 func TestRemoteMemberWorkContinuation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"before", "after", "restart-before", "restart-after", "missing", "after-missing", "published", "published-missing", "published-isolated", "restart-isolated", "withdraw", "wrong-call", "wrong-body", "unknown", "update-before-grant", "pause", "stop", "revoke"} {
-		t.Run(mode, func(t *testing.T) { testRemoteMemberWork(t, mode, nil) })
+		t.Run(mode, func(t *testing.T) {
+			parallelFixtureTest(t)
+			testRemoteMemberWork(t, mode, nil)
+		})
 	}
 }
 

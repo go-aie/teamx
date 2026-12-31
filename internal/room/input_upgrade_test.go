@@ -54,6 +54,31 @@ func (seed inputUpgradeSeed) copy(t *testing.T) (string, MemberIdentity) {
 	return dir, seed.id
 }
 
+// Reuse the closed staging tree for publication faults. Backup and conversion
+// faults must still start from the original legacy files.
+func inputUpgradeInterruptions(t *testing.T) func(*testing.T, string) (string, MemberIdentity) {
+	t.Helper()
+	legacy := newInputUpgradeSeed(t)
+	dir, id := legacy.copy(t)
+	stopInputUpgradeAt(t, dir, id.RoomID, "prepared")
+	prepared := inputUpgradeSeed{dir, id}
+	return func(t *testing.T, phase string) (string, MemberIdentity) {
+		t.Helper()
+		seed := prepared
+		switch phase {
+		case "":
+			return legacy.copy(t)
+		case "prepared":
+			return prepared.copy(t)
+		case "backup-file", "backup-ready", "converted":
+			seed = legacy
+		}
+		dir, id := seed.copy(t)
+		stopInputUpgradeAt(t, dir, id.RoomID, phase)
+		return dir, id
+	}
+}
+
 func upgradeFixtureCopy(t *testing.T) (string, MemberIdentity) {
 	t.Helper()
 	return newInputUpgradeSeed(t).copy(t)
@@ -83,11 +108,11 @@ func stopInputUpgradeAt(t *testing.T, dir, room, phase string) {
 }
 
 func TestInputUpgradeResumesEveryPublicationBoundary(t *testing.T) {
-	seed := newInputUpgradeSeed(t)
+	parallelFixtureTest(t)
+	interrupt := inputUpgradeInterruptions(t)
 	for _, phase := range []string{"backup-file", "backup-ready", "converted", "prepared", "header", "replace-file", "remove-file", "room-published", "completed"} {
 		t.Run(phase, func(t *testing.T) {
-			dir, id := seed.copy(t)
-			stopInputUpgradeAt(t, dir, id.RoomID, phase)
+			dir, id := interrupt(t, phase)
 			before := readUpgradeProgress(t, dir)
 			if phase == "header" || phase == "replace-file" || phase == "remove-file" {
 				if store, err := OpenStore(dir, id.RoomID); err == nil {
@@ -149,6 +174,7 @@ func TestInputUpgradeResumesEveryPublicationBoundary(t *testing.T) {
 }
 
 func TestInputUpgradeRefreshesLegacySourceBeforeFence(t *testing.T) {
+	parallelFixtureTest(t)
 	dir, id := upgradeFixtureCopy(t)
 	stopInputUpgradeAt(t, dir, id.RoomID, "prepared")
 	before := readUpgradeProgress(t, dir)
@@ -182,7 +208,8 @@ func TestInputUpgradeRefreshesLegacySourceBeforeFence(t *testing.T) {
 }
 
 func TestInputUpgradeFailsClosedOnInvalidAuthority(t *testing.T) {
-	seed := newInputUpgradeSeed(t)
+	parallelFixtureTest(t)
+	interrupt := inputUpgradeInterruptions(t)
 	for _, tc := range []struct {
 		name, phase string
 		path        func(string, MemberIdentity, inputUpgradeProgress) string
@@ -204,10 +231,9 @@ func TestInputUpgradeFailsClosedOnInvalidAuthority(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, id := seed.copy(t)
+			dir, id := interrupt(t, tc.phase)
 			var progress inputUpgradeProgress
 			if tc.phase != "" {
-				stopInputUpgradeAt(t, dir, id.RoomID, tc.phase)
 				progress = readUpgradeProgress(t, dir)
 			}
 			path := tc.path(dir, id, progress)
@@ -327,6 +353,7 @@ func TestNormalServerUpgradesRoomBeforeReady(t *testing.T) {
 }
 
 func TestManagedInputUpgradePreservesSavedOperationState(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, tt := range []struct {
 		name, action, state string
 		pause, consume      bool
@@ -431,6 +458,7 @@ func TestManagedInputUpgradePreservesSavedOperationState(t *testing.T) {
 }
 
 func TestInputUpgradeKeepsUnknownActionGate(t *testing.T) {
+	parallelFixtureTest(t)
 	f := referenceExecuteTest(t, "discussion")
 	f.result = func(int) platform.TargetActionResult { return f.outcome("unknown", "never") }
 	if _, err := f.run(); err != nil {
@@ -461,6 +489,7 @@ func TestInputUpgradeKeepsUnknownActionGate(t *testing.T) {
 }
 
 func TestInputUpgradeRecoversAfterProcessDeath(t *testing.T) {
+	parallelFixtureTest(t)
 	dir, id := upgradeFixtureCopy(t)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestInputUpgradeProcessHelper$")
 	cmd.Env = append(os.Environ(), "TEAMX_UPGRADE_TEST_DIR="+dir, "TEAMX_UPGRADE_TEST_ROOM="+id.RoomID)
@@ -524,6 +553,7 @@ func TestInputUpgradeMergesTaskEventQueuesByMembership(t *testing.T) {
 }
 
 func TestInputUpgradeMissingJournalDoesNotReinitialize(t *testing.T) {
+	parallelFixtureTest(t)
 	dir, id := upgradeFixtureCopy(t)
 	stopInputUpgradeAt(t, dir, id.RoomID, "prepared")
 	if err := os.Remove(filepath.Join(dir, inputUpgradeJournal)); err != nil {

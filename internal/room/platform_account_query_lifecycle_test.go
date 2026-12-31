@@ -13,6 +13,7 @@ import (
 )
 
 func TestPublicAccountQueryAccountSwitchAndReopen(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newPublicQueryFixture(t, nil)
 	c := f.cliConnection(t, "alice")
 	root, e := filepath.EvalSymlinks(t.TempDir())
@@ -80,6 +81,7 @@ func TestPublicAccountQueryAccountSwitchAndReopen(t *testing.T) {
 }
 
 func TestPublicAccountQueryMemberRevocation(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newPublicQueryFixture(t, nil)
 	c := f.cliConnection(t, "alice")
 	root, e := filepath.EvalSymlinks(t.TempDir())

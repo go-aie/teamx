@@ -9,6 +9,7 @@ import (
 )
 
 func TestCollaborationLiveWorkerStartsBeforeFirstInputInspection(t *testing.T) {
+	parallelFixtureTest(t)
 	started := make(chan MemberIdentity, 4)
 	m, req, source, tasks := dispatchFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
 		started <- id

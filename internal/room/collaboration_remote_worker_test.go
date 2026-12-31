@@ -227,6 +227,7 @@ func TestRemoteWorkspaceAcrossSessionRotation(t *testing.T) {
 }
 
 func TestRemoteTransferBoundSubmission(t *testing.T) {
+	parallelFixtureTest(t)
 	dir := t.TempDir()
 	m, svc, req, b := submissionRoomFixture(t, 5, dir)
 	_, env := collaborationDiagnosticEndpoint(t, m, svc, req.Caller, nil)
@@ -493,6 +494,7 @@ func connectInventoryExecutor(t *testing.T, ts *httptest.Server, p *server.Proxy
 }
 
 func TestRemoteLastSlotAcrossRooms(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	p := controlledRemoteScope(t, card, 2, true, "author", "personal")
 	config := launchRemotePair(t, m, in, card, p)
@@ -689,6 +691,7 @@ func TestRemoteAllocation(t *testing.T) {
 }
 
 func TestRemoteMultiDeviceRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, card := startupPolicyFixture(t, enableParallelWorkerFixture)
 	scope := link.Scope{Execution: true, Account: card.SourceAuthor.ID, Space: "space", Repository: remoteRepo(card.Selection.Root)}
 	dir := t.TempDir()

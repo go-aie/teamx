@@ -35,11 +35,7 @@ func newPublicQueryFixture(t *testing.T, change func(*account.Declaration)) *pub
 	f := &publicQueryFixture{}
 	f.helper = os.Getenv("TEAMX_QUERY_HELPER")
 	if f.helper == "" {
-		f.helper = filepath.Join(t.TempDir(), "query-helper")
-		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", f.helper, "../../testdata/account-platform/query-native")
-		if b, e := cmd.CombinedOutput(); e != nil {
-			t.Fatal(e, string(b))
-		}
+		f.helper = queryHelperBuild.executable(t, "query-helper", "../../testdata/account-platform/query-native")
 	}
 	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.reads.Add(1)
@@ -170,6 +166,7 @@ func (f *publicQueryFixture) request(c managedPlatform, query string) sample.Ite
 	return sample.ItemQueryRequest{QueryIdentity: account.QueryIdentity{ServiceInfo: info, Caller: humanCaller}, PlatformID: c.ID, PlatformVersion: c.Version, Query: query}
 }
 func TestPublicAccountQueryAccessNormalEntrypoints(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newPublicQueryFixture(t, nil)
 	for _, c := range []managedPlatform{f.httpConnection(t), f.cliConnection(t, "alice"), f.cliConnection(t, "bob")} {
 		operation := "http-items"
@@ -232,6 +229,7 @@ func TestPublicAccountQueryAccessNormalEntrypoints(t *testing.T) {
 }
 
 func TestPublicAccountQueryAccessRejectsBeforeNativeWork(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newPublicQueryFixture(t, nil)
 	c := f.httpConnection(t)
 	original := f.request(c, "")
@@ -281,6 +279,7 @@ func waitQueryFile(t *testing.T, root, name string) string {
 	return ""
 }
 func TestPublicAccountQueryProcessSettlement(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, change := range []string{"cancel", "timeout", "revoke", "version", "close"} {
 		t.Run(change, func(t *testing.T) {
 			f := newPublicQueryFixture(t, nil)
@@ -366,6 +365,7 @@ func TestPublicAccountQueryProcessSettlement(t *testing.T) {
 }
 
 func TestPublicAccountQueryHTTPSettlement(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, change := range []string{"cancel", "timeout", "revoke", "version", "close"} {
 		t.Run(change, func(t *testing.T) {
 			f := newPublicQueryFixture(t, nil)
@@ -482,6 +482,7 @@ func TestPublicAccountQueryHTTPSettlement(t *testing.T) {
 }
 
 func TestPublicAccountQueryProcessOutputLimit(t *testing.T) {
+	parallelFixtureTest(t)
 	f := newPublicQueryFixture(t, nil)
 	c := f.cliConnection(t, "alice")
 	f.m.config.platformTempRoot, _ = filepath.EvalSymlinks(t.TempDir())

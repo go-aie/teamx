@@ -20,6 +20,7 @@ import (
 )
 
 func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	// Settle the fixture's source actors before checking file immutability;
 	// their background response to the original message is unrelated I/O.
@@ -129,6 +130,7 @@ func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 }
 
 func TestCollaborationLaunchRechecksRepositoryAfterPreflight(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, change := range []string{"repository", "account"} {
 		t.Run(change, func(t *testing.T) {
 			m, in, dir, env := collaborationSourceCLIFixture(t)
@@ -179,6 +181,7 @@ func TestCollaborationLaunchRechecksRepositoryAfterPreflight(t *testing.T) {
 }
 
 func TestCollaborationRepositoryPreflightCancellation(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, deadline := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cancelled", true: "timeout"}[deadline], func(t *testing.T) {
 			m, in, _, _ := collaborationSourceCLIFixture(t)
@@ -217,6 +220,7 @@ func TestCollaborationRepositoryPreflightCancellation(t *testing.T) {
 }
 
 func TestCollaborationLaunchPreflightRetryAfterExplicitBaseline(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("empty"), 0600); err != nil {
 		t.Fatal(err)
@@ -270,6 +274,7 @@ func TestCollaborationLaunchPreflightRetryAfterExplicitBaseline(t *testing.T) {
 }
 
 func TestCollaborationRepositoryPreflightNativeCancellationSettlesCall(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, deadline := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cancelled", true: "timeout"}[deadline], func(t *testing.T) {
 			m, in, dir := collaborationMembersFixture(t)

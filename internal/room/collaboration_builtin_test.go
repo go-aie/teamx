@@ -140,6 +140,7 @@ func codeHandoffTask(t *testing.T, e collaboration.Execution) taskapi.Task {
 }
 
 func TestBuiltinCollaborationRoom(t *testing.T) {
+	parallelFixtureTest(t)
 	const firstBody = "First body\nKeep \"A\" & \"B\"."
 	m, in, dir, code := builtinRoomFixture(t)
 	owner := localtasks.Owner{RoomIdentity: in.Source, Human: in.Caller.ID, Space: m.collaborationSpaceID()}
@@ -528,6 +529,7 @@ func builtinParallelPlan() localtasks.Plan {
 // The startup card fixes the derived task before any Worker can run.
 // Exercise invalid selections and legacy cards once, independently of merge mode.
 func TestBuiltinDerivedIntegrationSelection(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _, _ := builtinRoomFixture(t)
 	ctx := t.Context()
 	owner := localtasks.Owner{RoomIdentity: in.Source, Human: in.Caller.ID, Space: m.collaborationSpaceID()}

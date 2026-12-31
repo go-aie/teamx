@@ -12,6 +12,7 @@ import (
 // Real model controller, rotation, original connection store and Inbox; model
 // execution and remote providers are controlled fixtures and perform no writes.
 func TestPlatformAuthorizationSurvivesModelRotationAndPause(t *testing.T) {
+	parallelFixtureTest(t)
 	// Completion and Inbox scheduling are shared across providers. Keep both
 	// timings for active/paused members and both late membership rejection paths.
 	for _, tc := range []struct {

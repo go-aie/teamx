@@ -47,6 +47,7 @@ func pauseGitLabRecovery(t *testing.T, m *roomManager, owner RoomIdentity, code 
 }
 
 func TestGitLabCredentialRecoveryPreservesSubscriptionsAndProgress(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, code := range []string{"credential_unavailable", "credential_rejected"} {
 		t.Run(code, func(t *testing.T) {
 			h, c, todos := gitlabRecoveryFixture(t)
@@ -92,6 +93,7 @@ func TestGitLabCredentialRecoveryPreservesSubscriptionsAndProgress(t *testing.T)
 }
 
 func TestGitLabCredentialRecoveryKeepsUnrelatedPausesAndIdentities(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, scenario := range []string{"disabled", "retired", "capacity_pause", "binding_changed", "different_user", "different_instance", "different_generation", "different_platform", "removed_member", "busy_room", "unapplied_settings", "rejected_on_startup", "unavailable_account"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, c, _ := gitlabRecoveryFixture(t)

@@ -7,12 +7,38 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
-var productionFixtureBuild struct {
+type fixtureBuild struct {
 	sync.Once
 	dir, path string
 	err       error
+}
+
+var productionFixtureBuild, larkConfigurationBuild, queryHelperBuild fixtureBuild
+
+// Only executables are shared. Each invocation still gets the caller's own
+// workspace, credentials and process lifetime.
+func (b *fixtureBuild) executable(t *testing.T, name, pkg string) string {
+	t.Helper()
+	b.Do(func() {
+		started := time.Now()
+		b.dir, b.err = os.MkdirTemp("", "teamx-"+name+"-*")
+		if b.err != nil {
+			return
+		}
+		b.path = filepath.Join(b.dir, name)
+		data, err := exec.CommandContext(t.Context(), "go", "build", "-o", b.path, pkg).CombinedOutput()
+		if err != nil {
+			b.err = fmt.Errorf("build %s: %w: %s", pkg, err, data)
+		}
+		t.Logf("build %s: elapsed=%s", pkg, time.Since(started))
+	})
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	return b.path
 }
 
 // Native CLI integration tests share one production build. Its lifetime spans
@@ -28,30 +54,15 @@ func productionFixtureCLI(t *testing.T) string {
 		}
 		return candidate
 	}
-	productionFixtureBuild.Do(func() {
-		productionFixtureBuild.dir, productionFixtureBuild.err = os.MkdirTemp("", "teamx-production-fixture-*")
-		if productionFixtureBuild.err != nil {
-			return
-		}
-		productionFixtureBuild.path = filepath.Join(productionFixtureBuild.dir, "teamx")
-		data, err := exec.CommandContext(t.Context(), "go", "build", "-o", productionFixtureBuild.path, "../../cmd/teamx").CombinedOutput()
-		if err != nil {
-			productionFixtureBuild.err = fmt.Errorf("build production CLI: %w: %s", err, data)
-		}
-	})
-	if productionFixtureBuild.err != nil {
-		t.Fatal(productionFixtureBuild.err)
-	}
-	return productionFixtureBuild.path
+	return productionFixtureBuild.executable(t, "teamx", "../../cmd/teamx")
 }
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if productionFixtureBuild.dir != "" {
-		_ = os.RemoveAll(productionFixtureBuild.dir)
-	}
-	if larkConfigurationBuild.dir != "" {
-		_ = os.RemoveAll(larkConfigurationBuild.dir)
+	for _, b := range []*fixtureBuild{&productionFixtureBuild, &larkConfigurationBuild, &queryHelperBuild} {
+		if b.dir != "" {
+			_ = os.RemoveAll(b.dir)
+		}
 	}
 	os.Exit(code)
 }

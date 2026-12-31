@@ -10,19 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/lark"
 )
-
-var larkConfigurationBuild struct {
-	sync.Once
-	dir, path string
-	err       error
-}
 
 type larkConfigurationFixtureState struct {
 	Profile, AppID, Brand, Version, OpenID, Tenant string
@@ -38,26 +31,11 @@ func defaultLarkConfigurationState() larkConfigurationFixtureState {
 
 func installLarkConfigurationCLI(t *testing.T, dir string) {
 	t.Helper()
-	larkConfigurationBuild.Do(func() {
-		started := time.Now()
-		larkConfigurationBuild.dir, larkConfigurationBuild.err = os.MkdirTemp("", "teamx-lark-configuration-*")
-		if larkConfigurationBuild.err != nil {
-			return
-		}
-		larkConfigurationBuild.path = filepath.Join(larkConfigurationBuild.dir, "native-cli")
-		data, err := exec.CommandContext(t.Context(), "go", "build", "-o", larkConfigurationBuild.path, "./testdata/lark_configuration_cli").CombinedOutput()
-		if err != nil {
-			larkConfigurationBuild.err = fmt.Errorf("build Lark configuration fixture: %w: %s", err, data)
-		}
-		t.Logf("lark configuration build: elapsed=%s", time.Since(started))
-	})
-	if larkConfigurationBuild.err != nil {
-		t.Fatal(larkConfigurationBuild.err)
-	}
+	binary := larkConfigurationBuild.executable(t, "native-cli", "./testdata/lark_configuration_cli")
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	// Private material travels through argv rather than weakening Client.command's
 	// environment whitelist. exec preserves the production process-group owner.
-	script := "#!/bin/sh\nexec " + quote(larkConfigurationBuild.path) + " " + quote(dir) + " \"$@\"\n"
+	script := "#!/bin/sh\nexec " + quote(binary) + " " + quote(dir) + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

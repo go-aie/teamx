@@ -74,6 +74,7 @@ func enableCodeStartupFixture(t *testing.T, m *roomManager, repo codeapi.Reposit
 }
 
 func TestCollaborationMergeModeDefaultAndInputConflicts(t *testing.T) {
+	parallelFixtureTest(t)
 	m, req, _ := scionCodeInput(t)
 	for _, mode := range []collaboration.SubtaskMergeMode{"", collaboration.SubtaskMergeLeadReview, collaboration.SubtaskMergeAuto} {
 		in := req.collaborationSelection
@@ -124,6 +125,7 @@ func TestCollaborationMergeModeDefaultAndInputConflicts(t *testing.T) {
 }
 
 func TestCollaborationMergeModeAuthenticatedCLIHTTPAndStartup(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
 	enableMergeModeClosureFixture(t, m)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
@@ -182,6 +184,7 @@ func TestCollaborationMergeModeAuthenticatedCLIHTTPAndStartup(t *testing.T) {
 }
 
 func TestCollaborationMergeModeLegacyConfigRecovery(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, _ := scionCodeInput(t)
 	enableMergeModeClosureFixture(t, m)
 	in.OperationScope = []string{"code-workflow"}

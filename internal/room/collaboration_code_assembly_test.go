@@ -33,6 +33,7 @@ func scionCodeInput(t *testing.T) (*roomManager, collaborationCreateRequest, str
 	return m, in, dir
 }
 func TestCodeAssemblySelectedScionReadOwnersAndRefusal(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, dir := scionCodeInput(t)
 	// UI connection capabilities are local facts and use the same completion
 	// blockers as exact policy preflight, without starting an account process.
@@ -127,6 +128,7 @@ func TestCodeAssemblySelectedScionReadOwnersAndRefusal(t *testing.T) {
 	}
 }
 func TestCodeAssemblyIndependentAccountVersionAndSpace(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, mode := range []string{"repository-version", "review-version", "space", "review-instance"} {
 		t.Run(mode, func(t *testing.T) {
 			m, in, _ := scionCodeInput(t)

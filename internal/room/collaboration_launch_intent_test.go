@@ -33,6 +33,7 @@ func collaborationNewSourceMessage(t *testing.T, m *roomManager, source RoomIden
 }
 
 func TestCollaborationLaunchIntentConcurrentIDs(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, nativeDir := collaborationMembersFixture(t)
 	// Both requests pass the first admission before either can reserve a Room.
 	// The second check must share the original catalog reservation lock.
@@ -115,6 +116,7 @@ func TestCollaborationLaunchIntentConcurrentIDs(t *testing.T) {
 }
 
 func TestCollaborationLaunchIntentCLIConflictAndNewHumanRequest(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, nativeDir, env := collaborationSourceCLIFixture(t)
 	in.TeamID, in.LeadRole, in.WorkerRoles = "", "", nil
 	in.BranchScope, in.OperationScope = nil, nil
@@ -205,6 +207,7 @@ func TestCollaborationLaunchIntentCLIConflictAndNewHumanRequest(t *testing.T) {
 }
 
 func TestCollaborationLaunchIntentPendingReservationAndRestart(t *testing.T) {
+	parallelFixtureTest(t)
 	m, in, nativeDir := collaborationMembersFixture(t)
 	original := createCollaborationRoom(t, m, in)
 	m.mu.Lock()

@@ -20,6 +20,7 @@ import (
 // Saved native fixtures + real Room, journal and original member transactions.
 // No Runner or model is started: the API must explain the saved facts unaided.
 func TestCollaborationProgressEightTasksReadOnly(t *testing.T) {
+	parallelFixtureTest(t)
 	m, create, dir := collaborationMembersFixture(t)
 	issues := []map[string]any{}
 	for i := 2; i <= 9; i++ {
@@ -252,6 +253,7 @@ func TestCollaborationProgressTaskReferenceIsolation(t *testing.T) {
 }
 
 func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, start := collaborationWorkerFixture(t, func(s *service, id MemberIdentity, ctx context.Context) error {
 		return collaborationConsumeInput(ctx, s, id)
 	})
@@ -374,6 +376,7 @@ func TestCollaborationProgressViewAndLeadOverviewAgree(t *testing.T) {
 }
 
 func TestCollaborationProgressLeadCapabilityFactsReadOnly(t *testing.T) {
+	parallelFixtureTest(t)
 	m, create, _ := collaborationMembersFixture(t)
 	room := createCollaborationRoom(t, m, create)
 	base, err := m.readCollaboration(collaborationMemberTestRequest(m, room, ""))

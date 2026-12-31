@@ -42,6 +42,7 @@ func TestAccountQueryAbsentRoutesAndCLI(t *testing.T) {
 }
 
 func TestAccountQueryLateResultsAndPhysicalCompletion(t *testing.T) {
+	parallelFixtureTest(t)
 	for _, change := range []string{"cancel", "timeout", "busy", "version", "member"} {
 		t.Run(change, func(t *testing.T) {
 			m, svc, _, member, _ := gitlabProjectSelectionFixture(t)

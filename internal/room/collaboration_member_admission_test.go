@@ -15,6 +15,7 @@ import (
 )
 
 func TestCollaborationExistingWorkerProgressDuringMemberPreparation(t *testing.T) {
+	parallelFixtureTest(t)
 	m, room, req := collaborationWorkerFixture(t, nil)
 	collaborationExecutionOperation(t, m, "start", req)
 	v := waitCollaborationExecution(t, m, req, "needs_attention")
@@ -108,6 +109,7 @@ func TestCollaborationExistingWorkerProgressDuringMemberPreparation(t *testing.T
 }
 
 func TestCollaborationWorkerReadsDuringPeerStart(t *testing.T) {
+	parallelFixtureTest(t)
 	started := make(chan MemberIdentity, 8)
 	m, req, source, tasks := dispatchFixture(t, func(_ *service, id MemberIdentity, ctx context.Context) error {
 		started <- id
