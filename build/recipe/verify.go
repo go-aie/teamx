@@ -63,6 +63,10 @@ func safeJoin(root, name string) (string, error) {
 // additionally checks the executable target and runs the static candidate check.
 func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string) (Acceptance, error) {
 	var out Acceptance
+	n, err := n.checked()
+	if err != nil {
+		return out, err
+	}
 	var r BuildRecipe
 	raw, err := readJSON(filepath.Join(records, "recipe.json"), &r)
 	if err != nil {

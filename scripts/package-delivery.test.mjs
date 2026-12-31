@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import p from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryPlan, checkManifestProfile, readProfileLock, packageName, productSelection, productComposition, isProductDefault, readDeliveryPolicy, validateDeliveryPolicy } from './package-profiles.mjs';
+import { deliveryPlan, checkManifestProfile, readProfileLock, packageName, extensionNames, productSelection, productComposition, isProductDefault, readDeliveryPolicy, validateDeliveryPolicy } from './package-profiles.mjs';
 import { checkAcceptedDelivery, checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assemblePlatformDependencies, checkBinaries } from './package-platform.mjs';
 import { dependencyCacheIdentity } from './package-dependencies.mjs';
@@ -22,10 +22,9 @@ const combinations = Array.from({ length: 16 }, (_, mask) => makeComposition(nam
 test('archive and lock names distinguish all custom compositions and preserve default channel names', () => {
   const outputs = combinations.map(c => packageName('v1.2.3', 'darwin-arm64', 'standard', c));
   assert.equal(new Set(outputs).size, 16);
-  assert.equal(outputs[7], 'teamx-v1.2.3-darwin-arm64-standard');
-  assert.equal(packageName('v1.2.3', 'darwin-arm64', 'standard'), outputs[7]);
+  assert.ok(!outputs.includes(packageName('v1.2.3', 'darwin-arm64', 'standard')));
   for (const [index, c] of combinations.entries()) {
-    if (!c.default) assert.ok(outputs[index].endsWith('-' + c.id));
+    assert.ok(outputs[index].endsWith('-' + c.id));
     assert.throws(() => packageName('v1.2.3', 'darwin-arm64', 'standard', {...c, id: 'wrong'}), /identity/);
   }
 });
@@ -60,7 +59,7 @@ function supply(directory, plan) {
 
 test('sixteen platform sets preserve CLI supply and full Git with optional REST Gmail', () => {
   const assets = json(p.join(root, 'packaging/bundle-files.json'));
-  for (const composition of combinations) for (const profile of ['core', 'standard', 'full']) {
+  for (const composition of combinations) for (const profile of ['core', 'standard', 'opencsg', 'full']) {
     const plan = deliveryPlan(profile, composition);
     const selected = composition.platforms.map(name => cli[name]).filter(Boolean);
     const expected = lock.profiles[profile].required_dependencies.filter(name =>
@@ -72,7 +71,10 @@ test('sixteen platform sets preserve CLI supply and full Git with optional REST 
     const projected = deliveryAssets(assets, plan);
     assert.deepEqual(projected.filter(a => a.dependency).map(a => a.dependency),
       assets.files.filter(a => a.dependency && expected.includes(a.dependency)).map(a => a.dependency));
-    assert.ok(projected.some(a => a.source === '.teamx/teams/scion-parallel-development/team.json'));
+    assert.equal(projected.some(a => a.source === '.teamx/teams/scion-parallel-development/team.json'), composition.platforms.includes('scion'));
+    if (!composition.platforms.includes('scion')) {
+      assert.ok(projected.every(a => !/scion|scn/i.test(a.destination)));
+    }
     const manifest = { profile, composition, delivery: plan, dependencies: Object.fromEntries(expected.map(name => [name, {}])) };
     checkManifestProfile(manifest);
     for (const name of expected) {
@@ -185,7 +187,7 @@ test('prepared cache shares identical REST Gmail supply without mixing CLI closu
 
 test('Gmail declares no host CLI or bundled platform program', () => {
   const c=makeComposition(['gmail']);
-  for (const profile of ['core','standard','full']) {
+  for (const profile of ['core','standard','opencsg','full']) {
     const plan=deliveryPlan(profile,c);
     assert.deepEqual(plan.host_dependencies,[]);
     assert.deepEqual(plan.programs,[]);
@@ -195,26 +197,34 @@ test('Gmail declares no host CLI or bundled platform program', () => {
 
 test('implicit products keep old defaults separate and names bind the whole composition', () => {
   const legacy = makeComposition();
-  for (const profile of ['core', 'standard', 'full']) {
+  const auto = 'github.com/go-aie/teamx/builtin/modelrouting/opencsg';
+  for (const [profile, platforms, routing] of [
+    ['core', [], false], ['standard', ['gitlab', 'lark'], false],
+    ['opencsg', legacy.platforms, true], ['full', names, true]
+  ]) {
     const product = productComposition(profile);
+    const selection = productSelection(profile);
+    assert.deepEqual(product, makeComposition(platforms, routing ? [auto] : [], 'selected/v1'));
+    assert.equal(product.default, false);
     assert.equal(isProductDefault(profile, product), true);
     assert.equal(packageName('v1.2.3', 'darwin-arm64', profile, product), `teamx-v1.2.3-darwin-arm64-${profile}`);
-    assert.equal(packageName('v1.2.3', 'darwin-arm64', profile, legacy), `teamx-v1.2.3-darwin-arm64-${profile}`);
-    assert.deepEqual(deliveryPlan(profile).platforms, ['gitlab', 'lark', 'scion']);
-    if (profile === 'core') {
-      assert.deepEqual(productSelection(profile), {platforms: [], resource_variant: 'selected/v1'});
-      assert.equal(product.default, false);
-      const plan = deliveryPlan(profile, product);
-      assert.deepEqual(plan.programs, []); assert.deepEqual(plan.host_dependencies, []);
-      assert.deepEqual(plan.bundled_dependencies, ['node', 'dsh']);
-    } else if (profile === 'full') {
-      assert.deepEqual(product, makeComposition(['gitlab', 'gmail', 'lark', 'scion'], [], 'selected/v1'));
-      assert.equal(product.default, false);
-      assert.notEqual(product.id, legacy.id);
-    } else assert.deepEqual(product, legacy);
+    assert.ok(packageName('v1.2.3', 'darwin-arm64', profile, legacy).endsWith('-' + legacy.id));
+    assert.deepEqual(deliveryPlan(profile).platforms, legacy.platforms);
+    const plan = deliveryPlan(profile, product);
+    assert.deepEqual(plan.host_dependencies, []);
+    assert.deepEqual(plan.bundled_dependencies, ['node','dsh',...platforms.map(name => cli[name]).filter(Boolean), ...(profile === 'full' ? ['git'] : [])]);
+    const recipe = { ...selection, composition: product };
+    assert.deepEqual(extensionNames(recipe), [...platforms, ...(routing ? ['opencsg-auto'] : [])].sort());
+    const changed = makeComposition(platforms, routing ? [] : [auto], 'selected/v1');
+    assert.ok(packageName('v1.2.3', 'darwin-arm64', profile, changed).endsWith('-' + changed.id));
+    assert.throws(() => extensionNames({ ...recipe, composition: changed }), /model routing/);
     const oldPolicy = readDeliveryPolicy(); delete oldPolicy.product_defaults;
     assert.deepEqual(productComposition(profile, oldPolicy), legacy);
   }
+  const unknown = makeComposition([], ['github.com/go-aie/teamx/builtin/modelrouting/unknown'], 'selected/v1');
+  assert.throws(() => isProductDefault('core', unknown), /Unknown model routing/);
+  const routed = { composition: productComposition('opencsg'), model_routing: 'opencsg-auto' };
+  assert.throws(() => extensionNames({ ...routed, tools: [{name: 'opencsg-auto'}] }), /Duplicate extension/);
   const custom = makeComposition([]);
   assert.equal(isProductDefault('core', custom), false);
   assert.ok(packageName('v1.2.3','darwin-arm64','core',custom).endsWith('-'+custom.id));
@@ -229,7 +239,7 @@ test('product description rejects malformed additions without changing old polic
   for (const value of [null, [], {}, {core: {platforms:[],resource_variant:'selected/v1'}}]) {
     assert.throws(() => validateDeliveryPolicy({...readDeliveryPolicy(),product_defaults:value}), /product/);
   }
-  for (const change of [{platforms:null},{platforms:['unknown']},{platforms:['lark','gitlab']},{platforms:['lark','lark']},{resource_variant:'unknown'},{extra:true}]) {
+  for (const change of [{platforms:null},{platforms:['unknown']},{platforms:['lark','gitlab']},{platforms:['lark','lark']},{resource_variant:'unknown'},{model_routing:'unknown'},{model_routing:null},{extra:true}]) {
     const policy=readDeliveryPolicy(); Object.assign(policy.product_defaults.core,change);
     assert.throws(()=>validateDeliveryPolicy(policy),/product/);
   }

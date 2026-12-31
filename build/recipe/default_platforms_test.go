@@ -48,9 +48,9 @@ func TestKnownPlatformDoesNotExpandDefaultIdentity(t *testing.T) {
 }
 
 func TestProductPolicyDoesNotChangeExplicitRecipes(t *testing.T) {
-	for _, profile := range []string{"core", "standard", "full"} {
+	for _, profile := range []string{"core", "standard", "opencsg", "full"} {
 		explicit := parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","profile":"`+profile+`"}`)
-		if !explicit.Composition.Default || explicit.Composition.ResourceVariant != ResourceVariant || len(explicit.Composition.Platforms) != 3 {
+		if explicit.ModelRouting != "" || !explicit.Composition.Default || explicit.Composition.ResourceVariant != ResourceVariant || len(explicit.Composition.Platforms) != 3 {
 			t.Fatal(explicit)
 		}
 	}

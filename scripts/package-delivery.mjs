@@ -10,7 +10,8 @@ export function checkAcceptedDelivery(accepted, lock = readProfileLock()) {
 }
 
 export function deliveryAssets(assets, plan) {
-  return assets.files.filter(asset => !asset.dependency || plan.bundled_dependencies.includes(asset.dependency));
+  return assets.files.filter(asset => (!asset.platform || plan.platforms.includes(asset.platform)) &&
+    (!asset.dependency || plan.bundled_dependencies.includes(asset.dependency)));
 }
 
 // Manifest records describe the supplied closure, never host installations.

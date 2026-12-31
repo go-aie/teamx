@@ -13,7 +13,13 @@ import (
 //go:embed platform-delivery.json
 var platformDeliveryJSON []byte
 
+const (
+	autoRouting = "opencsg-auto"
+	autoEntry   = "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
+)
+
 type productDefault struct {
+	ModelRouting    string   `json:"model_routing,omitempty"`
 	Platforms       []string `json:"platforms"`
 	ResourceVariant string   `json:"resource_variant"`
 }
@@ -60,12 +66,12 @@ func parseDeliveryPolicy(raw []byte) deliveryPolicy {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	if _, exists := fields["product_defaults"]; exists {
-		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 3 {
+		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 4 {
 			panic("invalid product defaults")
 		}
-		for _, profile := range []string{"core", "standard", "full"} {
+		for _, profile := range []string{"core", "standard", "opencsg", "full"} {
 			entry, ok := p.ProductDefaults[profile]
-			if !ok || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+			if !ok || (entry.ModelRouting != "" && entry.ModelRouting != autoRouting) || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
 				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
 				panic("invalid product default")
 			}

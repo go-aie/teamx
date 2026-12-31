@@ -75,7 +75,7 @@ Returns the saved execution checkpoint. Reuse the same ID/body after response lo
 	case "start":
 		return `Usage: teamx collaboration start --assignment ID --id STABLE_ID --revision PREPARED_JOURNAL_REVISION [--input FILE|-]
 Operator: start one prepared Assignment with its selected task source and prepared Workspace. Optional input:
-{"dependencies":[{"task":{"provider":"scion","instance":"https://scion.example","scope":"owner/repository","native_id":"2"},"commit":"EXACT_PUBLISHED_VERSION"}]}
+{"dependencies":[{"task":{"provider":"PROVIDER","instance":"https://code.example","scope":"owner/repository","native_id":"2"},"commit":"EXACT_PUBLISHED_VERSION"}]}
 Example: teamx collaboration start --assignment ID --id start-1 --revision 3 --input dependencies.json
 Returns the original execution/responsibility result. Version is the prepared member journal revision. Original claim/Session and ownership admission remain service managed. Preserve ID/body/revision after uncertainty; do not acquire a native claim manually.
 `, true

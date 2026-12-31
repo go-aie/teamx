@@ -92,8 +92,8 @@ func (m *roomManager) platformMemberPath(id string) string {
 func invalidMemberSelectionCombination(field string) error {
 	return &requestDiagnostic{
 		cause: ErrRequest, Field: field, Reason: "invalid_combination", Outcome: "not_applied",
-		Message: "selection binding (--selection-operation-id/--selection-result-version) requires a complete native notification config (--notification-channel and --notification-config); it cannot include --enabled, Scion repository patches, Lark ranges or GitLab project fields; no configuration was saved",
-		Hint:    "For Scion, use the confirmed repository in the existing complete edit command with the observed platform/notification versions, original source sequence and stable member operation ID, without selection binding flags. Read platforms skill for the provider's source-edit workflow. Selection acknowledgement does not apply configuration.",
+		Message: "selection binding (--selection-operation-id/--selection-result-version) requires a complete native notification config (--notification-channel and --notification-config); it cannot include --enabled, repository patches, ranges or project fields; no configuration was saved",
+		Hint:    "For repository edits, use the confirmed repository in the existing complete edit command with the observed platform/notification versions, original source sequence and stable member operation ID, without selection binding flags. Read platforms skill for the provider's source-edit workflow. Selection acknowledgement does not apply configuration.",
 	}
 }
 

@@ -16,7 +16,7 @@ import { checkDependencySupply, deliveryAssets, dependencyRecords } from './pack
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
 import { compressArchive } from './package-archive.mjs';
-import { preparePackageDependencies } from './package-dependencies.mjs';
+import { platformDependencyInputs, preparePackageDependencies } from './package-dependencies.mjs';
 import { progress } from './package-progress.mjs';
 import { buildTool, buildCandidate, acceptCandidate, compilePrograms, preserveBuild, packageBuildRecord, checkPackagedBuild, checkSourceInputs } from './package-build.mjs';
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,21 +56,21 @@ try {
       opts[arg.slice(2)] = args.shift();
     } else if (arg === '--help') {
       console.log(
-        'package.sh [--channel dev|release] [--smoke quick|full] [--profile core|standard|full] [--target OS-ARCH] [--offline] [--cache-dir DIR] [--output-dir DIR] [--version vX.Y.Z] [--macos-signing unsigned|developer-id] [--recipe FILE] [--binary FILE --build-record DIR] [--accept-only --accept-report FILE]'
+        'package.sh [--channel dev|release] [--smoke quick|full] [--profile core|standard|opencsg|full] [--target OS-ARCH] [--offline] [--cache-dir DIR] [--output-dir DIR] [--version vX.Y.Z] [--macos-signing unsigned|developer-id] [--recipe FILE] [--binary FILE --build-record DIR] [--accept-only --accept-report FILE]'
       );
       process.exit(0);
     } else throw Error(`Unknown argument: ${arg}`);
   }
   const lock = json(p.join(root, 'packaging/dependencies.lock.json')),
     assets = json(p.join(root, 'packaging/bundle-files.json'));
-  const packagingInputs = [...new Set([
+  const optionalInputs = new Set([...assets.files.map(asset => asset.source), ...platformDependencyInputs(lock)]);
+  const preflightInputs = [...new Set([
+    ...optionalInputs,
     'go.mod', 'go.sum', 'packaging/dependencies.lock.json', deliveryPolicyPath,
     modelDeliveryPath,
-    'packaging/bundle-files.json', 'packaging/git-launcher', 'packaging/glab-launcher',
+    'packaging/bundle-files.json',
     'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     'packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json',
-    lock.dependencies.glab.contract, lock.dependencies.scn.contract,
-    ...assets.files.map(a => a.source),
     ...['package.mjs', 'package-delivery.mjs', 'package-build.mjs', 'package-lib.mjs', 'package-platform.mjs', 'package-profiles.mjs',
       'generate-delivery-policy.mjs', 'package-dependencies.mjs', 'package-archive.mjs', 'package-smoke.mjs', 'package-quick.mjs', 'package-cache.mjs', 'package-progress.mjs', 'check-packaging.mjs', 'check-dsh-native.mjs',
       'package-release-source.mjs', 'package-signing.mjs', 'package-srt.mjs', 'build-mac-control.sh',
@@ -163,6 +163,8 @@ try {
   const accepted = timing.step('accept exact Build candidate', verifyCandidate);
   const plan = accepted.delivery;
   const selectedAssets = deliveryAssets(assets, plan);
+  const selectedInputs = new Set([...selectedAssets.map(asset => asset.source), ...platformDependencyInputs(lock, plan)]);
+  const packagingInputs = preflightInputs.filter(({ path }) => !optionalInputs.has(path) || selectedInputs.has(path));
   if (opts['accept-only']) {
     if (opts['accept-report']) {
       must(!fs.existsSync(opts['accept-report']), 'Acceptance report already exists');
@@ -268,7 +270,7 @@ try {
       dependency_lock_sha256: hash(
         fs.readFileSync(p.join(root, 'packaging/dependencies.lock.json'))
       ),
-      teams: assets.teams,
+      teams: selectedAssets.filter(asset => asset.destination.endsWith('/team.json')).map(asset => p.basename(p.dirname(asset.destination))).sort(),
       system_requirements: lock.system_requirements,
       qualification_baseline: lock.targets[opts.target].qualification_baseline,
       ...(opts.profile === 'standard' && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {

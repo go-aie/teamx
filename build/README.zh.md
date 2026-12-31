@@ -12,7 +12,7 @@ GOWORK=off go run ./cmd/teamx-build \
   -output-dir ../.local/build-candidates
 ```
 
-构建使用依赖锁中的原生 Go 版本，当前为 Go 1.27.1；`-timeout` 默认 5 分钟，中断或到期由 SDK 取消。输出 JSON 包含 binary、`.build` 记录目录及二进制摘要。默认全集保留 `teamx-${version}-${target}-${profile}` 名称；自定义组合追加完整组合摘要。SDK 对 binary／记录目录进行排他创建，已有输出不会被覆盖。
+构建使用依赖锁中的原生 Go 版本，当前为 Go 1.27.1；`-timeout` 默认 5 分钟，中断或到期由 SDK 取消。输出 JSON 包含 binary、`.build` 记录目录及二进制摘要。产品默认组合使用 `teamx-${version}-${target}-${profile}` 名称；自定义组合追加完整组合摘要。SDK 对 binary／记录目录进行排他创建，已有输出不会被覆盖。
 
 `recipes/minimal.json` 明确不选平台；省略 `platforms` 的 `recipes/default.json` 选择 GitLab、飞书、Scion。Gmail 是第四个可选内置平台，`recipes/gmail.json` 是仅 Gmail 的 standard／selected/v1 开发配方。空数组与省略含义不同，null、重复字段、重复平台、未知字段／平台／档位、移动版本查询以及冲突的版本声明均拒绝。内置平台与外部公开 Extension 工厂均可选择。
 
@@ -44,7 +44,7 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
 }
 ```
 
-平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 仍是 core／standard／full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。打包器从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影。
+平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 可选 core、standard、opencsg 或 full，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。打包器从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影。
 
 每个候选的 `.build` 目录保留：
 
@@ -112,7 +112,7 @@ python3 build/published.py --version v0.0.5 --output .local/acceptance/teamx-bui
   --accept-report /absolute/new-acceptance.json
 ```
 
-可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。自定义归档必须显式使用 `selected/v1`，操作见下文；跨组合替换继续拒绝。
+可同时提供已有 `--binary`／`--build-record`；省略则通过同一 SDK 自动构建。报告保留规范化事实与摘要，自动构建的临时交付目录清理；要长期保留原 SDK 全部日志，请先独立运行 `teamx-build`。新建自定义归档请显式使用 `selected/v1`，操作见下文。跨组合替换继续拒绝。
 
 默认归档新增顶层 `composition`、`build`，将原 `record.json`、`recipe.json`、`manifest-link.json` 及生成 project 按原字节保存到 `share/teamx/build/`。`binary_sha256` 保持编译摘要，`build.programs[].packaged_sha256` 表示实际签名后的包内字节，外部报告关联 manifest／Build 记录与最终归档摘要；不会反写原 SDK 记录。显式配方省略平台选择时继续使用原三平台（`legacy-full/v1`）；产品打包器不传 `--recipe` 时采用下述各档位产品默认值，显式 selected/v1 按选择交付；旧 manifest 沿原三平台解释，未知描述版本拒绝。
 
@@ -126,7 +126,7 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 
 ## 依赖供应与缓存
 
-`build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
+`build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 和 opencsg 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
 
 所选平台同时决定供应与资源，自定义 `selected/v1` 配方可通过原入口制作归档。归档与安装的联合验证见下文。
 
@@ -202,7 +202,7 @@ python3 build/resource_matrix.py --output .local/acceptance/teamx-resource-matri
 ./scripts/package.sh --recipe /absolute/selected.json --profile standard --offline --smoke full
 ```
 
-自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；历史默认平台组合和当前产品默认组合保留原名。自定义 legacy-full/v1 候选继续限 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
+自定义组合的归档、输出锁和报告名均追加完整 `composition.id`，例如 `teamx-dev-COMMIT-darwin-arm64-standard-COMPOSITION.tar.gz`；只有当前产品默认组合保留原名。`legacy-full/v1` 仍允许原三平台且无附加扩展的历史组合归档，其他旧资源配方仅支持 `--accept-only`。版本更新不改变组合身份，平台、扩展入口或资源变体变化则拒绝跨组合升级；旧全集记录按 legacy-full/v1 解释，不能直接替换成 selected/v1。
 
 standard 使用包内 `install.sh --archive FILE` 或原 `service install`；已有同组合安装用 `service upgrade --archive FILE`，自定义组合不使用默认在线渠道。core 只验包、隔离 init／启动及宿主依赖，不增加常驻服务安装范围。离线 ZIP 保留同一组合名和原归档字节。
 
@@ -235,10 +235,27 @@ sudo python3 build/linux_delivery_matrix.py \
 
 唯一静态来源 `recipe/platform-delivery.json` 的可选 `product_defaults` 描述各档位无配方产品，运行侧由 `node scripts/generate-delivery-policy.mjs` 投影。三类默认值分别处理：历史缺组合记录保持原三平台，显式配方省略平台保持原三平台，产品打包器无配方才采用产品默认值。旧策略缺该字段时所有档位回退历史产品行为；无效新值拒绝。
 
-无配方 core 为空平台／`selected/v1`，standard 为原三平台／`legacy-full/v1`，full 为 GitLab、Gmail、飞书、Scion 四平台／`selected/v1`。普通 `cmd/teamx` 开发构建也包含四平台，其 Web embed 与静态贡献使用 full 的平台集合。Gmail 当前仅支持个人部署，Linux 多用户授权仍关闭。`composition.default` 保留原平台集合含义，新 core／full 为 false；产品匹配按完整组合 ID 判断，包含资源变体及扩展入口。发行包对历史默认或当前产品默认使用简洁包名，其他组合追加完整 ID。SDK 的原始候选仍按原规则命名，空平台候选带摘要；打包器通过原 `manifest-link.json`／SDK 记录接纳确切字节后使用发行包名，不重命名或改写 SDK 记录。新旧 full 属于不同组合，不能直接跨组合升级；原三平台 full 可通过显式旧配方继续构建。
+四种产品统一使用 `selected/v1`。core 不选平台，standard 选择 GitLab 和飞书，opencsg 再加入 Scion 与 OpenCSG Auto，full 另含 Gmail 和 Git。详见[包型与构建目标](../packaging/README.zh.md#包型与构建目标)。普通 `cmd/teamx` 沿用 full 的平台和 Web 资源，不加载 Auto。
 
-```sh
-python3 build/delivery_matrix.py --products --output NEW_PRIVATE_DIR
+自定义配方独立选择模型路由。例如，下列配方只启用 Auto，既不加载平台，也不要求平台 CLI。
+
+```json
+{
+  "schema_version": 1,
+  "teamx_version": "v0.0.0",
+  "profile": "opencsg",
+  "platforms": [],
+  "resource_variant": "selected/v1",
+  "model_routing": "opencsg-auto"
+}
 ```
 
-该有界模式复用原归档、完整 smoke、真实 launchd 安装及恢复入口：新 core、默认 standard、一个 Gmail 自定义 selected 组合、显式旧 core、当前允许目标的 full，以及默认 standard 的真实第二版本。Linux 使用 `--archives-only` 和既有 `linux_delivery_matrix.py --deployment-only` 验实际 standard／SRT 组合，不扩展为四平台全部选择与部署模式的笛卡尔积。新旧 core 均须拒绝常驻安装，跨组合升级拒绝保持。
+省略 `model_routing` 或填写空字符串会排除插件。未知值、与所选外部工具重名均被拒绝。路由工厂与平台和工具的入口一起排序并参与组合 ID 计算。`composition.default` 仅标记历史三平台且无其他扩展的集合，产品匹配还要核对资源变体。当前产品默认组合使用简洁包名，其他组合追加完整 ID。旧 standard 与新 standard、opencsg 的组合 ID 均不同，常规升级不能跨组合。
+
+验证产品归档可运行以下命令。去掉 `--archives-only` 会在支持的 macOS 环境中额外运行隔离安装测试。
+
+```sh
+python3 build/delivery_matrix.py --products --archives-only --output NEW_PRIVATE_DIR
+```
+
+该模式覆盖 core、standard、opencsg、目标允许时的 full、一个 Gmail 自定义组合、显式旧 core 和第二个 standard 版本。检查归档、完整冒烟、实际编译输入、生成入口、插件脚本和平台资源。新旧 core 均须拒绝常驻安装。

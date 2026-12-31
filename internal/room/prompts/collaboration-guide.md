@@ -10,7 +10,7 @@ For strict code review and final integration, follow the returned owner after re
 
 After execution_operation_in_progress / not_applied, reread collaboration status --assignment and continue the original acceptance only if revision, candidate and evidence still match. Wait for an in-progress original operation. For unknown outcomes inspect the original receipt before any write. Ordinary automatic subtasks need no additional Lead verdict. Keep independent author and merge-result verification, platform approval and original user authorization for final integration.
 
-The service owns responsibility, native calls, durable receipts and physical settlement. Follow the selected tool's declared workflow (Scion code_policy: `tools skill ENTRY --topic managed-code`); ordinary Rooms retain native workflows.
+The service owns responsibility, native calls, durable receipts and physical settlement. Follow the selected tool's declared workflow (when available for code_policy, `tools skill ENTRY --topic managed-code`); ordinary Rooms retain native workflows.
 
 Managed workers use submit_delivery --help once with paths, test evidence and PR text. TeamX commits after the turn. For earlier commit-based executions, supply the exact commit with the report. The service owns publication, PR and formal delivery/Lead notification; do not poll or transport intermediate operation refs. Legacy executions retain their original commands and receipts. New-format code deliveries include exact-commit author_checks (description/result/required/evidence); these remain worker reports.
 

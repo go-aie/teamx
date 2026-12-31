@@ -173,7 +173,7 @@ an external write.
 
 
 For a new launch, omit subtask_merge_mode unless the human explicitly chooses a mode. Never infer lead_review from earlier launches or the mandatory final Lead verification.
-New Scion code collaboration defaults to subtask_merge_mode=auto with mandatory
+New code collaboration defaults to subtask_merge_mode=auto with mandatory
 Review and backend integration into the dedicated Epic branch. Honor an explicit
 human choice of lead_review; saved cards and policies retain their original mode.
 Reuse checks run during development while delivered content, dependencies and test
@@ -199,8 +199,8 @@ Published branches, accepted author
 code, merged code and completed tasks are separate stages. The linked Room shows
 the actual progress and original blocker; do not bypass missing capabilities by
 changing delivery scope or accounts. No deployment is included. Agent syntax and
-recovery belong to collaboration COMMAND --help and the selected Scion tool's
-managed-code topic. Follow saved next/guidance after author acceptance: managed
+recovery belong to collaboration COMMAND --help and the selected tool's
+managed-code topic when available. Follow saved next/guidance after author acceptance: managed
 merge precedes independent exact-result checks and acceptance. After either
 ready_for_review or result acceptance leave service-owned steps to the backend.
 End the turn without polling or calling finish. On the Assignment event follow

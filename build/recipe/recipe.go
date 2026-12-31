@@ -27,8 +27,6 @@ const (
 var platforms = platformNames()
 var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-// Recipe selects built-in platforms and external public Extension factories.
-// Omitted platforms select the default; [] explicitly selects none.
 type Tool struct {
 	Package         string `json:"package"`
 	Module          string `json:"module"`
@@ -37,7 +35,10 @@ type Tool struct {
 	SourceDirectory string `json:"source_directory,omitempty"`
 }
 
+// Recipe selects built-in platforms, optional model routing and external tools.
+// Omitted platforms select the historical default. [] explicitly selects none.
 type Recipe struct {
+	ModelRouting    string    `json:"model_routing,omitempty"`
 	ResourceVariant string    `json:"resource_variant,omitempty"`
 	Tools           []Tool    `json:"tools,omitempty"`
 	SchemaVersion   int       `json:"schema_version"`
@@ -60,6 +61,7 @@ type Composition struct {
 
 // Normalized is a detached value. Supply does not confer runtime authorization.
 type Normalized struct {
+	ModelRouting          string      `json:"model_routing,omitempty"`
 	Tools                 []Tool      `json:"tools,omitempty"`
 	SchemaVersion         int         `json:"schema_version"`
 	TeamXVersion          string      `json:"teamx_version"`
@@ -86,7 +88,7 @@ func Decode(r io.Reader) (Normalized, error) {
 		}
 		name := key.(string)
 		switch name {
-		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools", "resource_variant":
+		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools", "resource_variant", "model_routing":
 		default:
 			return Normalized{}, fmt.Errorf("unknown recipe field %q", name)
 		}
@@ -142,7 +144,7 @@ func Normalize(r Recipe) (Normalized, error) {
 	if r.Profile == "" {
 		r.Profile = "standard"
 	}
-	if !slices.Contains([]string{"core", "standard", "full"}, r.Profile) {
+	if _, ok := deliveryDescription.ProductDefaults[r.Profile]; !ok {
 		return Normalized{}, fmt.Errorf("unknown profile %q", r.Profile)
 	}
 	if r.Channel == "" {
@@ -170,6 +172,13 @@ func Normalize(r Recipe) (Normalized, error) {
 	modules := map[string]Tool{}
 	for _, p := range selected {
 		names[p] = true
+	}
+	if r.ModelRouting != "" {
+		if r.ModelRouting != autoRouting {
+			return Normalized{}, fmt.Errorf("unknown model_routing %q", r.ModelRouting)
+		}
+		names[r.ModelRouting] = true
+		entries = append(entries, autoEntry)
 	}
 	for i, tool := range tools {
 		if module.Check(tool.Module, tool.Version) != nil || module.CanonicalVersion(tool.Version) != tool.Version || tool.Version == "" || tool.Module == TeamXModule || strings.HasPrefix(tool.Module, TeamXModule+"/") {
@@ -210,12 +219,16 @@ func Normalize(r Recipe) (Normalized, error) {
 		ResourceVariant string   `json:"resource_variant"`
 	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant}
 	c.ID = digestJSON(identity)
-	c.Default = slices.Equal(selected, defaultPlatforms) && len(tools) == 0
+	c.Default = slices.Equal(selected, defaultPlatforms) && len(entries) == len(selected)
 	supply := "bundled"
 	if r.Profile == "core" {
 		supply = "host"
 	}
-	return Normalized{tools, 1, r.TeamXVersion, c, r.Profile, supply, r.Channel, r.Version, SDKVersion, GeneratorVersion}, nil
+	return Normalized{
+		SchemaVersion: 1, TeamXVersion: r.TeamXVersion, Composition: c, Tools: tools, ModelRouting: r.ModelRouting,
+		Profile: r.Profile, PlatformProgramSupply: supply, Channel: r.Channel, Version: r.Version,
+		SDKVersion: SDKVersion, GeneratorVersion: GeneratorVersion,
+	}, nil
 }
 
 func digest(raw []byte) string {
@@ -227,7 +240,9 @@ func jsonFile(v any) []byte   { raw, _ := json.MarshalIndent(v, "", "  "); retur
 
 func (n Normalized) binaryName(target, version string) string {
 	name := "teamx-" + version + "-" + target + "-" + n.Profile
-	if !n.Composition.Default {
+	product, ok := deliveryDescription.ProductDefaults[n.Profile]
+	if !ok || !slices.Equal(product.Platforms, n.Composition.Platforms) ||
+		product.ResourceVariant != n.Composition.ResourceVariant || product.ModelRouting != n.ModelRouting || len(n.Tools) != 0 {
 		name += "-" + n.Composition.ID
 	}
 	if strings.HasPrefix(target, "windows-") {

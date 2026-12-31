@@ -117,11 +117,14 @@ def main():
             save(altered / 'manifest-link.json', link)
         admission('wrong-' + change, record=altered, reject=error)
     run('custom-archive-refused', [*package, '--recipe', custom_recipe, '--binary', binary,
-                                 '--build-record', records, '--output-dir', out / 'forbidden'], reject='Custom candidates are check-only')
+                                 '--build-record', records, '--output-dir', out / 'forbidden'], reject='Custom archives require selected/v1 resources')
     assert not list((out / 'forbidden').glob('*.tar.gz'))
 
     # Build outside the packager, then prove it accepts those exact bytes.
-    default = json.loads(run('default-build', [builder, '-recipe', root / 'build/recipes/default.json',
+    selection = json.loads((root / 'build/recipe/platform-delivery.json').read_text())['product_defaults']['standard']
+    product = out / 'standard.json'
+    save(product, {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': 'standard', **selection})
+    default = json.loads(run('default-build', [builder, '-recipe', product,
                                              '-source', root, '-output-dir', out / 'default']))
     original = Path(default['RecordPath'])
     original_record_sha = sha(original / 'record.json')
@@ -141,7 +144,7 @@ def main():
                 files['binary_sha256'] = hashlib.file_digest(tree.extractfile(item), 'sha256').hexdigest()
     manifest = json.loads(files['manifest.json'])
     report = json.loads(next(archive_dir.glob('*-report.json')).read_text())
-    assert manifest['composition']['default'] is True
+    assert manifest['composition'] == json.loads((out / 'automatic.json').read_text())['link']['composition']
     assert manifest['build']['binary_sha256'] == default['BinarySHA256'] == report['compiled_binary_sha256']
     assert files['binary_sha256'] == report['packaged_binary_sha256'] == default['BinarySHA256']
     assert hashlib.sha256(files['share/teamx/build/record.json']).hexdigest() == original_record_sha
@@ -151,7 +154,7 @@ def main():
     sdk = json.loads(files['share/teamx/build/record.json'])
     assert len([command for command in sdk['commands'] if command['stage'] == 'compile']) == 1
     assert not any(item['path'].startswith('cmd/teamx/') for item in manifest['source']['build_inputs'])
-    assert {program['destination'] for program in manifest['build']['programs']} == {'bin/teamx', 'bin/teamx-gitlab', 'bin/teamx-scion'}
+    assert {program['destination'] for program in manifest['build']['programs']} == {'bin/teamx', 'bin/teamx-gitlab'}
     save(out / 'summary.json', {'status': 'passed', 'archive': str(archive), 'archive_sha256': sha(archive),
                               'manifest_sha256': report['manifest_sha256'], 'metadata': manifest['build']['metadata'],
                               'build': manifest['build'], 'custom_admission': accepted['link'],

@@ -115,6 +115,25 @@ Web 探测请求未携带路由头。测试关闭 Room 和回环服务，临时�
 
 [模型测试](../internal/room/model_routing_test.go)另验空选择、匹配规则、改名、清空档位和升级后的回执失效。[恢复测试](../internal/agent/dsh/routing_test.go)核对插件缺失、内容变化和 patch 被改写时拒绝复用。未执行真实 OpenCSG 请求、托管 Linux/SRT、浏览器或双构建交付验收。
 
+## C1 产品组合与构建验收
+
+**2026-12-31，macOS arm64。** 从 `1c3626dd` 和本阶段改动的隔离副本构建未签名开发包，使用[产品默认配方](../build/recipe/platform-delivery.json)。四份清单均为 `selected/v1`，组合 ID 取前 12 位。下表省略共有的 Node 和 DSH。
+
+| 产品 | 平台 | 路由扩展 | 额外 CLI | 组合 ID | 归档检查 |
+|---|---|---|---|---|---|
+| core | 无 | 无 | 无 | `1e328d1ea02e` | 快速通过 |
+| standard | GitLab、飞书 | 无 | glab、lark-cli | `9a9d8d55433a` | 完整通过 |
+| opencsg | GitLab、飞书、Scion | opencsg-auto | glab、lark-cli、scn | `b724e9adb876` | 完整通过 |
+| full | GitLab、Gmail、飞书、Scion | opencsg-auto | glab、lark-cli、scn、Git | `ff0119a607cb` | 快速通过 |
+
+逐包对照生成入口、编译输入、嵌入资源、构建记录、清单与解出的 `teamx extensions check`。未选 Auto 时，具体 Go 包、档位定义、Provider 脚本和三个专用请求头实现均未进入程序。新 standard 无 Scion 平台实现、专属 Web 资源、Agent 指引、团队模板、`teamx-scion` 或 `scn`，也无宿主 `scn` 要求。用于解析旧清单的交付策略仍保留平台名与供应规则。源码入口保持四平台，无 Auto。
+
+- 用显式配方分别构建空选择、仅 Auto、原三平台无 Auto、GitLab 和飞书加 Auto。四次均核对真实扩展声明，改动路由选择后用原记录重新核验，四次均被拒绝。
+- 用 Go `Manifest.Validate` 和 JS 交付检查读回四份新清单及 `dev-061cef7f09b2-dirty` 的真实旧 standard。旧 ID 为 `a9850c0ab578`，仍带 `scn` 和两个平台辅助程序，不匹配新 standard 或 opencsg。缺少组合字段的历史语义另由组件测试覆盖。
+- 首轮打包遇到 macOS 临时目录别名和离线 npm 缓存缺项。改用物理路径并按锁补齐依赖。full 首次解压 Git 时磁盘不足，重试只压缩临时依赖缓存，最终归档仍由原打包脚本生成和校验。
+
+[产品验收脚本](../build/delivery_matrix.py)提供更完整的归档矩阵。此次未执行完整矩阵、Linux SRT、服务安装与迁移或真实网关调用。
+
 ## A0 观测插件的历史记录
 
 **该插件已淘汰。** 现有 DSH 在自动跟随重定向时会把档位、Session ID 和 Turn ID 一起转发。插件可以按 URL 筛选响应，无法控制下一跳的发送。这个结论仅适用于实验中的候选插件和运行时组合。TeamX 日常执行未加载该插件。

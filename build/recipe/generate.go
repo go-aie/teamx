@@ -95,6 +95,9 @@ func quoted(values []string) string {
 
 func extensionNames(n Normalized) []string {
 	names := append([]string{}, n.Composition.Platforms...)
+	if n.ModelRouting != "" {
+		names = append(names, n.ModelRouting)
+	}
 	for _, tool := range n.Tools {
 		names = append(names, tool.Name)
 	}

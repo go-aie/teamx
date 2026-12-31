@@ -58,51 +58,67 @@
     },
     {
       "source": ".teamx/teams/scion-parallel-development/README.md",
-      "destination": "share/teamx/teams/scion-parallel-development/README.md"
+      "destination": "share/teamx/teams/scion-parallel-development/README.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/OVERLAPPING-FILES.zh.md",
-      "destination": "share/teamx/teams/scion-parallel-development/OVERLAPPING-FILES.zh.md"
+      "destination": "share/teamx/teams/scion-parallel-development/OVERLAPPING-FILES.zh.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/TESTING.zh.md",
-      "destination": "share/teamx/teams/scion-parallel-development/TESTING.zh.md"
+      "destination": "share/teamx/teams/scion-parallel-development/TESTING.zh.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/overlap/base/OVERLAP-TODO.md",
-      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/OVERLAP-TODO.md"
+      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/OVERLAP-TODO.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/overlap/base/overlap_todo.py",
-      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/overlap_todo.py"
+      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/overlap_todo.py",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/overlap/base/test_overlap_todo.py",
-      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/test_overlap_todo.py"
+      "destination": "share/teamx/teams/scion-parallel-development/overlap/base/test_overlap_todo.py",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/overlap/prepare.py",
-      "destination": "share/teamx/teams/scion-parallel-development/overlap/prepare.py"
+      "destination": "share/teamx/teams/scion-parallel-development/overlap/prepare.py",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/overlap/prompt.txt",
-      "destination": "share/teamx/teams/scion-parallel-development/overlap/prompt.txt"
+      "destination": "share/teamx/teams/scion-parallel-development/overlap/prompt.txt",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/prompts/architect.md",
-      "destination": "share/teamx/teams/scion-parallel-development/prompts/architect.md"
+      "destination": "share/teamx/teams/scion-parallel-development/prompts/architect.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/prompts/developer.md",
-      "destination": "share/teamx/teams/scion-parallel-development/prompts/developer.md"
+      "destination": "share/teamx/teams/scion-parallel-development/prompts/developer.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/scion-parallel-development/team.json",
-      "destination": "share/teamx/teams/scion-parallel-development/team.json"
+      "destination": "share/teamx/teams/scion-parallel-development/team.json",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/software-development/README.md",
       "destination": "share/teamx/teams/software-development/README.md"
+    },
+    {
+      "source": ".teamx/teams/software-development/SCION.zh.md",
+      "destination": "share/teamx/teams/software-development/SCION.zh.md",
+      "platform": "scion"
     },
     {
       "source": ".teamx/teams/software-development/prompts/architect.md",

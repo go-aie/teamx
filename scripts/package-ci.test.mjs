@@ -54,7 +54,7 @@ function fixture(t, profile = 'core') {
     inspect: (expectedTarget = target, expectedProfile = profile, expectedCommit = commit) => inspectSnapshot(directory, expectedTarget, expectedProfile, expectedCommit, source) };
 }
 
-test('standard transport requires its platform CLIs, rejects bundled Git, and release scope cannot silently shrink', t => {
+test('historical standard without a composition requires its platform CLIs, rejects bundled Git, and release scope cannot silently shrink', t => {
   const f = fixture(t, 'standard');
   assert.equal(f.inspect().manifest.profile, 'standard');
   for (const dependency of ['glab', 'lark-cli', 'scn']) {
@@ -86,7 +86,7 @@ test('snapshot accepts only its own optional build timing sidecar', t => {
 });
 
 test('inventory ignores historical acceptance and enforces actual full Git runtime limits', () => {
-  for (const profile of ['core', 'standard', 'full']) {
+  for (const profile of ['core', 'standard', 'opencsg', 'full']) {
     const result = spawnSync(process.execPath, [p.join(root, 'scripts/check-packaging.mjs'),
       '--target', 'linux-amd64', '--profile', profile], { encoding: 'utf8' });
     assert.equal(result.status, profile === 'full' ? 1 : 0, result.stderr);
@@ -101,7 +101,7 @@ test('inventory ignores historical acceptance and enforces actual full Git runti
 test('snapshot matrix includes every locked target and does not hide full blockers', (t) => {
   const f = fixture(t);
   const lock = json(p.join(f.source, 'packaging/dependencies.lock.json'));
-  for (const profile of ['core', 'standard', 'full']) {
+  for (const profile of ['core', 'standard', 'opencsg', 'full']) {
     const plan = snapshotPlan(f.source, profile);
     assert.deepEqual(plan.matrix.include.map(row => row.target).sort(), Object.keys(lock.targets).sort());
     for (const row of plan.matrix.include) {
@@ -117,13 +117,18 @@ test('snapshot matrix includes every locked target and does not hide full blocke
   assert.throws(() => snapshotPlan(f.source), /Required snapshot target missing/);
 });
 
-test('snapshot cache fingerprint changes with any locked dependency input', (t) => {
+test('snapshot cache fingerprint follows the supplied dependencies', (t) => {
   const f = fixture(t);
-  for (const file of ['packaging/dsh/package-lock.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json', 'tools/scion/scn.lock.json']) {
+  for (const file of ['packaging/dsh/package-lock.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json']) {
     const before = snapshotPlan(f.source).dependency_key;
     fs.appendFileSync(p.join(f.source, file), '\n');
     assert.notEqual(snapshotPlan(f.source).dependency_key, before);
   }
+  const standard = snapshotPlan(f.source).dependency_key;
+  const opencsg = snapshotPlan(f.source, 'opencsg').dependency_key;
+  fs.appendFileSync(p.join(f.source, 'tools/scion/scn.lock.json'), '\n');
+  assert.equal(snapshotPlan(f.source).dependency_key, standard);
+  assert.notEqual(snapshotPlan(f.source, 'opencsg').dependency_key, opencsg);
 });
 
 test('transport inspection binds source, capability, archive and smoke without claiming release readiness', (t) => {

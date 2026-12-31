@@ -19,12 +19,13 @@ SSH 目标用 `--host` 指定，端口可用 `--port` 覆盖；JSON 不接受 ho
 | 包型 | 归档内容 | 使用与构建边界 |
 | --- | --- | --- |
 | `core` | 无平台的基础协作、TeamX、Node/DSH、公开团队模板 | 不含平台业务、专属资源、helper、平台 CLI 或 Git |
-| `standard`（默认） | core 的内容，加 glab、lark-cli、scn 及配套资源 | 平台账号由用户连接；不包含 Git |
-| `full` | standard 的内容，加完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
+| `standard`（默认） | core 加 GitLab、飞书、glab 和 lark-cli | 不含 Scion、Auto 路由插件或 Git |
+| `opencsg` | standard 加 Scion、scn 和 OpenCSG Auto 路由插件 | 当前可本机构建开发包，暂不支持常驻安装或多用户 SRT |
+| `full` | opencsg 加 Gmail 和完整 Git 运行时 | 保留 Git／TLS 运行库和对应源码材料约束；仅用于开发／实验 |
 
-各包均按统一 lock 组装，不从开发机复制运行时或私有状态。standard／full 包含固定 scn 0.1.33，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
+各包均按统一 lock 组装，不从开发机复制运行时或私有状态。opencsg／full 默认包含固定 scn 0.1.33，原生文件、README 与许可证来自官方发布归档。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见 [dependencies.lock.json](dependencies.lock.json)。
 
-仅 `linux-amd64 standard` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
+目前仅 `linux-amd64 standard` 追加可显式选择的 SRT 资源，默认仍为原生 DSH。SRT 使用 [runtime.lock.json](srt/runtime.lock.json) 和与执行层完全一致的 npm lock，构建通过包内 npm `ci --ignore-scripts` 安装完整依赖，不使用实验目录、home 或 `latest`。SRT 锁与组装脚本也进入归档的源码输入摘要；离线缓存使用独立的目标／锁摘要目录。归档 inventory、npm lock、运行时摘要和无凭据模块加载检查纳入原 smoke。
 
 bwrap、socat、ripgrep 选择为固定宿主前置，版本、`.deb`／程序摘要、下载地址和动态库要求随归档交付，不从构建机复制。显式 SRT 安装按合同选择 Ubuntu 22.04／glibc 2.35 或 Ubuntu 24.04／glibc 2.39 的完整依赖组，核对辅助程序及动态库，生成实际 release 的部署描述和 systemd 权限约束。此增量不改变其他目标的发行基线。普通 native 安装不检查这些依赖。配置、宿主 namespace 前置、安装与升级规则见[安装指南](../docs/installation.zh.md#linux-amd64-的可选-srt-执行)。
 
@@ -39,7 +40,7 @@ bwrap、socat、ripgrep 选择为固定宿主前置，版本、`.deb`／程序�
 
 目标包的运行条件见[安装指南](../docs/installation.zh.md#下载与校验)及 manifest 的 `qualification_baseline`；构建通过不替代该目标的用户环境验收。
 
-**当前仍为开发预览，完整矩阵和正式发行闭环尚未验收完成。** Linux full 存在 `git_tls_runtime` 阻塞：固定 Git 归档没有携带 HTTPS helper 所需的完整 TLS 动态库。脚本会拒绝组装该包；构建机恰好安装了这些库也不能消除缺项。standard 不携带 Git，不受这一组包阻塞影响。
+**当前仍为开发预览，完整矩阵和正式发行闭环尚未验收完成。** Linux full 存在 `git_tls_runtime` 阻塞：固定 Git 归档没有携带 HTTPS helper 所需的完整 TLS 动态库。脚本会拒绝组装该包；构建机恰好安装了这些库也不能消除缺项。standard 和 opencsg 不携带 Git，不受这一组包阻塞影响。
 
 ## 用 GitHub Actions 构建开发快照
 
@@ -85,7 +86,7 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 
 | 参数 | 含义 |
 | --- | --- |
-| `--profile core\|standard\|full` | 依赖供应档位；默认 standard |
+| `--profile core\|standard\|opencsg\|full` | 依赖供应档位；默认 standard |
 | `--channel dev\|release` | 开发快照或版本构建；开发快照会记录 commit 和 dirty 状态 |
 | `--smoke quick\|full` | 开发包默认 quick；正式发行和 CI 要求 full |
 | `--cache-dir DIR` | 依赖缓存目录，默认 `.packaging/cache/` |
@@ -95,13 +96,15 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 | `--binary FILE --build-record DIR` | 接纳已有 Build binary 与原 `.build` 记录，主程序不重新编译 |
 | `--accept-only [--accept-report FILE]` | 只核验候选及来源，不交付归档 |
 
-未传 `--recipe` 时按产品默认值构建：core 明确选择 `platforms: []` 和 `selected/v1`；standard 保留 GitLab、飞书、Scion 及 `legacy-full/v1`；full 默认包含 GitLab、Gmail、飞书、Scion，使用 `selected/v1`。普通开发入口也包含四平台，Gmail 当前仅支持个人部署。`profile` 决定供应方式，显式配方中的 `platforms` 决定能力；显式旧配方省略 `platforms` 仍选择原三平台，省略资源变体仍为 `legacy-full/v1`。新旧 full 属于不同组合，跨组合升级仍拒绝；需要原三平台 full 时使用显式旧配方。
+省略 `--recipe` 时按上表选择平台和路由，四种产品均使用 `selected/v1`。直接运行 `cmd/teamx` 仍加载四个平台，不加载 Auto。Gmail 当前仅支持个人部署。包含插件的版本也只为明确选档且满足条件的模型启用路由，已有模型不会自动选档。
 
-新 core 与历史 core 的组合不同。历史缺 `composition` 的包仍按原三平台解释；需要原行为时提供 `{"schema_version":1,"teamx_version":"v0.0.0","profile":"core"}` 旧配方。新旧 core 均不支持常驻服务安装，不能跨组合升级或自动裁剪旧数据；已有数据须使用匹配的兼容组合。standard 在线包名、默认组合和安装升级语义保持。相同版本的不同组合使用独立输出目录，打包器拒绝覆盖已有归档。
+使用显式配方时，`profile` 决定可供应的依赖。省略 `platforms` 仍选择 GitLab、飞书和 Scion，空数组表示不选平台。省略 `resource_variant` 仍为 `legacy-full/v1`。只有写入 `"model_routing": "opencsg-auto"` 才会选入插件，可以与 Scion 独立选择。
 
-默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；自定义 legacy-full/v1 候选仅限接纳检查。
+**旧 standard 无法直接升级到新 standard 或 opencsg。** 历史清单缺少 `composition` 时仍按原三平台解释。新 standard、opencsg 和 full 各有独立的组合 ID，跨组合升级仍会被拒绝。已有安装请保留原包和数据，等待定向迁移支持。
 
-成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；历史默认平台组合及当前档位的产品默认组合保留原名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
+默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；旧资源配方仅允许原三平台且无附加扩展的历史组合归档，其他组合仅限接纳检查。
+
+成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；只有与当前产品组合完全一致的构建使用简洁包名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
 
 开发包使用 gzip level 1 流式压缩，正式发行使用 level 6，均保持 `.tar.gz` 格式且无需额外压缩工具。依赖装配与应用打包、压缩模块分开计算缓存身份，修改应用或压缩方式无需重装相同依赖。构建日志和 `-timing.json` 分别记录依赖装配、缓存扫描／归档／哈希与压缩成本；完整 smoke 单独记录列目录、解压和内容扫描耗时。
 
@@ -117,7 +120,7 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 
 ## Scion 发布依赖
 
-standard／full 使用 [scn.lock.json](../tools/scion/scn.lock.json) 中固定的官方 Scion 发布文件；四个平台分别锁定归档与二进制 SHA-256。组包保留上游 README、Apache-2.0 许可证，并将原生程序装到 `bin/scn`，封装无需依赖宿主 PATH。
+opencsg／full 默认使用 [scn.lock.json](../tools/scion/scn.lock.json) 中固定的官方 Scion 发布文件；四个平台分别锁定归档与二进制 SHA-256。组包保留上游 README、Apache-2.0 许可证，并将原生程序装到 `bin/scn`，封装无需依赖宿主 PATH。
 
 固定版本通过 Scion [官方公开下载源](https://scion.opencsg.com/docs/guide/install-client/)匿名获取，公开发布清单和 `SHA256SUMS` 同样按版本固定。冷缓存构建和 GitHub Actions 无需 Scion 账号或下载 token；不查询 latest，也不在下载失败时切换来源。归档及二进制校验值继续由 lock 核对。
 
@@ -167,7 +170,7 @@ bash ./install-offline.sh
 
 ## 选择性依赖供应的当前边界
 
-配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 随包供应所选 CLI；full 固定 Git、共享 Node／DSH 和原 SRT 规则保持。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
+配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 和 opencsg 随包供应所选 CLI，full 额外供应 Git。standard 锁中保留 scn，供旧清单与明确选入 Scion 的配方使用。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。
 
 自定义 selected/v1 配方现可沿原流水线制作归档；standard 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。
 

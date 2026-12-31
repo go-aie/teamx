@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, json, must, run } from './package-lib.mjs';
 import { binaryTarget } from './package-platform.mjs';
-import { deliveryPlan, validateComposition } from './package-profiles.mjs';
+import { deliveryPlan, extensionNames, validateComposition } from './package-profiles.mjs';
 import { checkAcceptedDelivery } from './package-delivery.mjs';
 
 export function buildTool(root, directory, env) {
@@ -37,7 +37,7 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
     must(run(binary, ['--version'], { env: candidateEnv, timeout: 15000 }) ===
       `teamx ${version} commit=${commit} dirty=${dirty}\n`, 'Build CLI metadata mismatch');
     const declarations = JSON.parse(run(binary, ['extensions', 'check'], { env: candidateEnv, timeout: 15000 }));
-    const names = [...accepted.recipe.composition.platforms, ...(accepted.recipe.tools || []).map(tool => tool.name)].sort();
+    const names = extensionNames(accepted.recipe);
     must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Build CLI composition mismatch');
     must(fs.readdirSync(temp).length === 0, 'Static candidate check acquired resources');
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
@@ -151,6 +151,8 @@ export function checkPackagedBuild(bundle, manifest) {
     'Packaged compile digest mismatch');
   const sdk = json(p.join(directory, 'record.json'));
   const recipe = json(p.join(directory, 'recipe.json'));
+  must(JSON.stringify(recipe.composition) === JSON.stringify(manifest.composition), 'Packaged recipe composition mismatch');
+  extensionNames(recipe);
   if (manifest.composition.resource_variant === 'selected/v1') {
     const resources = recipe.resources;
     must(resources?.generator === 'teamx.resources/v2', 'Missing selected resource evidence');

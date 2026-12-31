@@ -34,7 +34,7 @@ func TestPlatformMemberCLIRejectsSelectionPatchBeforeIO(t *testing.T) {
 				return ""
 			}, nil)
 			var d *requestDiagnostic
-			if !errors.Is(err, ErrRequest) || !errors.As(err, &d) || d.Reason != "invalid_combination" || d.Outcome != "not_applied" || !strings.Contains(err.Error(), "--selection-operation-id") || !strings.Contains(d.Hint, "For Scion") || strings.Contains(err.Error(), "private-test-secret") {
+			if !errors.Is(err, ErrRequest) || !errors.As(err, &d) || d.Reason != "invalid_combination" || d.Outcome != "not_applied" || !strings.Contains(err.Error(), "--selection-operation-id") || !strings.Contains(d.Hint, "use the confirmed repository") || !strings.Contains(d.Hint, "without selection binding flags") || strings.Contains(err.Error(), "private-test-secret") {
 				t.Fatal(args, err)
 			}
 		}

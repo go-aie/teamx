@@ -21,7 +21,7 @@ import { checkDependencySupply } from './package-delivery.mjs';
 import { checkBinaries } from './package-platform.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
-import { checkManifestProfile, deliveryPlan, packageName } from './package-profiles.mjs';
+import { checkManifestProfile, deliveryPlan, extensionNames, packageName } from './package-profiles.mjs';
 // Exercise the extracted executable, not cmd/teamx or a test-process helper.
 // No platform credentials, network or sandbox configuration are required.
 function checkCommandEntrypoints(bundle, temp) {
@@ -190,7 +190,7 @@ try {
   if (manifest.composition) {
     const declarations = JSON.parse(exec('bin/teamx', ['extensions', 'check']));
     const recipe = json(p.join(bundle, 'share/teamx/build/recipe.json'));
-    const names = [...plan.platforms, ...(recipe.tools || []).map(tool => tool.name)].sort();
+    const names = extensionNames(recipe);
     must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Extracted CLI composition mismatch');
   }
   must(

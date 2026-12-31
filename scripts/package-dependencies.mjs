@@ -7,15 +7,21 @@ import { preparedDependencies } from './package-cache.mjs';
 import { deliveryPlan, deliveryPolicyPath } from './package-profiles.mjs';
 import { checkDependencySupply } from './package-delivery.mjs';
 
+export function platformDependencyInputs(lock, plan) {
+  return [
+    ...(!plan || plan.bundled_dependencies.includes('glab') ? [lock.dependencies.glab.contract, 'packaging/glab-launcher'] : []),
+    ...(!plan || plan.bundled_dependencies.includes('scn') ? [lock.dependencies.scn.contract] : []),
+    ...(!plan || plan.bundled_dependencies.includes('git') ? ['packaging/git-launcher'] : []),
+  ];
+}
+
 export function dependencyInputs(root, lock, plan, srt = true) {
   // Include assembly code as well as locks. Application-only commits reuse the
   // closure; any dependency/assembly change selects a different entry.
   return [
     'packaging/dependencies.lock.json', 'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
     ...(srt ? ['packaging/srt/package.json', 'packaging/srt/package-lock.json', 'packaging/srt/runtime.lock.json'] : []),
-    ...(!plan || plan.bundled_dependencies.includes('glab') ? [lock.dependencies.glab.contract, 'packaging/glab-launcher'] : []),
-    ...(!plan || plan.bundled_dependencies.includes('scn') ? [lock.dependencies.scn.contract] : []),
-    ...(!plan || plan.bundled_dependencies.includes('git') ? ['packaging/git-launcher'] : []),
+    ...platformDependencyInputs(lock, plan),
     deliveryPolicyPath, 'scripts/package-delivery.mjs',
     'scripts/package-dependencies.mjs', 'scripts/package-lib.mjs', 'scripts/package-cache.mjs',
     'scripts/package-platform.mjs', 'scripts/package-profiles.mjs', 'scripts/package-srt.mjs',

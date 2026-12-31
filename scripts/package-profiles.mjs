@@ -3,7 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { hash, json, must } from './package-lib.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
-export const profileNames = ['core', 'standard', 'full'];
+export const profileNames = ['core', 'standard', 'opencsg', 'full'];
+const autoRouting = 'opencsg-auto';
+const routingPrefix = 'github.com/go-aie/teamx/builtin/modelrouting/';
+const autoEntry = routingPrefix + 'opencsg';
 export const readProfileLock = () => json(p.join(root, 'packaging/dependencies.lock.json'));
 export const deliveryPolicyPath = 'build/recipe/platform-delivery.json';
 export function readDeliveryPolicy(sourceRoot = root) {
@@ -18,7 +21,8 @@ export function validateDeliveryPolicy(policy) {
   must(policy.schema_version === 2 && policy.product_defaults && typeof policy.product_defaults === 'object' &&
    !Array.isArray(policy.product_defaults) && JSON.stringify(Object.keys(policy.product_defaults).sort()) === JSON.stringify([...profileNames].sort()), 'Invalid product defaults');
   for (const entry of Object.values(policy.product_defaults)) {
-   must(entry && JSON.stringify(Object.keys(entry).sort()) === JSON.stringify(['platforms', 'resource_variant']) &&
+   must(entry && Object.keys(entry).every(key => ['platforms', 'resource_variant', 'model_routing'].includes(key)) &&
+    (!Object.hasOwn(entry, 'model_routing') || ['', autoRouting].includes(entry.model_routing)) &&
     Array.isArray(entry.platforms) && new Set(entry.platforms).size === entry.platforms.length &&
     JSON.stringify(entry.platforms) === JSON.stringify([...entry.platforms].sort()) &&
     entry.platforms.every(name => Object.hasOwn(policy.platforms, name)) &&
@@ -92,6 +96,7 @@ export function validateComposition(c) {
   const prefix = 'github.com/go-aie/teamx/builtin/platforms/';
   must(c.platforms.every(name => c.entries.includes(prefix + name)) &&
     c.entries.every(entry => entry && !/[\\\s]/.test(entry) && (!entry.startsWith(prefix) || c.platforms.includes(entry.slice(prefix.length)))), 'Composition entry/platform mismatch');
+  must(c.entries.every(entry => !entry.startsWith(routingPrefix) || entry === autoEntry), 'Unknown model routing entry');
   must(c.id === hash(JSON.stringify({ schema_version: c.schema_version, entries: c.entries, fixed_base: c.fixed_base, resource_variant: c.resource_variant })), 'Composition identity mismatch');
   const names = readDeliveryPolicy().default_platforms;
   must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
@@ -107,10 +112,27 @@ export function productSelection(profile, policy = readDeliveryPolicy()) {
 export function productComposition(profile, policy = readDeliveryPolicy()) {
   const selected = productSelection(profile, policy);
   const entries = selected.platforms.map(name => 'github.com/go-aie/teamx/builtin/platforms/' + name);
+  if (selected.model_routing) {
+    must(selected.model_routing === autoRouting, 'Unknown model routing selection');
+    entries.push(autoEntry);
+    entries.sort();
+  }
   const identity = { schema_version: 1, entries, fixed_base: 'file-dsh/v1', resource_variant: selected.resource_variant };
   return { ...identity, platforms: selected.platforms,
-    default: JSON.stringify(selected.platforms) === JSON.stringify(policy.default_platforms), id: hash(JSON.stringify(identity)) };
+    default: entries.length === selected.platforms.length && JSON.stringify(selected.platforms) === JSON.stringify(policy.default_platforms), id: hash(JSON.stringify(identity)) };
 }
+// Check the normalized recipe as well as the actual declarations. An external
+// tool with the same name cannot stand in for the built-in routing package.
+export function extensionNames(recipe) {
+  const { composition, model_routing: routing = '', tools = [] } = recipe;
+  must(['', autoRouting].includes(routing) && composition.entries.includes(autoEntry) === Boolean(routing),
+    'Build model routing differs from composition');
+  const names = [...composition.platforms, ...tools.map(tool => tool.name)];
+  if (routing) names.push(routing);
+  must(new Set(names).size === names.length, 'Duplicate extension name');
+  return names.sort();
+}
+
 export function isProductDefault(profile, composition) {
   validateComposition(composition);
   return composition.id === productComposition(profile).id;
@@ -123,5 +145,5 @@ export function packageName(version, target, profile, composition) {
   must(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/.test(version), 'Invalid package version');
   must(/^(darwin|linux)-(amd64|arm64)$/.test(target), 'Invalid package target');
   must(profileNames.includes(profile), 'Invalid package profile');
-  return `teamx-${version}-${target}-${profile}${composition && !composition.default && !isProductDefault(profile, composition) ? '-' + composition.id : ''}`;
+  return `teamx-${version}-${target}-${profile}${composition && !isProductDefault(profile, composition) ? '-' + composition.id : ''}`;
 }

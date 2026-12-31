@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestRecipeIdentityAndOutputBoundary(t *testing.T) {
 		t.Fatal("default/empty composition lost")
 	}
 	name := defaults.binaryName("darwin-arm64", "dev-123")
-	if name != "teamx-dev-123-darwin-arm64-standard" {
+	if name != "teamx-dev-123-darwin-arm64-standard-"+defaults.Composition.ID {
 		t.Fatal(name)
 	}
 	if !strings.HasSuffix(first.binaryName("darwin-arm64", "dev-123"), first.Composition.ID) || first.Composition.ID == none.Composition.ID {
@@ -50,10 +51,45 @@ func TestRecipeIdentityAndOutputBoundary(t *testing.T) {
 	}
 }
 
+func TestModelRoutingIsIndependentOfPlatformsAndSupply(t *testing.T) {
+	for _, selected := range [][]string{{}, defaultPlatforms} {
+		r := Recipe{SchemaVersion: 1, TeamXVersion: "v0.0.0", Profile: "opencsg", Platforms: &selected, ResourceVariant: SelectedResources}
+		plain, err := Normalize(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ModelRouting = "opencsg-auto"
+		routed, err := Normalize(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if routed.Composition.ID == plain.Composition.ID || routed.Composition.Default ||
+			!slices.Contains(extensionNames(routed), autoRouting) || slices.Contains(extensionNames(plain), autoRouting) ||
+			!reflect.DeepEqual(routed.Composition.Entries, append([]string{autoEntry}, plain.Composition.Entries...)) ||
+			!reflect.DeepEqual(Programs(plain), Programs(routed)) {
+			t.Fatal(plain, routed)
+		}
+		if _, err := routed.checked(); err != nil {
+			t.Fatal(err)
+		}
+		routed.ModelRouting = ""
+		if _, err := routed.checked(); err == nil {
+			t.Fatal("route omitted from normalized recipe")
+		}
+	}
+	empty := parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","profile":"opencsg","platforms":[],"model_routing":""}`)
+	if len(empty.Composition.Entries) != 0 || len(extensionNames(empty)) != 0 {
+		t.Fatal(empty)
+	}
+}
+
 func TestRecipeRejectsAmbiguousRequests(t *testing.T) {
 	for _, raw := range []string{
 		`null`, `{}`, `{"schema_version":1,"SCHEMA_VERSION":2,"teamx_version":"v0.0.0"}`, `{"schema_version":1,"teamx_version":"v0.0.0","platforms":null}`, `{"schema_version":1,"teamx_version":"v0.0.0","platforms":[],"platforms":["lark"]}`, `{"schema_version":2,"teamx_version":"v0.0.0"}`,
 		`{"schema_version":1,"teamx_version":"latest"}`,
+		`{"schema_version":1,"teamx_version":"v0.0.0","model_routing":"unknown"}`,
+		`{"schema_version":1,"teamx_version":"v0.0.0","model_routing":null}`,
+		`{"schema_version":1,"teamx_version":"v0.0.0","model_routing":"opencsg-auto","tools":[{"package":"example.com/tool","module":"example.com/tool","version":"v1.2.3","name":"opencsg-auto"}]}`,
 		`{"schema_version":1,"teamx_version":"v0.0.0","platforms":["lark","lark"]}`,
 		`{"schema_version":1,"teamx_version":"v0.0.0","platforms":["other"]}`,
 		`{"schema_version":1,"teamx_version":"v0.0.0","profile":"other"}`,

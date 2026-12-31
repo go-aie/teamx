@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync, lstatSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryPlan, hasDependency, releaseProfiles } from './package-profiles.mjs';
+import { deliveryPlan, hasDependency, profileNames, readDeliveryPolicy, releaseProfiles } from './package-profiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 checkSRTLock(root);
@@ -44,8 +44,10 @@ try {
   }
   const lock = json('packaging/dependencies.lock.json');
   const assets = json('packaging/bundle-files.json');
-  same(Object.keys(lock.profiles), ['core', 'standard', 'full'], 'Unknown/missing profile');
-  for (const [name, required] of Object.entries({ core: ['node', 'dsh'], standard: ['node', 'dsh', 'glab', 'lark-cli', 'scn'], full: ['node', 'dsh', 'glab', 'lark-cli', 'scn', 'git'] })) {
+  same(Object.keys(lock.profiles), profileNames, 'Unknown/missing profile');
+  // Supply includes historical and explicit recipes. Only selected platforms ship.
+  const bundled = ['node', 'dsh', 'glab', 'lark-cli', 'scn'];
+  for (const [name, required] of Object.entries({ core: ['node', 'dsh'], standard: bundled, opencsg: bundled, full: [...bundled, 'git'] })) {
     same(lock.profiles[name].required_dependencies, required, `Profile dependency drift: ${name}`);
     same(lock.profiles[name].requires_host_git_for_workspace, !required.includes('git'), `Profile Git requirement drift: ${name}`);
     same(lock.profiles[name].native_platform_clis, required.filter(d => ['glab', 'lark-cli', 'scn'].includes(d)), `Profile CLI drift: ${name}`);
@@ -72,7 +74,7 @@ try {
   check(read('internal/platform/larkauth/contract.go').toString().includes(`const CLIVersion = "${dependencies['lark-cli'].version}"`), 'lark CLI runtime contract drift');
   same(dependencies.scn.version, scn.version, 'scn wrapper contract drift');
   same(dependencies.scn.status, 'included');
-  same(dependencies.scn.included_profiles, ['standard', 'full']);
+  same(dependencies.scn.included_profiles, ['standard', 'opencsg', 'full']);
   same(dependencies.scn.expected_version, `scn ${scn.version}`);
   check(read('internal/platform/scionauth/contract.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
   same(dependencies.dsh.version, '0.4.0-rc.2');
@@ -159,10 +161,12 @@ try {
     for (const blocker of lock.targets[t].blockers) check(Object.hasOwn(lock.blockers, blocker), `Unknown target blocker: ${blocker}`);
   }
 
+  const { platforms } = readDeliveryPolicy();
   const destinations = new Set();
   const sources = new Set();
   for (const file of assets.files) {
     localFile(file.source);
+    check(file.platform === undefined || Object.hasOwn(platforms, file.platform), `Unknown asset platform: ${file.source}`);
     check(file.dependency === undefined || Object.hasOwn(dependencies, file.dependency), `Unknown asset dependency: ${file.source}`);
     check(!isAbsolute(file.destination) && !file.destination.split('/').some((part) => part === '..' || part === ''), `Unsafe destination: ${file.destination}`);
     check(!destinations.has(file.destination), `Duplicate destination: ${file.destination}`);

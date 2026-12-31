@@ -12,7 +12,7 @@ import (
 )
 
 func TestAcceptanceRejectsDifferentIdentityAndChangedInputs(t *testing.T) {
-	for _, change := range []string{"none", "selection", "binary", "record", "recipe", "generated", "input", "source", "target", "schema", "request"} {
+	for _, change := range []string{"none", "selection", "routing", "binary", "record", "recipe", "generated", "input", "source", "target", "schema", "request"} {
 		t.Run(change, func(t *testing.T) {
 			source, delivery := t.TempDir(), t.TempDir()
 			write := func(base, path string, data []byte) {
@@ -79,6 +79,8 @@ func TestAcceptanceRejectsDifferentIdentityAndChangedInputs(t *testing.T) {
 			write(delivery, "project/main.go", project.Files["main.go"])
 			write(delivery, "binary", []byte("binary"))
 			switch change {
+			case "routing":
+				n = parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","model_routing":"opencsg-auto"}`)
 			case "selection":
 				n = parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","platforms":[]}`)
 			case "binary", "record", "recipe":

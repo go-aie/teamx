@@ -18,7 +18,13 @@ import (
 //go:embed policy.json
 var policyJSON []byte
 
+const (
+	autoRouting = "opencsg-auto"
+	autoEntry   = "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
+)
+
 type productDefault struct {
+	ModelRouting    string   `json:"model_routing,omitempty"`
 	Platforms       []string `json:"platforms"`
 	ResourceVariant string   `json:"resource_variant"`
 }
@@ -68,12 +74,12 @@ func parsePolicy(raw []byte) Policy {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	if _, exists := fields["product_defaults"]; exists {
-		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 3 {
+		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 4 {
 			panic("invalid product defaults")
 		}
-		for _, profile := range []string{"core", "standard", "full"} {
+		for _, profile := range []string{"core", "standard", "opencsg", "full"} {
 			entry, ok := p.ProductDefaults[profile]
-			if !ok || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+			if !ok || (entry.ModelRouting != "" && entry.ModelRouting != autoRouting) || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
 				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
 				panic("invalid product default")
 			}
@@ -134,7 +140,11 @@ func ProductComposition(profile string) (Composition, error) {
 	for _, name := range c.Platforms {
 		c.Entries = append(c.Entries, "github.com/go-aie/teamx/builtin/platforms/"+name)
 	}
-	c.Default = slices.Equal(c.Platforms, policy.DefaultPlatforms)
+	if entry.ModelRouting == autoRouting {
+		c.Entries = append(c.Entries, autoEntry)
+		slices.Sort(c.Entries)
+	}
+	c.Default = slices.Equal(c.Platforms, policy.DefaultPlatforms) && len(c.Entries) == len(c.Platforms)
 	c.ID = c.digest()
 	return c, nil
 }
@@ -165,6 +175,9 @@ func (c Composition) Validate() error {
 	for i, entry := range c.Entries {
 		if entry == "" || strings.ContainsAny(entry, " \\\n\r\t") || i > 0 && c.Entries[i-1] == entry {
 			return errors.New("invalid composition entries")
+		}
+		if strings.HasPrefix(entry, "github.com/go-aie/teamx/builtin/modelrouting/") && entry != autoEntry {
+			return errors.New("unknown model routing entry")
 		}
 		if strings.HasPrefix(entry, prefix) && !slices.Contains(c.Platforms, strings.TrimPrefix(entry, prefix)) {
 			return errors.New("composition entry/platform mismatch")

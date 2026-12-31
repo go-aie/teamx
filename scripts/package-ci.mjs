@@ -59,7 +59,7 @@ export function inspectSnapshot(directory, target, profile, commit, sourceRoot =
   const archives = names.filter(name => name.endsWith('.tar.gz'));
   must(archives.length === 1, 'Expected exactly one snapshot archive');
   const archiveName = archives[0];
-  must(/^teamx-dev-[a-f0-9]{12}(?:-dirty)?-(darwin|linux)-(arm64|amd64)-(core|standard|full)(?:-[a-f0-9]{64})?\.tar\.gz$/.test(archiveName),
+  must(/^teamx-dev-[a-f0-9]{12}(?:-dirty)?-(darwin|linux)-(arm64|amd64)-(core|standard|opencsg|full)(?:-[a-f0-9]{64})?\.tar\.gz$/.test(archiveName),
     'Invalid snapshot archive name');
   const reportName = archiveName.replace(/\.tar\.gz$/, '-report.json');
   const required = [archiveName, archiveName + '.sha256', reportName];
@@ -178,7 +178,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       must(!fs.existsSync(p.join(args[0], 'snapshot.json')), 'Snapshot receipt already exists');
       writeJSON(p.join(args[0], 'snapshot.json'), inspectSnapshot(...args));
     } else if (command === 'verify' && args.length === 5) verifySnapshot(...args);
-    else throw Error('Usage: package-ci.mjs plan [core|standard|full] | host TARGET | record DIR TARGET PROFILE COMMIT | verify DIR TARGET PROFILE COMMIT REPORT');
+    else throw Error('Usage: package-ci.mjs plan [core|standard|opencsg|full] | host TARGET | record DIR TARGET PROFILE COMMIT | verify DIR TARGET PROFILE COMMIT REPORT');
   } catch (error) {
     console.error(`Snapshot failed: ${error.message}`);
     process.exitCode = 1;

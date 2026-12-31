@@ -25,11 +25,35 @@ spec.loader.exec_module(matrix)
 gate = matrix.gate
 
 
+def check_product_selection(source, manifest, recipe, embedded, entry, binary, paths, routed):
+    composition = manifest['composition']
+    assert composition == recipe['composition'] == manifest['build']['composition']
+    assert recipe.get('model_routing', '') == ('opencsg-auto' if routed else '')
+    plugin = 'builtin/modelrouting/opencsg'
+    package = 'github.com/go-aie/teamx/' + plugin
+    assert (package in composition['entries']) == routed
+    assert (package.encode() in entry) == routed
+    assert any(path.startswith(plugin + '/') for path in embedded) == routed
+    provider = plugin + '/provider.mjs'
+    assert (provider in embedded) == routed
+    assert ((source / provider).read_bytes() in binary) == routed
+    for marker in (b'CSG-Router-Auto-Profile', b'CSG-Router-Turn-Id', b'CSG-Router-Session-Id'):
+        assert (marker in binary) == routed, marker
+    scion = 'scion' in composition['platforms']
+    assert ('bin/teamx-scion' in paths) == scion
+    assert ('scion-parallel-development' in manifest['teams']) == scion
+    if not scion:
+        assert 'scn' not in manifest['delivery']['host_dependencies']
+        assert 'scn' not in manifest['dependencies']
+        assert not any(p.startswith(('bin/scn', 'runtime/scn/', 'THIRD_PARTY_NOTICES/scn-')) or
+                       (p.startswith('share/teamx/teams/') and 'scion' in p.lower()) for p in paths)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--cache', type=Path, default=ROOT / '.packaging/cache')
-    parser.add_argument('--products', action='store_true', help='M4 bounded products: implicit core/standard/full, old explicit core and one custom selected archive')
+    parser.add_argument('--products', action='store_true', help='Implicit products, old explicit core and a custom selected archive')
     parser.add_argument('--resume', action='store_true', help='recheck retained archives in an existing evidence directory')
     parser.add_argument('--jobs', type=int, choices=(1, 2), default=1, help='independent archive builds and isolated installations')
     parser.add_argument('--archives-only', action='store_true', help='native archive gate only; Linux systemd installation uses linux_delivery_matrix.py')
@@ -68,15 +92,21 @@ def main():
         new = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '-z'], cwd=ROOT).decode().split('\0')
         files = [p for p in tracked if p] + [p for p in new if p and Path(p).suffix in ('.go', '.mjs', '.py', '.tmpl')]
         manifest = {}
+        new_team_files = []
         for relative in files:
             source, target = ROOT / relative, destination / relative
             if not source.exists():
                 if target.exists(): target.unlink()
                 continue
             assert source.is_file() and not source.is_symlink(), relative
+            if relative.startswith('.teamx/teams/') and relative in tracked and not target.exists():
+                new_team_files.append(relative)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             manifest[relative] = matrix.sha(target)
+        # The packager verifies the team inventory against git ls-files.
+        if new_team_files:
+            run('team-files-' + destination.name, ['git', 'add', '--intent-to-add', '--', *new_team_files], destination)
         gate.save(out / ('source-' + destination.name + '.json'), manifest)
 
     def package(source, name, selected, profile, variant="selected/v1", implicit=False):
@@ -124,6 +154,9 @@ def main():
                 for path in (source / 'internal/app/builtinplatforms' / provider / 'guidance').glob('*.md'):
                     assert (path.read_bytes() in binary) == (provider in selected), str(path)
             embedded = next(i['files'] for i in record['inputs'] if i['module'] == 'github.com/go-aie/teamx')
+            check_product_selection(source, manifest, build_recipe, embedded, read('share/teamx/build/project/main.go'),
+                                    binary, {path.removeprefix(stem + '/') for path in tar_names},
+                                    implicit and profile in ('opencsg', 'full'))
             expected = set(inventory['assets'])
             for provider, paths in inventory['platforms'].items():
                 if provider not in selected: expected.difference_update(paths)
@@ -225,8 +258,9 @@ def main():
             summary.update(status='passed', scope='bounded collaboration archives; no installation')
             return
         if args.products:
-            products = [('product-standard', ['gitlab', 'lark', 'scion'], 'standard', 'legacy-full/v1', True),
+            products = [('product-standard', ['gitlab', 'lark'], 'standard', 'selected/v1', True),
                         ('custom-gmail', ['gmail'], 'standard', 'selected/v1', False),
+                        ('product-opencsg', ['gitlab', 'lark', 'scion'], 'opencsg', 'selected/v1', True),
                         ('product-core', [], 'core', 'selected/v1', True),
                         ('legacy-core', ['gitlab', 'lark', 'scion'], 'core', 'legacy-full/v1', False)]
             if os.uname().sysname == 'Darwin':
@@ -248,7 +282,7 @@ def main():
             freeze(next_source)
             run('next-version', ['git', '-c', 'user.name=TeamX acceptance', '-c', 'user.email=acceptance@example.invalid',
                                  '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Isolated P5b.4 upgrade version'], next_source)
-        next_row = (package(next_source, 'standard-next', ['gitlab', 'lark', 'scion'], 'standard', 'legacy-full/v1', True)
+        next_row = (package(next_source, 'standard-next', ['gitlab', 'lark'], 'standard', 'selected/v1', True)
                     if args.products else package(next_source, 'none-next', [], 'standard'))
         if args.archives_only:
             summary.update(status='passed', scope='archives only; no service installation')
@@ -259,7 +293,7 @@ def main():
             other = (standard[1] if row == standard[0] else standard[0]) if args.products else (standard[1] if row['composition']['platforms'] else standard[0])
             runtime_env = dict(env, TEAMX_TEST_SERVICE_ARCHIVE=row['archive'],
                                TEAMX_TEST_SERVICE_OUTPUT=str(installed), TEAMX_TEST_SERVICE_OTHER_ARCHIVE=other['archive'])
-            if row['composition']['platforms'] and not row['composition']['default']:
+            if row['composition']['platforms'] and not row['composition']['default'] and row['name'] != 'product-standard':
                 runtime_env['TEAMX_TEST_SERVICE_SMOKE_ONLY'] = '1'
             if not row['composition']['platforms'] or args.products and row == standard[0]:
                 runtime_env['TEAMX_TEST_SERVICE_NEXT_ARCHIVE'] = next_row['archive']

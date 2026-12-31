@@ -167,6 +167,22 @@
       "scion": "included",
       "requires_host_git_for_workspace": true
     },
+    "opencsg": {
+      "required_dependencies": [
+        "node",
+        "dsh",
+        "glab",
+        "lark-cli",
+        "scn"
+      ],
+      "native_platform_clis": [
+        "glab",
+        "lark-cli",
+        "scn"
+      ],
+      "scion": "included",
+      "requires_host_git_for_workspace": true
+    },
     "full": {
       "required_dependencies": [
         "node",
@@ -662,6 +678,7 @@
       "status": "included",
       "included_profiles": [
         "standard",
+        "opencsg",
         "full"
       ],
       "expected_version": "scn 0.1.33",

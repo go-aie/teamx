@@ -49,12 +49,26 @@ func BuildIsolated(ctx context.Context, n Normalized, sourceDir, outputDir strin
 	return build(ctx, n, sourceDir, outputDir, true)
 }
 
+// Rebuild the complete selection at both the build and verification boundaries.
+func (n Normalized) checked() (Normalized, error) {
+	fixed, err := Normalize(Recipe{
+		SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms,
+		ResourceVariant: n.Composition.ResourceVariant, Tools: n.Tools, ModelRouting: n.ModelRouting,
+		Profile: n.Profile, Channel: n.Channel, Version: n.Version,
+	})
+	if err != nil {
+		return Normalized{}, err
+	}
+	if !reflect.DeepEqual(fixed, n) {
+		return Normalized{}, fmt.Errorf("invalid normalized recipe")
+	}
+	return fixed, nil
+}
+
 func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isolated bool) (builder.Result, error) {
-	// Do not accept hand-edited normalized values or caller-owned slices.
-	raw := Recipe{ResourceVariant: n.Composition.ResourceVariant, Tools: n.Tools, SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms, Profile: n.Profile, Channel: n.Channel, Version: n.Version}
-	fixed, err := Normalize(raw)
-	if err != nil || !reflect.DeepEqual(fixed, n) {
-		return builder.Result{}, fmt.Errorf("invalid normalized recipe: %v", err)
+	fixed, err := n.checked()
+	if err != nil {
+		return builder.Result{}, err
 	}
 	if err := checkSDK(); err != nil {
 		return builder.Result{}, err
