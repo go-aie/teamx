@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,38 @@ import (
 	"testing"
 	"time"
 )
+
+// Match a mode-preserving whole-directory backup. os.CopyFS alone adds read
+// permissions and therefore cannot produce a valid private platform registry.
+func copyPrivateStore(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.Mkdir(to, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+		t.Fatal(err)
+	}
+	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && !info.Mode().IsRegular() {
+			return ErrInvalid
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		return os.Chmod(filepath.Join(to, rel), info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func sampleRoom() RoomSnapshot {
 	return RoomSnapshot{

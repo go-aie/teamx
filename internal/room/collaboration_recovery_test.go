@@ -288,25 +288,29 @@ func TestCollaborationRecoveryControlStopArchivesAndExplicitTaskContinue(t *test
 
 func TestCollaborationRecoveryOpensArchivedWorkersWithoutRevivingThem(t *testing.T) {
 	parallelFixtureTest(t)
+	m, room, req, dir := collaborationExecutionFixture(t, nil, nil)
+	started := collaborationExecutionOperation(t, m, "start", req)
+	waitCollaborationExecution(t, m, req, "needs_attention")
+	req.OperationID = "stop-for-archived-open"
+	stopped := collaborationExecutionOperation(t, m, "stop", req)
+	if !stopped.LocalSettled || stopped.Phase != "released" {
+		t.Fatal(stopped)
+	}
+	read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))
+	retire := collaborationMemberTestRequest(m, room, "retire-for-archived-open")
+	retire.AssignmentID = req.AssignmentID
+	retire.ExpectedRevision = read.Revision
+	collaborationMemberOperation(t, m, "retire", retire)
+	catalog, config, factory := m.platformCatalog, m.config, m.factory
+	if err := m.close(); err != nil {
+		t.Fatal(err)
+	}
+	// Both reopen paths start from the same settled archive. Copy only after
+	// shutdown so each manager owns its own index, execution and open receipt.
 	for _, unsettled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("unsettled=%t", unsettled), func(t *testing.T) {
-			m, room, req, dir := collaborationExecutionFixture(t, nil, nil)
-			started := collaborationExecutionOperation(t, m, "start", req)
-			waitCollaborationExecution(t, m, req, "needs_attention")
-			req.OperationID = "stop-for-archived-open"
-			stopped := collaborationExecutionOperation(t, m, "stop", req)
-			if !stopped.LocalSettled || stopped.Phase != "released" {
-				t.Fatal(stopped)
-			}
-			read := collaborationMemberOperation(t, m, "read", collaborationMemberTestRequest(m, room, ""))
-			retire := collaborationMemberTestRequest(m, room, "retire-for-archived-open")
-			retire.AssignmentID = req.AssignmentID
-			retire.ExpectedRevision = read.Revision
-			collaborationMemberOperation(t, m, "retire", retire)
-			root, catalog, config, factory := m.store.dir, m.platformCatalog, m.config, m.factory
-			if err := m.close(); err != nil {
-				t.Fatal(err)
-			}
+			root := filepath.Join(t.TempDir(), "archive")
+			copyPrivateStore(t, m.store.dir, root)
 			restored := testManagerWithCatalog(t, root, nil, catalog)
 			restored.config, restored.factory = config, factory
 			restored.platformHTTP = m.platformHTTP

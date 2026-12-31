@@ -49,7 +49,28 @@ func (h selectedAccessHandler) accountQueryCatalog() *platforms.Catalog { return
 
 func accessFixture(t *testing.T) (*serverAccess, string, http.Handler) {
 	t.Helper()
-	c, token := testAccessConfig(t, t.TempDir())
+	// Only the access-init tests need the CLI, home lock and config commit.
+	// Keep unique credentials and load the private files through the real readers.
+	home := t.TempDir()
+	id, err := newOpaqueID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := randomAccessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "config.toml")
+	writeFileFixture(t, path, []byte(`[access]
+login_enabled = true
+operator_id = "owner_`+id+`"
+admin_token_file = "auth/admin-token"
+`))
+	c, err := readStartupConfig(path, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileFixture(t, adminTokenPath(c), []byte(token+"\n"))
 	a, err := newServerAccess(c, "http://127.0.0.1:8088")
 	if err != nil {
 		t.Fatal(err)

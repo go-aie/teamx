@@ -16,9 +16,9 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 )
 
-func collaborationOperationsFixture(t *testing.T) (*roomManager, roomSummary, collaborationUIRequest, string) {
+func collaborationOperationsFixture(t *testing.T) (*roomManager, roomSummary, collaborationUIRequest, *dispatchTestSource) {
 	t.Helper()
-	m, room, q, dir := collaborationReviewDisplayFixture(t)
+	m, room, q, facts := collaborationReviewDisplayFixture(t)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, err := m.loadCollaborationExecution(room.RoomIdentity, q.AssignmentID)
@@ -41,7 +41,7 @@ func collaborationOperationsFixture(t *testing.T) (*roomManager, roomSummary, co
 		t.Fatal(err)
 	}
 	seedOperationScope(m, room.RoomIdentity, *base.Scope)
-	return m, room, q, dir
+	return m, room, q, facts
 }
 
 func seedOperationScope(m *roomManager, id RoomIdentity, d collaboration.Definition) {
@@ -67,8 +67,9 @@ func seedOperationScope(m *roomManager, id RoomIdentity, d collaboration.Definit
 
 func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {
 	parallelFixtureTest(t)
-	m, room, q, dir := collaborationOperationsFixture(t)
-	paths := []string{m.collaborationExecutionPath(room.RoomIdentity, q.AssignmentID), m.collaborationJournalPath(room.RoomIdentity), m.collaborationControlPath(room.RoomIdentity), filepath.Join(m.roomDir(room.RoomID), "room-config.json"), filepath.Join(dir, "queries")}
+	m, room, q, facts := collaborationOperationsFixture(t)
+	paths := []string{m.collaborationExecutionPath(room.RoomIdentity, q.AssignmentID), m.collaborationJournalPath(room.RoomIdentity), m.collaborationControlPath(room.RoomIdentity), filepath.Join(m.roomDir(room.RoomID), "room-config.json")}
+	reads := facts.scopeReads.Load()
 	before := map[string][]byte{}
 	for _, p := range paths {
 		before[p], _ = os.ReadFile(p)
@@ -92,6 +93,9 @@ func TestCollaborationOperationsActualProjectionReadOnly(t *testing.T) {
 		if bytes.Contains(w.Body.Bytes(), []byte("claim_ref")) || bytes.Contains(w.Body.Bytes(), []byte("fencing_token")) {
 			t.Fatal("private authority leaked")
 		}
+	}
+	if facts.scopeReads.Load() != reads {
+		t.Fatal("view queried the task source")
 	}
 	for _, p := range paths {
 		after, _ := os.ReadFile(p)

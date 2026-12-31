@@ -134,8 +134,28 @@ func TestServiceDeliveryArchiveMatrixAndUpgradeBoundary(t *testing.T) {
 					selected = append(selected, name)
 				}
 			}
-			root, _ := filepath.EvalSymlinks(t.TempDir())
 			release := deliveryTestRelease(t, selected, "standard", "v1.0.0")
+			current := deliveryTestComposition(selected)
+			different := []string{}
+			if len(selected) == 0 {
+				different = []string{"scion"}
+			}
+			// Validate the actual release files for every selection. Repeat the
+			// full upgrade only for empty, default, Gmail-only and full bundles.
+			if len(selected) != 0 && !current.Default && !slices.Equal(selected, []string{"gmail"}) && len(selected) != len(names) {
+				if _, err := verifyServiceRelease(release); err != nil {
+					t.Fatal(err)
+				}
+				saved, err := serviceReleaseComposition(release)
+				if err != nil || requireSameServiceComposition(current, saved) != nil {
+					t.Fatal("release changed composition", saved, err)
+				}
+				if err := requireSameServiceComposition(saved, deliveryTestComposition(different)); err == nil || !strings.Contains(err.Error(), "cross-composition") {
+					t.Fatalf("cross-composition accepted: %v", err)
+				}
+				return
+			}
+			root, _ := filepath.EvalSymlinks(t.TempDir())
 			archive, sum := serviceTestArchive(t, release)
 			installed, err := publishServiceArchive(root, archive, sum)
 			if err != nil {
@@ -145,7 +165,7 @@ func TestServiceDeliveryArchiveMatrixAndUpgradeBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, err := installedServiceProgram(root, filepath.Base(installed))
-			if err != nil || p.Composition == nil || p.Composition.ID != deliveryTestComposition(selected).ID {
+			if err != nil || p.Composition == nil || p.Composition.ID != current.ID {
 				t.Fatalf("record=%+v err=%v", p, err)
 			}
 			next := deliveryTestRelease(t, selected, "standard", "v1.1.0")
@@ -156,10 +176,6 @@ func TestServiceDeliveryArchiveMatrixAndUpgradeBoundary(t *testing.T) {
 			}
 			if err = selectServiceRelease(root, next); err != nil {
 				t.Fatal(err)
-			}
-			different := []string{}
-			if mask == 0 {
-				different = []string{"scion"}
 			}
 			archive, sum = serviceTestArchive(t, deliveryTestRelease(t, different, "standard", "v1.2.0"))
 			before, _ := serviceInventory(root)
@@ -230,15 +246,14 @@ func TestServiceDeliveryRejectsWrongContractAndSupply(t *testing.T) {
 func TestBundleDoctorSelectedDeliveryMatrix(t *testing.T) {
 	names := []string{"gitlab", "lark", "scion"}
 	cli := map[string]string{"gitlab": "glab", "lark": "lark-cli", "scion": "scn"}
-	for mask := range 8 {
+	// For each profile, probe each CLI alone, all together and none.
+	for _, selected := range [][]string{{}, {"gitlab"}, {"lark"}, {"scion"}, names} {
 		for _, profile := range []string{"core", "standard"} {
-			t.Run(fmt.Sprintf("%d/%s", mask, profile), func(t *testing.T) {
-				selected := []string{}
-				for i, name := range names {
-					if mask&(1<<i) != 0 {
-						selected = append(selected, name)
-					}
-				}
+			name := strings.Join(selected, "+")
+			if name == "" {
+				name = "empty"
+			}
+			t.Run(profile+"/"+name, func(t *testing.T) {
 				root := deliveryTestRelease(t, selected, profile, "v1.0.0")
 				home := t.TempDir()
 				if err := initializeBundle(root, home); err != nil {

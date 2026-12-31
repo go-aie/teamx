@@ -44,22 +44,29 @@ func collaborationAccount(t *testing.T, m *roomManager) (managedPlatform, string
 	return c, dir
 }
 
-// The selected Scion adapter, account Call and native subprocess are real. Only
-// its remote JSON is deterministic; this never contacts a Hub or runs a model.
-func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
+// The source supplies the persisted human request and member identity. Only
+// the collaboration Room needs running Lead and Worker actors.
+func collaborationSource(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
 	t.Helper()
 	m := activationTestManager(t)
 	m.config.environment = os.Environ()
-	m.factory = controlledActivationFactory(nil, nil)
-	// The source hosts the human request. Lead and Workers join the collaboration Room.
 	source := managerCreateWithMembers(t, m, "scion-workspace", 1)
-	svc := openRoomOK(t, m, source, "open")
+	svc := eventLiveService(t, &eventHarness{m: m, room: source})
 	c, dir := collaborationAccount(t, m)
 	managedPost(t, m, svc, "start-scoped-work")
 	state, err := readPublishedRoom(m.roomDir(source.RoomID), source.RoomIdentity)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return m, assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c), dir
+}
+
+// The selected Scion adapter, account Call and native subprocess are real. Only
+// its remote JSON is deterministic; this never contacts a Hub or runs a model.
+func collaborationMembersFixture(t *testing.T) (*roomManager, collaborationCreateRequest, string) {
+	t.Helper()
+	m, create, dir := collaborationSource(t)
+	m.factory = controlledActivationFactory(nil, nil)
 	fixture := strings.Replace(scionWorkspaceFixture, "mode=open(root+'/mode').read()", `if args[:4]==['--json','--repo','fixture/repo','issue']:
  open(root+'/queries','a').write(json.dumps(args)+'\n')
  assert args[4] in ['show','ls']
@@ -110,7 +117,7 @@ if args==['--version']:`, 1)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data))), Header: http.Header{}}, nil
 	})
-	return m, assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c), dir
+	return m, create, dir
 }
 
 func assignmentCreateRequest(m *roomManager, source RoomIdentity, seq uint64, c managedPlatform) collaborationCreateRequest {

@@ -160,16 +160,6 @@ func (facts *dispatchTestSource) setCodeTasks(d collaboration.Definition) {
 	}
 }
 
-// Prepare real Room/member identities and the journal without starting an
-// execution. Code tests use the default local workspace; native Scion clone
-// and legacy task execution remain covered by their own fixtures.
-func prepareCodeRoomMembers(t *testing.T) (*roomManager, roomSummary, collaboration.Assignment, string) {
-	t.Helper()
-	m, create, dir := collaborationMembersFixture(t)
-	room := createCollaborationRoom(t, m, create)
-	return m, room, prepareFixtureAssignment(t, m, room, create).Assignments[0], dir
-}
-
 func prepareFixtureAssignment(t *testing.T, m *roomManager, room roomSummary, create collaborationCreateRequest) collaborationView {
 	t.Helper()
 	prepare := collaborationMemberTestRequest(m, room, "prepare-execution")

@@ -88,7 +88,7 @@ func TestLarkSearchUpgradeSnapshotCopy(t *testing.T) {
 	}
 	defer unlockDirectory(lock)
 	before := searchSnapshotDigests(t, input)
-	copyLarkRollbackStore(t, input, output)
+	copyPrivateStore(t, input, output)
 	m := offlineSearchManager(t, output)
 	count, err := m.upgradeMemberNotificationsLocked()
 	if err != nil {
@@ -195,7 +195,7 @@ func TestLarkSearchLatestStateRecoversLostDeliveryAcknowledgement(t *testing.T) 
 		t.Fatal(err)
 	}
 	latest := filepath.Join(t.TempDir(), "latest")
-	copyLarkRollbackStore(t, root, latest)
+	copyPrivateStore(t, root, latest)
 	m := offlineSearchManager(t, latest)
 	if err := m.loadPlatformNotificationsLocked(); err != nil {
 		t.Fatal(err)

@@ -55,21 +55,11 @@ func collaborationOperationActionFixture(t *testing.T, final bool, publish ...bo
 	control.DispatchEnabled = false
 	_ = m.saveCollaborationControl(control)
 	m.mu.Unlock()
-	var err error
-	// The collaboration Room accepts durable notices and human confirmations.
-	source := mustSourceService(t, m, room.RoomIdentity)
-	if err = source.close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	m.mu.Lock()
-	m.config.unifiedInputs = true
-	m.mu.Unlock()
-	eventLiveService(t, &eventHarness{m: m, room: room})
 	r := installOperationActionRunner(t, m, room.RoomIdentity, d, e)
 	if len(publish) > 0 && !publish[0] {
 		return m, room, q, r
 	}
-	if err = m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
+	if err := m.syncCollaborationOperations(t.Context(), room.RoomIdentity); err != nil {
 		t.Fatal("sync notices", err)
 	}
 	return m, room, q, r

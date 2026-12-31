@@ -149,21 +149,9 @@ func collaborationExecutionFixture(t *testing.T, run func(*service, MemberIdenti
 	return m, room, req, dir
 }
 
-// The source only supplies a persisted human message. No source agents
-// participate in these assignments.
 func assignmentRoomSource(t *testing.T) (*roomManager, collaborationCreateRequest, *dispatchTestSource) {
 	t.Helper()
-	m := activationTestManager(t)
-	m.config.environment = os.Environ()
-	source := managerCreateWithMembers(t, m, "assignment-source", 1)
-	c, _ := collaborationAccount(t, m)
-	svc := eventLiveService(t, &eventHarness{m: m, room: source})
-	managedPost(t, m, svc, "start-scoped-work")
-	state, err := svc.store.LoadRoom()
-	if err != nil {
-		t.Fatal(err)
-	}
-	create := assignmentCreateRequest(m, source.RoomIdentity, state.LatestSeq, c)
+	m, create, _ := collaborationSource(t)
 	f := assignmentTaskSource(create.Root, create.Integration)
 	useDispatchSource(t, m, f)
 	return m, create, f

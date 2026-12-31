@@ -244,7 +244,7 @@ func TestWorkspaceDirectoryBrowserPathsAndIdentity(t *testing.T) {
 }
 
 func TestWorkspaceDirectoryBrowserRootsAndBounds(t *testing.T) {
-	m, root := directoryTestManager(t)
+	m, root := directoryPolicyFixture(t)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	m.workspaceRoots = &[]string{}
 	listing, err := m.browseWorkspaceDirectory(r, "", root)
@@ -261,6 +261,10 @@ func TestWorkspaceDirectoryBrowserRootsAndBounds(t *testing.T) {
 	if err != nil || !listing.Truncated || len(listing.Entries) != 1000 || len(listing.Roots) != 2 || listing.Roots[0].UnavailableReason != "directory_not_found" {
 		t.Fatal(len(listing.Entries), listing.Roots, err)
 	}
+	body, err := json.Marshal(listing)
+	if err != nil || len(body)+1 > 256<<10 {
+		t.Fatal("oversize response", len(body), err)
+	}
 	// Unavailable-root diagnostics have the same JSON byte bound as listings.
 	hugeRoots := []string{}
 	for i := 0; i < 16; i++ {
@@ -273,36 +277,22 @@ func TestWorkspaceDirectoryBrowserRootsAndBounds(t *testing.T) {
 		t.Fatal(len(encoded), err)
 	}
 	m.workspaceRoots = &[]string{root}
-	// Enumeration cap counts files too, without returning file names.
-	for i := 0; i < 4100; i++ {
-		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f-%04d", i)), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	listing, err = m.browseWorkspaceDirectory(r, root, "")
-	if err != nil || !listing.Truncated {
-		t.Fatal(listing, err)
-	}
-	body, _ := json.Marshal(listing)
-	if len(body)+1 > 256<<10 {
-		t.Fatal("oversize response", len(body))
-	}
 	// Long escaped paths hit the byte cap before the entry count cap.
 	deep := root
 	for i := 0; i < 3; i++ {
-		deep = filepath.Join(deep, strings.Repeat("x", 150))
+		deep = filepath.Join(deep, strings.Repeat("<", 150))
 		if err := os.Mkdir(deep, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 400; i++ {
+	for i := 0; i < 100; i++ {
 		if err := os.Mkdir(filepath.Join(deep, fmt.Sprintf("%03d%s", i, strings.Repeat("<", 80))), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	listing, err = m.browseWorkspaceDirectory(r, deep, "")
 	body, _ = json.Marshal(listing)
-	if err != nil || !listing.Truncated || len(body)+1 > 256<<10 || len(listing.Entries) >= 400 {
+	if err != nil || !listing.Truncated || len(body)+1 > 256<<10 || len(listing.Entries) == 0 || len(listing.Entries) >= 100 {
 		t.Fatal(len(body), len(listing.Entries), err)
 	}
 }

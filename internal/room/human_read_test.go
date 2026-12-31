@@ -300,14 +300,20 @@ func TestHumanReadClearRestartAndObservationBounds(t *testing.T) {
 func TestHumanReadBoundedHistory(t *testing.T) {
 	parallelFixtureTest(t)
 	s, room, h := humanReadFixture(t, maxMessages)
-	humanReadOpen(t, h, s, room.LatestSeq)
-	for start := uint64(1); start <= maxMessages; start += 100 {
-		seqs := make([]uint64, 100)
-		for i := range seqs {
-			seqs[i] = start + uint64(i)
-		}
-		humanReadConfirm(t, h, s, room.LatestSeq, seqs...)
+	// Exercise the last full batch at capacity. Smaller tests cover incremental
+	// unions, so the preceding batches only need to exist on disk.
+	seqs := make([]uint64, maxMessages)
+	for i := range seqs {
+		seqs[i] = uint64(i + 1)
 	}
+	const prior = maxMessages - 100
+	if err := h.save(humanReadFile{Version: humanReadVersion, RoomIdentity: room.RoomIdentity, OperatorID: "owner",
+		Revision: 1, ObservedLatestSeq: room.LatestSeq, OpenedThrough: room.LatestSeq, MentionSeenSeqs: seqs[:prior]}); err != nil {
+		t.Fatal(err)
+	}
+	h = newHumanReadStore(s.dir, room, "owner")
+	humanReadConfirm(t, h, s, room.LatestSeq, seqs[prior:]...)
+	h = newHumanReadStore(s.dir, room, "owner")
 	v, err := h.update(s, humanReadDelta{IncludeNewMessages: true}, "")
 	info, statErr := os.Stat(h.path())
 	if err != nil || statErr != nil || len(v.MentionSeenSeqs) != maxMessages || len(*v.NewMessageSeqs) != 0 ||

@@ -21,6 +21,11 @@ func fileRootFixture(t *testing.T) (*workspaceFileRoot, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return fileRootAt(t, dir), dir
+}
+
+func fileRootAt(t *testing.T, dir string) *workspaceFileRoot {
+	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +33,7 @@ func fileRootFixture(t *testing.T) (*workspaceFileRoot, string) {
 	info, _ := root.Stat(".")
 	f := &workspaceFileRoot{root: root, info: info, directory: dir}
 	t.Cleanup(f.Close)
-	return f, dir
+	return f
 }
 func writeFileFixture(t *testing.T, name string, b []byte) {
 	t.Helper()
@@ -108,9 +113,19 @@ func TestWorkspaceFilePreviewAndPathBoundaries(t *testing.T) {
 	}
 }
 func TestWorkspaceFileBoundedDirectoryAndChanges(t *testing.T) {
-	f, dir := fileRootFixture(t)
+	m, dir := directoryPolicyFixture(t)
+	f := fileRootAt(t, dir)
 	for i := 0; i < workspaceFileScanLimit+1; i++ {
-		writeFileFixture(t, filepath.Join(dir, fmt.Sprintf("f-%05d", i)), nil)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f-%05d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With only files, the directory picker must hit the scan limit without
+	// exposing names or first reaching its separate directory count limit.
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	directories, err := m.browseWorkspaceDirectory(r, dir, "")
+	if err != nil || !directories.Truncated || len(directories.Entries) != 0 {
+		t.Fatal(len(directories.Entries), directories.Truncated, err)
 	}
 	listing, err := f.list(t.Context(), "", false)
 	if err != nil || !listing.Truncated || len(listing.Entries) != workspaceFileEntryLimit {

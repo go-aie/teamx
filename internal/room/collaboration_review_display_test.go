@@ -19,16 +19,17 @@ import (
 
 // Seed saved facts only. Viewing uses the real manager, disk records, public
 // view and embedded application, without a model or live platform mutation.
-func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary, collaborationUIRequest, string) {
+func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary, collaborationUIRequest, *dispatchTestSource) {
 	t.Helper()
-	m, room, assignment, dir := prepareCodeRoomMembers(t)
-	m.config.access, _, _ = accessFixture(t)
-	eventLiveService(t, &eventHarness{m: m, room: room})
-	entry, _ := m.workspaceRoom(room.RoomIdentity)
-	c, err := m.readWorkspaceRoomConfig(entry)
+	m, c, assignment, facts := prepareAssignmentRoomFixture(t)
+	entry, err := m.workspaceRoom(c.RoomIdentity)
 	if err != nil {
 		t.Fatal(err)
 	}
+	room := entry.roomSummary
+	m.config.access, _, _ = accessFixture(t)
+	m.config.unifiedInputs = true
+	eventLiveService(t, &eventHarness{m: m, room: room})
 	in := collaborationCreateRequest{Caller: humanCaller, collaborationSelection: c.Collaboration.Request}
 	p := roomCodePolicy(in)
 	repo := codeapi.RepositoryRef{Provider: "scion", Instance: in.Root.Instance, RepositoryID: in.Root.Scope}
@@ -68,12 +69,13 @@ func collaborationReviewDisplayFixture(t *testing.T) (*roomManager, roomSummary,
 		t.Fatal(err)
 	}
 	q := collaborationUIRequest{collaborationMemberRequest: collaborationMemberRequest{RoomIdentity: room.RoomIdentity, ServiceEpoch: m.epoch, Caller: humanCaller, AssignmentID: assignment.ID}}
-	return m, room, q, dir
+	return m, room, q, facts
 }
 
 func TestCollaborationReviewDisplayReadOnlyAndAccess(t *testing.T) {
-	m, room, q, dir := collaborationReviewDisplayFixture(t)
-	paths := []string{m.collaborationExecutionPath(room.RoomIdentity, q.AssignmentID), m.collaborationJournalPath(room.RoomIdentity), filepath.Join(m.roomDir(room.RoomID), "room-config.json"), filepath.Join(dir, "queries")}
+	m, room, q, facts := collaborationReviewDisplayFixture(t)
+	paths := []string{m.collaborationExecutionPath(room.RoomIdentity, q.AssignmentID), m.collaborationJournalPath(room.RoomIdentity), filepath.Join(m.roomDir(room.RoomID), "room-config.json")}
+	reads := facts.scopeReads.Load()
 	before := map[string][]byte{}
 	for _, p := range paths {
 		before[p], _ = os.ReadFile(p)
@@ -96,6 +98,9 @@ func TestCollaborationReviewDisplayReadOnlyAndAccess(t *testing.T) {
 	}
 	if w := managerHTTP(m, "/v1/collaboration/view", nil); w.Code != http.StatusMethodNotAllowed {
 		t.Fatal("existing read protocol must remain explicit", w.Code)
+	}
+	if facts.scopeReads.Load() != reads {
+		t.Fatal("view queried the task source")
 	}
 	for _, p := range paths {
 		after, _ := os.ReadFile(p)

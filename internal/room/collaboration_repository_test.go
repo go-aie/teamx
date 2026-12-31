@@ -22,25 +22,6 @@ import (
 func TestCollaborationPlanRepositoryReadinessAndLaunchPreflight(t *testing.T) {
 	parallelFixtureTest(t)
 	m, in, dir, env := collaborationSourceCLIFixture(t)
-	// Settle the fixture's source actors before checking file immutability;
-	// their background response to the original message is unrelated I/O.
-	m.mu.Lock()
-	source, _ := m.runtimeServiceLocked(in.Source)
-	m.mu.Unlock()
-	snapshot, err := source.store.LoadRoom()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settleCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for _, member := range snapshot.Members {
-		if _, err := source.control(settleCtx, apiRequest{AgentID: member.AgentID, MembershipID: member.MembershipID}, "pause"); err != nil {
-			t.Fatal(err)
-		}
-		id := MemberIdentity{RoomIdentity: in.Source, AgentID: member.AgentID, MembershipID: member.MembershipID}
-		waitMember(t, settleCtx, source.target(member.MembershipID), id, func(s MemberStatus) bool { return s.Paused && !s.Active })
-	}
-
 	// Serial cases share a settled source and compare against the same baseline.
 	roots := []string{filepath.Join(m.store.dir, "rooms.json"), m.roomDir(in.Source.RoomID)}
 	before := launchStatusFiles(t, roots...)

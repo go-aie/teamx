@@ -38,38 +38,6 @@ func seedLarkSchemaThree(t *testing.T, root, path string, state lark.State) lark
 	return state
 }
 
-// Match a mode-preserving whole-directory backup. os.CopyFS alone adds read
-// permissions and therefore cannot produce a valid private platform registry.
-func copyLarkRollbackStore(t *testing.T, from, to string) {
-	t.Helper()
-	if err := os.Mkdir(to, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
-		t.Fatal(err)
-	}
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && !info.Mode().IsRegular() {
-			return ErrInvalid
-		}
-		rel, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		return os.Chmod(filepath.Join(to, rel), info.Mode().Perm())
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Rollback restores the complete stopped store, not only the source's v3.bak.
 // This includes the member Inbox and admission receipts saved before upgrade.
 func TestLarkSearchUpgradeWholeStoreRollback(t *testing.T) {
@@ -104,7 +72,7 @@ func TestLarkSearchUpgradeWholeStoreRollback(t *testing.T) {
 		t.Fatal("offline operation ignored the service lock")
 	}
 	backup := filepath.Join(t.TempDir(), "before-upgrade")
-	copyLarkRollbackStore(t, root, backup)
+	copyPrivateStore(t, root, backup)
 	offline := &roomManager{store: store, index: index}
 	offline.initPlatform()
 	a := offline.notificationAdapters[lark.MessagesSourceID]
@@ -130,9 +98,9 @@ func TestLarkSearchUpgradeWholeStoreRollback(t *testing.T) {
 	// Retain the upgraded tree for reconciliation, and restore into an empty
 	// directory. Never overlay the backup onto newer Room/Inbox evidence.
 	retained := filepath.Join(t.TempDir(), "after-upgrade")
-	copyLarkRollbackStore(t, root, retained)
+	copyPrivateStore(t, root, retained)
 	restoredRoot := filepath.Join(t.TempDir(), "restored")
-	copyLarkRollbackStore(t, backup, restoredRoot)
+	copyPrivateStore(t, backup, restoredRoot)
 	files := 0
 	err = filepath.WalkDir(backup, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

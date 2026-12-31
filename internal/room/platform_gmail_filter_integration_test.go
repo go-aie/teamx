@@ -377,7 +377,7 @@ func TestGmailNotificationUpgradeMixedTreeAndPreflight(t *testing.T) {
 			if err := h.m.close(); err != nil {
 				t.Fatal(err)
 			}
-			copyLarkRollbackStore(t, larkRoom, filepath.Join(root, "rooms", s.RoomID))
+			copyPrivateStore(t, larkRoom, filepath.Join(root, "rooms", s.RoomID))
 			index.Rooms = append(index.Rooms, larkIndex.Rooms...)
 			raw, _ := json.Marshal(index)
 			if err := os.WriteFile(filepath.Join(root, "rooms.json"), raw, 0600); err != nil {

@@ -17,6 +17,7 @@ import (
 
 type dispatchTestSource struct {
 	beforeAcquire func(context.Context, taskapi.TaskRef)
+	scopeReads    atomic.Int32
 	readyCalls    atomic.Int32
 	mu            sync.Mutex
 	root          taskapi.TaskRef
@@ -27,6 +28,7 @@ type dispatchTestSource struct {
 }
 
 func (f *dispatchTestSource) ReadScope(_ context.Context, q taskapi.Scope) (taskapi.Observation, error) {
+	f.scopeReads.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := taskapi.Observation{Root: f.root, ObservedAt: time.Now()}
@@ -162,16 +164,22 @@ func useDispatchSource(t *testing.T, m *roomManager, f *dispatchTestSource) {
 
 func dispatchFixture(t *testing.T, run func(*service, MemberIdentity, context.Context) error) (*roomManager, collaborationExecutionRequest, *dispatchTestSource, []taskapi.TaskRef) {
 	t.Helper()
+	// Workers can still run native read commands while a peer starts.
+	// Substitute task scheduling and checkout only.
 	m, create, _ := collaborationMembersFixture(t)
+	f := assignmentTaskSource(create.Root, create.Integration)
 	create.MaxParallelWorkers = 2
 	root := create.Root
-	b := root
-	b.NativeID = "2"
+	b := create.Integration
 	cc := root
 	cc.NativeID = "3"
 	d := root
 	d.NativeID = "4"
-	f := &dispatchTestSource{root: root, claims: map[taskapi.TaskRef]bool{}, conflict: map[taskapi.TaskRef]bool{}, tasks: []taskapi.Task{{Ref: root, Kind: "epic", State: taskapi.Open}, {Ref: b, Parent: &root, State: taskapi.Open}, {Ref: cc, Parent: &root, State: taskapi.Open}, {Ref: d, Parent: &root, State: taskapi.Open, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &b, State: taskapi.Open}}}}}
+	f.conflict = map[taskapi.TaskRef]bool{}
+	f.tasks = append(f.tasks,
+		taskapi.Task{Ref: cc, Parent: &root, State: taskapi.Open},
+		taskapi.Task{Ref: d, Parent: &root, State: taskapi.Open, Relations: []taskapi.Relation{{Kind: "blocked_by", Target: &b, State: taskapi.Open}}},
+	)
 	useDispatchSource(t, m, f)
 	room := createCollaborationRoom(t, m, create)
 	applyWorkspace(t, m, workspaceApplyRequest{ServiceEpoch: m.epoch, Caller: humanCaller, RoomIdentity: room.RoomIdentity, OperationID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExpectedVersion: 1, PlatformVersion: create.PlatformVersion, Target: workspaceConfig{Root: "workspaces", Repository: &workspaceRepository{Kind: "scion", URL: root.Instance + "/" + root.Scope}, Binding: &workspaceBinding{Provider: root.Provider, URL: root.Instance, Project: root.Scope, PlatformID: create.PlatformID}}})
