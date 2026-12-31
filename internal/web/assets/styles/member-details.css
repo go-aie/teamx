@@ -152,7 +152,6 @@
 .inbox-toolbar .icon-button,.inbox-pagination .icon-button { width:36px; }
 .inbox-toolbar #inbox-latest { flex:none; padding:5px 8px; white-space:nowrap; font-size:var(--font-small); }
 #inbox-latest[data-newer="true"] { color:var(--accent); }
-#inbox-more[aria-expanded="true"] { color:var(--accent); background:var(--soft); }
 .inbox-toolbar #inbox-more { display:none; }
 #inbox-toggle-all-inline[data-action="expand"] svg { transform:rotate(180deg); }
 .inbox-menu { position:fixed; inset:auto; margin:0; box-sizing:border-box; width:220px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overflow-anchor:none; animation:none; }

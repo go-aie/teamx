@@ -201,7 +201,6 @@ h1 {
 #room-title-count { flex:none; font-weight:400; font-size:.85em; color:var(--muted); }
 .room-title { flex:1; min-width:0; }
 #room-menu-label svg { width:20px; height:20px; fill:currentColor; stroke:none; }
-.conversation-menu-toggle[aria-expanded="true"] { color:var(--accent); background:var(--soft); }
 .room-name-row { display:flex; align-items:center; gap:12px; min-height:60px; }
 .room-name-row > span { flex:none; font-size:var(--font-small); }
 .room-name-row button { flex:1; justify-content:flex-end; min-width:0; padding-inline:0; }
@@ -244,9 +243,4 @@ h1 {
   stroke-linecap:round;
   stroke-linejoin:round;
 }
-.room-panel-toggle:hover { background:var(--surface-hover); color:var(--text); }
-.room-panel-toggle[aria-expanded="true"] {
-  background:var(--soft);
-  border-color:var(--line);
-  color:var(--accent);
-}
+.room-panel-toggle:hover,.room-panel-toggle[aria-expanded="true"] { background:var(--surface-hover); color:var(--text); }

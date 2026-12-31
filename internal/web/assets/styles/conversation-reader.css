@@ -37,7 +37,6 @@
 }
 .reader-title button { margin-left:auto; color:var(--accent); }
 .reader-range { flex-wrap:wrap; gap:2px 20px; margin-top:5px; line-height:1.55; font-variant-numeric:tabular-nums; }
-.reader-warning { margin:8px 0 0; line-height:1.65; }
 .conversation-reader .empty { flex:1; height:auto; min-height:0; overflow:auto; }
 .conversation-reader .empty h2 { font-size:var(--font-body); color:var(--text-secondary); }
 .conversation-reader .timeline { overflow-anchor:none; }

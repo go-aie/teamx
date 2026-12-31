@@ -89,8 +89,10 @@ async function check(width, height, preview) {
   const timeline = page.locator(".timeline");
   const row = number => page.locator(`[data-number="${number}"]`);
   const header = await page.locator("header").innerText();
-  for (const text of ["架构讨论", preview ? "预览分享内容" : "只读", "14:00", "24 条消息", "2027/01/06 14:02"]) assert.ok(header.includes(text), header);
-  assert.equal(header.includes("链接可以转发"), preview);
+  const expected = preview ? ["链接可转发", "不含附件和后续消息", "无法收回"] : ["架构讨论", "只读", "2027/01/06 14:02"];
+  for (const text of ["14:00", "24 条消息", ...expected]) assert.ok(header.includes(text), header);
+  assert.equal(header.includes("架构讨论"), !preview);
+  assert.equal(header.includes("链接可转发"), preview);
   assert.equal(await page.locator("form,textarea,input,img,[contenteditable],button.author,.avatar[role],.reply-button,.message-interactions,.mentioned").count(), 0);
   await timeline.focus();
   await page.keyboard.press("Control+Enter");
@@ -150,6 +152,17 @@ async function check(width, height, preview) {
   assert.deepEqual(await page.evaluate(() => calls), [{}, ...[{around:1},{after:8},{before:17},{before:9}].map(q => ({...q, through:24, ...bound}))]);
 
   assert.deepEqual(await page.evaluate(() => reader.boundary), bound.boundary);
+  if (preview) {
+    await activate(button("刷新预览"));
+    await row(24).waitFor();
+    await activate(button("回到开头"));
+    await row(1).waitFor();
+    assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [{}, {around:1, through:24, ...bound}]);
+    assert.equal(await timeline.evaluate(el => el.scrollTop), 0);
+    await activate(button("返回原处"));
+    await row(24).waitFor();
+    assert.ok(await button("回到开头").evaluate(el => el === document.activeElement));
+  }
   if (!preview && !touch) {
     await page.evaluate(async () => { window.live = true; await reader.load(); });
     await activate(ref);

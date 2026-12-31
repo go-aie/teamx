@@ -204,10 +204,6 @@
   background:var(--message-surface);
   transition:background var(--motion-fast);
 }
-/* Keep prose readable on wide desktops. Tables, media and task controls can use the full row. */
-.message-content:not(:has(pre,table,img,.attachment-file,.message-interactions:not(:empty))) {
-  max-width:min(100%,56rem);
-}
 .message-interactions:empty { display:none; }
 .message-text:not(:empty) + .message-interactions:not(:empty) { margin-top:12px; }
 .message-content .message-reference {
@@ -741,8 +737,7 @@ textarea::placeholder {
   background:transparent; background-clip:content-box; color:var(--muted); border-radius:50%;
 }
 .compose-more svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; transition:transform var(--motion-fast); }
-.compose-more:hover:not(:disabled) { background-color:var(--surface-hover); }
-.compose-more[aria-expanded="true"] { color:var(--accent); background-color:var(--soft); }
+.compose-more:hover:not(:disabled),.compose-more[aria-expanded="true"] { color:var(--text); background-color:var(--surface-hover); }
 .compose-more[aria-expanded="true"] svg { transform:rotate(45deg); }
 .compose #send { display:flex; align-items:center; justify-content:center; width:44px; min-width:44px; height:44px; margin:0 0 0 auto; padding:4px; border:0; border-radius:50%; color:#fff; background:var(--accent-fill); background-clip:content-box; }
 .compose #send:hover:not(:disabled) { background-color:var(--accent-fill-hover); }

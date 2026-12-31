@@ -26,11 +26,21 @@ async function visit(browser, site, external) {
   await owner.locator(".room-choice").filter({hasText:"复核讨论"}).click();
   await owner.locator("#room-name").filter({hasText:"复核讨论"}).waitFor();
   await click("room-menu-label");
+  await owner.keyboard.press("End");
+  assert.equal(await owner.evaluate(() => document.activeElement.id),"conversation-open-share");
+  assert.equal(await owner.locator("#conversation-open-share").innerText(),"分享会话");
   await click("conversation-open-share");
   await owner.locator("#share-preview .message").first().waitFor();
+  assert.equal(await owner.locator("#share-title").innerText(),"分享会话 · 复核讨论");
+  assert.equal(await owner.locator("#share-preview").getByText("复核讨论",{exact:true}).count(),0);
   assert.equal(await owner.locator("#share-days").inputValue(),"7");
   assert.equal(await owner.locator("#share-mode").isVisible(),false);
-  if (!external) {
+  if (external) {
+    await owner.setViewportSize({width:844,height:390});
+    assert.ok(await owner.locator("#share-apply").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    assert.ok(await owner.locator("#share-dialog").evaluate(el => el.scrollHeight <= el.clientHeight));
+    await owner.setViewportSize(options.viewport);
+  } else {
     await owner.locator("#share-preview .history-load").click();
     await owner.locator('#share-preview [data-number="1"]').waitFor();
   }
@@ -40,6 +50,10 @@ async function visit(browser, site, external) {
   assert.notEqual(await owner.locator("#share-expiry").textContent(),expiry);
   await click("share-apply");
   await owner.locator("#share-copy").waitFor();
+  assert.equal(await owner.locator("#share-title").innerText(),"管理分享 · 复核讨论");
+  assert.equal(await owner.locator("#share-state").innerText(),"已分享");
+  assert.match(await owner.locator("#share-range").innerText(),/^仅消息，截至 .+ \d\d:\d\d$/);
+  assert.match(await owner.locator("#share-end").innerText(),/ \d\d:\d\d$/);
   const link = await owner.locator("#share-link").inputValue();
   let fragment = new URL(link).hash.slice(1);
   assert.ok(link.startsWith(base + "/share#v1." + space + "."));
@@ -108,7 +122,9 @@ async function visit(browser, site, external) {
   await page.getByText(/请重新打开原分享链接/).waitFor();
   await page.goto(link);
   await last.waitFor();
-  await click("share-status");
+  await click("room-menu-label");
+  assert.equal(await owner.locator("#conversation-open-share").innerText(),"管理分享");
+  await click("conversation-open-share");
   await click("share-replace");
   await owner.getByText(/原链接立即失效/).waitFor();
   await owner.locator("#share-preview .message").first().waitFor();

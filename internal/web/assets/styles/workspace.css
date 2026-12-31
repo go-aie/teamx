@@ -1,7 +1,6 @@
 /* Assigned directories stay visible next to the active message options. */
 .workspace-button { display:flex; min-width:0; align-items:center; gap:6px; min-height:32px; max-width:100%; padding:4px 8px; border:0; border-radius:999px; background:transparent; color:var(--muted); font-size:var(--font-small); line-height:20px; }
-.workspace-button:hover { background:var(--surface-hover); }
-.workspace-button[aria-expanded="true"] { background:var(--soft); color:var(--accent); }
+.workspace-button:hover,.workspace-button[aria-expanded="true"] { background:var(--surface-hover); color:var(--text); }
 .workspace-chevron { transition:transform var(--motion-fast); }
 .workspace-button[aria-expanded="true"] .workspace-chevron { transform:rotate(180deg); }
 #workspace-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

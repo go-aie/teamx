@@ -54,9 +54,18 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   reader.className = "conversation-reader";
   reader.innerHTML = `
     <header class="reader-header">
-      <div class="reader-title"><h2></h2><span></span></div>
+      ${preview ? "" : '<div class="reader-title"><h2></h2><span>只读</span></div>'}
       <div class="reader-range quiet"></div>
-      <p class="reader-warning quiet" hidden>持有链接的本站登录用户都能查看，链接可以转发。包含本次讨论中已保留的全部可分享消息。请核对分享内容中的敏感信息，已复制或截图的内容无法收回。</p>
+      ${preview ? `<div class="reader-task-count quiet"></div>
+      <div class="reader-actions">
+        <button type="button" class="text-button button-compact" id="share-start" hidden>回到开头</button>
+        <button type="button" class="text-button button-compact" id="share-refresh">刷新预览</button>
+      </div>
+      <div class="reader-warning quiet" hidden>
+        <p>持有链接并登录本站的用户均可查看，链接可转发。</p>
+        <p class="reader-scope"></p>
+        <p>请检查敏感信息。已复制或截图的内容无法收回。</p>
+      </div>` : ""}
     </header>
     <div class="empty" role="status" hidden><h2></h2><button class="secondary-button" type="button">重试</button></div>
     <div class="timeline-wrap" hidden>
@@ -72,13 +81,17 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     </div>`;
   root.replaceChildren(reader);
   const find = selector => reader.querySelector(selector);
-  const title = find("h2"), range = find(".reader-range"), warning = find(".reader-warning");
+  const title = find(".reader-title h2"), range = find(".reader-range"), warning = find(".reader-warning");
+  const start = find("#share-start");
   const empty = find(".empty"), retry = find(".empty button"), wrap = find(".timeline-wrap");
   const timeline = find(".timeline"), messages = find(".reader-messages"), back = find(".timeline-jump");
   const jump = find(".reader-new");
   const [older, newer] = timeline.querySelectorAll(".history-control button");
   let snapshot, view, bookmark, pending, destroyed = false;
-  find(".reader-title span").textContent = preview ? "预览分享内容" : "只读";
+  if (preview) {
+    start.addEventListener("click", () => follow(1, start));
+    find("#share-refresh").addEventListener("click", load);
+  }
   let enter;
   if (!preview && enterSpace) {
     enter = document.createElement("button");
@@ -101,6 +114,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
   function setPending(controller) {
     pending = controller;
     older.disabled = newer.disabled = !!controller;
+    if (start) start.disabled = !!controller;
     timeline.setAttribute("aria-busy", String(!!controller));
   }
 
@@ -114,9 +128,14 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     snapshot?.tasks?.destroy();
     snapshot = view = bookmark = null;
     messages.replaceChildren();
-    back.hidden = jump.hidden = warning.hidden = true;
-    title.textContent = preview ? "会话预览" : "会话分享";
-    title.removeAttribute("title");
+    back.hidden = jump.hidden = true;
+    if (preview) {
+      start.hidden = warning.hidden = true;
+      find(".reader-task-count").replaceChildren();
+    } else {
+      title.textContent = "会话分享";
+      title.removeAttribute("title");
+    }
     range.replaceChildren();
     if (enter) enter.hidden = true;
     status("正在读取会话…");
@@ -136,25 +155,38 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
 
   function showHeader(page) {
     if (enter) enter.hidden = false;
-    title.textContent = page.title;
-    title.title = page.title;
-    const scope = !preview && page.mode === "live" ? "持续更新" : "截至 " + formatDate(page.as_of);
-    const lines = [`${scope} · 共 ${page.through} 条消息`];
-    if (page.expires_at) lines.push(`${formatDate(page.expires_at)} 到期`);
+    const live = page.mode === "live";
+    const count = `共 ${page.through} 条消息`;
+    const lines = [];
+    if (preview) {
+      lines.push(count, "截至 " + formatDate(page.as_of, {dateStyle:"short", timeStyle:"short"}));
+      start.hidden = page.through < 2;
+      warning.hidden = !page.through && !page.include_tasks;
+      let scope = page.include_tasks ? "仅分享本次预览的消息和任务进展，不含附件。" : "仅分享本次预览的消息，不含附件和后续消息。";
+      if (live) {
+        scope = "之后你和成员发送的消息也会分享，直到到期或停止。附件不分享。";
+        if (page.include_tasks) scope += "现有任务的负责人、依赖、状态和交付进展也会更新。新增任务和文字修改不会分享。";
+      }
+      find(".reader-scope").textContent = scope;
+    } else {
+      title.textContent = title.title = page.title;
+      lines.push((live ? "持续更新" : "截至 " + formatDate(page.as_of)) + " · " + count);
+      if (page.expires_at) lines.push(`${formatDate(page.expires_at)} 到期`);
+    }
     for (const line of lines) {
       const part = document.createElement("span");
       part.textContent = line;
       range.append(part);
     }
-    warning.hidden = !preview || !page.through && !page.include_tasks;
     if (page.include_tasks) {
       if (preview && !page.tasks?.tasks?.length) throw new Error("Missing task preview");
-      snapshot.tasks = mountSharedTasks(root, {toolbar:range, timeline, onOpenChange:onTaskOpen, navigationChanged});
+      const toolbar = preview ? find(".reader-task-count") : range;
+      snapshot.tasks = mountSharedTasks(root, {toolbar, timeline, onOpenChange:onTaskOpen, navigationChanged});
       if (preview) {
         snapshot.tasks.update(page.tasks);
         const count = document.createElement("span");
         count.textContent = "共 " + page.tasks.tasks.length + " 项（含分组和集成步骤）";
-        range.append(count);
+        toolbar.append(count);
       }
     }
   }
@@ -173,7 +205,14 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     const target = view.rows.get(number);
     if (!target) return request({around:number}, opener);
     remember(opener);
-    revealRow(target.element, requestAnimationFrame);
+    reveal(target.element, opener);
+  }
+
+  function reveal(row, opener) {
+    if (opener !== start) return revealRow(row, requestAnimationFrame);
+    // Centering a long first message would skip its opening lines.
+    timeline.scrollTop = 0;
+    timeline.focus({preventScroll:true});
   }
 
   function remember(opener) {
@@ -209,7 +248,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
     insertRows(view, page, query);
     showView();
     if (restore) restore();
-    else if (query.around) revealRow(view.rows.get(query.around).element, requestAnimationFrame);
+    else if (query.around) reveal(view.rows.get(query.around).element, opener);
     else if (!query.after) timeline.scrollTop = timeline.scrollHeight;
   }
 
@@ -313,7 +352,7 @@ export function mountConversationReader(root, {read, preview = false, enterSpace
       const page = await read(params, controller.signal);
       if (pending !== controller) return;
       if (!snapshot) {
-        snapshot = {through:page.through, live:!preview && page.mode === "live",
+        snapshot = {title:page.title, through:page.through, live:!preview && page.mode === "live",
           expires:Date.parse(page.expires_at), boundary:preview ? page.boundary : undefined};
         showHeader(page);
         if (!page.through) {

@@ -5,7 +5,8 @@ import { validShareFragment } from "../share-links.mjs";
 import { createDateFormatter } from "../time.mjs";
 import { mountConversationReader } from "./conversation-reader.mjs";
 
-const format = createDateFormatter();
+const formatDate = createDateFormatter();
+const format = value => formatDate(value, {dateStyle:"short", timeStyle:"short"});
 
 export function createConversationSharing({env, runtime, roomsUI}) {
   const {document, window, request} = env;
@@ -16,7 +17,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   const manageable = room => !!room?.share && state.managed;
   const available = (room = roomsUI.selectedEntry()) => state.managed && !!room &&
     (manageable(room) || enabled() && room.status === "ready");
-  let target, current, reader, opener, pending, lastHint, busy = false;
+  let target, roomName, current, reader, opener, pending, lastHint, busy = false;
   const post = (path, data, signal) => request("/v1/rooms/share/" + path, {...target, ...data}, undefined, 30000, signal);
 
   function feedback(text = "") {
@@ -34,18 +35,21 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   function close() {
     if (!busy) dialog.close();
   }
+  function title(action, name = roomName) {
+    $("share-title").textContent = action + " · " + name;
+    $("share-title").title = name;
+  }
   function showExpiry(boundary) {
     const days = Number($("share-days").value);
-    const {mode, include_tasks} = options();
-    let scope = mode === "live" ? "之后你和成员发送的消息也会分享，直到到期或停止。" : "仅分享本次预览的消息。";
-    if (include_tasks) scope = mode === "live" ? scope + "这些任务的负责人、依赖、状态和交付进展也会更新。新增任务和文字修改不会分享。" : "消息和任务进展截至本次预览。";
-    $("share-expiry").textContent = boundary ? scope + "预计 " +
+    $("share-expiry").textContent = boundary ? "预计 " +
       format(Date.parse(boundary.as_of) + days * 86400000) + " 到期。" : "";
   }
   function preview(message = "") {
     reset();
     const replacing = !!current.grant;
-    feedback(replacing ? "重新生成后，原链接立即失效。请把新链接发给仍需查看的人。" : message);
+    const action = replacing ? "重新生成链接" : "分享会话";
+    title(action);
+    feedback(replacing ? "请核对预览。确认后，原链接立即失效。" : message);
     $("share-tasks").checked = !$("share-task-option").hidden && (!replacing || !!current.grant.include_tasks);
     $("share-mode").value = current.grant?.mode || "snapshot";
     $("share-days").value = String(current.grant?.valid_days || 7);
@@ -55,6 +59,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
       preview:true, navigationChanged:runtime.navigationChanged,
       read:(query, signal) => post("preview", {...options(), ...query}, signal),
       changed:snapshot => {
+        if (snapshot) title(action, snapshot.title);
         showExpiry(snapshot?.boundary);
         $("share-apply").disabled = busy || !snapshot?.boundary;
       }
@@ -73,12 +78,15 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     }
     feedback(message);
     $("share-summary").hidden = false;
+    title("管理分享");
+    $("share-name-label").hidden = $("share-name").hidden = grant.title === roomName;
     $("share-name").textContent = grant.title;
-    const status = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "已分享";
+    $("share-state").textContent = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "已分享";
     const range = grant.mode === "live" ? "持续更新" : "截至 " + format(grant.as_of);
-    $("share-range").textContent = status + " · " + range + (grant.include_tasks ? " · 包含任务与进展" : " · 仅消息") + " · " + format(grant.expires_at) + " 到期";
+    $("share-range").textContent = (grant.include_tasks ? "包含任务与进展" : "仅消息") + "，" + range;
+    $("share-end").textContent = format(grant.expires_at);
     $("share-replace").hidden = !enabled();
-    $("share-help").textContent = enabled() ? "链接只在生成时显示一次。重新生成后，原链接将失效。" :
+    $("share-help").textContent = enabled() ? "链接仅在生成时显示。重新生成后，原链接将失效。" :
       "本站已关闭分享。重新启用后，未到期的链接可恢复访问。";
     if (validShareFragment(fragment)) {
       const url = window.location.origin + "/share#" + fragment;
@@ -160,13 +168,15 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     $("share-task-option").hidden = !room.collaboration || !!room.is_direct;
     lastHint = room.share;
     opener = button;
-    $("share-title").textContent = "分享会话 · " + room.name;
+    roomName = room.name;
+    title(room.share ? "管理分享" : "分享会话");
     dialog.showModal();
     void inspect();
     runtime.navigationChanged();
   }
   function render() {
     const room = roomsUI.selectedEntry();
+    $("conversation-open-share").querySelector("span").textContent = manageable(room) ? "管理分享" : "分享会话";
     $("share-status").hidden = !manageable(room);
     $("share-status").textContent = !room?.share?.active ? "管理分享" : room.share.mode === "live" ? "正在持续分享" : "已分享";
     if (!target || busy || !current) return;
@@ -189,7 +199,6 @@ export function createConversationSharing({env, runtime, roomsUI}) {
       runtime.navigationChanged();
     });
     $("share-status").addEventListener("click", () => open(roomsUI.selectedEntry(), $("share-status")));
-    $("share-refresh").addEventListener("click", () => reader?.load());
     $("share-tasks").addEventListener("change", () => reader?.load());
     $("share-mode").addEventListener("change", () => reader?.load());
     $("share-days").addEventListener("change", () => showExpiry(reader?.boundary));
