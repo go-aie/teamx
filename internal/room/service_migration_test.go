@@ -161,8 +161,21 @@ func TestServiceMigrationBackupRetentionAndRollback(t *testing.T) {
 			r.Composition = &old
 			must(writeServiceRegistration(r))
 			base := filepath.Dir(r.Home)
+			pinned := src
+			if profile == "opencsg" {
+				// A Space may still use a program registered before composition
+				// metadata existed, even though the migration source has it.
+				file, digest := serviceTestArchive(t, serviceTestRelease(t, "earlier"))
+				var err error
+				pinned, err = publishServiceArchive(r.Root, file, digest)
+				must(err)
+				program, err := installedServiceProgram(r.Root, filepath.Base(pinned))
+				must(err)
+				program.Composition = nil
+				must(storeServiceProgram(t.Context(), r.Root, file, program))
+			}
 			frozen := filepath.Join(r.Home, "model-operations", "update.json")
-			serviceTestFile(t, frozen, `{"status":"interrupted","runtime":{"binary_path":"`+filepath.Join(src, "bin/dsh")+`"}}`, 0600)
+			serviceTestFile(t, frozen, `{"status":"interrupted","runtime":{"binary_path":"`+filepath.Join(pinned, "bin/dsh")+`"}}`, 0600)
 			prior := filepath.Join(base, "prior")
 			must(createServiceBackup(r, prior))
 			_, err := pruneServiceDeployment(r, prior, 2, 2)
@@ -194,7 +207,7 @@ func TestServiceMigrationBackupRetentionAndRollback(t *testing.T) {
 				t.Fatalf("missing pinned execution program: %+v", b.Programs)
 			}
 			for _, program := range b.Programs {
-				if program.Release != transaction.Source {
+				if program.Release != filepath.Base(pinned) {
 					continue
 				}
 				forged := program
@@ -215,7 +228,7 @@ func TestServiceMigrationBackupRetentionAndRollback(t *testing.T) {
 			}
 			result, err := pruneServiceDeployment(after, backup, 2, 1)
 			must(err)
-			if !slices.Contains(result.RetainedReleases, transaction.Source) {
+			if !slices.Contains(result.RetainedReleases, filepath.Base(pinned)) {
 				t.Fatal("lost required original release")
 			}
 			must(restoreServiceBackup(t.Context(), after, backup))

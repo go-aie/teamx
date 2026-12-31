@@ -218,8 +218,14 @@ func (m serviceMigration) rollbackRegistration(r serviceRegistration, source str
 // the recorded SHA-256 and compares its physical manifest and inventory.
 func checkBackupProgramDelivery(b serviceBackup, p serviceProgram) error {
 	expected := delivery.Manifest{Profile: recordedServiceProfile(b.Registration.Profile), Composition: b.Registration.Composition}
-	actual := delivery.Manifest{Profile: recordedServiceProfile(p.Profile), Composition: p.Composition}
-	err := requireSameServiceDelivery(expected, actual)
+	// A pinned dependency can predate composition records. Interpret it like
+	// installedServiceProgram, but compare the original record verbatim below.
+	composition, err := recordedServiceComposition(p.Composition)
+	if err != nil {
+		return err
+	}
+	actual := delivery.Manifest{Profile: recordedServiceProfile(p.Profile), Composition: &composition}
+	err = requireSameServiceDelivery(expected, actual)
 	if err == nil || b.Current == p.Release || !historicalStandard(actual) {
 		return err
 	}
