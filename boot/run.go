@@ -43,7 +43,7 @@ func Run(selected *extension.Composition, args []string, stdout, stderr io.Write
 			Notifications []notificationSummary `json:"notifications"`
 		}{extensions.Names(selected), tools, notificationSummaries(catalog)})
 	}
-	return room.RunWithCatalog(args, stdout, stderr, catalog)
+	return room.RunWithRouting(args, stdout, stderr, catalog, extensions.Routing(selected))
 }
 
 type toolSummary struct {

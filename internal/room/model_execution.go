@@ -10,11 +10,13 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 // Published catalog and admission gates shared with managed services. Each
 // generation retains an immutable execution snapshot across catalog changes.
 type modelExecution struct {
+	routing     modelrouting.Plugin
 	mu          sync.RWMutex
 	prepareMu   sync.Mutex
 	Gates       map[MemberIdentity]string
@@ -75,6 +77,9 @@ func (e *modelExecution) projectValidation(profile dshProfile, entry modelEntry,
 }
 
 func (e *modelExecution) projectValidationLocked(profile dshProfile, entry modelEntry, receipt modelValidation) (dsh.RuntimeIdentity, error) {
+	if err := checkRoutingProof(entry, receipt.Result, e.routing); err != nil {
+		return dsh.RuntimeIdentity{}, err
+	}
 	if receipt.EntryID != entry.ID || receipt.Revision != entry.Revision || !modelValidationMatches(entry, receipt) {
 		return dsh.RuntimeIdentity{}, errors.New("model validation does not match the execution target")
 	}
@@ -208,14 +213,14 @@ func loadModelExecution(c startupConfig) (*modelExecution, error) {
 	if err != nil {
 		return nil, err
 	}
-	execution := &modelExecution{Catalog: c.Models.clone(), Credentials: credentials, Validations: map[string]modelValidation{}}
+	execution := &modelExecution{routing: c.routing, Catalog: c.Models.clone(), Credentials: credentials, Validations: map[string]modelValidation{}}
 	for _, entry := range c.Models.Entries {
 		var receipt modelValidation
 		path := filepath.Join(filepath.Dir(credentials.dir), "model-validations", entry.executionDigest()+".json")
 		if err := readSnapshot(path, &receipt, maxPrivateFileBytes); err != nil {
 			continue // Management remains available; only dependent executions are blocked.
 		}
-		if !modelValidationMatches(entry, receipt) {
+		if !currentValidation(entry, receipt, c.routing) {
 			continue
 		}
 		receipt.EntryID, receipt.Revision = entry.ID, entry.Revision
@@ -231,7 +236,7 @@ func (e *modelExecution) target(id MemberIdentity, selection modelSelection, ver
 	if err != nil {
 		return modelSessionSnapshot{}, err
 	}
-	return newModelSessionSnapshot(e.Catalog.Version, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, profile, entry, runtime, e.Validations[entry.ID].Result.Web)
+	return newModelSessionSnapshot(e.Catalog.Version, memberModelReference{MemberIdentity: id, Selection: selection, Version: version}, profile, entry, runtime, e.Validations[entry.ID].Result)
 }
 
 // The caller holds e.mu across the catalog, receipt and prepared runtime reads.
@@ -290,7 +295,7 @@ func (e *modelExecution) publication(c modelCatalog) (func(), error) {
 			continue
 		}
 		r.EntryID, r.Revision = entry.ID, entry.Revision
-		if !modelValidationMatches(entry, r) {
+		if !currentValidation(entry, r, e.routing) {
 			continue
 		}
 		receipts[entry.ID] = r

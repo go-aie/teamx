@@ -541,6 +541,7 @@ func (s *Session) snapshotResult(t *turn) TurnResult {
 }
 
 func (s *Session) failTurn(t *turn, cause error) (TurnResult, error) {
+	cause = s.opts.routingFailure(cause)
 	t.cancel()
 	// Run can discover uncertainty while Close is already waiting. Unlike
 	// the expected transport EOF during shutdown, this must forbid recovery.

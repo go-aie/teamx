@@ -85,6 +85,11 @@ func TestProductionImportBoundaries(t *testing.T) {
 				forbidden = forbidden || within(dep, root+"app/collaboration") &&
 					dep != root+"app/collaboration/taskapi" && dep != root+"app/collaboration/codeapi"
 			}
+			// The default CLI and core must be usable without any optional routing provider.
+			if pkg.ImportPath == "github.com/go-aie/teamx/cmd/teamx" || pkg.ImportPath == "github.com/go-aie/teamx/boot" ||
+				within(pkg.ImportPath, root+"room") || within(pkg.ImportPath, root+"agent/dsh") || within(pkg.ImportPath, root+"app/extensions") {
+				forbidden = forbidden || within(dep, "github.com/go-aie/teamx/builtin/modelrouting")
+			}
 			// M3 freezes a provider-free core closure, including native values,
 			// settings and OAuth helpers. Historical wire values live in neutral
 			// contracts; moving algorithms into a value package is no exception.

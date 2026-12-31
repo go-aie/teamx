@@ -19,6 +19,7 @@ type ModelParameters struct {
 	Protocol        string          `json:"protocol" toml:"protocol"`
 	BaseURL         string          `json:"base_url,omitempty" toml:"base_url,omitempty"`
 	ModelID         string          `json:"model_id" toml:"model_id"`
+	AutoProfile     string          `json:"auto_profile,omitempty" toml:"auto_profile,omitempty"`
 	InputModalities []string        `json:"input_modalities,omitempty" toml:"input_modalities,omitempty"`
 	ContextWindow   int             `json:"context_window,omitempty" toml:"context_window,omitempty"`
 	MaxTokens       int             `json:"max_tokens,omitempty" toml:"max_tokens,omitempty"`
@@ -27,7 +28,7 @@ type ModelParameters struct {
 }
 
 func (p ModelParameters) materialize() dsh.ModelConfig {
-	model := (dsh.ModelConfig{Protocol: p.Protocol, BaseURL: p.BaseURL, ModelID: p.ModelID, APIKeyEnv: "OPENAI_API_KEY", InputModalities: p.InputModalities, ContextWindow: p.ContextWindow, MaxTokens: p.MaxTokens, ReasoningEffort: p.ReasoningEffort, Compat: p.Compat}).Clone()
+	model := (dsh.ModelConfig{Protocol: p.Protocol, BaseURL: p.BaseURL, ModelID: p.ModelID, AutoProfile: p.AutoProfile, APIKeyEnv: "OPENAI_API_KEY", InputModalities: p.InputModalities, ContextWindow: p.ContextWindow, MaxTokens: p.MaxTokens, ReasoningEffort: p.ReasoningEffort, Compat: p.Compat}).Clone()
 	if len(model.InputModalities) == 0 {
 		model.InputModalities = nil
 	}
@@ -207,5 +208,5 @@ func modelImpacts(before, after modelCatalog, refs []memberModelReference) ([]Me
 
 // Migration copies the existing three-state compat without guessing defaults.
 func parametersFromLegacyModel(m dsh.ModelConfig) ModelParameters {
-	return ModelParameters{Protocol: m.Protocol, BaseURL: m.BaseURL, ModelID: m.ModelID, InputModalities: m.Clone().InputModalities, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, ReasoningEffort: m.ReasoningEffort, Compat: m.Clone().Compat}
+	return ModelParameters{Protocol: m.Protocol, BaseURL: m.BaseURL, ModelID: m.ModelID, AutoProfile: m.AutoProfile, InputModalities: m.Clone().InputModalities, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, ReasoningEffort: m.ReasoningEffort, Compat: m.Clone().Compat}
 }

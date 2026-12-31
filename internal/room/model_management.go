@@ -207,6 +207,15 @@ func (c *modelController) submit(input modelChangeInput, owner string) (any, err
 			return nil, versionConflict("expected_version", input.ExpectedVersion, version, "reopen the model to review the current settings")
 		}
 	}
+	if input.Kind == "save" && input.Entry.AutoProfile != "" {
+		model := input.Entry.materialize()
+		if model.Protocol == "" {
+			model.Protocol = "openai-completions"
+		}
+		if err := dsh.CheckRouting(model, c.service.launcher.Routing); err != nil {
+			return nil, modelConfigDiagnostic(err)
+		}
+	}
 	// A provisioned personal key remains bound to the OpenCSG gateway after
 	// first use, even when deployment defaults subsequently change.
 	if input.Kind == "save" && input.APIKey == "" && m.config.access != nil && m.config.access.authority().users != nil && !isHostedGateway(input.Entry.BaseURL) {
@@ -387,6 +396,10 @@ func modelSavedMessage(detected dsh.WebProbe) string {
 }
 
 func modelChangeError(err error) string {
+	var field *dsh.ModelConfigError
+	if errors.As(err, &field) && field.Field == "auto_profile" {
+		return routingDiagnostic(field.Reason)
+	}
 	if errors.Is(err, errModelExecutionUnavailable) {
 		return "模型运行环境不可用；请检查安装和环境兼容性，旧空间可能需要维护适配。"
 	}

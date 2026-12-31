@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"io"
 	"os"
 	"os/exec"
@@ -21,7 +22,7 @@ import (
 )
 
 // Existing portable homes retain their paths; fresh bundles share the personal home.
-func runBundleWithCatalog(command string, args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
+func runBundleWithCatalog(command string, args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("bundle-root", "", "distribution directory")
@@ -171,7 +172,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 	if *listen != "" {
 		args = append(args, "--listen", *listen)
 	}
-	return serveWithCatalog(args, stdout, stderr, nil, catalog)
+	return serveWithCatalog(args, stdout, stderr, nil, catalog, routing)
 }
 
 func defaultBundleHome(root string) (string, error) {
@@ -458,7 +459,7 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 }
 
 // start delegates argument handling to Go and holds the home lock through shutdown.
-func bundleEntryWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
+func bundleEntryWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
 	command := "launch"
 	filtered := []string{}
 	for i := 0; i < len(args); i++ {
@@ -480,7 +481,7 @@ func bundleEntryWithCatalog(args []string, stdout, stderr io.Writer, catalog *pl
 		}
 	}
 
-	return runBundleWithCatalog(command, filtered, stdout, stderr, catalog)
+	return runBundleWithCatalog(command, filtered, stdout, stderr, catalog, routing)
 }
 
 // Populated by the distribution build; ordinary source builds remain identifiable.

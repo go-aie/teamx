@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -66,6 +67,7 @@ func newModelService(config startupConfig, settings *systemSettings, home string
 		return nil, err
 	}
 	s := &modelService{document: settings.configDocument, credentials: credentials, current: modelCatalog{SchemaVersion: 1}, probeSlot: make(chan struct{}, 1), probe: dsh.Probe}
+	s.launcher.Routing = config.routing
 	s.launcher.Environment = startupEnvironment(config.Env)
 	s.launcher.Execution, s.launcher.ExecutionBinding = config.execution, config.executionBinding
 	if config.Models != nil {
@@ -114,6 +116,9 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	entry.Unverified = false
 	if entry.Protocol == "" {
 		entry.Protocol = "openai-completions"
+	}
+	if err := dsh.CheckRouting(entry.materialize(), s.launcher.Routing); err != nil {
+		return current, err
 	}
 	var old *modelEntry
 	for i := range current.Entries {
@@ -198,7 +203,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		if receiptErr != nil && !errors.Is(receiptErr, os.ErrNotExist) {
 			return current, errors.Join(errModelExecutionUnavailable, receiptErr)
 		}
-		if receiptErr == nil && modelValidationMatches(entry, receipt) {
+		if receiptErr == nil && currentValidation(entry, receipt, s.launcher.Routing) {
 			if _, err := receipt.executionRuntime(); err != nil {
 				return current, err
 			}
@@ -220,7 +225,11 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		if receiptErr != nil && !errors.Is(receiptErr, os.ErrNotExist) {
 			return current, errors.Join(errModelExecutionUnavailable, receiptErr)
 		}
-		executionChanged = receiptErr != nil || !modelValidationMatches(entry, receipt)
+		executionChanged = receiptErr != nil || !currentValidation(entry, receipt, s.launcher.Routing)
+		// A display-only edit does not authorize revalidating an upgraded provider.
+		if executionChanged && entry.AutoProfile != "" && entry.Name != old.Name && !input.MakeDefault {
+			return current, &dsh.ProbeError{Stage: "routing", Code: "validation_required"}
+		}
 		if !executionChanged {
 			if _, err := receipt.executionRuntime(); err != nil {
 				return current, err
@@ -238,18 +247,8 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	refresh := unchanged && input.beforeCommit != nil && !input.MakeDefault && entry.Protocol == "openai-completions"
 	var detected dsh.WebProbe
 	if executionChanged || defaultExecutionChanged || refresh {
-		key, err := s.credentials.get(entry.CredentialRef)
-		if err != nil {
-			return current, err
-		}
-		opts := s.launcher
-		opts.Model = entry.materialize()
-		opts.Credential = key
 		started := time.Now()
-		receipt, err := s.probeWhenAvailable(ctx, opts)
-		if err == nil && (!receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup || receipt.Identity.Version == "" || receipt.Identity.Agent == (dsh.Artifact{})) {
-			err = errors.New("model validation did not complete text, tool and cleanup checks")
-		}
+		receipt, err := s.validateEntry(ctx, entry, s.probeWhenAvailable)
 		stage, code, level := "complete", "ok", slog.LevelInfo
 		if err != nil {
 			stage, code, level = "validation", "failed", slog.LevelWarn
@@ -264,7 +263,7 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 		}
 		// Only authored categories and correlation IDs enter the service log.
 		// Upstream errors may contain credentials, prompts or private paths.
-		slog.Log(ctx, level, "model validation finished", "space_id", opts.ExecutionBinding.SpaceID, "operation_id", input.OperationID,
+		slog.Log(ctx, level, "model validation finished", "space_id", s.launcher.ExecutionBinding.SpaceID, "operation_id", input.OperationID,
 			"stage", stage, "code", code, "duration_ms", time.Since(started).Milliseconds())
 		if err != nil {
 			return current, err
@@ -338,6 +337,28 @@ func (s *modelService) save(ctx context.Context, input modelSave) (modelCatalog,
 	})
 	retain = s.document.pending != nil || s.current.Version == next.Version && reflect.DeepEqual(s.current, next)
 	return s.current.clone(), err
+}
+
+// All model-change paths require the same proof before publishing a target.
+func (s *modelService) validateEntry(ctx context.Context, entry modelEntry, probe builtinModelProbe) (dsh.ProbeResult, error) {
+	opts := s.launcher
+	opts.Model = entry.materialize()
+	if err := dsh.CheckRouting(opts.Model, opts.Routing); err != nil {
+		return dsh.ProbeResult{}, err
+	}
+	key, err := s.credentials.get(entry.CredentialRef)
+	if err != nil {
+		return dsh.ProbeResult{}, err
+	}
+	opts.Credential = key
+	result, err := probe(ctx, opts)
+	if err != nil {
+		return result, err
+	}
+	if !result.Text || !result.ToolRoundTrip || !result.Cleanup || result.Identity.Version == "" || result.Identity.Agent == (dsh.Artifact{}) {
+		return result, errors.New("model validation did not complete text, tool and cleanup checks")
+	}
+	return result, checkRoutingProof(entry, result, opts.Routing)
 }
 
 // DSH's probe slot is shared across Spaces. An admission rejection has not
@@ -442,8 +463,27 @@ func (r modelValidation) executionRuntime() (dsh.RuntimeIdentity, error) {
 	return cloneModelRuntime(id), nil
 }
 
+// Offline maintenance can verify the recorded facts without having the plugin.
 func modelValidationMatches(entry modelEntry, receipt modelValidation) bool {
+	proof := receipt.Result.Routing
+	if entry.AutoProfile == "" && proof != nil || entry.AutoProfile != "" && (proof == nil || !proof.Verified || len(proof.PluginSHA256) != 64) {
+		return false
+	}
 	return receipt.ExecutionDigest == entry.executionDigest() && receipt.CredentialRef == entry.CredentialRef && receipt.Result.Text && receipt.Result.ToolRoundTrip && receipt.Result.Cleanup && receipt.Result.Identity.Version != "" && receipt.Result.Identity.Agent != (dsh.Artifact{})
+}
+
+func checkRoutingProof(entry modelEntry, result dsh.ProbeResult, plugin modelrouting.Plugin) error {
+	if err := dsh.CheckRouting(entry.materialize(), plugin); err != nil {
+		return err
+	}
+	if entry.AutoProfile != "" && (result.Routing == nil || !result.Routing.Verified || result.Routing.PluginSHA256 != plugin.Digest()) {
+		return &dsh.ProbeError{Stage: "routing", Code: "validation_required"}
+	}
+	return nil
+}
+
+func currentValidation(entry modelEntry, receipt modelValidation, plugin modelrouting.Plugin) bool {
+	return modelValidationMatches(entry, receipt) && checkRoutingProof(entry, receipt.Result, plugin) == nil
 }
 
 // Keep a confirmed capability through a timeout or a rate limit, only for
@@ -454,7 +494,7 @@ func (s *modelService) saveProbe(entry modelEntry, old *modelEntry, result dsh.P
 		(result.Web.Search == nil || result.Web.Fetch == nil) {
 		var prior modelValidation
 		path := filepath.Join(filepath.Dir(s.credentials.dir), "model-validations", old.executionDigest()+".json")
-		if readSnapshot(path, &prior, maxPrivateFileBytes) == nil && modelValidationMatches(*old, prior) {
+		if readSnapshot(path, &prior, maxPrivateFileBytes) == nil && currentValidation(*old, prior, s.launcher.Routing) {
 			if result.Web.Search == nil {
 				result.Web.Search = prior.Result.Web.Search
 			}

@@ -85,6 +85,13 @@ func newSessionBackend(store *Store) dshBackend {
 	return dshBackend{store: store, factory: defaultBackendFactory}
 }
 
+func (e *modelExecution) backendFactory() agent.Factory {
+	if e.routing.ID != "" {
+		return dshfactory.NewFactoryWithRouting(e.routing)
+	}
+	return defaultBackendFactory
+}
+
 func (b dshBackend) componentFactory() agent.Factory {
 	if b.factory != nil {
 		return b.factory

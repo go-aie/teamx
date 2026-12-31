@@ -4,20 +4,24 @@ package dsh
 
 import (
 	"context"
+
 	"github.com/go-aie/teamx/agent"
 	component "github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
-type factory struct{}
+type factory struct{ routing modelrouting.Plugin }
+
+func NewFactoryWithRouting(p modelrouting.Plugin) agent.Factory { return factory{routing: p} }
 
 func NewFactory() agent.Factory { return factory{} }
 
-func (factory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
+func (f factory) Open(ctx context.Context, launch agent.Launch, resume bool) (agent.Component, error) {
 	open := component.Open
 	if resume {
 		open = component.Resume
 	}
-	session, err := open(ctx, options(launch))
+	session, err := open(ctx, f.options(launch))
 	if session == nil {
 		return nil, err
 	}
@@ -26,20 +30,20 @@ func (factory) Open(ctx context.Context, launch agent.Launch, resume bool) (agen
 
 func (factory) CheckResume(path string) error { return component.CheckResume(path) }
 func (factory) CheckReset(path string) error  { return component.CheckReset(path) }
-func (factory) CheckResumeConfig(launch agent.Launch) error {
-	return component.CheckResumeConfig(options(launch))
+func (f factory) CheckResumeConfig(launch agent.Launch) error {
+	return component.CheckResumeConfig(f.options(launch))
 }
-func (factory) InspectRuntime(ctx context.Context, launch agent.Launch) (agent.RuntimeIdentity, error) {
-	id, err := component.InspectRuntime(ctx, options(launch))
+func (f factory) InspectRuntime(ctx context.Context, launch agent.Launch) (agent.RuntimeIdentity, error) {
+	id, err := component.InspectRuntime(ctx, f.options(launch))
 	return agent.RuntimeIdentity(id), err
 }
 
-func options(l agent.Launch) component.Options {
+func (f factory) options(l agent.Launch) component.Options {
 	var credential *component.Credential
 	if l.Credential != nil {
 		credential = &component.Credential{Ref: l.Credential.Ref, Value: l.Credential.Value}
 	}
-	return component.Options{Execution: l.Execution, ExecutionBinding: l.ExecutionBinding, BinaryPath: l.BinaryPath, BinaryArgs: l.BinaryArgs, Artifact: l.Artifact,
+	return component.Options{Routing: f.routing, Execution: l.Execution, ExecutionBinding: l.ExecutionBinding, BinaryPath: l.BinaryPath, BinaryArgs: l.BinaryArgs, Artifact: l.Artifact,
 		Workspace: l.Workspace, StateDir: l.StateDir, Instructions: l.Instructions, ResumeFrozenInstructions: l.ResumeFrozenInstructions,
 		Model: component.ModelConfig(l.Model), Credential: credential, Environment: l.Environment, ToolEnv: l.ToolEnv,
 		ExecutionToken: l.ExecutionToken, MCPServers: l.MCPServers, InputBridge: l.InputBridge, DisableSubagents: l.DisableSubagents, CapabilityDigest: l.CapabilityDigest,

@@ -111,9 +111,9 @@ func (c *modelController) prepareLocked(ctx context.Context, op *modelChangeOper
 		runtime, err := m.config.models.projectValidation(profile, entry, receipt)
 		var target modelSessionSnapshot
 		if err == nil {
-			target, err = newModelSessionSnapshot(next.Version, memberModelReference{ref.MemberIdentity, selection, version}, profile, entry, runtime, receipt.Result.Web)
+			target, err = newModelSessionSnapshot(next.Version, memberModelReference{ref.MemberIdentity, selection, version}, profile, entry, runtime, receipt.Result)
 		}
-		if (receiptErr != nil || err != nil) && !changed && receipt.ExecutionRuntime == nil && (receiptErr == nil || errors.Is(receiptErr, os.ErrNotExist)) {
+		if (receiptErr != nil || err != nil) && entry.AutoProfile == "" && !changed && receipt.ExecutionRuntime == nil && (receiptErr == nil || errors.Is(receiptErr, os.ErrNotExist)) {
 			// A binding-only change can keep a migrated, normally restorable
 			// execution without fabricating a probe receipt or resetting context.
 			path := filepath.Join(m.roomDir(ref.RoomID), "agents", ref.MembershipID, "session.json")
@@ -283,18 +283,9 @@ func (c *modelController) changeSelection(ctx context.Context, op *modelChangeOp
 		default:
 			return ErrBusy
 		}
-		opts := c.service.launcher
-		opts.Model = entry.materialize()
-		opts.Credential, err = c.service.credentials.get(entry.CredentialRef)
+		receipt, err := c.service.validateEntry(ctx, entry, c.service.probe)
 		if err != nil {
 			return err
-		}
-		receipt, err := c.service.probe(ctx, opts)
-		if err != nil {
-			return err
-		}
-		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup {
-			return ErrInvalid
 		}
 		if err := c.service.saveProbe(entry, &entry, receipt); err != nil {
 			return err

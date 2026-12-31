@@ -16,10 +16,11 @@ type Artifact struct {
 
 type ModelConfig struct {
 	// Protocol is "deepseek-messages" or "openai-completions".
-	Protocol  string `json:"protocol" toml:"protocol"`
-	BaseURL   string `json:"base_url,omitempty" toml:"base_url"`
-	ModelID   string `json:"model_id" toml:"model_id"`
-	APIKeyEnv string `json:"api_key_env" toml:"api_key_env"`
+	Protocol    string `json:"protocol" toml:"protocol"`
+	BaseURL     string `json:"base_url,omitempty" toml:"base_url"`
+	ModelID     string `json:"model_id" toml:"model_id"`
+	AutoProfile string `json:"auto_profile,omitempty" toml:"auto_profile,omitempty"`
+	APIKeyEnv   string `json:"api_key_env" toml:"api_key_env"`
 	// Zero retains the adapter's existing defaults. ContextWindow currently
 	// configures the OpenAI-compatible model catalog only.
 	ContextWindow int `json:"context_window,omitempty" toml:"context_window"`

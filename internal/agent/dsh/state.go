@@ -173,6 +173,7 @@ func configDigest(opts Options) string {
 		ref = opts.Credential.Ref
 	}
 	data, _ := json.Marshal(struct {
+		Routing          string `json:",omitempty"`
 		DisableSubagents bool   `json:",omitempty"`
 		CapabilityDigest string `json:",omitempty"`
 		InputBridge      string `json:",omitempty"`
@@ -180,13 +181,16 @@ func configDigest(opts Options) string {
 		Model            ModelConfig
 		CredentialRef    string          `json:",omitempty"`
 		MCPServers       []MCPHTTPServer `json:",omitempty"`
-	}{opts.DisableSubagents, opts.CapabilityDigest, bridge, opts.Instructions, opts.Model, ref, mcpIdentity(opts.MCPServers)})
+	}{opts.routingDigest(), opts.DisableSubagents, opts.CapabilityDigest, bridge, opts.Instructions, opts.Model, ref, mcpIdentity(opts.MCPServers)})
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])
 }
 
 // CheckResumeConfig verifies original-session compatibility without launching or consuming evidence.
 func CheckResumeConfig(opts Options) error {
+	if err := opts.checkRouting(); err != nil {
+		return errors.Join(ErrRecoveryUnsupported, err)
+	}
 	var err error
 	opts, err = routeEndpoints(opts)
 	if err != nil {
@@ -266,6 +270,13 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 	}
 	patchName := filepath.Join("home", "cordis.patch.yml")
 	files := map[string][]byte{filepath.Join("home", "AGENTS.md"): []byte(opts.Instructions), patchName: append(patch, '\n')}
+	if opts.Model.AutoProfile != "" {
+		info, err := os.Lstat(opts.routingPath())
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(opts.Routing.Source)) {
+			return fmt.Errorf("%w: invalid routing plugin", ErrRecoveryUnsupported)
+		}
+		files[filepath.Base(opts.routingPath())] = []byte(opts.Routing.Source)
+	}
 	legacyProfile := false
 	for name, expected := range files {
 		f, err := os.Open(filepath.Join(dir, name))
@@ -292,6 +303,9 @@ func checkResumeConfig(opts *Options, ref reference, upgradeProfile bool) error 
 // Accept only an exact profile previously generated for these options. Resume
 // replaces it before launch, so a retired native plugin is never loaded.
 func matchesLegacyProfile(opts Options, bridge bool, data []byte) bool {
+	if opts.Model.AutoProfile != "" {
+		return false
+	}
 	matches := func(patches []map[string]any) bool {
 		old, err := json.MarshalIndent(patches, "", "  ")
 		return err == nil && bytes.Equal(data, append(old, '\n'))
@@ -426,6 +440,11 @@ func prepare(opts *Options, resume bool) (*os.File, reference, error) {
 	if err := os.WriteFile(filepath.Join(dir, "home", "AGENTS.md"), []byte(opts.Instructions), 0600); err != nil {
 		return nil, ref, err
 	}
+	if opts.Model.AutoProfile != "" {
+		if err := os.WriteFile(opts.routingPath(), []byte(opts.Routing.Source), 0600); err != nil {
+			return nil, ref, err
+		}
+	}
 	if opts.probe != nil {
 		if err := os.WriteFile(filepath.Join(dir, "probe.mjs"), probeTool, 0600); err != nil {
 			return nil, ref, err
@@ -498,8 +517,10 @@ func modelProfile(opts Options) []map[string]any {
 }
 
 func baseProfile(opts Options) []map[string]any {
+	acp := map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}
+	ready := []string{"acpAppStartup"}
 	patches := []map[string]any{
-		{"id": "acp", "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
+		{"id": "acp", "config": acp},
 		{"id": "approval", "config": map[string]any{"policy": "ask"}},
 		{"id": "sandbox-policy", "config": map[string]any{"mode": "workspace-write"}},
 	}
@@ -510,18 +531,20 @@ func baseProfile(opts Options) []map[string]any {
 		}
 	}
 	if opts.InputBridge {
+		ready = append(ready, "teamxInputBridgeReady")
 		patches = append(patches,
-			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "teamxInputBridgeReady"}, "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
+			map[string]any{"id": "acp", "inject": ready, "config": acp},
 			map[string]any{"insert": []map[string]any{{"id": "teamx-input-bridge", "name": filepath.Join(opts.StateDir, "input_bridge.mjs"), "config": inputBridgeConfig(opts)}}},
 		)
 	}
 	if opts.probe != nil {
+		ready = append(ready, "teamxProbeReady")
 		config := map[string]any{"receipt": opts.probe.receipt, "maxRequests": 4 * (modelRequestMaxRetries + 1)}
 		if base := opts.Model.webBaseURL(); base != "" {
 			config["webBaseURL"], config["apiKeyEnv"] = base, opts.Model.APIKeyEnv
 		}
 		patches = append(patches,
-			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "teamxProbeReady"}, "config": map[string]any{"provider": provider(opts.Model), "model": opts.Model.ModelID}},
+			map[string]any{"id": "acp", "inject": ready, "config": acp},
 			// Four logical requests, each with the provider's initial attempt and
 			// bounded retries. The probe's time and tool-call limits still apply.
 			map[string]any{"insert": []map[string]any{{"id": "teamx-probe", "name": filepath.Join(opts.StateDir, "probe.mjs"), "config": config}}},
@@ -540,13 +563,30 @@ func baseProfile(opts Options) []map[string]any {
 		}
 		return append(patches, map[string]any{"id": "llm-deepseek", "config": config})
 	}
-	contextWindow, maxTokens := opts.Model.tokenLimits()
-	model := map[string]any{"id": opts.Model.ModelID, "contextWindow": contextWindow, "maxTokens": maxTokens}
-	if len(opts.Model.InputModalities) > 0 {
-		model["input"] = slices.Clone(opts.Model.InputModalities)
+	route := openAIRoute(opts.Model)
+	patches = append(patches, map[string]any{"id": "llm-deepseek", "disabled": true})
+	if opts.Model.AutoProfile == "" {
+		return append(patches, map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{provider(opts.Model): route}}})
+	}
+	config := map[string]any{"route": route, "profile": opts.Model.AutoProfile}
+	if opts.probe != nil {
+		config["probe"] = true
+	}
+	return append(patches,
+		map[string]any{"id": "llm-pi-ai", "disabled": true},
+		map[string]any{"insert": []map[string]any{{"id": opts.Routing.ID, "name": opts.routingPath(), "config": config}}},
+		map[string]any{"id": "acp", "inject": append(ready, opts.Routing.Ready), "config": acp},
+	)
+}
+
+func openAIRoute(m ModelConfig) map[string]any {
+	contextWindow, maxTokens := m.tokenLimits()
+	model := map[string]any{"id": m.ModelID, "contextWindow": contextWindow, "maxTokens": maxTokens}
+	if len(m.InputModalities) > 0 {
+		model["input"] = slices.Clone(m.InputModalities)
 	}
 	route := map[string]any{
-		"apiKeyEnv": opts.Model.APIKeyEnv, "api": "openai-completions", "baseURL": opts.Model.BaseURL,
+		"apiKeyEnv": m.APIKeyEnv, "api": "openai-completions", "baseURL": m.BaseURL,
 		"models": []map[string]any{model},
 		// Retry transient model requests within the same DSH turn. Leave enough
 		// time for rate-limit windows to clear without synchronizing callers.
@@ -557,7 +597,7 @@ func baseProfile(opts Options) []map[string]any {
 			},
 		},
 	}
-	if effort := opts.Model.ReasoningEffort; effort != "" {
+	if effort := m.ReasoningEffort; effort != "" {
 		route["reasoning"] = effort
 		// DSH requires at least one non-off level even when off is selected.
 		efforts := map[string]any{"off": nil, "high": "high"}
@@ -565,13 +605,13 @@ func baseProfile(opts Options) []map[string]any {
 			efforts[effort] = effort
 		}
 		model["reasoningEfforts"] = efforts
-		if opts.Model.deepseek() {
+		if m.deepseek() {
 			// DeepSeek gateways may think by default: omitting reasoning_effort
 			// alone does not disable thinking. Keep their system-role dialect.
 			model["compat"] = map[string]any{"thinkingFormat": "deepseek", "supportsDeveloperRole": false}
 		}
 	}
-	if flag := opts.Model.Compat.SupportsDeveloperRole; flag != nil {
+	if flag := m.Compat.SupportsDeveloperRole; flag != nil {
 		compat, _ := model["compat"].(map[string]any)
 		if compat == nil {
 			compat = map[string]any{}
@@ -579,12 +619,7 @@ func baseProfile(opts Options) []map[string]any {
 		compat["supportsDeveloperRole"] = *flag
 		model["compat"] = compat
 	}
-	return append(patches,
-		map[string]any{"id": "llm-deepseek", "disabled": true},
-		map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{
-			provider(opts.Model): route,
-		}}},
-	)
+	return route
 }
 
 func inputBridgeConfig(opts Options) map[string]any {

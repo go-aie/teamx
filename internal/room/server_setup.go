@@ -291,7 +291,8 @@ func (f *firstModelSetup) submitLocked(input setupModelInput) (setupOperation, e
 	if f.service.launcher.BinaryPath == "" {
 		return setupOperation{}, &requestDiagnostic{cause: ErrRequest, Message: "部署机缺少 DSH，请从完整发行目录运行 ./start。"}
 	}
-	if err := dsh.CheckConfig(dsh.Options{BinaryPath: f.service.launcher.BinaryPath, Model: input.ModelParameters.materialize()}); err != nil {
+	model := input.ModelParameters.materialize()
+	if err := dsh.CheckConfig(dsh.Options{BinaryPath: f.service.launcher.BinaryPath, Model: model}); err != nil {
 		return setupOperation{}, modelConfigDiagnostic(err)
 	}
 	data, _ := json.Marshal(input)
@@ -310,6 +311,9 @@ func (f *firstModelSetup) submitLocked(input setupModelInput) (setupOperation, e
 	}
 	if f.service.snapshot().Version != input.ExpectedVersion {
 		return setupOperation{}, ErrConflict
+	}
+	if err := dsh.CheckRouting(model, f.service.launcher.Routing); err != nil {
+		return setupOperation{}, modelConfigDiagnostic(err)
 	}
 	ref, err := f.service.credentials.put(input.APIKey)
 	if err != nil {

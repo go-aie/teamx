@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 var (
@@ -64,6 +65,7 @@ func CleanupSettled(err error) bool {
 type Artifact = agent.Artifact
 
 type Options struct {
+	Routing          modelrouting.Plugin    `json:"-"`
 	Execution        agent.ExecutionFactory `json:"-"`
 	ExecutionBinding agent.ExecutionBinding `json:"-"`
 	// InputBridge binds each framework tool invocation to an immutable Room turn.
@@ -369,6 +371,9 @@ func CheckToolEnv(env map[string]string, credential string) error {
 }
 
 func validate(opts Options) (Options, error) {
+	if err := opts.checkRouting(); err != nil {
+		return opts, err
+	}
 	var routeErr error
 	opts, routeErr = routeEndpoints(opts)
 	if routeErr != nil {

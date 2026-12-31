@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 // Selection contains declarations only. Validation must precede home creation,
@@ -23,6 +24,7 @@ type deploymentComposition struct {
 }
 
 type spaceFactories struct {
+	routing modelrouting.Plugin
 	// Bound by deployment composition, never by Space settings or a request.
 	// Installed release combinations still require their separate acceptance.
 	hostedResetAccepted bool

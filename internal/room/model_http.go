@@ -147,7 +147,7 @@ func (m *roomManager) serveModels(w http.ResponseWriter, r *http.Request) {
 			_, keyErr := c.service.credentials.get(entry.CredentialRef)
 			var receipt modelValidation
 			receiptErr := readSnapshot(filepath.Join(filepath.Dir(c.service.credentials.dir), "model-validations", entry.executionDigest()+".json"), &receipt, maxPrivateFileBytes)
-			states[entry.ID] = entryState{receiptErr == nil && modelValidationMatches(entry, receipt), keyErr == nil, templates}
+			states[entry.ID] = entryState{receiptErr == nil && currentValidation(entry, receipt, c.service.launcher.Routing), keyErr == nil, templates}
 		}
 		var migration modelMigration
 		_ = readSnapshot(filepath.Join(filepath.Dir(c.service.credentials.dir), "model-migration.json"), &migration, maxRoomsFileBytes)

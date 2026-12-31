@@ -14,11 +14,13 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/srt"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/pelletier/go-toml/v2"
 )
 
 // Startup settings stay outside Room snapshots. Only the resolved runtime is frozen.
 type startupConfig struct {
+	routing          modelrouting.Plugin
 	execution        agent.ExecutionFactory // selected at deployment assembly, never decoded from Space settings
 	executionBinding agent.ExecutionBinding
 	spaceID          string // Runtime-only Computer namespace; empty preserves legacy identity.

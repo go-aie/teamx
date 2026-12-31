@@ -12,6 +12,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/authn"
 	"github.com/go-aie/teamx/internal/authn/opencsg"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 // These public hints never contain an API key or grant access to a model.
@@ -55,10 +56,10 @@ func (a *serverAccess) deploymentModel() *deploymentModel {
 }
 
 const hostedDefaultModel = "deepseek-v4.1-flash-1017"
-const hostedGatewayBaseURL = "https://ai.space.opencsg.com/v1"
+const hostedGatewayBaseURL = modelrouting.HostedGateway
 
 func isHostedGateway(baseURL string) bool {
-	return strings.TrimSuffix(baseURL, "/") == hostedGatewayBaseURL
+	return modelrouting.MatchBase(baseURL, hostedGatewayBaseURL)
 }
 
 func hostedDefaultModelParameters() ModelParameters {

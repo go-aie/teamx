@@ -334,6 +334,7 @@ func (s *service) memberBackend(runner RunnerConfig) dshBackend {
 			backend.inboxMCP = s
 		}
 		if s.models != nil {
+			backend.factory = s.models.backendFactory()
 			backend.models, backend.credentials = s.models, s.models.Credentials
 			targets := s.modelTargets
 			if extra {

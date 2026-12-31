@@ -15,6 +15,8 @@ func modelConfigDiagnostic(err error) error {
 	}
 	message := "请检查此项模型设置。"
 	switch field.Field {
+	case "auto_profile":
+		message = routingDiagnostic(field.Reason)
 	case "protocol":
 		message = "请选择支持的接口协议：OpenAI 兼容或 DeepSeek Messages。"
 	case "base_url":
@@ -53,8 +55,36 @@ func modelConfigDiagnostic(err error) error {
 	return invalidField(field.Field, message)
 }
 
+func routingDiagnostic(reason string) string {
+	switch reason {
+	case "unavailable":
+		return "当前版本未启用自动路由。请使用支持该功能的版本，或明确清除档位。"
+	case "protocol":
+		return "自动路由需要 OpenAI 兼容接口。"
+	case "model_id":
+		return "自动路由需要模型 ID 为 auto。"
+	case "base_url":
+		return "自动路由需要使用 " + hostedGatewayBaseURL + "。"
+	default:
+		return "请选择有效的自动路由档位。"
+	}
+}
+
 func setupProbeDiagnostic(probe *dsh.ProbeError) (field, message string) {
+	if probe.Stage == "routing_handshake" && (probe.Code == "tool_acp" || probe.Code == "timeout") {
+		return "auto_profile", "自动路由启动检查未完成，请检查 DSH 安装和路由插件是否兼容。"
+	}
 	switch probe.Code {
+	case "validation_required":
+		return "auto_profile", "自动路由尚未通过当前版本验证，请重新验证模型。"
+	case "headers_missing":
+		return "auto_profile", "网关未返回完整有效的路由标识，无法验证自动路由。"
+	case "association_missing", "transport_bypassed":
+		return "auto_profile", "无法确认自动路由已正确关联对话和工具结果，请检查 DSH 与路由插件。"
+	case "redirect_rejected":
+		return "base_url", "模型服务返回了重定向，已拒绝转发。请核对接口地址。"
+	case "target_rejected":
+		return "base_url", "推理地址与自动路由配置不一致，未发送请求。"
 	case "authentication", "missing":
 		return "api_key", "模型服务拒绝了身份验证，请检查 API Key 是否有效，以及是否有权访问所选模型。"
 	case "dns", "connection":

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -123,18 +122,9 @@ func (c *modelController) deleteModel(ctx context.Context, op *modelChangeOperat
 			return err
 		}
 		// This operation confirms the current replacement, never trusting an old receipt.
-		opts := c.service.launcher
-		opts.Model = replacement.materialize()
-		opts.Credential, err = c.service.credentials.get(replacement.CredentialRef)
+		receipt, err := c.service.validateEntry(ctx, replacement, c.service.probe)
 		if err != nil {
 			return err
-		}
-		receipt, err := c.service.probe(ctx, opts)
-		if err != nil {
-			return err
-		}
-		if !receipt.Text || !receipt.ToolRoundTrip || !receipt.Cleanup || receipt.Identity.Version == "" || receipt.Identity.Agent == (dsh.Artifact{}) {
-			return ErrInvalid
 		}
 		if err := c.service.saveProbe(replacement, &replacement, receipt); err != nil {
 			return err

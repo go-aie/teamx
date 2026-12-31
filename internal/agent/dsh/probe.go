@@ -38,6 +38,7 @@ func (w WebProbe) Enabled() agent.WebTools {
 }
 
 type ProbeResult struct {
+	Routing       *RoutingProof   `json:"routing,omitempty"`
 	Web           WebProbe        `json:"web,omitzero"`
 	Identity      RuntimeIdentity `json:"identity"`
 	Text          bool            `json:"text"`
@@ -57,6 +58,12 @@ func probeFailure(stage string, err error) error {
 	code := "tool_acp"
 	var status *HTTPStatusError
 	switch {
+	case errors.Is(err, errRoutingRedirect):
+		stage, code = "routing", "redirect_rejected"
+	case errors.Is(err, errRoutingTarget):
+		stage, code = "routing", "target_rejected"
+	case errors.Is(err, errRoutingBypassed):
+		stage, code = "routing", "transport_bypassed"
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "timeout"
 	case errors.Is(err, context.Canceled):
@@ -111,7 +118,10 @@ func Probe(ctx context.Context, launcher Options) (result ProbeResult, err error
 	default:
 		return result, &ProbeError{"admission", "busy"}
 	}
-	opts := Options{Execution: launcher.Execution, ExecutionBinding: launcher.ExecutionBinding, BinaryPath: launcher.BinaryPath, BinaryArgs: append([]string(nil), launcher.BinaryArgs...), Model: launcher.Model.Clone(), Credential: launcher.Credential}
+	opts := Options{Routing: launcher.Routing, Execution: launcher.Execution, ExecutionBinding: launcher.ExecutionBinding, BinaryPath: launcher.BinaryPath, BinaryArgs: append([]string(nil), launcher.BinaryArgs...), Model: launcher.Model.Clone(), Credential: launcher.Credential}
+	if err := CheckRouting(opts.Model, opts.Routing); err != nil {
+		return result, err
+	}
 	if err := CheckConfig(opts); err != nil {
 		return result, &ProbeError{"fields", "invalid"}
 	}
@@ -178,6 +188,9 @@ func Probe(ctx context.Context, launcher Options) (result ProbeResult, err error
 		}()
 	}
 	if openErr != nil {
+		if opts.Model.AutoProfile != "" {
+			return result, probeFailure("routing_handshake", openErr)
+		}
 		return result, probeFailure("handshake", openErr)
 	}
 	result.ImageAdvertised = s.supportsImage
@@ -207,6 +220,10 @@ func Probe(ctx context.Context, launcher Options) (result ProbeResult, err error
 		return result, &ProbeError{"tool", "round_trip_missing"}
 	}
 	result.ToolRoundTrip = true
+	result.Routing, err = opts.routingProof()
+	if err != nil {
+		return result, err
+	}
 	if file, err := os.Open(filepath.Join(opts.Workspace, "web.json")); err == nil {
 		defer file.Close()
 		var web WebProbe

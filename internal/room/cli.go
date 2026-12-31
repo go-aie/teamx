@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"io"
 	"net/http"
 	"net/url"
@@ -440,6 +441,10 @@ func writeOutput(w io.Writer, data []byte) error {
 
 // RunWithCatalog dispatches the TeamX Room CLI. The caller owns process exit reporting.
 func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
+	return RunWithRouting(args, stdout, stderr, catalog, modelrouting.Plugin{})
+}
+
+func RunWithRouting(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
 		_, err := fmt.Fprintf(stdout, "teamx %s commit=%s dirty=%s\n", distributionVersion, distributionCommit, distributionDirty)
 		return err
@@ -470,13 +475,13 @@ func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.
 			}
 			return fmt.Errorf("%w: 未知访问管理命令 %q，请使用 teamx access --help", ErrRequest, args[1])
 		case "init", "doctor":
-			return runBundleWithCatalog(args[0], args[1:], stdout, stderr, catalog)
+			return runBundleWithCatalog(args[0], args[1:], stdout, stderr, catalog, routing)
 		case "bundle":
-			return bundleEntryWithCatalog(args[1:], stdout, stderr, catalog)
+			return bundleEntryWithCatalog(args[1:], stdout, stderr, catalog, routing)
 		}
 	}
 	if len(args) > 0 && args[0] == "serve" {
-		return serveWithCatalog(args[1:], stdout, stderr, nil, catalog)
+		return serveWithCatalog(args[1:], stdout, stderr, nil, catalog, routing)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

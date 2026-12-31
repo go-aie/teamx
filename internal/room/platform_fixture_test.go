@@ -11,6 +11,7 @@ import (
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/internal/app/extensions"
 	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/go-aie/teamx/internal/platform/notification"
 	"github.com/go-aie/teamx/internal/platform/tool"
 )
@@ -103,7 +104,7 @@ func serve(args []string, out, stderr io.Writer) error {
 	return serveWithFactory(args, out, stderr, nil)
 }
 func serveWithFactory(args []string, out, stderr io.Writer, create func(string, string, serviceConfig) (*service, error)) error {
-	return serveWithCatalog(args, out, stderr, create, defaultPlatformCatalog())
+	return serveWithCatalog(args, out, stderr, create, defaultPlatformCatalog(), modelrouting.Plugin{})
 }
 func Run(args []string, out, stderr io.Writer) error {
 	return RunWithCatalog(args, out, stderr, defaultPlatformCatalog())
@@ -124,10 +125,10 @@ func runNotificationsUpgrade(args []string, out, stderr io.Writer) error {
 	return runNotificationsUpgradeWithCatalog(args, out, stderr, defaultPlatformCatalog())
 }
 func runBundle(command string, args []string, out, stderr io.Writer) error {
-	return runBundleWithCatalog(command, args, out, stderr, defaultPlatformCatalog())
+	return runBundleWithCatalog(command, args, out, stderr, defaultPlatformCatalog(), modelrouting.Plugin{})
 }
 func bundleEntry(args []string, out, stderr io.Writer) error {
-	return bundleEntryWithCatalog(args, out, stderr, defaultPlatformCatalog())
+	return bundleEntryWithCatalog(args, out, stderr, defaultPlatformCatalog(), modelrouting.Plugin{})
 }
 
 func projectNotification(item notification.Item) notification.View {

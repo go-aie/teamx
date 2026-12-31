@@ -141,6 +141,7 @@ func newSpaceRuntime(startup startupConfig, config serviceConfig, factories spac
 	}); ok {
 		r.config.execution = scoped.ForSpace(r.OwnerUserID, r.SpaceID)
 	}
+	r.startup.routing = factories.routing
 	r.startup.execution = r.config.execution
 	r.startup.executionBinding = agent.ExecutionBinding{UserID: r.OwnerUserID, SpaceID: r.SpaceID}
 	r.config.ownerUserID = r.OwnerUserID

@@ -1,7 +1,7 @@
 // Loaded from the private session directory. Resolve only public entries in the
 // launcher's npm installation, including pi-ai's import-only exports.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { dirname, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -94,14 +94,18 @@ function profileFor(route, runtime, api) {
 const sessionHeader = 'CSG-Router-Session-Id'
 const turnHeader = 'CSG-Router-Turn-Id'
 
+const validSession = value => /^ses_[0-9a-fA-F]{32}$/.test(value)
+const validTurn = value => /^turn_[0-9a-fA-F]{32}$/.test(value)
+const validPair = headers => validSession(headers.get(sessionHeader)) && validTurn(headers.get(turnHeader))
+
 function learn(state, headers) {
   // Fetch combines duplicate fields with a comma, which neither format allows.
   const session = headers.get(sessionHeader)
-  if (!/^ses_[0-9a-fA-F]{32}$/.test(session)) return false
+  if (!validSession(session)) return false
   if (session !== state.session) state.turn = undefined
   state.session = session
   const turn = headers.get(turnHeader)
-  if (!/^turn_[0-9a-fA-F]{32}$/.test(turn)) return false
+  if (!validTurn(turn)) return false
   state.turn = turn
   return true
 }
@@ -110,7 +114,41 @@ function failure(code) {
   return { type: 'finish', reason: { kind: 'error', failure: { code, message: code } } }
 }
 
-export function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol, transport = fetch) {
+// Only the isolated probe records evidence. Compare each outgoing pair with
+// the previous response before learning the next one. No IDs leave memory.
+function probeEvidence(ctx) {
+  let first, second, failure, reported
+  return (state, headers, tool, response) => {
+    if (reported || !state) return
+    const session = headers.get(sessionHeader)
+    const turn = headers.get(turnHeader)
+    if (session !== (state.session ?? null) || turn !== (state.turn ?? null)) failure = 'association_missing'
+    if (response.ok && !validPair(response.headers)) failure ??= 'headers_missing'
+    if (!first) {
+      if (!response.ok) return
+      first = { state, turn: state.stepTurn }
+    } else if (first.state === state && first.turn !== state.stepTurn) {
+      if (second === undefined) {
+        if (!session || turn) failure ??= 'association_missing'
+        second = state.stepTurn
+      }
+      if (tool && response.ok) {
+        if (second !== state.stepTurn || !session || !turn) failure ??= 'association_missing'
+        // Missing evidence fails validation in Go. Never turn a local write
+        // error into a retryable upstream failure after a tool ran.
+        try {
+          writeFileSync('routing.result', failure ?? 'verified', { flag: 'wx', mode: 0o600 })
+        } catch {
+          ctx.logger?.warn('OPENCSG_AUTO_PROBE_RESULT_UNAVAILABLE')
+        }
+        reported = true
+        return
+      }
+    }
+  }
+}
+
+export function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol, transport = fetch, evidence) {
   const scope = new AsyncLocalStorage()
   const agents = new Map()
   let disposed = false
@@ -231,6 +269,7 @@ export function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol, tr
           await response.body?.cancel().catch(() => {})
           throw new Error(call.refusal)
         }
+        evidence?.(state, headers, context.messages.at(-1)?.role === 'toolResult', response)
         if (state && !learn(state, response.headers) && !state.reported) {
           state.reported = true
           ctx.logger?.warn('OPENCSG_AUTO_INCOMPLETE_ROUTING_HEADERS')
@@ -247,7 +286,7 @@ export async function apply(ctx, config) {
   return install(ctx, config, await loadRuntime())
 }
 
-export function install(ctx, { route, profile }, runtime) {
+export function install(ctx, { route, profile, probe }, runtime) {
   const { llm, bridge, credentials, models, protocol } = runtime
   for (const [module, keys] of [
     [llm, ['isAgentLoopRequest', 'resolveRetryPolicy', 'LlmError', 'resolveImageAttachmentAccess']],
@@ -260,7 +299,7 @@ export function install(ctx, { route, profile }, runtime) {
   const endpoint = route.baseURL.replace(/\/+$/, '') + '/chat/completions'
   const completions = protocol.openAICompletionsApi()
   if (typeof completions?.streamSimple !== 'function') throw new Error('Missing Auto protocol streamSimple')
-  const api = routing(ctx, endpoint, profile, llm.isAgentLoopRequest, completions)
+  const api = routing(ctx, endpoint, profile, llm.isAgentLoopRequest, completions, fetch, probe ? probeEvidence(ctx) : undefined)
   const resolved = profileFor(route, runtime, api)
   const profiles = new Map([['teamx', resolved]])
   const adapter = new bridge.PiAiAdapter({

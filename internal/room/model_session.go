@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 // A generation's execution fact. It is never edited through model management.
@@ -24,6 +25,7 @@ type modelSessionSnapshot struct {
 	EntryID          string              `json:"entry_id"`
 	EntryRevision    uint64              `json:"entry_revision"`
 	CredentialRef    string              `json:"credential_ref"`
+	RoutingSHA256    string              `json:"routing_sha256,omitempty"`
 	ExecutionDigest  string              `json:"execution_digest"`
 	Runtime          dsh.RuntimeIdentity `json:"runtime"`
 	Profile          dshProfile          `json:"profile"`
@@ -68,7 +70,7 @@ func (s modelSessionSnapshot) validate(id MemberIdentity) error {
 		return ErrInvalid
 	}
 	expected := modelEntry{CredentialRef: s.CredentialRef, ModelParameters: parametersFromLegacyModel(s.Profile.Model)}
-	if expected.executionDigest() != s.ExecutionDigest {
+	if expected.executionDigest() != s.ExecutionDigest || (s.Profile.Model.AutoProfile == "" && s.RoutingSHA256 != "") || (s.Profile.Model.AutoProfile != "" && len(s.RoutingSHA256) != 64) {
 		return ErrInvalid
 	}
 	if err := dsh.CheckToolEnv(s.Profile.ToolEnv, s.Profile.Model.APIKeyEnv); err != nil {
@@ -168,9 +170,29 @@ func (b dshBackend) withModel(target modelSessionSnapshot) (dshBackend, error) {
 	return b, nil
 }
 
+// Pending targets can outlive a process upgrade before their first launch.
+// Bind those to the same verified implementation as an opened generation.
+func (s modelSessionSnapshot) checkRouting(plugin modelrouting.Plugin) error {
+	if err := dsh.CheckRouting(s.Profile.Model, plugin); err != nil {
+		return err
+	}
+	if s.Profile.Model.AutoProfile != "" && s.RoutingSHA256 != plugin.Digest() {
+		return &dsh.ProbeError{Stage: "routing", Code: "validation_required"}
+	}
+	return nil
+}
+
 func (b dshBackend) checkModelRuntime(ctx context.Context, opts dsh.Options) error {
 	if b.model == nil || b.model.Legacy || b.open != nil {
 		return nil
+	}
+	if b.model.Profile.Model.AutoProfile != "" {
+		if b.models == nil {
+			return errModelExecutionUnavailable
+		}
+		if err := b.model.checkRouting(b.models.routing); err != nil {
+			return err
+		}
 	}
 	actual, err := b.selectedFactory().InspectRuntime(ctx, launchOptions(opts))
 	if err != nil {
@@ -205,7 +227,7 @@ func (b dshBackend) switchModel(opts SessionOptions, from, to string, target mod
 	return installed, nil
 }
 
-func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, profile dshProfile, entry modelEntry, runtime dsh.RuntimeIdentity, web dsh.WebProbe) (modelSessionSnapshot, error) {
+func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, profile dshProfile, entry modelEntry, runtime dsh.RuntimeIdentity, result dsh.ProbeResult) (modelSessionSnapshot, error) {
 	if ref.Version == 0 || validateMemberHeader(formatVersion, ref.MemberIdentity) != nil {
 		return modelSessionSnapshot{}, ErrIdentity
 	}
@@ -223,8 +245,11 @@ func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, pr
 	}
 	profile.managedModel = false // execution snapshots must round-trip through JSON
 	profile.Model = entry.materialize()
-	profile.Model.WebTools = web.Enabled()
+	profile.Model.WebTools = result.Web.Enabled()
 	snapshot := modelSessionSnapshot{Version: 1, MemberIdentity: ref.MemberIdentity, Generation: "session.json.dsh", Selection: ref.Selection, SelectionVersion: ref.Version, CatalogVersion: catalogVersion, EntryID: entry.ID, EntryRevision: entry.Revision, CredentialRef: entry.CredentialRef, ExecutionDigest: entry.executionDigest(), Runtime: runtime, Profile: profile}
+	if result.Routing != nil {
+		snapshot.RoutingSHA256 = result.Routing.PluginSHA256
+	}
 	if err := snapshot.validate(ref.MemberIdentity); err != nil {
 		return modelSessionSnapshot{}, err
 	}
@@ -234,6 +259,9 @@ func newModelSessionSnapshot(catalogVersion uint64, ref memberModelReference, pr
 // Model snapshots and validation receipts still describe the DSH provider.
 // Keep their runtime identity interpretation out of model application control.
 func (c *modelController) checkTargetRuntime(ctx context.Context, target modelSessionSnapshot) error {
+	if err := target.checkRouting(c.service.launcher.Routing); err != nil {
+		return err
+	}
 	actual, err := c.inspect(ctx, dsh.Options{Execution: c.service.launcher.Execution, ExecutionBinding: c.service.launcher.ExecutionBinding, BinaryPath: target.Profile.BinaryPath, BinaryArgs: target.Profile.BinaryArgs, Artifact: target.Profile.Artifact})
 	if err != nil {
 		return err

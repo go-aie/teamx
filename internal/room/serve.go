@@ -17,6 +17,7 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
+	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -24,10 +25,12 @@ import (
 // their separate DSH budgets (five seconds each by default), plus assembly.
 const serviceShutdownTimeout = 30 * time.Second
 
-func serveWithCatalog(args []string, stdout, stderr io.Writer, create func(string, string, serviceConfig) (*service, error), catalog *platforms.Catalog) (runErr error) {
+func serveWithCatalog(args []string, stdout, stderr io.Writer, create func(string, string, serviceConfig) (*service, error), catalog *platforms.Catalog, routing modelrouting.Plugin) (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runConfiguredServer(ctx, args, stdout, stderr, serverOptions{create: create, platformCatalog: catalog})
+	selected := personalDeployment(create)
+	selected.factories.routing = routing
+	return runConfiguredServer(ctx, args, stdout, stderr, serverOptions{create: create, deployment: &selected, platformCatalog: catalog})
 }
 
 // Process signals belong to the foreground adapter. The core can also be owned
@@ -233,6 +236,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		startup, migrationErr = migrateModelConfiguration(startup, nil, options.platformCatalog)
 		startup.installationID = installationID
 	}
+	startup.routing = selectedFactories.routing
 	startup.execution = selectedExecution
 	if err := pinBundledRuntime(&startup, layout); err != nil {
 		return err
