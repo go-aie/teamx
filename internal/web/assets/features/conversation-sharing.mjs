@@ -1,13 +1,10 @@
-import { createFileSelection, fileSummary } from "./share-file-selection.mjs";
+import { createFileSelection, showDeliveredFiles } from "./share-file-selection.mjs";
 import { addDialogClose } from "../dialogs.mjs";
 import { randomUUID } from "../random-id.mjs";
 import { spaceCapabilities } from "../space-context.mjs";
 import { validShareFragment } from "../share-links.mjs";
-import { createDateFormatter } from "../time.mjs";
+import { formatLocalMinute as format } from "../time.mjs";
 import { mountConversationReader } from "./conversation-reader.mjs";
-
-const formatDate = createDateFormatter();
-const format = value => formatDate(value, {dateStyle:"short", timeStyle:"short"});
 
 export function createConversationSharing({env, runtime, roomsUI}) {
   const {document, window, request} = env;
@@ -30,7 +27,8 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   }
   function reset() {
     selection.reset();
-    $("share-delivered").textContent = "";
+    $("share-delivered-list").replaceChildren();
+    $("share-state").hidden = true;
     reader?.destroy();
     reader = null;
     $("share-link").value = "";
@@ -59,7 +57,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     $("share-tasks").checked = !$("share-task-option").hidden && (!replacing || !!current.grant.include_tasks);
     $("share-mode").value = current.grant?.mode || "snapshot";
     $("share-days").value = String(current.grant?.valid_days || 7);
-    $("share-apply").textContent = replacing ? "确认重新生成" : "生成链接";
+    $("share-apply").textContent = replacing ? "下一步" : "生成链接";
     $("share-options").hidden = $("share-preview").hidden = false;
     reader = mountConversationReader($("share-preview"), {
       preview:true, readFile:selection.read, navigationChanged:runtime.navigationChanged,
@@ -88,19 +86,24 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     title("管理分享");
     $("share-name-label").hidden = $("share-name").hidden = grant.title === roomName;
     $("share-name").textContent = grant.title;
-    $("share-state").textContent = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "已分享";
-    const range = grant.mode === "live" ? "持续更新" : "截至 " + format(grant.as_of);
-    $("share-range").textContent = (grant.include_tasks ? "包含任务与进展" : "仅消息") + "，" + range;
-    $("share-delivered").hidden = !grant.files?.length;
-    if (grant.files?.length) {
-      $("share-range").textContent = (grant.include_tasks ? "消息、任务与进展" : "消息") + "和 " + grant.files.length + " 份文件，" + range;
-      $("share-delivered").textContent = "分享时版本\n" + fileSummary(grant.files);
-    }
+    const inactive = view.expired ? "已到期" : view.auth_changed || view.invalidated ? "已失效" : !enabled() ? "已暂停" : "";
+    $("share-state").hidden = false;
+    $("share-state").textContent = inactive || "已分享";
+    $("share-state").classList.toggle("active", !inactive);
+    const files = grant.files || [];
+    const content = grant.include_tasks ? "消息、任务与进展" : "消息";
+    $("share-range").textContent = files.length ? content + "和 " + files.length + " 份文件" : content;
+    $("share-cutoff-label").textContent = grant.mode === "live" ? "更新方式" : "消息截至";
+    $("share-cutoff").textContent = grant.mode === "live" ? "持续更新" : format(grant.as_of);
+    $("share-delivered").hidden = !files.length;
+    showDeliveredFiles($("share-delivered-list"), files);
     $("share-end").textContent = format(grant.expires_at);
     $("share-replace").hidden = !enabled();
-    $("share-help").textContent = enabled() ? "链接仅在生成时显示。重新生成后，原链接将失效。" :
+    const hasLink = validShareFragment(fragment);
+    $("share-help").hidden = enabled() && hasLink;
+    $("share-help").textContent = enabled() ? "链接仅在生成时显示。如需再次复制，请重新生成链接。" :
       "本站已关闭分享。重新启用后，未到期的链接可恢复访问。";
-    if (validShareFragment(fragment)) {
+    if (hasLink) {
       const url = window.location.origin + "/share#" + fragment;
       $("share-result").hidden = false;
       $("share-link").value = url;
@@ -144,8 +147,12 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     if (busy || !current || !stop && (!reader?.boundary || !selection.valid())) return;
     const identity = target, view = current;
     if (stop && !await confirmAction({title:"停止分享？", message:"原链接将失效。会话和正在进行的工作不受影响。", confirmLabel:"停止分享"})) return;
-    const message = !stop && selection.confirmation();
-    if (message && !await confirmAction({title:"核对交付文件", message, confirmLabel:$("share-apply").textContent, danger:false})) return;
+    if (!stop) {
+      const changes = selection.confirmation();
+      const message = [current.grant && "重新生成后，原链接将立即失效。", changes].filter(Boolean).join("\n");
+      if (message && !await confirmAction({title:current.grant ? "重新生成链接？" : "核对未包含的文件",
+        message, confirmLabel:current.grant ? "确认重新生成" : "生成链接", danger:false})) return;
+    }
     if (identity !== target || view !== current) return;
     const action = stop ? "stop" : current.grant ? "replace" : "create";
     pending = {action, request_id:randomUUID(), expected_revision:current.revision};

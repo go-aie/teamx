@@ -1,8 +1,10 @@
+import { compactViewport } from "../client.mjs";
 import { renderMessageBody } from "../markdown.mjs";
-import { createDateFormatter } from "../time.mjs";
+import { formatLocalMinute } from "../time.mjs";
 import { retainDiscussion } from "./conversation-share-tasks.mjs";
+import { createNavigationIcon, createPathIcon, expandIconPath } from "../icons.mjs";
+import { documentControls } from "./document-reader.mjs";
 
-const date = createDateFormatter();
 export const fileSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KiB" : (n/1048576).toFixed(1) + " MiB";
 
 // Both hosts supply a credentialed byte reader. No source paths, document
@@ -14,24 +16,34 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
   panel.setAttribute("aria-label", "交付文件");
   panel.innerHTML = `
     <header>
-      <button type="button" class="text-button">返回</button>
-      <h2></h2>
-      <button type="button" class="text-button" hidden>源码</button>
-      <button type="button" class="text-button">全屏</button>
-      <a class="secondary-button button-compact" hidden referrerpolicy="no-referrer">下载</a>
+      <div class="auxiliary-header">
+        <h2></h2>
+        <button type="button" class="icon-button"></button>
+        <button type="button" class="icon-button"></button>
+      </div>
+      <div class="panel-toolbar">
+        <span class="quiet"></span>
+        <button type="button" class="icon-button" hidden></button>
+        <a class="icon-button" hidden referrerpolicy="no-referrer"></a>
+      </div>
     </header>
-    <div class="quiet"></div>
     <article class="message-text" tabindex="0"></article>`;
-  const [back, source, full] = panel.querySelectorAll("button");
+  const [full, back, source] = panel.querySelectorAll("button");
   const name = panel.querySelector("h2"), download = panel.querySelector("a");
   const body = panel.querySelector("article"), meta = panel.querySelector(".quiet");
-  let current, url, opener, expanded = false;
+  let current, url, opener, toggleSource, expanded = false, downloadOnly = false;
+  const controls = documentControls(doc, source, download, () => toggleSource?.());
   const resize = new win.ResizeObserver(() => { if (current) layout(); });
 
   function layout() {
-    const narrow = host.clientWidth < 840;
-    full.hidden = narrow;
-    full.textContent = expanded ? "退出全屏" : "全屏";
+    const narrow = host.clientWidth < 840 || compactViewport(win);
+    full.hidden = narrow || downloadOnly;
+    full.setAttribute("aria-expanded", String(expanded));
+    full.setAttribute("aria-label", expanded ? "还原" : "展开");
+    full.replaceChildren(createPathIcon(doc, expandIconPath(expanded)));
+    back.setAttribute("aria-label", narrow ? "返回" : "关闭文件");
+    back.replaceChildren(createNavigationIcon(doc, narrow ? "left" : "close"));
+    back.classList.toggle("back-button", narrow);
     if (panel.open && panel.matches(":modal") === (expanded || narrow)) return;
     retainDiscussion(timeline, () => {
       if (panel.open) panel.close();
@@ -50,7 +62,7 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
       panel.remove();
       host.classList.remove("shared-file-host");
     });
-    source.onclick = null;
+    toggleSource = null;
     source.hidden = download.hidden = true;
     download.removeAttribute("href");
     body.replaceChildren();
@@ -70,13 +82,23 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
       mime = "image/" + (ext === "jpg" ? "jpeg" : ext);
     }
     url = win.URL.createObjectURL(new Blob([data], {type:mime}));
-    download.href = url;
-    download.download = file.name;
-    download.hidden = false;
+    const target = {href:url, name:file.name};
     body.replaceChildren();
-    if (file.kind === "download") {
-      body.textContent = "请下载后查看此文件。";
+    if (downloadOnly) {
+      const detail = doc.createElement("div"), title = doc.createElement("strong"), hint = doc.createElement("span");
+      detail.className = "shared-download";
+      title.textContent = file.name;
+      hint.className = "quiet";
+      hint.textContent = fileSize(file.size) + " · 暂不支持在线预览";
+      const save = doc.createElement("a");
+      save.className = "primary";
+      save.href = url;
+      save.download = file.name;
+      save.append(createNavigationIcon(doc, "download"), "下载文件");
+      detail.append(createPathIcon(doc, "M14 2H5v20h14V7Zm0 0v5h5M9 12h6m-6 4h4"), title, hint, save);
+      body.append(detail);
     } else if (file.kind === "image") {
+      controls(false, target);
       const image = doc.createElement("img"), zoom = doc.createElement("button");
       image.src = url;
       image.alt = file.name;
@@ -91,7 +113,7 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
       let raw = file.kind === "text";
       const scroll = [0,0];
       function render() {
-        source.textContent = raw ? "预览" : "源码";
+        controls(raw, target);
         if (raw) {
           const pre = doc.createElement("pre");
           pre.textContent = text;
@@ -101,7 +123,7 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
       }
       if (!raw) {
         source.hidden = false;
-        source.onclick = () => {
+        toggleSource = () => {
           scroll[Number(raw)] = body.scrollTop;
           raw = !raw;
           render();
@@ -117,8 +139,9 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
     const pending = current = new AbortController();
     opener = trigger;
     expanded = false;
-    name.textContent = name.title = file.name;
-    meta.textContent = [preview ? "待分享版本" : "分享时版本", date(file.mtime), fileSize(file.size)].join(" · ");
+    downloadOnly = file.kind === "download";
+    name.textContent = name.title = downloadOnly ? "文件详情" : file.name;
+    meta.textContent = (downloadOnly ? "" : fileSize(file.size) + " · ") + "修改于 " + formatLocalMinute(file.mtime);
     body.textContent = "正在读取文件…";
     host.classList.add("shared-file-host");
     host.append(panel);

@@ -44,7 +44,6 @@ button.files-crumb:hover:not(:disabled) { background:var(--surface-hover); text-
 #files-status { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-small); line-height:18px; font-variant-numeric:tabular-nums; }
 .files-toolbar { display:flex; align-items:center; gap:4px; flex:none; min-height:40px; border-bottom:1px solid var(--line); }
 .files-toolbar > .quiet { flex:1; min-width:0; margin:0; overflow-wrap:anywhere; }
-#files-toolbar { --filter-height:30px; position:relative; min-height:calc(var(--filter-height) + 2 * var(--space-2)); padding:0 12px 0 16px; border-bottom:0; box-shadow:inset 0 -1px color-mix(in srgb,var(--line) 55%,transparent); }
 #task-sets-body > .files-toolbar { margin-bottom:12px; padding-bottom:8px; }
 .files-feedback { flex:none; margin:4px 16px 8px; font-size:var(--font-small); line-height:1.65; overflow-wrap:anywhere; }
 .files-list-heading { display:grid; grid-template-columns:minmax(0,1fr) 64px; align-items:center; flex:none; margin:0 16px; padding:6px 10px 6px 38px; color:var(--muted); font-size:11px; }
@@ -81,7 +80,6 @@ button.files-crumb:hover:not(:disabled) { background:var(--surface-hover); text-
  button.files-crumb,.files-crumb[aria-current] { padding-block:12px; }
  .files-crumb-overflow > summary { width:36px; }
  .files-crumb-menu { max-width:min(240px,48cqw); }
- #files-toolbar { --filter-height:44px; }
  #files-filter,#files-locate .field-control { height:var(--filter-height,44px); min-height:var(--filter-height,44px); padding-block:9px; font-size:16px; line-height:24px; }
  #files-filter::placeholder { font:inherit; }
  .files-search { margin-right:0; }

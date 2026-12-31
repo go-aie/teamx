@@ -12,6 +12,11 @@ export function createDateFormatter(timeZone) {
   };
 }
 
+const localDate = createDateFormatter();
+export const formatLocalMinute = value => localDate(value, {
+  year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"
+});
+
 const unavailable = "系统时区异常";
 export function createSystemTime() {
   let epoch = "", version = 0, zone = "", error = unavailable;

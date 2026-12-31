@@ -3,9 +3,6 @@
 .auxiliary-page[hidden],.auxiliary-page [hidden] { display:none!important; }
 .auxiliary-open .member-rail { min-width:0; overflow:hidden; }
 .auxiliary-open .member-rail > :not(.auxiliary-page):not(.member-resizer) { display:none!important; }
-.auxiliary-header { position:relative; display:flex; align-items:center; flex:none; gap:4px; height:var(--workspace-header-height); min-height:var(--workspace-header-height); padding:8px 12px; border-bottom:1px solid var(--divider); }
-.auxiliary-header h2 { flex:1; min-width:0; margin:0 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-heading); font-weight:var(--weight-strong); line-height:22px; }
-.auxiliary-header .icon-button { flex:none; }
 .auxiliary-close .auxiliary-back-icon { display:none; }
 .calendar-page { container:calendar-page / inline-size; }
 .calendar-header-actions { gap:4px; }
@@ -24,8 +21,7 @@
 
 @media(max-width:640px), (max-height:500px) and (pointer:coarse) {
  .auxiliary-cover .member-rail { position:fixed!important; inset:var(--app-top,0px) 0 auto; width:100%; height:var(--app-height,100dvh); padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
- .auxiliary-header { --auxiliary-title-inset:96px; padding:0 12px; }
- .auxiliary-header h2 { font-size:17px; }
+ .auxiliary-header { --auxiliary-title-inset:96px; }
  .auxiliary-close { order:-2; }
  .auxiliary-close .auxiliary-back-icon { display:block; }
  .auxiliary-close .auxiliary-close-icon { display:none; }
@@ -33,10 +29,6 @@
  .calendar-header:has(> #calendar-detail-close:not([hidden])) > #calendar-close,
  #task-sets:has(#task-sets-back:not([hidden])) #task-sets-close,
  .collaboration-header:has(> #collaboration-back:not([hidden])) > #collaboration-close { display:none; }
- .auxiliary-header > h2 {
-   position:absolute; left:50%; transform:translateX(-50%); flex:none;
-   width:calc(100% - 2 * var(--auxiliary-title-inset)); margin:0; text-align:center;
- }
  .calendar-header:has(#calendar-detail-close:not([hidden])) { --auxiliary-title-inset:56px; }
  .environment-page .auxiliary-header { --auxiliary-title-inset:132px; }
  #environment-control { margin-inline-start:auto; }

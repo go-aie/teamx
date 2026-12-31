@@ -1,3 +1,4 @@
+import "./tooltips.mjs";
 import { createBrowserNavigation } from "./features/browser-navigation.mjs";
 import { mountConversationReader } from "./features/conversation-reader.mjs";
 import { rememberShare, resumeShare, validShareFragment } from "./share-links.mjs";

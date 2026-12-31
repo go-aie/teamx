@@ -80,7 +80,7 @@ async function check(width, height) {
   await drawer.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
   assert.equal(await drawer.evaluate(el => el.matches(":modal")), touch);
   await checkAnchor();
-  assert.match(await drawer.innerText(), /14:00:00.*已完成 0\/2.*已取消 1.*开发者.*等待答复/s);
+  assert.match(await drawer.innerText(), /最近观察 2026\/12\/30 14:00(?!:).*已完成 0\/2.*已取消 1.*开发者.*等待答复/s);
   assert.equal(await list.locator("button").count(), 5);
   assert.equal(await drawer.locator("input,textarea,a,form,button.collaboration-task-worker,[contenteditable]").count(), 0);
   assert.doesNotMatch(await drawer.textContent(), /我的任务|待你答复|需要我处理|刷新来源|执行活动|开始执行|重新派发/);
@@ -139,6 +139,11 @@ async function check(width, height) {
   });
   assert.match(await detail.innerText(), /已合入，待结果核验.*核验者.*已合并/s);
   assert.ok((await drawer.locator(".shared-back svg").boundingBox()).x >= (await drawer.boundingBox()).x);
+  if (!touch) {
+    const [chat,tasks] = await page.locator(".reader-header,.shared-tasks > header").evaluateAll(headers =>
+      headers.map(el => el.getBoundingClientRect().bottom));
+    assert.ok(Math.abs(chat - tasks) < 1, "task details and messages start at the same height");
+  }
   await shot("detail");
   await activate(button("返回任务依赖图"));
   assert.ok(await focused(node(3)));

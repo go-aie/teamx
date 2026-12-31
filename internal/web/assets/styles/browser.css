@@ -6,7 +6,7 @@
 .room-title,#room-name { min-width:0; }
 .platform-connect-interaction,.platform-selection-interaction { max-width:100%; min-width:0; overflow-wrap:anywhere; }
 @media(max-width:640px), (max-height:500px) and (pointer:coarse) {
-  :root { --control-height:44px; --button-height:36px; --primary-height:40px; --control-compact:36px; --icon-size:36px; --navigation-inset:4px; }
+  :root { --control-height:44px; --button-height:36px; --primary-height:40px; --control-compact:36px; --icon-size:36px; --navigation-inset:4px; --workspace-header-height:44px; }
   /* Visible controls use two sizes; their centered hit areas remain at least 44px. */
   :is(.primary,.secondary-button,.text-button,.back-button,.icon-button,.add-button,.panel-toggle,.room-panel-toggle,.reply-button,.reply-cancel),.settings-navigation button,.dialog-tabs button {
     position:relative; margin-block:4px;
@@ -31,7 +31,7 @@
     position:fixed; top:var(--app-top,0px); left:0; width:100%;
     height:var(--app-height,100dvh); min-height:0; overflow:hidden;
     padding-top:env(safe-area-inset-top); padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);
-    --workspace-header-height:44px; --panel-space:12px;
+    --workspace-header-height:inherit; --panel-space:12px;
   }
   .workspace .conversation,.workspace.managed .conversation,.workspace.direct-conversation .conversation {
     flex:1; height:auto; min-height:0; overflow:hidden;
@@ -63,7 +63,13 @@
     height:auto; max-height:none; flex:1; min-height:0;
   }
   .workspace .member-rail .sidebar { flex:1; min-height:0; overflow:auto; }
-  .workspace .room-header { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; padding:0 var(--navigation-inset); gap:4px; }
+  .auxiliary-header { padding-block:0; }
+  .auxiliary-header > h2 {
+    position:absolute; left:50%; transform:translateX(-50%); flex:none;
+    width:calc(100% - 2 * var(--auxiliary-title-inset,52px)); margin:0; text-align:center;
+  }
+  .panel-toolbar { --filter-height:44px; gap:8px; }
+  :is(.workspace,.conversation-reader) .room-header { display:grid; grid-template-columns:var(--title-side,44px) minmax(0,1fr) var(--title-side,44px); padding:0 var(--navigation-inset); gap:4px; }
   /* The back target reaches the edge while the title keeps balanced columns. */
   .mobile-conversation-back { grid-column:1; grid-row:1; justify-self:start; margin-inline-start:calc(0px - var(--navigation-inset)); }
   .room-title { grid-column:2; grid-row:1; min-width:0; overflow:hidden; }
@@ -75,7 +81,9 @@
   .workspace .activity-dialog > .activity-header { height:45px; min-height:45px; }
   .workspace :is(.member-rail-header,.activity-header,.auxiliary-header):has(> .back-button:not([hidden])) { padding-inline-start:0; }
   /* Full-screen page titles share typography and stay centered over the header. */
-  .workspace :is(.room-header h1,.member-rail-header h2,.activity-header.detail-header h2,.files-header h2,.auxiliary-header h2),
+  :is(.workspace,.conversation-reader) .room-header h1,
+  :is(.workspace,.shared-file,.shared-tasks) .auxiliary-header h2,
+  .workspace :is(.member-rail-header h2,.activity-header.detail-header h2),
   .settings-dialog .settings-header h2 {
     color:var(--text); font-size:17px; font-weight:var(--weight-medium); line-height:22px; letter-spacing:normal;
   }

@@ -449,7 +449,7 @@
           <button id="files-expand" type="button" class="icon-button" aria-label="展开" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="files-expand-icon" d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg><span id="files-expand-label" class="sr-only">展开</span></button>
           <button id="files-close" type="button" class="icon-button auxiliary-close" aria-label="关闭文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </header>
-        <div id="files-toolbar" class="files-toolbar">
+        <div id="files-toolbar" class="panel-toolbar">
           <label id="files-list-tools" class="files-search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input id="files-filter" class="field-control" type="search" placeholder="筛选当前目录…" aria-label="筛选当前目录" autocomplete="off">
@@ -813,22 +813,27 @@
     </div>
   </dialog>
   <dialog id="share-dialog" class="dialog-surface" aria-labelledby="share-title">
-    <header class="dialog-header" id="share-header"><h2 id="share-title">分享会话</h2></header>
+    <header class="dialog-header" id="share-header"><h2 id="share-title">分享会话</h2><span id="share-state" hidden></span></header>
     <p id="share-feedback" role="status" hidden></p>
     <div id="share-summary" hidden>
       <dl>
-        <dt>分享状态</dt><dd id="share-state"></dd>
         <dt id="share-name-label" hidden>分享时名称</dt><dd id="share-name" hidden></dd>
         <dt>分享内容</dt><dd id="share-range"></dd>
+        <dt id="share-cutoff-label">消息截至</dt><dd id="share-cutoff"></dd>
         <dt>到期时间</dt><dd id="share-end"></dd>
       </dl>
       <p>持有链接并登录本站的用户均可查看，链接可转发。</p>
       <div id="share-result" hidden>
         <input id="share-link" class="field-control" aria-label="分享链接" readonly autocomplete="off">
+        <p class="quiet">链接仅在生成时显示，请及时复制。</p>
         <div class="form-actions"><a id="share-open" class="secondary-button" target="_blank" rel="noopener noreferrer">打开查看</a><button id="share-copy" class="primary" type="button">复制链接</button></div>
       </div>
-      <p id="share-delivered" hidden></p>
       <p class="quiet" id="share-help"></p>
+      <section id="share-delivered" hidden>
+        <h3>已分享的文件</h3>
+        <div id="share-delivered-list"></div>
+        <p class="quiet">文件为分享时的副本，后续修改不会同步。</p>
+      </section>
       <div class="form-actions">
         <button id="share-stop" type="button" class="text-button danger-button">停止分享</button>
         <button id="share-replace" type="button" class="secondary-button">重新生成链接</button>
@@ -839,6 +844,11 @@
       <label><input id="share-include-files" type="checkbox">包含交付文件<span id="share-file-count"></span></label>
       <div id="share-file-list" hidden></div>
       <div id="share-file-note" class="quiet" role="status"></div>
+      <div id="share-file-warning" class="quiet" hidden>
+        <strong>请检查文件中的敏感信息、批注和修订记录。</strong>
+        读者可下载副本，修改或删除原件不会影响副本。停止分享也无法收回已下载的文件。
+        <span id="share-file-live" hidden>后续消息中的新文件不会自动分享。</span>
+      </div>
     </section>
     <footer id="share-options" hidden>
       <label id="share-task-option" hidden><input type="checkbox" id="share-tasks"> 包含任务与进展</label>

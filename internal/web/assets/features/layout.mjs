@@ -1,3 +1,4 @@
+import { expandIconPath } from "../icons.mjs";
 import { compactViewport } from "../client.mjs";
 // Room/member sidebars, responsive visibility and width persistence.
 export function createLayout({ env, roomsUI, conversationUI, runtime, notificationsUI, membersUI, settingsUI, userMenuUI, filesUI, calendarUI, environmentUI, conversationToolsUI, collaborationUI }) {
@@ -159,7 +160,7 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
       expand.setAttribute("aria-label", label);
       expand.setAttribute("aria-expanded", String(auxiliaryExpanded));
       if (kind === "files") $("files-expand-label").textContent = label;
-      $(`${kind}-expand-icon`).setAttribute("d", auxiliaryExpanded ? "M20 10h-6V4m0 6 6-6M4 14h6v6m0-6-6 6" : "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6");
+      $(`${kind}-expand-icon`).setAttribute("d", expandIconPath(auxiliaryExpanded));
     }
     const mobileHome = mobile && state.managed && roomsOpen && !membersOpen;
     const profileOpen = mobileHome && mobileTab === "profile";

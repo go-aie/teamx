@@ -1,8 +1,9 @@
 import { mountSharedFile } from "./conversation-share-files.mjs";
 import { mountSharedTasks } from "./conversation-share-tasks.mjs";
 import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
+import { createNavigationIcon } from "../icons.mjs";
 import { renderMessageBody } from "../markdown.mjs";
-import { createDateFormatter } from "../time.mjs";
+import { createDateFormatter, formatLocalMinute } from "../time.mjs";
 
 function renderText(body, message, bindFile) {
   const doc = body.ownerDocument;
@@ -57,17 +58,20 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
   reader.className = "conversation-reader";
   reader.innerHTML = `
     <header class="reader-header">
-      ${preview ? "" : '<div class="reader-title"><h2></h2><span>只读</span></div>'}
-      <div class="reader-range quiet"></div>
+      ${preview ? "" : `<div class="room-header">
+        <div class="room-title"><h1></h1></div>
+        <span class="reader-badge">只读</span>
+        <div class="room-actions"></div>
+      </div>`}
+      <div class="reader-range quiet${preview ? "" : " panel-toolbar"}"></div>
       ${preview ? `<div class="reader-task-count quiet"></div>
       <div class="reader-actions">
         <button type="button" class="text-button button-compact" id="share-start" hidden>回到开头</button>
         <button type="button" class="text-button button-compact" id="share-refresh">刷新预览</button>
       </div>
       <div class="reader-warning quiet" hidden>
-        <p>持有链接并登录本站的用户均可查看，链接可转发。</p>
-        <p class="reader-scope"></p>
-        <p>请检查敏感信息。已复制或截图的内容无法收回。</p>
+        <p>链接可转发，登录本站后即可查看。<span class="reader-scope"></span></p>
+        <p>请检查敏感信息，已复制或截图的内容无法收回。</p>
       </div>` : ""}
     </header>
     <div class="empty" role="status" hidden><h2></h2><button class="secondary-button" type="button">重试</button></div>
@@ -84,7 +88,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     </div>`;
   root.replaceChildren(reader);
   const find = selector => reader.querySelector(selector);
-  const title = find(".reader-title h2"), range = find(".reader-range"), warning = find(".reader-warning");
+  const title = find(".room-title h1"), range = find(".reader-range"), warning = find(".reader-warning");
   const start = find("#share-start");
   const empty = find(".empty"), retry = find(".empty button"), wrap = find(".timeline-wrap");
   const timeline = find(".timeline"), messages = find(".reader-messages"), back = find(".timeline-jump");
@@ -137,9 +141,10 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     enter = document.createElement("button");
     enter.type = "button";
     enter.className = "text-button button-compact";
-    enter.textContent = "进入我的空间";
+    enter.setAttribute("aria-label", "进入我的空间");
+    enter.append(createNavigationIcon(document, "home"), "我的空间");
     enter.addEventListener("click", enterSpace);
-    find(".reader-title").append(enter);
+    find(".room-actions").append(enter);
   }
 
   function status(text, canRetry = false, signIn = false) {
@@ -201,10 +206,10 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     const count = `共 ${page.through} 条消息`;
     const lines = [];
     if (preview) {
-      lines.push(count, "截至 " + formatDate(page.as_of, {dateStyle:"short", timeStyle:"short"}));
+      lines.push(count, "截至 " + formatLocalMinute(page.as_of));
       start.hidden = page.through < 2;
       warning.hidden = !page.through && !page.include_tasks;
-      let scope = page.include_tasks ? "仅分享本次预览的消息和任务进展，不含聊天附件。" : "仅分享本次预览的消息，不含聊天附件和后续消息。";
+      let scope = (page.include_tasks ? "消息和任务进展" : "消息") + "以本次预览为准，不含聊天附件和后续消息。";
       if (live) {
         scope = "之后你和成员发送的消息也会分享，直到到期或停止。聊天附件不分享。";
         if (page.include_tasks) scope += "现有任务的负责人、依赖、状态和交付进展也会更新。新增任务和文字修改不会分享。";
@@ -212,8 +217,8 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       find(".reader-scope").textContent = scope;
     } else {
       title.textContent = title.title = page.title;
-      lines.push((live ? "持续更新" : "截至 " + formatDate(page.as_of)) + " · " + count);
-      if (page.expires_at) lines.push(`${formatDate(page.expires_at)} 到期`);
+      lines.push(count, live ? "持续更新" : "截至 " + formatLocalMinute(page.as_of));
+      if (page.expires_at) lines.push(`${formatLocalMinute(page.expires_at)} 到期`);
     }
     for (const line of lines) {
       const part = document.createElement("span");
@@ -373,7 +378,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
         // A partial batch is a valid resume point, never acknowledge unseen rows.
         snapshot.through = last;
         tail.newer = false;
-        range.firstChild.textContent = `持续更新 · 共 ${last} 条消息`;
+        range.firstChild.textContent = `共 ${last} 条消息`;
         if (followTail) timeline.scrollTop = timeline.scrollHeight;
         jump.hidden = followTail;
       }

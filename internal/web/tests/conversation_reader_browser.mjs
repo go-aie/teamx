@@ -108,8 +108,20 @@ async function check(width, height, preview) {
   assert.match(await row(19).innerText(), /引用内容未分享.*图片未分享.*文件未分享/s);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".timeline").scrollWidth <= innerWidth), true);
   assert.equal(await page.evaluate(() => window.entered), 0);
-  assert.equal(await button("进入我的空间").count(), preview ? 0 : 1);
-  if (!preview) await activate(button("进入我的空间"));
+  const enterSpace = button("进入我的空间");
+  assert.equal(await enterSpace.count(), preview ? 0 : 1);
+  if (!preview) {
+    assert.equal(await enterSpace.innerText(), "我的空间");
+    assert.ok(await enterSpace.locator("svg").isVisible());
+    if (touch) {
+      const title = await page.getByRole("heading",{name:"架构讨论"}).boundingBox();
+      assert.ok(Math.abs(title.x + title.width/2 - width/2) < 1);
+      const action = await enterSpace.boundingBox();
+      assert.ok(title.x + title.width <= action.x && action.x + action.width <= width);
+      assert.equal((await page.locator(".room-header").boundingBox()).height,44);
+    }
+    await activate(enterSpace);
+  }
   assert.equal(await page.evaluate(() => window.entered), preview ? 0 : 1);
   await page.emulateMedia({colorScheme:"dark"});
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");

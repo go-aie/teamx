@@ -52,7 +52,10 @@ const downloadPath = "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4";
 
 // Shared geometry for navigation and file downloads.
 export function createNavigationIcon(document, direction = "right") {
-  const paths = {download:downloadPath, left:"m16 4-8 8 8 8", right:"m9 6 6 6-6 6", down:"m6 9 6 6 6-6", close:"m6 6 12 12M6 18 18 6"};
+  const paths = {
+    download:downloadPath, left:"m16 4-8 8 8 8", right:"m9 6 6 6-6 6", down:"m6 9 6 6 6-6", close:"m6 6 12 12M6 18 18 6",
+    home:"M3.5 10a2 2 0 0 1 .7-1.5l6.5-5.4a2 2 0 0 1 2.6 0l6.5 5.4a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H15v-7a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v7H5.5a2 2 0 0 1-2-2Z"
+  };
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({viewBox:"0 0 24 24", class:"navigation-icon", "aria-hidden":"true", focusable:"false"})) svg.setAttribute(key, value);
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -91,6 +94,10 @@ export function createPathIcon(document, d) {
   svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", d); svg.append(path); return svg;
+}
+
+export function expandIconPath(expanded) {
+  return expanded ? "M20 10h-6V4m0 6 6-6M4 14h6v6m0-6-6 6" : "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6";
 }
 
 export function createPlusIcon(document) {

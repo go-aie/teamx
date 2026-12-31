@@ -1,8 +1,9 @@
+import { compactViewport } from "../client.mjs";
 import { createTaskPanel, createTaskViewPreference, renderTaskDetail, renderTaskSummary } from "./task-panel.mjs";
 import { stageLabels } from "./collaboration-presentation.mjs";
-import { createNavigationIcon, createPathIcon } from "../icons.mjs";
+import { createNavigationIcon, createPathIcon, expandIconPath } from "../icons.mjs";
 import { renderMessageBody } from "../markdown.mjs";
-import { createDateFormatter } from "../time.mjs";
+import { formatLocalMinute } from "../time.mjs";
 
 const filters = {
   initial:"all",
@@ -98,23 +99,24 @@ export function retainDiscussion(timeline, change) {
 // request cycle and must destroy this instance when the grant changes.
 export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigationChanged}) {
   const document = host.ownerDocument, window = document.defaultView;
-  const formatDate = createDateFormatter();
   const trigger = document.createElement("button"), drawer = document.createElement("dialog");
   trigger.type = "button";
   trigger.className = "text-button button-compact shared-tasks-trigger";
   trigger.textContent = "任务与进展";
   trigger.setAttribute("aria-expanded", "false");
-  drawer.className = "shared-tasks collaboration-page";
+  drawer.className = "shared-tasks";
   drawer.setAttribute("aria-label", "任务与进展");
   drawer.innerHTML = `
     <header>
-      <h2>任务与进展</h2>
-      <button type="button" class="text-button shared-back" hidden></button>
-      <button type="button" class="icon-button" aria-label="展开侧栏" aria-expanded="false"></button>
-      <button type="button" class="icon-button" aria-label="关闭任务面板"></button>
+      <div class="auxiliary-header">
+        <button type="button" class="icon-button back-button shared-back" hidden></button>
+        <h2>任务与进展</h2>
+        <button type="button" class="icon-button" aria-label="展开侧栏" aria-expanded="false"></button>
+        <button type="button" class="icon-button" aria-label="关闭任务面板"></button>
+      </div>
+      <div class="panel-toolbar shared-observation quiet" role="status"></div>
     </header>
-    <div class="shared-observation quiet" role="status"></div>
-    <section class="shared-overview" hidden>
+    <section class="shared-overview collaboration-page" hidden>
       <p class="shared-summary"></p>
       <nav aria-label="任务视图与筛选">
         <div role="radiogroup" aria-label="任务视图" class="collaboration-view-switch">
@@ -125,7 +127,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
       </nav>
       <div class="shared-list"></div><div class="shared-graph" hidden></div>
     </section>
-    <section class="shared-detail" hidden>
+    <section class="shared-detail collaboration-page" hidden>
       <h3></h3><div class="shared-stage"></div><p class="quiet"></p><p></p>
       <div class="shared-relations"></div>
       <section class="shared-delivery"><h4>交付进展</h4><p></p></section>
@@ -150,18 +152,18 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   toolbar.append(trigger);
   host.classList.add("shared-tasks-host");
   host.append(drawer);
+  back.append(createNavigationIcon(document, "left"));
   close.append(createNavigationIcon(document, "close"));
   function setExpanded(expanded) {
     drawer.classList.toggle("expanded", expanded);
     expand.setAttribute("aria-expanded", String(expanded));
     expand.setAttribute("aria-label", expanded ? "收起侧栏" : "展开侧栏");
-    expand.replaceChildren(createPathIcon(document, expanded ?
-      "M20 10h-6V4m0 6 6-6M4 14h6v6m0-6-6 6" : "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"));
+    expand.replaceChildren(createPathIcon(document, expandIconPath(expanded)));
   }
   setExpanded(false);
 
   function show() {
-    const narrow = host.clientWidth < 840;
+    const narrow = host.clientWidth < 840 || compactViewport(window);
     if (drawer.open && drawer.matches(":modal") === narrow) return;
     retainDiscussion(timeline, () => {
       if (drawer.open) drawer.close();
@@ -239,8 +241,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   function renderDetail(number) {
     const {task, p, dependencies, successors, delivery} = view.byNumber.get(number);
     const scroll = detail.scrollTop, focus = relations.contains(document.activeElement) && document.activeElement.id;
-    back.textContent = path.length > 1 ? "返回任务 #" + path.at(-2).number : panel.backLabel;
-    back.prepend(createNavigationIcon(document, "left"));
+    back.setAttribute("aria-label", path.length > 1 ? "返回任务 #" + path.at(-2).number : panel.backLabel);
     renderTaskDetail(document, slots, {
       task:{...task, title:"#"+number+" "+task.title}, p, worker:p.description.worker?.name,
       markdown, prerequisites:[], prefix:"shared-task"
@@ -274,7 +275,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
   function render() {
     if (!drawer.open || !view) return;
     const current = path.at(-1);
-    overview.hidden = find("h2").hidden = !!current;
+    overview.hidden = !!current;
     detail.hidden = back.hidden = !current;
     if (current) renderDetail(current.number);
     else renderOverview();
@@ -285,7 +286,7 @@ export function mountSharedTasks(host, {toolbar, timeline, onOpenChange, navigat
     if (path.some(item => !view.byNumber.has(item.number))) path.length = 0;
     const at = snapshot.observed_at;
     observation.textContent = [snapshot.stale && at ? "进展可能已过期" : "", snapshot.unclassified && at ? "部分任务进展暂不可用" : "",
-      at ? "最近观察 " + formatDate(at) : "进展暂不可用"].filter(Boolean).join(" · ");
+      at ? "最近观察 " + formatLocalMinute(at) : "进展暂不可用"].filter(Boolean).join(" · ");
     observation.classList.toggle("warning", !!(!at || snapshot.stale || snapshot.unclassified));
     render();
   }
