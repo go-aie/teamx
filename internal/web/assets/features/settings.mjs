@@ -3,6 +3,7 @@ import { createModels } from "./models.mjs";
 import { createAccessSettings } from "./access-settings.mjs";
 import { createComputerSettings } from "./computer-settings.mjs";
 import { compactViewport } from "../client.mjs";
+import { spaceCapabilities } from "../space-context.mjs";
 import { createSystemTime, createTimeInput } from "../time.mjs";
 import { captureReturnView } from "../view-return.mjs";
 
@@ -16,7 +17,12 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   const computer = createComputerSettings({env, runtime, onLocalChange:models.refreshComputer});
   const workers = createWorkerSettings({env,runtime,formatDate});
   const settingsTabs = ["general", "models", "platforms", "workers", "computer", "security"];
-  const availableSettingsTabs = () => (state.managed ? settingsTabs : ["general", "computer", "security"]).filter(tab=>!state.deploymentManaged || tab!=="computer" && (tab!=="security" || state.localAccount));
+  const availableSettingsTabs = () => settingsTabs.filter(tab => {
+    if (tab === "general") return true;
+    if (tab === "computer") return !state.deploymentManaged && spaceCapabilities().computer !== false;
+    if (tab === "security") return !state.deploymentManaged || state.localAccount;
+    return state.managed;
+  });
   const systemTime = createSystemTime();
 
   const timeInputs = new Map(["onboarding-backfill-start", "policy-expires"].map(id => [id, createTimeInput(systemTime)]));
@@ -110,23 +116,25 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
   }
 
   function renderSettingsNavigation() {
-    if (!availableSettingsTabs().includes(settingsTab)) settingsTab = "general";
+    const available = availableSettingsTabs();
+    if (!available.includes(settingsTab)) settingsTab = "general";
+    const compact = compactViewport(window);
+    // Standalone rooms have no profile page to switch settings categories.
+    const singlePage = compact && state.managed;
+    $("settings-navigation").hidden = singlePage;
+    $("settings-navigation").setAttribute("aria-orientation", compact ? "horizontal" : "vertical");
+    $("settings-title").textContent = singlePage ? $(`settings-tab-${settingsTab}`).textContent : "设置";
+    $("close-settings").setAttribute("aria-label", compact ? "返回" : "关闭设置");
+    for (const panel of $("settings-panels").children) panel.setAttribute("role", singlePage ? "region" : "tabpanel");
     $("general-settings").hidden = settingsTab !== "general";
     $("model-settings").hidden = settingsTab !== "models";
     $("platform-settings").hidden = settingsTab !== "platforms";
     $("access-settings").hidden = settingsTab !== "security";
     $("workers-settings").hidden = settingsTab !== "workers";
-    $("profile-workers").hidden = $("settings-tab-workers").hidden = !state.managed;
     $("computer-settings").hidden = settingsTab !== "computer";
-    $("settings-tab-models").hidden = !state.managed;
-    $("settings-tab-platforms").hidden = !state.managed;
-    $("settings-tab-security").hidden = !availableSettingsTabs().includes("security");
-    $("settings-tab-computer").hidden = !!state.deploymentManaged;
-    $("settings-navigation").setAttribute("aria-orientation", compactViewport(window) ? "horizontal" : "vertical");
-    const closeLabel = compactViewport(window) ? "返回" : "关闭设置";
-    $("close-settings").setAttribute("aria-label", closeLabel);
     for (const tab of settingsTabs) {
       const button = $(`settings-tab-${tab}`), selected = settingsTab === tab;
+      $(`profile-${tab}`).hidden = button.hidden = !available.includes(tab);
       button.setAttribute("aria-selected", String(selected)); button.setAttribute("tabindex", selected ? "0" : "-1");
       button.disabled = settingsNavigationBusy();
     }
@@ -188,7 +196,11 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     workers.clear();
     if (settingsTab === "workers") void workers.load(undefined,addDevice);
     if (settingsTab === "computer") void computer.load();
-    timezonePicker.open = false; renderTimeZone(); $("settings-dialog").showModal(); if (settingsTab === "models") void models.load(); runtime.navigationChanged(); if(state.managed) {await connectionsUI.loadPlatforms();await onboardingUI.restoreOnboarding();}
+    timezonePicker.open = false; renderTimeZone(); $("settings-dialog").showModal();
+    if ($("settings-navigation").hidden) $("settings-panels").scrollTop = 0;
+    if (settingsTab === "models") void models.load();
+    runtime.navigationChanged();
+    if (state.managed) { await connectionsUI.loadPlatforms(); await onboardingUI.restoreOnboarding(); }
   }
 
   async function closeSettings() {
@@ -238,7 +250,7 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     access.mount();
     $("worker-access").addEventListener("click", () => {
       selectSettingsTab("security");
-      if (settingsTab === "security") $("settings-tab-security").focus();
+      if (settingsTab === "security") $($("settings-navigation").hidden ? "close-settings" : "settings-tab-security").focus();
     });
     $("storage-copy").addEventListener("click", async () => {
       notice("storage-feedback", "");
@@ -254,8 +266,18 @@ export function createSettings({ env, runtime, connectionsUI, conversationUI, ro
     try { browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* Detection is optional. */ }
 
     for (const tab of settingsTabs) {
-      $(`settings-tab-${tab}`).addEventListener("click", () => selectSettingsTab(tab));
-      $(`settings-tab-${tab}`).addEventListener("keydown", event => {
+      const button = $(`settings-tab-${tab}`);
+      const profile = document.createElement("button");
+      profile.type = "button";
+      profile.id = `profile-${tab}`;
+      profile.setAttribute("aria-haspopup", "dialog");
+      profile.setAttribute("aria-controls", "settings-dialog");
+      profile.append(button.querySelector("svg").cloneNode(true), button.querySelector("span").cloneNode(true));
+      profile.addEventListener("click", () => openSettings(tab, profile));
+      $("mobile-profile-links").append(profile);
+
+      button.addEventListener("click", () => selectSettingsTab(tab));
+      button.addEventListener("keydown", event => {
         if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || settingsNavigationBusy()) return;
         event.preventDefault();
         const tabs = availableSettingsTabs();

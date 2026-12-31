@@ -77,6 +77,18 @@ try {
     const mobile=width<500 || height<500;
     const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
     const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>errors.push(e.message));
+    async function checkModelEditor() {
+      check(`${name}: settings and sidebar add icons share dimensions and stroke`,await page.evaluate(()=>{
+        const sidebar=getComputedStyle(document.querySelector("#new-room svg"));
+        const settings=getComputedStyle(document.querySelector("#model-new svg"));
+        return sidebar.width===settings.width && sidebar.height===settings.height && sidebar.strokeWidth===settings.strokeWidth;
+      }));
+      await page.locator("#model-list .model-row-main").click();
+      await page.locator("#catalog-replace-key").check();await page.locator("#catalog-api-key").fill("do-not-save-this-key");await page.keyboard.press("Escape");
+      await page.waitForFunction(()=>document.querySelector("#model-edit-form").hidden);
+      check(`${name}: Escape returns model editor and clears key`,await page.locator("#catalog-api-key").inputValue()==="" && await page.locator("#settings-dialog").evaluate(el=>el.open));
+      await page.locator("#close-settings").click();
+    }
     await page.goto(origin);await page.locator("#message-32").waitFor();
     check(`${name}: only desktop shows the global unread count at the top`,await page.locator("#conversation-unread-total").isVisible()===!mobile && await page.locator("#conversation-unread-total").textContent()==="99+");
     check(`${name}: default entry reflects its navigation role`,await page.locator("#conversation-filter-label").textContent()===(mobile ? "全部" : "消息"));
@@ -153,12 +165,29 @@ try {
       await page.screenshot({path:path.join(out,`${name}-profile.png`),animations:"disabled"});
       if(name==="phone") {
         await page.setViewportSize({width:1440,height:900});
+        await page.locator("#user-menu-toggle").waitFor();
         check("rotation to desktop restores sidebar controls",await page.locator("#user-menu-toggle").isVisible() && await page.locator("#conversation-filter").evaluate(el=>el.parentElement.id==="conversation-filter-container"));
         check("rotation to desktop restores the messages label and global count",await page.locator("#conversation-filter-label").textContent()==="消息" && await page.locator("#conversation-unread-total").isVisible());
         await page.setViewportSize({width,height});
+        await page.locator("#mobile-profile").waitFor();
         check("rotation back to phone retains the profile page",await page.locator("#mobile-profile").isVisible() && !await page.locator("#room-brand").isVisible());
         check("rotation back to phone restores the filter label without a top badge",await page.locator("#conversation-filter-label").textContent()==="全部" && !await page.locator("#conversation-unread-total").isVisible());
       }
+      check(`${name}: profile uses the desktop labels and icons`,await page.evaluate(()=>{
+        const links=[...document.querySelectorAll("#mobile-profile-links button:not([hidden])")];
+        const tabs=document.querySelectorAll("#settings-navigation button:not([hidden])");
+        return links.length===tabs.length && links.every((link,index)=>{
+          const icon=link.querySelector("svg");
+          return link.textContent===tabs[index].textContent && icon.getBoundingClientRect().width>0 && icon.isEqualNode(tabs[index].querySelector("svg"));
+        });
+      }));
+      await page.locator("#profile-general").click();
+      check(`${name}: general settings have one title and no tabs`,await page.locator("#settings-title").innerText()==="通用" &&
+        !await page.locator("#settings-navigation").isVisible() && !await page.locator("#general-title").isVisible() && await page.locator("#theme-preference").isVisible());
+      await page.screenshot({path:path.join(out,`${name}-general.png`),animations:"disabled"});
+      await page.locator("#close-settings").click();
+      await page.locator("#profile-models").click();
+      await checkModelEditor();
       await page.locator("#profile-platforms").click();await page.locator("#settings-dialog").waitFor();
       await page.locator("#settings-dialog").evaluate(async el=>Promise.all(el.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
       check(`${name}: profile opens the requested settings category`,await page.locator("#settings-tab-platforms").getAttribute("aria-selected")==="true");
@@ -216,17 +245,11 @@ try {
     check(`${name}: browser Back returns connection editor to settings list`,await page.locator("#settings-dialog").evaluate(el=>el.open));
     await page.evaluate(()=>history.back());await page.waitForFunction(()=>!document.querySelector("#settings-dialog").open);
     check(`${name}: settings returns to notification source`,await page.locator("#notification-detail").evaluate(el=>el.open));
-    await page.locator("#gitlab-manage-platforms").click();await page.locator("#settings-tab-models").click();
-    check(`${name}: settings and sidebar add icons share dimensions and stroke`,await page.evaluate(()=>{
-      const sidebar=getComputedStyle(document.querySelector("#new-room svg"));
-      const settings=getComputedStyle(document.querySelector("#model-new svg"));
-      return sidebar.width===settings.width && sidebar.height===settings.height && sidebar.strokeWidth===settings.strokeWidth;
-    }));
-    await page.locator("#model-list .model-row-main").click();
-    await page.locator("#catalog-replace-key").check();await page.locator("#catalog-api-key").fill("do-not-save-this-key");await page.keyboard.press("Escape");
-    await page.waitForFunction(()=>document.querySelector("#model-edit-form").hidden);
-    check(`${name}: Escape returns model editor and clears key`,await page.locator("#catalog-api-key").inputValue()==="" && await page.locator("#settings-dialog").evaluate(el=>el.open));
-    await page.locator("#close-settings").click();await page.locator("#close-notification").click();
+    if(!mobile) {
+      await page.locator("#gitlab-manage-platforms").click();await page.locator("#settings-tab-models").click();
+      await checkModelEditor();
+    }
+    await page.locator("#close-notification").click();
     await page.locator("#close-activity").click();
     await page.waitForFunction(()=>document.querySelector("#member-rail").inert);
     await page.screenshot({path:path.join(out,`${name}-conversation.png`),animations:"disabled"});

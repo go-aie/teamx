@@ -67,11 +67,13 @@ test("phone conversation identity survives direct changes and skips deleted prev
   await ui.back(); assert.equal(ui.el("room-nav").inert,false); assert.equal(ui.history.index,0);
 });
 
-test("phone page buttons and profile tabs leave no repeated returns or forward form replay", async () => {
+test("phone profile settings leave no repeated returns or forward form replay", async () => {
   const ui = await phone(); await ui.select("Review");
   await ui.el("mobile-back-to-rooms").emit("click"); await settle();
   await ui.el("mobile-tab-profile").emit("click"); await ui.el("profile-general").emit("click"); await settle();
-  await ui.el("settings-tab-platforms").emit("click"); await ui.el("settings-tab-general").emit("click"); await settle();
+  await ui.back();
+  assert.equal(ui.el("mobile-profile").hidden,false);
+  await ui.el("profile-platforms").emit("click"); await settle();
   await ui.el("close-settings").emit("click"); await settle();
   assert.equal(ui.el("mobile-profile").hidden,false);
   await ui.back(); assert.equal(ui.el("room-nav").inert,false); assert.equal(ui.history.index,0);

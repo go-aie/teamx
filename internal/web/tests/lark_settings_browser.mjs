@@ -47,7 +47,8 @@ try{
     await page.waitForFunction(()=>document.getElementById("connection").textContent==="服务已连接");
     if(!await page.locator(".member-summary").count())await page.locator(".room-choice").first().click();
     assert.equal(await page.locator("#connection-profile-row").count(),Number(selected));assert.equal(await page.locator("#notification-panel-messages").count(),Number(selected));
-    await page.evaluate(()=>document.getElementById("open-settings").click());await page.locator("#settings-tab-platforms").click();
+    await page.evaluate(()=>document.getElementById(innerWidth<=640 ? "profile-platforms" : "open-settings").click());
+    if(width>640)await page.locator("#settings-tab-platforms").click();
     if(selected){
       await page.locator('#platforms-list [data-platform-id="lark-connection"]').click();
       await page.waitForFunction(()=>document.getElementById("connection-account").textContent==="测试用户");

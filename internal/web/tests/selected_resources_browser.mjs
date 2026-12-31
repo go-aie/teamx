@@ -71,7 +71,8 @@ try{
       // Platform DOM is not created at all when its module is absent.
       if(!selected.includes(provider))assert.equal(await page.locator(`#${node}`).count(),0);
     }
-    await page.evaluate(()=>document.getElementById("open-settings").click());await page.locator("#settings-tab-platforms").click();
+    await page.evaluate(()=>document.getElementById(innerWidth<=640 ? "profile-platforms" : "open-settings").click());
+    if(width>640)await page.locator("#settings-tab-platforms").click();
     assert.equal(await page.locator(".gmail-settings").count(),Number(selected.includes("gmail")));
     // Use the same declared metadata as the real startup snapshot; the message
     // contribution must still be absent when the Gmail module is excluded.

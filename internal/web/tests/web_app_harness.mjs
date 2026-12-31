@@ -219,7 +219,9 @@ export async function launch(api, saved = new Map(), environment = {}) {
       const row = elements.get("room-list").children.find(row => row.children[0].children[0].textContent === name);
       assert.ok(row, `room ${name} is listed`); await (row.children[1] || row.children[0]).emit("click"); await settle();
       if (elements.get("delete-dialog").open && elements.get("delete-dialog").dataset.phase === "confirm") {
-        const accepted = api.confirm ? api.confirm(elements.get("delete-title").textContent + "\n" + elements.get("delete-message").textContent) : true;
+        const prompt = ["delete-title", "delete-message", "delete-warning", "delete-hint"]
+          .map(id => elements.get(id)).filter(el => !el.hidden).map(el => el.textContent).join("\n");
+        const accepted = api.confirm ? api.confirm(prompt) : true;
         await elements.get(accepted ? "delete-submit" : "delete-dismiss").emit("click"); await settle();
       }
     },

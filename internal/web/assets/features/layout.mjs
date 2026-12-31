@@ -178,9 +178,7 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
       if (mobileTab === tab) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
-    for (const tab of ["general", "models", "platforms", "workers", "security"]) {
-      $(`profile-${tab}`).disabled = !state.catalogConnected;
-    }
+    for (const button of $("mobile-profile-links").children) button.disabled = !state.catalogConnected;
     $("room-brand").inert = !roomsOpen && !compactViewport(window);
     $("room-brand").setAttribute("aria-hidden", String(!roomsOpen && !compactViewport(window)));
     for (const [side, id] of [["rooms", "room-nav"], ["members", "member-sidebar"]]) {
@@ -373,10 +371,6 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
     $("mobile-back-to-rooms").addEventListener("click", showMobileRooms);
     $("mobile-tab-messages").addEventListener("click", showMobileRooms);
     $("mobile-tab-profile").addEventListener("click", showMobileProfile);
-    for (const tab of ["general", "models", "platforms", "workers", "security"]) {
-      const button = $(`profile-${tab}`);
-      button.addEventListener("click", () => settingsUI.openSettings(tab, button));
-    }
     window.visualViewport?.addEventListener("resize", updateViewport);
     window.visualViewport?.addEventListener("scroll", updateViewport);
     window.addEventListener("resize", () => {

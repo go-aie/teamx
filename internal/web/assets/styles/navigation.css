@@ -205,7 +205,9 @@
 .delete-details { margin-top:12px; color:var(--muted); font-size:var(--font-small); line-height:1.6; }
 .delete-details summary { cursor:pointer; }
 .delete-details p { margin:8px 0 0; overflow-wrap:anywhere; }
-.confirmation-body > .delete-background-hint { margin-top:12px; color:var(--muted); font-size:var(--font-small); line-height:1.6; }
+#delete-status { text-wrap:balance; }
+#delete-warning { font-weight:var(--weight-strong); white-space:nowrap; }
+#delete-hint { margin-top:12px; color:var(--muted); font-size:var(--font-small); line-height:1.6; text-wrap:balance; }
 .create-dialog {
   width:min(480px,calc(100vw - 32px));
 }

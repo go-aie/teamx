@@ -51,8 +51,9 @@ try {
       assert.equal(await page.locator("#connection-scion-row").count(),Number(selected));
       assert.equal(await page.locator("#notification-panel-workitems").count(),Number(selected));
       // Open navigation through production events, including the small viewport menu.
-      await page.evaluate(()=>document.getElementById("open-settings").click());
-      await page.locator("#settings-tab-platforms").click();await page.locator("#connection-new").click();
+      await page.evaluate(()=>document.getElementById(innerWidth<=640 ? "profile-platforms" : "open-settings").click());
+      if(width>640)await page.locator("#settings-tab-platforms").click();
+      await page.locator("#connection-new").click();
       const options=await page.locator("#connection-provider option").evaluateAll(nodes=>nodes.map(n=>n.value));
       assert.equal(options.includes("scion"),selected);
       if(selected) {

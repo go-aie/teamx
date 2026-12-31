@@ -647,7 +647,7 @@ export async function createApp(overrides = {}) {
   };
 
   install(calendarUI,createCalendar({env,runtime,roomsUI,conversationUI,settingsUI,dateTimeUI,layoutUI}));
-  install(userMenuUI, createUserMenu({ env, runtime, conversationUI, roomsUI, membersUI }));
+  install(userMenuUI, createUserMenu({ env, runtime, conversationUI, roomsUI, membersUI, settingsUI }));
   install(settingsUI, createSettings({
     env, runtime, connectionsUI, conversationUI, roomsUI, workspaceUI, policyUI, notificationsUI, onboardingUI, membersUI, dateTimeUI
   }));

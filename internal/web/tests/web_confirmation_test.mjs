@@ -14,7 +14,8 @@ test("confirmation cancels without a write, defaults focus to cancel and preserv
   let click=remove().emit("click");await settle();
   assert.equal(ui.el("delete-dialog").open,true);
   assert.equal(ui.document.activeElement,ui.el("delete-dismiss"));
-  assert.match(ui.el("delete-message").textContent,/工作区文件.*无法撤销/);
+  assert.match(ui.el("delete-message").textContent,/专属工作区文件/);
+  assert.match(ui.el("delete-warning").textContent,/无法撤销/);
   assert.equal(deleted,false);
   await ui.el("delete-dismiss").emit("click");await click;
   assert.equal(deleted,false);
@@ -43,6 +44,8 @@ test("confirming after service replacement cannot delete or restart a stale conv
   const api=fixture(),ui=await launch(api,new Map(),{confirmAction:null});
   let click=ui.el("room-list").children[0].children[1].emit("click");await settle();
   api.epoch="replacement";await ui.refresh();
+  assert.equal(ui.el("delete-warning").hidden,true);
+  assert.equal(ui.el("delete-hint").hidden,true);
   assert.equal(ui.el("delete-submit").disabled,true);
   await ui.el("delete-submit").emit("click");await click;
   assert.equal(api.calls.some(c=>c.path==="/v1/rooms/delete"),false);

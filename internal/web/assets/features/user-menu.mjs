@@ -3,7 +3,7 @@ import { createSettingsIcon } from "../icons.mjs";
 import { renderAvatar } from "../avatars.mjs";
 
 // A browser-local display name never changes the authenticated operator.
-export function createUserMenu({ env, runtime, conversationUI, roomsUI, membersUI }) {
+export function createUserMenu({ env, runtime, conversationUI, roomsUI, membersUI, settingsUI }) {
   const { document, window, request, fetch } = env;
   const { $, state } = runtime;
   let storage;
@@ -63,7 +63,7 @@ export function createUserMenu({ env, runtime, conversationUI, roomsUI, membersU
       state.localAccount = session?.local_account || "";
       $("user-name-account-hint").hidden = !state.localAccount;
       runtime.conversationToolsChanged();
-      $("profile-security").hidden = state.deploymentManaged && !state.localAccount;
+      settingsUI.renderSettingsNavigation();
       const enabled = response.ok && session?.login_enabled !== false;
       $("access-logout").hidden = !enabled;
       $("profile-logout").hidden = !enabled;

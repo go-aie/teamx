@@ -28,10 +28,14 @@ test("phone roots preserve the selected conversation, filters, scroll and drafts
   assert.equal(ui.el("conversation").inert,true);
   assert.equal(ui.el("mobile-tab-profile").getAttribute("aria-current"),"page");
   ui.el("mobile-profile").scrollTop=44;
-  for(const tab of ["general","models","platforms","security"]) {
+  for(const tab of ["general","models","platforms","workers","computer","security"]) {
+    assert.equal(ui.el(`profile-${tab}`).hidden,false);
     await ui.el(`profile-${tab}`).emit("click");await settle();
     assert.equal(ui.el("settings-dialog").open,true);
+    assert.equal(ui.el("settings-navigation").hidden,true);
     assert.equal(ui.el(`settings-tab-${tab}`).getAttribute("aria-selected"),"true");
+    assert.equal(ui.el("settings-panels").scrollTop,0);
+    ui.el("settings-panels").scrollTop=100;
     await ui.el("close-settings").emit("click");await settle();
     assert.equal(ui.el("mobile-profile").hidden,false);
     assert.equal(ui.el("settings-dialog").open,false,`${tab} returns to profile`);
@@ -47,6 +51,16 @@ test("phone roots preserve the selected conversation, filters, scroll and drafts
   assert.equal(ui.el("message-input").value,"返回后继续编辑");
   assert.equal(ui.el("timeline").scrollTop,37);
   assert.equal(api.calls.some(call=>/\/send$|\/save$|\/configure$/.test(call.path)),false);
+});
+
+test("profile and settings expose the same categories when the deployment manages access", async () => {
+  for (const local_account of ["", "tester"]) {
+    const ui=await launch(fixture(),new Map(),{fetch:async()=>({ok:true,json:async()=>({deployment_managed:true,local_account})})});
+    for (const prefix of ["profile-", "settings-tab-"]) {
+      assert.equal(ui.el(prefix+"computer").hidden,true);
+      assert.equal(ui.el(prefix+"security").hidden,!local_account);
+    }
+  }
 });
 
 test("profile uses the current display name and the existing authenticated sign-out flow", async () => {

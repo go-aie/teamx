@@ -65,13 +65,7 @@
       <section id="mobile-profile" class="mobile-profile" aria-labelledby="mobile-profile-title" tabindex="-1" hidden>
         <h1 id="mobile-profile-title" class="sr-only">我</h1>
         <div class="mobile-profile-identity"><span id="mobile-profile-avatar" class="user-avatar" aria-hidden="true"></span><strong id="mobile-profile-name">用户</strong></div>
-        <nav class="mobile-profile-links" aria-label="个人与设置">
-          <button id="profile-general" type="button" aria-haspopup="dialog" aria-controls="settings-dialog"><span>通用设置</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="profile-models" type="button" aria-haspopup="dialog" aria-controls="settings-dialog"><span>模型</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="profile-platforms" type="button" aria-haspopup="dialog" aria-controls="settings-dialog"><span>平台连接</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="profile-workers" type="button" aria-haspopup="dialog" aria-controls="settings-dialog"><span>协作</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="profile-security" type="button" aria-haspopup="dialog" aria-controls="settings-dialog"><span>安全</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-        </nav>
+        <nav id="mobile-profile-links" class="mobile-profile-links" aria-label="个人与设置"></nav>
         <button id="profile-logout" class="mobile-profile-logout" type="button" hidden>退出登录</button>
         <p id="profile-feedback" class="form-error" role="status" aria-live="polite" hidden></p>
       </section>
@@ -803,11 +797,11 @@
       </dialog>
     </aside>
   </main>
-  <dialog id="delete-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="delete-title" aria-describedby="delete-message">
+  <dialog id="delete-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="delete-title" aria-describedby="delete-status delete-hint">
     <header class="dialog-header"><h2 id="delete-title">删除会话</h2></header>
     <div class="confirmation-body">
-      <p id="delete-message" role="status" aria-live="polite"></p>
-      <p id="delete-background-hint" class="delete-background-hint" hidden>转到后台后仍会继续删除，可从会话列表查看进度。</p>
+      <p id="delete-status" role="status" aria-live="polite"><span id="delete-message"></span><strong id="delete-warning"></strong></p>
+      <p id="delete-hint" hidden></p>
       <details id="delete-details" class="delete-details" hidden><summary>查看详情</summary><p id="delete-error-detail"></p></details>
       <div class="form-actions"><button id="delete-dismiss" class="secondary-button" type="button" autofocus>取消</button><button id="delete-submit" class="primary danger-button" type="button">永久删除</button></div>
     </div>

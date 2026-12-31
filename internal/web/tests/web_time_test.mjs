@@ -333,9 +333,14 @@ test("settings navigation blocks changes during a save and adapts to narrow or s
   assert.equal(ui.el("settings-tab-platforms").disabled,true);await ui.el("settings-tab-platforms").emit("click");
   assert.equal(ui.el("general-settings").hidden,false);finish();await pending;
   assert.equal(ui.el("settings-tab-platforms").disabled,false);await ui.el("settings-tab-platforms").emit("click");
-  ui.window.innerWidth=390;await ui.window.emit("resize");assert.equal(ui.el("settings-navigation").attributes["aria-orientation"],"horizontal");
+  ui.window.innerWidth=390;await ui.window.emit("resize");assert.equal(ui.el("settings-navigation").hidden,true);
   assert.equal(ui.el("platform-settings").hidden,false);
+  ui.window.innerWidth=1440;await ui.window.emit("resize");
+  assert.equal(ui.el("settings-navigation").hidden,false);assert.equal(ui.el("platform-settings").hidden,false);
   const single=await launch(fixture(false));await single.el("open-general-settings").emit("click");
+  single.window.innerWidth=390;await single.window.emit("resize");
+  assert.equal(single.el("settings-navigation").hidden,false);
+  assert.equal(single.el("settings-navigation").attributes["aria-orientation"],"horizontal");
   assert.equal(single.el("settings-tab-workers").hidden,true);
   assert.equal(single.el("settings-tab-platforms").hidden,true);assert.equal(single.el("general-settings").hidden,false);
   await single.el("settings-tab-general").emit("keydown",{key:"End"});

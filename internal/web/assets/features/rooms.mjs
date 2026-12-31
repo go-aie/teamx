@@ -960,6 +960,16 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     (row?.children[0] || $("room-nav")).focus({preventScroll:true});
   }
 
+  function deletionConfirmation(room) {
+    const action = room.collaboration ? "将先结束协作、结清责任，再永久删除" : "将永久删除";
+    const context = room.is_direct ? "助理上下文" : "各成员的当前及历史上下文";
+    const message = `${action}全部聊天记录、${context}和专属工作区文件。`;
+    const hint = room.collaboration ? "远端任务和外部目录不会被删除。系统仅保留必要的删除记录。"
+      : room.is_direct ? "其他房间中的成员设置和聊天记录不受影响。"
+      : "其他房间和你指定的已有目录不受影响。";
+    return { message, hint };
+  }
+
   function renderDeletion() {
     const op = state.management;
     if (!deletion && op?.kind === "delete" && !op.background && op.operator === state.operator) {
@@ -975,17 +985,19 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     const error = deletion.error || room?.error || "";
     const failed = deletion.rejected || room?.status === "deleting" && !!room.error || !!room?.deletion;
     const ending = !!room?.collaboration && room.status === "ready" && !room?.deletion?.end_done;
+    const confirmation = confirm && !stale ? deletionConfirmation(room) : null;
     $("delete-dialog").dataset.phase = confirm ? "confirm" : pending ? "running" : failed ? "failed" : "unknown";
-    $("delete-title").textContent = `${pending && ending ? "正在结束协作" : pending ? "正在删除" : "删除"}${conversationType(deletion.room)}「${deletion.room.name}」${confirm ? "？" : ""}`;
+    const type = confirm && deletion.room.collaboration ? "协作房间" : conversationType(deletion.room);
+    $("delete-title").textContent = `${pending && ending ? "正在结束协作" : pending ? "正在删除" : "删除"}${type}「${deletion.room.name}」${confirm ? "？" : ""}`;
     $("delete-message").textContent = stale ? "会话或服务状态已变化，请关闭弹窗后重新选择会话。"
-      : confirm ? (room?.collaboration ? "将先结束协作、结清责任，再删除消息、所有 Agent 私有会话（含历史会话）、诊断和房间工作区。保留最小删除凭据；远端任务和外部目录不随之删除。此操作无法撤销。" : "将停止该会话并删除消息、所有 Agent 私有会话（含历史会话）、诊断和工作区文件。此操作无法撤销。")
+      : confirmation ? confirmation.message
       : pending && ending ? "正在结束协作、结清执行并释放责任，完成后继续删除数据…"
       : pending ? (room?.deletion_phase === "removing" ? "正在删除房间数据…" : "正在停止 Agent、等待会话结束并删除数据…")
       : room?.deletion?.end_done ? "协作已结束，删除尚未受理。核对问题后可重试删除。"
       : room?.deletion ? "协作结束尚未完成，需要处理后重试原操作。历史仍保留。"
       : failed ? "删除未完成，修复问题后可重试。" : "删除结果尚未确认，请核对会话状态后重试。";
-    if (confirm && !stale && room.is_direct) $("delete-message").textContent += "其他房间会保留已有成员的名称、执行方式、模型设置和独立记录，无法再从档案打开这条私信。";
-    $("delete-background-hint").hidden = !pending;
+    notice("delete-warning", confirmation ? "此操作无法撤销。" : "");
+    notice("delete-hint", confirmation ? confirmation.hint : pending && !stale ? "转到后台后仍会继续删除，可从会话列表查看进度。" : "");
     $("delete-details").hidden = !error || confirm || !!pending;
     $("delete-error-detail").textContent = error;
     if (!error || confirm || pending) $("delete-details").open = false;

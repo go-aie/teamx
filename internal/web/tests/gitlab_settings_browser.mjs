@@ -50,8 +50,8 @@ try {
       if(!await page.locator(".member-summary").count())await page.locator(".room-choice").first().click();
       assert.equal(await page.locator("#gitlab-account-row").count(),Number(selected));
       assert.equal(await page.locator("#notification-panel-gitlab").count(),Number(selected));
-      await page.evaluate(()=>document.getElementById("open-settings").click());
-      await page.locator("#settings-tab-platforms").click();
+      await page.evaluate(()=>document.getElementById(innerWidth<=640 ? "profile-platforms" : "open-settings").click());
+      if(width>640)await page.locator("#settings-tab-platforms").click();
       if(selected) {
         await page.locator('#platforms-list [data-platform-id="gl"]').click();
         assert.equal(await page.locator("#gitlab-account").textContent(),"已连接 · @alice");

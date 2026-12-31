@@ -2029,8 +2029,9 @@ test("deletion requires confirmation and removes the active view and draft while
   let confirmation;
   api.confirm = text => { confirmation = text; return false; };
   await ui.delete("A");
-  assert.match(confirmation, /所有 Agent 私有会话.*历史会话/);
-  assert.match(confirmation, /工作区文件.*无法撤销/);
+  assert.match(confirmation, /全部聊天记录.*各成员的当前及历史上下文/);
+  assert.match(confirmation, /专属工作区文件.*无法撤销/s);
+  assert.match(confirmation, /其他房间.*已有目录不受影响/);
   assert.equal(api.calls.some(call => call.path === "/v1/rooms/delete"), false);
   assert.equal(ui.el("room-name").textContent, "A");
   api.confirm = () => true;
@@ -2077,6 +2078,8 @@ test("running or failed deletion remains visible and reload waits for an explici
   assert.equal(ui.el("delete-dialog").open, true);
   assert.equal(ui.el("delete-dialog").dataset.phase, "running");
   assert.match(ui.el("delete-message").textContent, /等待会话结束并删除/);
+  assert.equal(ui.el("delete-warning").hidden, true);
+  assert.match(ui.el("delete-hint").textContent, /转到后台后仍会继续删除/);
   assert.equal(ui.el("delete-submit").hidden, true);
   assert.equal(ui.el("delete-dismiss").textContent, "转到后台");
   assert.equal(ui.el("management-feedback").hidden, true);
@@ -2088,6 +2091,7 @@ test("running or failed deletion remains visible and reload waits for an explici
   const reload = await launch(api, ui.saved);
   assert.equal(reload.el("delete-dialog").open, true);
   assert.match(reload.el("delete-message").textContent, /删除未完成/);
+  assert.equal(reload.el("delete-hint").hidden, true);
   assert.equal(reload.el("delete-error-detail").textContent, "Session cleanup incomplete");
   assert.equal(reload.el("delete-details").hidden, false);
   assert.equal(reload.el("delete-details").open, false);
@@ -5641,8 +5645,10 @@ test("collaboration deletion shows end settlement before original closing/removi
   let confirmation;
   api.confirm = text => { confirmation=text; return true; };
   await ui.delete("A");
+  assert.match(confirmation,/删除协作房间「A」/);
   assert.match(confirmation,/先结束协作、结清责任/);
-  assert.match(confirmation,/最小删除凭据/);
+  assert.match(confirmation,/远端任务和外部目录不会被删除/);
+  assert.match(confirmation,/仅保留必要的删除记录/);
   assert.match(ui.el("delete-title").textContent,/正在结束协作/);
   assert.match(ui.el("delete-message").textContent,/释放责任/);
   room.deletion={operation_id:"delete-a",end_pending:true,end_done:false};

@@ -35,7 +35,7 @@ const {join} = require('node:path');
         if(await page.locator('#workspace').evaluate(el=>el.classList.contains('rooms-collapsed')))await page.locator('#mobile-back-to-rooms').click();
         await page.locator('#mobile-tab-profile').click();
         await page.locator('#profile-platforms').click();
-      } else {await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();}
+      } else {await page.locator('#user-menu-toggle').click();await page.locator('#open-settings').click();await page.locator('#settings-tab-platforms').click();}
     };
     const closeSettings=async()=>{
       if(viewport==='mobile' && await page.locator('#connection-form').isVisible()){await page.locator('#close-settings').click();await page.locator('#connection-form').waitFor({state:'hidden'});}
@@ -61,7 +61,6 @@ const {join} = require('node:path');
     assert.deepEqual(observationReads.slice(idleStart),[],'unchanged authorization card does not poll');
     // Global settings only observes a conversation-owned authorization.
     await openPlatformSettings();
-    await page.locator('#settings-tab-platforms').click();
     await page.locator('#platforms-list-view').waitFor({state:'visible'});
     assert.equal(await page.locator('#settings-dialog [data-interaction-id]').count(),0);
     await closeSettings();
@@ -78,7 +77,6 @@ const {join} = require('node:path');
     await capture('authorized');
     // Inspect the account-level check through the actual production endpoint.
     await openPlatformSettings();
-    await page.locator('#settings-tab-platforms').click();
     await page.locator('#platforms-list .connection-row').filter({hasText:'工作飞书'}).click();
     await page.waitForFunction(()=>document.querySelector('#connection-capability-list li') && !document.querySelector('#connection-capabilities').hidden);
     assert.match(await page.locator('#connection-capability-list').textContent(), /已就绪/);
