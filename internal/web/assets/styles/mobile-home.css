@@ -19,14 +19,14 @@
   .workspace .room-rail > .rail-settings { display:none; }
   .workspace #room-nav,.workspace.rooms-collapsed #room-nav {
     height:auto; flex:1; min-height:0; padding:0 8px 12px; scroll-padding-top:52px; background:var(--surface);
-    overscroll-behavior:contain;
+    overscroll-behavior:contain none;
   }
   .room-nav-tools { padding-inline:8px; }
   .room-search input { height:40px; padding-right:8px; font-size:16px; background:var(--surface-muted); }
   #room-nav:focus-visible,.mobile-profile:focus-visible { outline:none; }
   .mobile-profile {
     display:block; flex:1; min-height:0; overflow:auto; padding:0 0 24px;
-    background:var(--surface-muted); overscroll-behavior:contain;
+    background:var(--surface-muted); overscroll-behavior:contain none;
   }
   .mobile-profile-open .room-rail-header { display:none; }
   .mobile-profile-identity { display:flex; align-items:center; gap:16px; padding:28px 20px; background:var(--surface); }

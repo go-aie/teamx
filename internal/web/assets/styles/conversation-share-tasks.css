@@ -41,6 +41,7 @@ dialog.shared-tasks {
   font-size:13px;
   max-height:18dvh;
   overflow:auto;
+  overscroll-behavior-y:none;
   font-variant-numeric:tabular-nums;
 }
 .shared-summary .collaboration-summary-item { white-space:pre; }
@@ -49,7 +50,7 @@ dialog.shared-tasks {
 .shared-list, .shared-graph, .shared-detail {
   min-height:0;
   overflow:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior:contain none;
   overflow-anchor:none;
   flex:1;
   padding:12px 16px 20px;

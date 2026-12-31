@@ -74,6 +74,14 @@ try {
     };
     await ready();
     await select("R"); await ready();
+    // Headless Chromium doesn't paint OS rubber-banding. Check the effective
+    // boundary behavior after desktop and mobile styles have both cascaded.
+    const bouncing = await page.evaluate(() => {
+      const surfaces = [":root", "#room-nav", "#timeline", "#member-sidebar", "#activity-body",
+        "#message-input", "#settings-panels", "#create-dialog", "#conversation-menu", "#files-body"];
+      return surfaces.filter(selector => getComputedStyle(document.querySelector(selector)).overscrollBehaviorY !== "none");
+    });
+    assert.deepEqual(bouncing, []);
     // Cold entry: no welcome/empty-members frame while HTTP is pending.
     delayedRoom = "S";
     await select("S");

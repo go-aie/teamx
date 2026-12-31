@@ -8,7 +8,7 @@
   position:absolute;
   inset:0;
   overflow-y:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior:contain none;
   scrollbar-width:thin;
   scroll-padding:20px;
 }
@@ -350,7 +350,7 @@
   flex:1;
   min-height:0;
   overflow:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior:contain none;
   padding:16px;
 }
 .message-image-canvas { position:relative; flex-shrink:0; margin:auto; }
@@ -611,7 +611,7 @@
 .execution-popover-header { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--line); }
 .execution-popover-header h2 { margin:0; font-size:var(--font-body); font-weight:600; }
 .execution-popover-header button { width:32px; height:32px; font-size:22px; }
-.execution-list { min-height:0; overflow:auto; overscroll-behavior:contain; padding:4px 8px 10px; }
+.execution-list { min-height:0; overflow:auto; overscroll-behavior:contain none; padding:4px 8px 10px; }
 .execution-empty { margin:0; padding:12px 8px; color:var(--muted); }
 .execution-list h3 { margin:12px 6px 4px; font-size:var(--font-small); font-weight:500; color:var(--muted); }
 .execution-list .execution-row { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:2px 0; }
@@ -905,13 +905,14 @@ textarea::placeholder {
 #open-error, #room-recovery-error {
   max-height:20vh;
   overflow:auto;
+  overscroll-behavior-y:none;
   white-space:pre-wrap;
   overflow-wrap:anywhere;
   user-select:text;
 }
 
 .attachment-strip { position:relative; grid-column:1 / -1; grid-row:2; min-width:0; }
-.attachment-drafts { display:flex; flex-wrap:nowrap; align-items:flex-start; gap:10px; min-width:0; max-height:clamp(200px,40dvh,260px); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; padding:6px; }
+.attachment-drafts { display:flex; flex-wrap:nowrap; align-items:flex-start; gap:10px; min-width:0; max-height:clamp(200px,40dvh,260px); overflow-x:auto; overscroll-behavior:contain none; scrollbar-width:none; padding:6px; }
 .attachment-drafts::-webkit-scrollbar { display:none; }
 .attachment-scroll { position:absolute; top:6px; display:flex; align-items:center; justify-content:center; width:44px; height:min(96px,calc(100% - 12px)); padding:8px; color:var(--muted); border-radius:0; }
 .attachment-scroll-prev { left:0; background:linear-gradient(to right,var(--surface) 35%,transparent); }

@@ -52,7 +52,7 @@
 }
 .reader-header .panel-toolbar:empty { display:none; }
 .reader-range .shared-tasks-trigger { margin-left:auto; }
-.conversation-reader .empty { flex:1; height:auto; min-height:0; overflow:auto; }
+.conversation-reader .empty { flex:1; height:auto; min-height:0; overflow:auto; overscroll-behavior-y:none; }
 .conversation-reader .empty h2 { font-size:var(--font-body); color:var(--text-secondary); }
 .conversation-reader .timeline { overflow-anchor:none; }
 .reader-messages { max-width:var(--reader-width); margin:auto; padding-bottom:24px; }
@@ -99,7 +99,7 @@ dialog.shared-file {
 
 /* Workspace and shared files use the same document layout. */
 .file-metadata { line-height:18px; font-variant-numeric:tabular-nums; text-wrap:balance; }
-.files-body { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:4px 16px 20px; scrollbar-gutter:stable; }
+.files-body { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain none; padding:4px 16px 20px; scrollbar-gutter:stable; }
 .files-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--font-mono,monospace); font-size:13px; line-height:1.7; tab-size:4; }
 .files-markdown { user-select:text; overflow-wrap:anywhere; }
 .files-markdown > :first-child { margin-top:4px; }

@@ -10,7 +10,7 @@
 .notification-source-name small { display:block; margin-top:4px; color:var(--muted); font-size:var(--font-small); font-weight:400; }
 .notification-source > .quiet { font-size:var(--font-small); }
 .notification-detail .activity-header h2 { font-size:var(--font-body); }
-.notification-body { flex:1; min-height:0; overflow-y:auto; overflow-wrap:anywhere; scrollbar-width:thin; padding:18px; }
+.notification-body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior-y:none; overflow-wrap:anywhere; scrollbar-width:thin; padding:18px; }
 .notification-settings .notification-channel { border-top:1px solid var(--line); margin:0; }
 .notification-settings .notification-settings-row + .notification-channel { margin-top:14px; }
 .notification-channel > summary { display:flex; align-items:center; gap:12px; padding:8px 0; list-style:none; color:inherit; font-size:var(--font-body); cursor:pointer; }
@@ -26,7 +26,7 @@
 .notification-channel-body { container:notification-content / inline-size; min-width:0; margin:12px 0 16px; padding:0; }
 .notification-channel-body > :first-child,.notification-channel-body > fieldset > :first-child { margin-top:0; }
 .gitlab-project-picker > input { margin-top:12px; }
-.gitlab-project-options { max-height:240px; overflow-y:auto; overscroll-behavior:contain; }
+.gitlab-project-options { max-height:240px; overflow-y:auto; overscroll-behavior:contain none; }
 .workspace-form .gitlab-project-option { display:flex; align-items:center; gap:10px; margin:0; padding:9px 6px; border-radius:4px; font-weight:400; cursor:pointer; }
 .gitlab-project-option:hover { background:var(--surface-hover); }
 .gitlab-project-option input { width:15px; height:15px; flex:none; accent-color:var(--accent); }
@@ -68,7 +68,7 @@
 #agent-model-alert { font-size:var(--font-small); }
 #agent-model-alert[data-state="error"] { color:var(--danger); }
 #agent-model-alert[data-state="busy"] { color:var(--accent); }
-.agent-controls { flex:1; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; font-size:var(--font-small); line-height:1.6; }
+.agent-controls { flex:1; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain none; scrollbar-width:thin; font-size:var(--font-small); line-height:1.6; }
 .agent-controls > .conversation-settings { margin-top:0; padding:12px var(--panel-space) 0; border-top:0; }
 .agent-controls > :is(.member-model,#member-computer,.member-directory) { margin:0 var(--panel-space); border-bottom:1px solid var(--member-line); }
 .member-model-trigger,.member-directory-heading { gap:8px; min-height:48px; color:var(--text-secondary); font-size:var(--font-body); }
@@ -88,7 +88,7 @@
 .execution-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; user-select:text; }
 .activity-section .execution-diagnostics { margin:10px 0; }
 #activity-dialog > #inbox-member-view { padding-top:0; }
-#activity-dialog > .activity-body { padding:0 var(--panel-space) var(--space-5); overscroll-behavior:contain; }
+#activity-dialog > .activity-body { padding:0 var(--panel-space) var(--space-5); }
 #activity-dialog > .activity-footer { padding:12px var(--panel-space); }
 #activity-dialog .activity-section { padding-top:20px; }
 #activity-dialog .activity-notice { margin:0; }

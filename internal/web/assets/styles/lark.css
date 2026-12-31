@@ -1,6 +1,6 @@
 /* Lark-owned connection, directory, notification and message presentation. */
 .lark-chat-controls { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin-top:12px; }
-.lark-chat-options { max-height:240px; overflow-y:auto; overscroll-behavior:contain; }
+.lark-chat-options { max-height:240px; overflow-y:auto; overscroll-behavior:contain none; }
 .workspace-form .lark-chat-option { display:flex; align-items:center; gap:10px; margin:0; padding:9px 6px; border-radius:4px; font-weight:400; cursor:pointer; }
 .lark-chat-option:hover { background:var(--surface-hover); }
 .lark-chat-option input { width:15px; height:15px; flex:none; accent-color:var(--accent); }

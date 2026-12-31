@@ -80,7 +80,7 @@
 .member-model-progress[data-state="error"] { color:var(--danger); }
 .member-model-progress > .navigation-icon { width:18px; height:18px; transition:transform var(--motion-fast); }
 .member-model-progress[aria-expanded="true"] > .navigation-icon { transform:rotate(180deg); }
-.member-model-details { flex:none; padding:8px 20px; border-bottom:1px solid var(--line); color:var(--muted); font-size:var(--font-small); overflow-wrap:anywhere; max-height:40dvh; overflow:auto; }
+.member-model-details { flex:none; padding:8px 20px; border-bottom:1px solid var(--line); color:var(--muted); font-size:var(--font-small); overflow-wrap:anywhere; max-height:40dvh; overflow:auto; overscroll-behavior-y:none; }
 .member-model-details p { margin:4px 0; }
 .member-model-details .form-actions { flex-wrap:wrap; }
 #member-model-busy { animation:model-progress-spin 1s linear infinite; }

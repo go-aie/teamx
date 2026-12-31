@@ -1,4 +1,9 @@
 /* Shared controls own appearance. Feature styles own composition and layout. */
+/* Stop vertical bounce and scroll chaining on scroll surfaces only.
+   A universal rule would also trap wheel input over clipped text. */
+:root,dialog,[popover],textarea,.menu-surface,[role="menu"] {
+  overscroll-behavior-y:none;
+}
 .action-tooltip {
   position:fixed;
   inset:auto;
@@ -140,7 +145,7 @@ select.field-control {
   select.field-control > button { display:flex; align-items:center; width:100%; min-width:0; padding:0; background:transparent; color:inherit; font:inherit; text-align:start; overflow:hidden; }
   select.field-control selectedcontent { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   select.field-control::picker-icon { display:none; }
-  select.field-control::picker(select) { width:anchor-size(width); margin-block:4px; padding:4px; max-width:calc(100vw - 24px); max-height:min(280px,60dvh); overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--line); border-radius:var(--radius-menu); background:var(--surface); color:var(--text); box-shadow:var(--shadow-menu); font:inherit; }
+  select.field-control::picker(select) { width:anchor-size(width); margin-block:4px; padding:4px; max-width:calc(100vw - 24px); max-height:min(280px,60dvh); overflow-y:auto; overscroll-behavior:contain none; border:1px solid var(--line); border-radius:var(--radius-menu); background:var(--surface); color:var(--text); box-shadow:var(--shadow-menu); font:inherit; }
   select.field-control option { min-height:var(--control-height); padding:8px 10px; border-radius:4px; color:inherit; font-size:var(--font-body); line-height:20px; white-space:normal; overflow-wrap:anywhere; }
   select.field-control option:enabled:hover { background:var(--surface-hover); }
   select.field-control option:disabled { color:var(--muted); opacity:.55; }

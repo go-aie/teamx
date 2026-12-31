@@ -1,5 +1,5 @@
 .collaboration-page { min-width:0; container:collaboration / inline-size; --collaboration-success:var(--accent); }
-.collaboration-body { overflow-wrap:anywhere; padding:16px; overflow:auto; flex:1; min-height:0; }
+.collaboration-body { overflow-wrap:anywhere; padding:16px; overflow:auto; overscroll-behavior-y:none; flex:1; min-height:0; }
 .collaboration-body h3 { font-size:14px; margin:24px 0 8px; }
 .collaboration-body > h3:first-child { margin-top:0; }
 .collaboration-page #collaboration-error { margin:0; padding:8px 16px; font-size:12px; }
@@ -21,7 +21,7 @@ button.collaboration-task:hover { background:var(--surface-hover); }
 .collaboration-create h3 { margin:0 0 8px; font-size:16px; }
 .collaboration-create ul { padding-left:20px; font-size:13px; line-height:1.8; }
 .collaboration-create label[hidden] { display:none !important; }
-.collaboration-repository-results { display:grid; gap:4px; max-height:180px; overflow:auto; }
+.collaboration-repository-results { display:grid; gap:4px; max-height:180px; overflow:auto; overscroll-behavior-y:none; }
 .collaboration-repository-results button { text-align:left; overflow-wrap:anywhere; }
 #collaboration-create-form { display:grid; gap:16px; padding:20px 24px; }
 #collaboration-create-form label { display:grid; gap:6px; font-size:13px; }
@@ -90,7 +90,7 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 .collaboration-menu > summary::before,.collaboration-menu > summary::after { display:none; }
 .collaboration-menu[open] > summary { color:var(--text); background:var(--surface-hover); }
 #collaboration-info > summary { padding:8px; font-size:12px; }
-.collaboration-menu-body { position:absolute; z-index:40; top:100%; right:0; width:min(340px,calc(100cqw - 32px)); max-height:min(65dvh,560px); overflow:auto; padding:16px; border:1px solid var(--divider); border-radius:var(--radius-control); background:var(--surface); box-shadow:0 8px 24px #00000014; font-size:12px; line-height:1.7; overflow-wrap:anywhere; }
+.collaboration-menu-body { position:absolute; z-index:40; top:100%; right:0; width:min(340px,calc(100cqw - 32px)); max-height:min(65dvh,560px); overflow:auto; overscroll-behavior-y:none; padding:16px; border:1px solid var(--divider); border-radius:var(--radius-control); background:var(--surface); box-shadow:0 8px 24px #00000014; font-size:12px; line-height:1.7; overflow-wrap:anywhere; }
 .collaboration-menu-body p { margin:0 0 12px; }
 .collaboration-menu-body p:last-child { margin-bottom:0; }
 .collaboration-menu-body h3 { margin:16px 0 8px; font-size:13px; }
@@ -230,7 +230,7 @@ button.collaboration-task-worker:disabled { opacity:1; cursor:default; }
 .collaboration-graph-zoom-options { position:absolute; right:0; bottom:calc(100% + 8px); z-index:10; width:160px; padding:4px; border:1px solid var(--divider); border-radius:var(--radius-control); background:var(--surface); box-shadow:0 4px 16px #00000012; }
 .collaboration-graph-zoom-options button { display:block; width:100%; padding:10px; border:0; border-radius:var(--radius-control); background:none; color:var(--text); text-align:left; cursor:pointer; }
 .collaboration-graph-zoom-options button:hover { background:var(--surface-hover); }
-.collaboration-graph-viewport { position:relative; overflow:auto; flex:1; min-width:0; min-height:0; border:1px solid var(--divider); border-radius:8px; touch-action:none; overscroll-behavior:contain; }
+.collaboration-graph-viewport { position:relative; overflow:auto; flex:1; min-width:0; min-height:0; border:1px solid var(--divider); border-radius:8px; touch-action:none; overscroll-behavior:contain none; }
 .collaboration-graph-canvas { position:relative; }
 .collaboration-graph-content { position:absolute; transform-origin:0 0; }
 .collaboration-graph-content > svg { position:absolute; inset:0; pointer-events:none; overflow:visible; }

@@ -4,6 +4,7 @@
   padding:0 var(--panel-space) 24px;
   background:var(--surface-subtle);
   overflow-y:auto;
+  overscroll-behavior-y:none;
   scrollbar-width:thin;
 }
 
@@ -210,6 +211,7 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
   flex:1;
   min-height:0;
   overflow-y:auto;
+  overscroll-behavior:contain none;
   padding:0 28px 28px;
   scrollbar-width:thin;
 }
@@ -319,6 +321,7 @@ button.member-summary:hover:not(:disabled) { background:var(--surface-hover); }
   overflow-wrap:anywhere;
   max-height:260px;
   overflow:auto;
+  overscroll-behavior-y:none;
   font-size:var(--font-small);
 }
 .activity-stop {
