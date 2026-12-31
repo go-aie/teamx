@@ -126,7 +126,7 @@ bash ./install-offline.sh
 
 表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，已有 standard 的安装与同组合升级不受影响。
 
-模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.2.3-alpha.4` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
+模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。standard／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
 归档有 `darwin-arm64`（Apple Silicon Mac）、`darwin-amd64`（Intel Mac）、`linux-amd64` 和 `linux-arm64` 四个构建目标。基线为 macOS 15 或 Ubuntu 24.04／glibc 2.39；常驻部署首期验收目标为 macOS arm64、Linux amd64 standard，其他目标的局部验证不扩大此声明。不支持 Windows 或 Alpine/musl。
 

@@ -30,7 +30,7 @@ try {
   const require = createRequire(import.meta.url);
   const cliPackage = require.resolve('@deepseek-ai/dsh/package.json');
   const cli = JSON.parse(fs.readFileSync(cliPackage));
-  assert.equal(cli.version, '0.2.3-alpha.4', 'L0 target differs from fixture lock');
+  assert.equal(cli.version, JSON.parse(fs.readFileSync(path.join(here, 'package.json'))).dependencies['@deepseek-ai/dsh'], 'L0 target differs from fixture lock');
   const semver = require('semver');
   assert.ok(semver.satisfies(process.version, cli.engines.node), `DSH requires Node ${cli.engines.node}`);
   const entry = path.join(path.dirname(cliPackage), cli.bin.dsh);

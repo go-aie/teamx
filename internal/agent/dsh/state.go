@@ -589,7 +589,8 @@ func baseProfile(opts Options) []map[string]any {
 
 func inputBridgeConfig(opts Options) map[string]any {
 	c := map[string]any{"bindingPath": InputBindingPath(opts.StateDir, opts.Execution)}
-	if entry := RunningInputEntry(opts); entry != "" {
+	if entry, version := runningInputInstallation(opts); entry != "" {
+		c["runtimeVersion"] = version
 		c["runtimeEntry"] = entry
 		c["runtimeSessionPath"] = runtimeSessionPath(opts)
 	}

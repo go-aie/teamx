@@ -75,7 +75,7 @@ try {
   same(dependencies.scn.included_profiles, ['standard', 'full']);
   same(dependencies.scn.expected_version, `scn ${scn.version}`);
   check(read('internal/platform/scionauth/contract.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
-  same(dependencies.dsh.version, '0.2.3-alpha.4');
+  same(dependencies.dsh.version, '0.4.0-rc.2');
   same(dependencies.dsh.tag, `dsh-v${dependencies.dsh.version}`);
   same(dependencies.dsh.prerelease, true);
   check(dependencies.node.version.split('.').map(Number)[0] >= 24, 'Node does not satisfy DSH minimum');

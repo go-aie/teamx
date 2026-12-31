@@ -109,14 +109,17 @@ func TestRunningInputRequiresVerifiedInstalledEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{InputBridge: true, BinaryPath: "/usr/bin/node", BinaryArgs: []string{entry}}
-	for _, version := range []string{"0.2.2-rc.1", "0.2.3-alpha.4", "0.2.3-alpha.5"} {
+	for _, version := range []string{"0.2.2-rc.1", "0.2.3-alpha.4", "0.2.3-alpha.5", "0.4.0-rc.1", "0.4.0-rc.2", "0.4.0-rc.3"} {
 		body := `{"name":"@deepseek-ai/dsh","version":"` + version + `","bin":{"dsh":"lib/bin.js"}}`
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 		supported := RunningInputEntry(opts) != ""
-		if supported != (version == "0.2.3-alpha.4") {
+		if supported != (version == "0.2.3-alpha.4" || version == "0.4.0-rc.2") {
 			t.Fatal(version, supported)
+		}
+		if got := inputBridgeConfig(opts)["runtimeVersion"]; supported && got != version || !supported && got != nil {
+			t.Fatalf("CLI %s bound to message factory %v", version, got)
 		}
 	}
 	opts.InputBridge = false
@@ -134,7 +137,7 @@ func TestRunningInputPackagedLauncher(t *testing.T) {
 	if err := os.WriteFile(entry, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(entry)), "package.json"), []byte(`{"name":"@deepseek-ai/dsh","version":"0.2.3-alpha.4","bin":{"dsh":"lib/bin.js"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(entry)), "package.json"), []byte(`{"name":"@deepseek-ai/dsh","version":"0.4.0-rc.2","bin":{"dsh":"lib/bin.js"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	launcher, err := os.ReadFile("../../../packaging/dsh-launcher")

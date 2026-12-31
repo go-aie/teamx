@@ -18,7 +18,7 @@ import (
 
 // ProbeVersion records the managed installation used for acceptance. Probe
 // checks compatibility through isolated execution rather than version equality.
-const ProbeVersion = "0.2.3-alpha.4"
+const ProbeVersion = "0.4.0-rc.2"
 
 var probeSlot = make(chan struct{}, 1)
 

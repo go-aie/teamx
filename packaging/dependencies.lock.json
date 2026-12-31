@@ -275,23 +275,23 @@
       "blockers": []
     },
     "dsh": {
-      "version": "0.2.3-alpha.4",
-      "tag": "dsh-v0.2.3-alpha.4",
-      "commit": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+      "version": "0.4.0-rc.2",
+      "tag": "dsh-v0.4.0-rc.2",
+      "commit": "29eacede0b60be1d4943f53ab40854d55a207ffd",
       "prerelease": true,
-      "release": "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4",
+      "release": "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2",
       "source_kind": "npm",
       "package": "@deepseek-ai/dsh",
       "minimum_node": "^24.22.3 || >=26.13.1",
       "artifact": {
-        "url": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3-alpha.4.tgz",
-        "integrity": "sha512-3kGUvztI16kWRm0ThLscWnwH5fPRJeN2I0Ajue+hiTBZPNttctUuW64nP3NpHPELADD8OZG86e6qiyBvKkoIlA==",
-        "sha256": "bc058441e43841d8e1d24623ef25ef3047df46841db515556b918bcf9c622597",
+        "url": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.4.0-rc.2.tgz",
+        "integrity": "sha512-n5YMXGD3N7V6EtogLmrHo7zGZvLMU6NbLnDn5yFBEaZAyGocSGbWIiLa/Yr0mksP9BAbniGJtEMszHIwIQPNyg==",
+        "sha256": "133eac8e5a8d5b85da6c9d8f1c1197d0d6390f3837a6c80b3d9fc2ed28e66c07",
         "verification": "tarball_sha256_and_npm_integrity_verified"
       },
       "upstream_lock": {
-        "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/pnpm-lock.yaml",
-        "sha256": "4c56c222f1069b0451fe7b09f726ae3bcf146fc3b2cdd28f89925287daaceace",
+        "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/29eacede0b60be1d4943f53ab40854d55a207ffd/pnpm-lock.yaml",
+        "sha256": "88b40220178458517c960c51cecaa731983d906430e1f2ea82c61036cf7425e0",
         "purpose": "source fallback provenance; not an npm deployment lock"
       },
       "layout": {
@@ -303,13 +303,13 @@
         "spdx": "MIT",
         "file": "packaging/licenses/DSH-MIT.txt",
         "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
-        "source": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/LICENSE"
+        "source": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/29eacede0b60be1d4943f53ab40854d55a207ffd/LICENSE"
       },
       "verify_argv": [
         "bin/dsh",
         "--version"
       ],
-      "expected_version": "0.2.3-alpha.4",
+      "expected_version": "0.4.0-rc.2",
       "acp": {
         "identity": "not_observed",
         "capabilities": "not_accepted",
@@ -325,9 +325,9 @@
           "version": "0.0.1"
         },
         "identity_evidence": {
-          "package": "@deepseek-ai/dsh-acp@0.2.3-alpha.4",
+          "package": "@deepseek-ai/dsh-acp@0.4.0-rc.2",
           "file": "lib/index.js",
-          "integrity": "sha512-3tUmOjszkgTTxYB4exTGzGyJMNaKq6ty7Bjw+2LAxatAuSs3vqbCFsEE0Q6s2abTxE1+FGGnvGT6dUMiTQrsZg==",
+          "integrity": "sha512-c3nt7eAah5NvDs5BJQ3Z0GU4MKOo10uu0Wek4uYIffOoR7ENfpKZ97k2D2dClYxMqJ72liruFPUSnUfMtq4NgA==",
           "verification": "static inspection of integrity-verified official npm tarball; not an ACP handshake"
         }
       },
@@ -382,17 +382,17 @@
       ],
       "deployment_lock": {
         "file": "packaging/dsh/package-lock.json",
-        "sha256": "d9bf8f2eb251c6df456ae66fe4ff237197c4d542662a3fbf9dea70929178a299",
+        "sha256": "659f0a14b7e43a2820117ca05f04dbfa19e3d3ad4a237500a5ed846483d14cbb",
         "package_json": "packaging/dsh/package.json",
-        "package_json_sha256": "93e463a1b38efe5edfba4b3b865d7a972ec83af572cac360f58fffe167268640",
+        "package_json_sha256": "8c10c5e56c97b2ae59f7e88ade14cf6699487be9f082a160c12b36f1b24d08a3",
         "lockfile_version": 3,
-        "package_count": 726,
+        "package_count": 740,
         "generator": {
           "node": "26.13.1",
-          "npm": "11.19.0"
+          "npm": "11.20.0"
         },
         "installation": "npm ci --omit=dev --ignore-scripts --no-audit --no-fund on each target; never install at startup",
-        "verification": "L0 verified dependency closure, pruned probe-only packages with npm package-lock-only; final installation acceptance tracked separately"
+        "verification": "Generated from the production manifest with npm install --package-lock-only; npm ci with lifecycle scripts disabled"
       },
       "native_archive_inspection": {
         "node-pty": {

@@ -54,7 +54,7 @@ export function apply(ctx, config) {
       const entry = realpathSync(require.resolve('@deepseek-ai/dsh-llm'));
       const modules = realpathSync(dirname(dirname(dirname(dirname(config.runtimeEntry)))));
       const pkg = JSON.parse(readFileSync(require.resolve('@deepseek-ai/dsh-llm/package.json'), 'utf8'));
-      if (!entry.startsWith(modules + sep) || pkg.name !== '@deepseek-ai/dsh-llm' || pkg.version !== '0.2.3-alpha.4') throw new Error('Unverified message factory');
+      if (!entry.startsWith(modules + sep) || pkg.name !== '@deepseek-ai/dsh-llm' || !config.runtimeVersion || pkg.version !== config.runtimeVersion) throw new Error('Unverified message factory');
       factory = import(pathToFileURL(entry).href).then(m => m.createUserMessage).catch(() => undefined);
     } catch { factory = Promise.resolve(undefined); }
     installRunningInput(ctx, config, fetchOriginal, factory);

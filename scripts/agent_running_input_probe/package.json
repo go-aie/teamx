@@ -5,6 +5,6 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
-    "@deepseek-ai/dsh": "0.2.3-alpha.4"
+    "@deepseek-ai/dsh": "0.4.0-rc.2"
   }
 }

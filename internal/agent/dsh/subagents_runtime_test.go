@@ -100,9 +100,16 @@ data: [DONE]
 					t.Fatal("missing TeamX CLI transport")
 				}
 				for _, name := range internalTools {
-					want := !disabled && !(name == "wait_agent" && s.reference.Artifact.Version == "0.2.2-rc.1")
+					version := s.reference.Artifact.Version
+					want := !disabled
+					switch version {
+					case "0.2.2-rc.1":
+						want = want && name != "wait_agent"
+					case "0.4.0-rc.2":
+						want = want && name != "workflow"
+					}
 					if slices.Contains(names, name) != want {
-						t.Errorf("unexpected availability of %s on %s", name, s.reference.Artifact.Version)
+						t.Errorf("unexpected availability of %s on %s", name, version)
 					}
 				}
 				remaining := slices.DeleteFunc(names, func(name string) bool {

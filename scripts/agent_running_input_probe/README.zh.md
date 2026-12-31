@@ -2,7 +2,7 @@
 
 使用真实 DSH 安装包、TeamX 的 ACP 适配层和本地确定性模型响应，验证两个公开 hook 的接法。另用真实 SRT 验证最小文件访问路径。无需模型账号，不启动 TeamX HTTP 服务，不改动生产桥接插件。
 
-固定 DSH `0.2.3-alpha.4`、SRT `0.0.83`，完整依赖由本目录的 `package-lock.json` 锁定。Node 必须符合 DSH 声明的 `^24.22.3 || >=26.13.1`；首次验收使用 `26.13.1`。这份验收依赖与 `packaging/dsh` 的生产锁相互独立。
+固定 DSH `0.4.0-rc.2`、SRT `0.0.83`，完整依赖由本目录的 `package-lock.json` 锁定。Node 必须符合 DSH 声明的 `^24.22.3 || >=26.13.1`；首次验收使用 `26.13.1`。这份验收依赖与 `packaging/dsh` 的生产锁相互独立。
 
 在仓库根目录执行，PATH 中须有满足要求的 Node、npm、Go，以及所在系统的 SRT 前置依赖：
 
@@ -40,9 +40,9 @@ TEAMX_INPUT_COMPARISON_CONFIG=/absolute/config.toml \
 node scripts/agent_running_input_probe/service.mjs group .local/running-input-group-real-new --real-model
 ```
 
-Node 仍须满足前述安装包要求。输出目录及其 `.driver` 目录必须不存在；前者保留模型／Session／报告，后者保留精确运行参数、安装摘要、编译排除清单、Go overlay 及日志。模型凭据使用现有存储，不写入报告或命令。
+Node 仍须满足前述安装包要求。输出目录及其 `.driver` 目录必须不存在；前者保留模型／Session／报告，后者保留精确运行参数、安装摘要及日志。模型凭据使用现有存储，不写入报告或命令。
 
-当前仓库有与本功能无关的 integration／e2e 源文件字段漂移。此入口用 `go list` 的普通／e2e TestGoFiles 差集生成透明的 Go overlay，只保留三个运行中输入进程用例和全部普通包测试源码；不替换生产代码、DSH、正式消费或调度。报告仅证明这一隔离闭包，不能据此宣称整个 e2e suite 可编译。普通组件回归不需要 overlay。
+验收入口直接编译 `-tags=e2e` 的 Room 测试包，使用 `-run` 选择对应的用例。编译通过不代表全量 e2e 用例已执行。
 
 - `group`：开发与评审两个成员在 parallel 调度中同时执行。覆盖只 @A、共同纠偏、只 @人类的背景、无 @ 新任务、连续消息合并和发布请求紧接撤回。A 已消费时 B 仍保有未读；各自正式读取，核对私有结果、Room 唯一发布／静默、真实工具调用、单个 TeamX／DSH turn 及持久提醒。用 `TEAMX_RUNNING_INPUT_CASE=withdraw` 单跑撤回。受控上游让 B 在两次正式读取之间先查一次目录。报告用 `inbox_lists` 单列目录查询，`formal_reads` 只计正式读取。
 - `cli`：复用 L1 的七个检查点／故障场景，使用实际生产 CLI。核对提示的命令入口、模型可见正文、Session flush 和 received，包含证明失败不能前进、超时、token 限额及结束补查后的原调度。
@@ -52,7 +52,7 @@ Node 仍须满足前述安装包要求。输出目录及其 `.driver` 目录必�
 
 ## L3 最终产物与 Linux SRT
 
-生产交付现已固定 DSH `0.2.3-alpha.4`、Node `26.13.1`；验收以最终归档解压目录为准，不读取本夹具的 npm 安装作为运行时。Linux 的 Node 还要求宿主提供 `libatomic1`，见[部署前置条件](../../docs/linux-deployment.zh.md)。
+生产交付现已固定 DSH `0.4.0-rc.2`、Node `26.13.1`；验收以最终归档解压目录为准，不读取本夹具的 npm 安装作为运行时。Linux 的 Node 还要求宿主提供 `libatomic1`，见[部署前置条件](../../docs/linux-deployment.zh.md)。
 
 先用正常打包入口原生构建并通过 `--smoke full`，解压到独立目录，再运行黑盒服务验收：
 
@@ -89,7 +89,7 @@ python3 scripts/agent_running_input_probe/linux.py \
 
 可选 `--model-config /absolute/private-model-directory` 只接受本次选定模型的 `config.toml` 和该 credential_ref 对应的私有 `model-credentials` 文件。加入该参数会给监督进程开放容器 bridge 网络，并在同一最终 SRT 组合执行一条有界真实模型纠偏；DSH 子进程仍只获准连接本次的两个本地 endpoint，模型凭据不交给子进程。该临时模型目录须归容器普通 UID、目录 `0700`、文件 `0600`，完成后删除。报告只保存模型请求、诊断及来源摘要，不保存 Authorization header。
 
-`--real-model` 也可显式用于 `service`、`cli` 或 `delivery`，使用既有 `TEAMX_INPUT_COMPARISON_CONFIG` 的默认模型。`service` 和 `cli` 的真实模型用例只运行步骤开始前和正常结束前两个检查点，完整七例使用受控上游。`TEAMX_RUNNING_INPUT_CASE` 可选择单个检查点以定位失败；不提供时执行该模式的完整范围。所有入口仍保留公开的 Go overlay 排除清单，不代表无关的全量 e2e suite 已通过。
+`--real-model` 也可显式用于 `service`、`cli` 或 `delivery`，使用既有 `TEAMX_INPUT_COMPARISON_CONFIG` 的默认模型。`service` 和 `cli` 的真实模型用例只运行步骤开始前和正常结束前两个检查点，完整七例使用受控上游。`TEAMX_RUNNING_INPUT_CASE` 可选择单个检查点以定位失败；不提供时执行该模式的完整范围。
 
 验收时保留归档摘要、运行配置与退出证据。运行这些验收不升级日常服务。
 
