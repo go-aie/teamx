@@ -97,17 +97,27 @@ const turnHeader = 'CSG-Router-Turn-Id'
 function learn(state, headers) {
   // Fetch combines duplicate fields with a comma, which neither format allows.
   const session = headers.get(sessionHeader)
-  if (!/^ses_[0-9a-fA-F]{32}$/.test(session)) return
+  if (!/^ses_[0-9a-fA-F]{32}$/.test(session)) return false
   if (session !== state.session) state.turn = undefined
   state.session = session
   const turn = headers.get(turnHeader)
-  if (/^turn_[0-9a-fA-F]{32}$/.test(turn)) state.turn = turn
+  if (!/^turn_[0-9a-fA-F]{32}$/.test(turn)) return false
+  state.turn = turn
+  return true
 }
 
-function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol) {
+function failure(code) {
+  return { type: 'finish', reason: { kind: 'error', failure: { code, message: code } } }
+}
+
+export function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol, transport = fetch) {
   const scope = new AsyncLocalStorage()
   const agents = new Map()
   let disposed = false
+  let incompatible = false
+  const current = call => !disposed && call.active && !call.signal?.aborted &&
+    (!call.state || (agents.get(call.sessionId) === call.state && call.state.current === call))
+
   ctx.on('agent/pre-step', ({ agent, turn, signal }, next) => {
     const id = agent.session.id
     let state = agents.get(id)
@@ -126,13 +136,18 @@ function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol) {
   ctx.on('agent/disposed', ({ agent }) => {
     if (agents.get(agent.session.id)?.agent === agent) agents.delete(agent.session.id)
   })
-  ctx.on('dispose', () => {
+  // Fiber disposal removes hooks but does not stop an outstanding fetch.
+  ctx.effect(() => () => {
     disposed = true
     agents.clear()
   })
 
   ctx.on('llm/stream', async function* (options, next) {
     if (options.provider !== 'teamx' || options.model !== 'auto') return yield* next()
+    if (incompatible) {
+      yield failure('OPENCSG_AUTO_TRANSPORT_BYPASSED')
+      return
+    }
     const { sessionId, signal } = options
     const state = agents.get(sessionId)
     const main = state && signal && state.signal === signal && options.purpose === undefined && isAgentLoopRequest(options)
@@ -148,13 +163,28 @@ function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol) {
           iterator = undefined
           return
         }
+        // A stream may still be producing SSE chunks after ownership ended.
+        if (!current(call)) {
+          yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Inactive Auto request' } } }
+          return
+        }
         // The SDK wraps a thrown fetch error as a retryable connection failure.
         // Preserve only refusals proven by this call at the DSH stream boundary.
         if (call.refusal) {
-          yield { type: 'finish', reason: { kind: 'error', failure: { code: call.refusal, message: call.refusal } } }
+          yield failure(call.refusal)
           return
         }
-        yield item.value
+        // pi-ai also emits usage before an error. Only output or a successful
+        // finish proves the adapter produced a result without our transport.
+        const chunk = item.value
+        if (!call.attempt && chunk.type !== 'usage' &&
+            !(chunk.type === 'finish' && ['error', 'aborted'].includes(chunk.reason.kind))) {
+          incompatible = true
+          yield failure('OPENCSG_AUTO_TRANSPORT_BYPASSED')
+          return
+        }
+        if (chunk.type === 'finish') call.active = false
+        yield chunk
       }
     } finally {
       call.active = false
@@ -172,8 +202,7 @@ function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol) {
         throw new Error('Unsupported Auto inference entry')
       }
       const { state } = call
-      const active = () => !disposed && call.active && !call.signal?.aborted && !options.signal?.aborted
-        && (!state || (agents.get(call.sessionId) === state && state.current === call))
+      const active = () => current(call) && !incompatible && !options.signal?.aborted
       ctx.emit('llm-opencsg-auto/transport', 'stream')
       async function send(url, init) {
         if (!active() || init?.signal?.aborted || call.refusal) throw new Error('Inactive Auto request')
@@ -191,14 +220,22 @@ function routing(ctx, endpoint, profile, isAgentLoopRequest, protocol) {
           if (state.turn) headers.set(turnHeader, state.turn)
         }
         ctx.emit('llm-opencsg-auto/transport', 'fetch')
-        const response = await fetch(url, { ...init, headers, redirect: 'manual' })
-        ctx.emit('llm-opencsg-auto/transport', response.status)
+        const response = await transport(url, { ...init, headers, redirect: 'manual' })
+        if (!active() || init.signal?.aborted || attempt !== call.attempt) {
+          await response.body?.cancel().catch(() => {})
+          throw new Error('Inactive Auto response')
+        }
         if (response.status >= 300 && response.status < 400) {
           call.refusal = 'OPENCSG_AUTO_REDIRECT_REJECTED'
+          ctx.emit('llm-opencsg-auto/transport', response.status)
           await response.body?.cancel().catch(() => {})
           throw new Error(call.refusal)
         }
-        if (state && active() && !init.signal?.aborted && attempt === call.attempt) learn(state, response.headers)
+        if (state && !learn(state, response.headers) && !state.reported) {
+          state.reported = true
+          ctx.logger?.warn('OPENCSG_AUTO_INCOMPLETE_ROUTING_HEADERS')
+        }
+        ctx.emit('llm-opencsg-auto/transport', response.status)
         return response
       }
       return protocol.streamSimple(model, context, { ...options, fetch: send })

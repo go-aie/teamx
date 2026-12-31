@@ -28,8 +28,8 @@ import (
 // unmodified managed files. This is not product plugin digest verification.
 type routingRuntime struct {
 	nativeExecution
-	profile, trace      string
-	internalRetry, fail bool
+	profile, trace                         string
+	internalRetry, fail, peer, inputBridge bool
 }
 
 func (f *routingRuntime) Start(ctx context.Context, r agent.ExecutionRequest, failed func(error)) (agent.Execution, error) {
@@ -72,10 +72,14 @@ func (f *routingRuntime) Start(ctx context.Context, r agent.ExecutionRequest, fa
 		return nil, err
 	}
 	plugins := []map[string]any{{
-		"id": "routing-evidence", "name": evidence, "config": map[string]any{"trace": f.trace, "entry": entry, "fail": f.fail},
+		"id": "routing-evidence", "name": evidence, "config": map[string]any{"trace": f.trace, "entry": entry, "fail": f.fail, "peer": f.peer, "enabled": f.profile != ""},
 	}}
-	if !slices.Contains(ready, "acpAppStartup") || !slices.Contains(ready, "teamxProbeReady") {
-		return nil, errors.New("missing managed probe dependencies")
+	dependency := "teamxProbeReady"
+	if f.inputBridge {
+		dependency = "teamxInputBridgeReady"
+	}
+	if !slices.Contains(ready, "acpAppStartup") || !slices.Contains(ready, dependency) {
+		return nil, errors.New("missing managed ACP dependencies")
 	}
 	ready = append(ready, "routingEvidenceReady")
 	provider := map[string]any{"id": "llm-pi-ai"}
@@ -184,7 +188,8 @@ type routingCase struct {
 	failACP, offline                    bool
 }
 
-func TestAutoRoutingTransport(t *testing.T) {
+func routingLauncher(t *testing.T) Options {
+	t.Helper()
 	if os.Getenv("TEAMX_AUTO_ROUTING_RUNTIME") != "1" {
 		t.Skip("explicit routing experiment and Node/DSH launcher required")
 	}
@@ -204,7 +209,27 @@ func TestAutoRoutingTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("Node/Undici/DSH/pi-ai/OpenAI via Node bin.js --profile acp %s", strings.TrimSpace(string(info)))
-	opts := Options{BinaryPath: node, BinaryArgs: args}
+	return Options{BinaryPath: node, BinaryArgs: args}
+}
+
+func routingOptions(t *testing.T, opts Options, url, profile, key string) Options {
+	root := t.TempDir()
+	opts.Execution = &routingRuntime{profile: profile, trace: filepath.Join(root, "events")}
+	if opts.Workspace == "" {
+		opts.Workspace = t.TempDir()
+	}
+	opts.StateDir = filepath.Join(root, "state")
+	opts.Model.Protocol, opts.Model.ModelID, opts.Model.BaseURL, opts.Model.APIKeyEnv = "openai-completions", "auto", url+"/v1", "TEAMX_ROUTING_KEY"
+	opts.Environment = []string{"PATH=" + os.Getenv("PATH"), "OPENAI_API_KEY=wrong-ambient-key"}
+	opts.Credential = &Credential{Value: key, Ref: "local"}
+	opts.probe = &probeOptions{receipt: routingReceipt}
+	opts.ExecutionBinding.Probe = true
+	return opts
+}
+
+func TestAutoRoutingTransport(t *testing.T) {
+	opts := routingLauncher(t)
+	node, args := opts.BinaryPath, opts.BinaryArgs
 	t.Run("provider-contract", func(t *testing.T) {
 		state := t.TempDir()
 		if err := routingFile(filepath.Join(state, "provider.mjs"), "../../../builtin/modelrouting/opencsg/provider.mjs"); err != nil {
@@ -414,12 +439,7 @@ func runRoutingCase(t *testing.T, opts Options, test routingCase) routingSample 
 				t.Error("missing original tool result")
 			}
 		}
-		if step.reply.session != 0 {
-			w.Header().Set(autoSession, fmt.Sprintf("ses_%032x", step.reply.session))
-		}
-		if step.reply.turn != 0 {
-			w.Header().Set(autoTurn, fmt.Sprintf("turn_%032x", step.reply.turn))
-		}
+		step.reply.set(w)
 		if n == 3 || test.textOnly || test.offline {
 			switch {
 			case test.redirect():
@@ -446,18 +466,10 @@ func runRoutingCase(t *testing.T, opts Options, test routingCase) routingSample 
 		routingReply(w, n == 2, model)
 	}))
 	defer server.Close()
-	root := t.TempDir()
-	runtime := &routingRuntime{trace: filepath.Join(root, "events"), profile: test.profile, internalRetry: test.internalRetry, fail: test.failACP}
-	opts.Execution = runtime
-	opts.Model.Protocol, opts.Model.ModelID, opts.Model.BaseURL, opts.Model.APIKeyEnv = "openai-completions", model, server.URL+"/v1", "TEAMX_ROUTING_KEY"
-	opts.Credential = &Credential{Value: "routing-fixture", Ref: "local"}
-	if opts.Workspace == "" {
-		opts.Workspace = t.TempDir()
-	}
-	opts.StateDir = filepath.Join(root, "state")
-	opts.Environment = []string{"PATH=" + os.Getenv("PATH"), "OPENAI_API_KEY=wrong-ambient-key"}
-	opts.probe = &probeOptions{receipt: routingReceipt}
-	opts.ExecutionBinding.Probe = true
+	opts = routingOptions(t, opts, server.URL, test.profile, "routing-fixture")
+	opts.Model.ModelID = model
+	runtime := opts.Execution.(*routingRuntime)
+	runtime.internalRetry, runtime.fail = test.internalRetry, test.failACP
 	opts.Instructions = "Reply ROUTING_OK. Use teamx_probe only when requested."
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -517,7 +529,7 @@ func runRoutingCase(t *testing.T, opts Options, test routingCase) routingSample 
 			t.Fatal(err)
 		}
 		fresh.Store(true)
-		opts.StateDir = filepath.Join(root, "fresh")
+		opts.StateDir = filepath.Join(filepath.Dir(opts.StateDir), "fresh")
 		opts.Workspace = t.TempDir()
 		runtime.fail = false
 		runRoutingSession(t, ctx, opts, test, false, true)
@@ -598,11 +610,28 @@ func runRoutingSession(t *testing.T, ctx context.Context, opts Options, test rou
 	}
 }
 
+func (ids routingIDs) set(w http.ResponseWriter) {
+	if ids.session != 0 {
+		w.Header().Set(autoSession, fmt.Sprintf("ses_%032x", ids.session))
+	}
+	if ids.turn != 0 {
+		w.Header().Set(autoTurn, fmt.Sprintf("turn_%032x", ids.turn))
+	}
+}
+
 func routingReply(w http.ResponseWriter, tool bool, model string) {
+	name := ""
+	if tool {
+		name = "teamx_probe"
+	}
+	routingCompletion(w, name, model)
+}
+
+func routingCompletion(w http.ResponseWriter, tool, model string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	delta, finish := `"content":"ROUTING_OK"`, "stop"
-	if tool {
-		delta, finish = `"tool_calls":[{"index":0,"id":"probe-call","type":"function","function":{"name":"teamx_probe","arguments":"{}"}}]`, "tool_calls"
+	if tool != "" {
+		delta, finish = fmt.Sprintf(`"tool_calls":[{"index":0,"id":"probe-call","type":"function","function":{"name":%q,"arguments":"{}"}}]`, tool), "tool_calls"
 	}
 	const chunk = `data: {"id":"fixture","object":"chat.completion.chunk","model":%q,"choices":[{"index":0,"delta":{%s},"finish_reason":%s}]}` + "\n\n"
 	fmt.Fprintf(w, chunk, model, `"role":"assistant",`+delta, "null")
