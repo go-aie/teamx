@@ -8,7 +8,7 @@ import { renderAvatar } from "../avatars.mjs";
 import { createMentionPicker } from "../mention-picker.mjs";
 import { createBrowserRetry } from "./local-computer.mjs";
 import { roomEventDisplayText } from "../room-events.mjs";
-import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
+import { addCodeCopy, dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
 
 // Messages, drafts, mentions and the send/restart lifecycle.
 export function createConversation({ env, runtime, roomsUI, membersUI, settingsUI, onTimelineChanged = () => {}, workspaceUI, layoutUI, userMenuUI, calendarUI, filesUI, platformMessages }) {
@@ -423,6 +423,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
   function renderMessageContent(container, message) {
     // Replacing the Markdown also removes structured attachment nodes.
     renderMessageBody(container, message.text, state.operator, messageOptions(message));
+    addCodeCopy(container);
     attachmentsUI.renderMessage(container, message);
   }
 

@@ -45,7 +45,7 @@ async function check(width, height, preview) {
     all[1].text = "建议先验证阅读路径。";
     all[1].reply_to = 1;
     all[16].text = "边界消息";
-    Object.assign(all[17], {text:"请验证折叠的正文。\n" + "长文内容。".repeat(260)});
+    Object.assign(all[17], {text:"请验证长消息的正文。\n" + "长文内容。".repeat(260)});
     Object.assign(all[18], {text:"请复核插图。", attachments:["image","file"], reply_unavailable:true});
     Object.assign(all[19], {text:"可以参考[站内资料](" + location.origin + "/v1/read)和[公开文档](https://docs.test/)。\n![资料](https://assets.test/picture)\n- [x] 已复核"});
     Object.assign(all[20], {text:"检查下面的代码。\n\n```js\n" + "const message = '讨论记录';".repeat(9) + "\n```"});
@@ -131,8 +131,8 @@ async function check(width, height, preview) {
   assert.doesNotMatch(await row(22).locator(".message-reference").textContent(), /复制代码/);
   await activate(button("复制代码"));
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await page.locator("pre").textContent());
-  await activate(page.locator("summary"));
-  assert.ok(await page.locator("details[open]").count());
+  assert.ok((await row(18).innerText()).includes("长文内容。".repeat(260)));
+  assert.equal(await row(18).locator("summary").count(),0);
   await row(22).locator(".message-reference").press("Enter");
   assert.ok(await row(21).evaluate(el => el === document.activeElement));
   await page.keyboard.press("Escape");
@@ -150,7 +150,7 @@ async function check(width, height, preview) {
   await activate(button("返回原处"));
   assert.ok(Math.abs(await timeline.evaluate(el => el.scrollTop) - position) <= 1);
   assert.ok(await ref.evaluate(el => el === document.activeElement));
-  assert.ok(await page.locator("details[open]").count());
+  assert.ok((await row(18).innerText()).includes("长文内容。".repeat(260)));
   await timeline.evaluate(el => el.scrollTop = 0);
   const top = (await row(17).boundingBox()).y;
   await activate(button("加载更早消息"));

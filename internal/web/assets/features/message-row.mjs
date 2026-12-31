@@ -37,6 +37,25 @@ export function messageRow(document, { name, avatar, at, formatDate, renderBody,
   return row;
 }
 
+export function addCodeCopy(body) {
+  const doc = body.ownerDocument;
+  for (const pre of body.querySelectorAll("pre")) {
+    const copy = doc.createElement("button");
+    copy.type = "button";
+    copy.className = "text-button button-compact";
+    copy.textContent = "复制代码";
+    copy.addEventListener("click", async () => {
+      try {
+        await body.ownerDocument.defaultView.navigator.clipboard.writeText(pre.textContent);
+        copy.textContent = "已复制";
+      } catch {
+        copy.textContent = "请手动复制";
+      }
+    });
+    pre.before(copy);
+  }
+}
+
 export function dayDivider(document, days, day, at, formatDate, error) {
   let divider = days.get(day);
   if (!divider) {

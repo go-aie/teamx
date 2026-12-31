@@ -1,7 +1,7 @@
 import { transientReadFailure } from "../read-state.mjs";
 import { mountSharedFile } from "./conversation-share-files.mjs";
 import { mountSharedTasks } from "./conversation-share-tasks.mjs";
-import { dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
+import { addCodeCopy, dayDivider, messageRow, referenceLabel, retainScroll, revealRow } from "./message-row.mjs";
 import { createNavigationIcon } from "../icons.mjs";
 import { renderMessageBody } from "../markdown.mjs";
 import { createDateFormatter, formatLocalMinute } from "../time.mjs";
@@ -20,32 +20,7 @@ function renderText(body, message, bindFile) {
   }
   // Capture the visible wording before code controls add their own labels.
   const excerpt = body.textContent.replace(/\s+/g, " ").trim().slice(0, 160);
-  for (const pre of body.querySelectorAll("pre")) {
-    const copy = doc.createElement("button");
-    copy.type = "button";
-    copy.className = "text-button button-compact";
-    copy.textContent = "复制代码";
-    copy.addEventListener("click", async () => {
-      try {
-        await doc.defaultView.navigator.clipboard.writeText(pre.textContent);
-        copy.textContent = "已复制";
-      } catch {
-        copy.textContent = "请手动复制";
-      }
-    });
-    pre.before(copy);
-  }
-  if (text.length > 1200 || text.split("\n").length > 24) {
-    const details = doc.createElement("details"), summary = doc.createElement("summary");
-    const summaryText = doc.createElement("span"), label = doc.createElement("span");
-    summaryText.textContent = excerpt;
-    label.textContent = "展开全文";
-    summary.append(summaryText, label);
-    details.className = "reader-long";
-    details.addEventListener("toggle", () => { label.textContent = details.open ? "收起全文" : "展开全文"; });
-    body.before(details);
-    details.append(summary, body);
-  }
+  addCodeCopy(body);
   return excerpt;
 }
 
@@ -63,7 +38,8 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
         <div class="room-title"><h1></h1></div>
         <span class="reader-badge">只读</span>
         <div class="room-actions"></div>
-      </div>`}
+      </div>
+      <div class="reader-entry-error" role="alert" hidden></div>`}
       <div class="reader-range quiet${preview ? "" : " panel-toolbar"}"></div>
       ${preview ? `<div class="reader-task-count quiet"></div>
       <div class="reader-actions">
@@ -144,8 +120,26 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     enter.type = "button";
     enter.className = "text-button button-compact";
     enter.setAttribute("aria-label", "进入我的空间");
-    enter.append(createNavigationIcon(document, "home"), "我的空间");
-    enter.addEventListener("click", enterSpace);
+    const label = document.createTextNode("我的空间");
+    const error = find(".reader-entry-error");
+    enter.append(createNavigationIcon(document, "home"), label);
+    enter.addEventListener("click", async () => {
+      enter.disabled = true;
+      error.hidden = true;
+      const preparing = () => { label.textContent = "准备中…"; };
+      const slow = setTimeout(preparing, 350);
+      try {
+        const message = await enterSpace(preparing);
+        if (message) {
+          error.textContent = message;
+          error.hidden = false;
+        }
+      } finally {
+        clearTimeout(slow);
+        label.textContent = "我的空间";
+        enter.disabled = false;
+      }
+    });
     find(".room-actions").append(enter);
   }
 
@@ -198,7 +192,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       title.removeAttribute("title");
     }
     range.replaceChildren();
-    if (enter) enter.hidden = true;
+    if (enter) { enter.hidden = true; find(".reader-entry-error").hidden = true; }
     changed();
   }
 
@@ -210,7 +204,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
 
   function fail(code, reason) {
     reset();
-    if (code === 401 && login) status("登录本站即可阅读，无需设置模型。", true, true);
+    if (code === 401 && login) status("请重新登录后查看此分享。", true, true);
     else if (code === 401) status("请重新登录后查看。", true);
     else if (code === 404) status("此分享已不可用，请联系分享者。", true);
     else if (preview && reason === "share_tasks_too_large") status("任务内容超过分享上限，可取消「包含任务与进展」后仅分享讨论。", true);
@@ -331,7 +325,9 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       const visibleReply = !reply_unavailable && Number.isSafeInteger(reply_to) && reply_to > 0 && reply_to < number;
       let excerpt;
       const row = messageRow(document, {
-        name, avatar:{kind, id:name, name}, at, formatDate,
+        name, at, formatDate,
+        avatar:{kind, name, id:name, appearance:message.avatar, direct:!!message.avatar?.icon,
+          defaultAssistant:message.avatar?.color === "assistant"},
         renderBody:body => { excerpt = renderText(body, message, bindFile); },
         follow:visibleReply && (event => follow(reply_to, event.currentTarget)),
       });
@@ -415,8 +411,7 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
     const top = timeline.getBoundingClientRect().top;
     const row = [...messages.querySelectorAll(".message")].find(el => el.getBoundingClientRect().bottom > top);
     if (!row || Number(row.dataset.number) > page.through) return;
-    return {number:Number(row.dataset.number), offset:row.getBoundingClientRect().top - top,
-      expanded:[...messages.querySelectorAll(".reader-long[open]")].map(el => Number(el.closest(".message").dataset.number))};
+    return {number:Number(row.dataset.number), offset:row.getBoundingClientRect().top - top};
   }
 
   async function request(query, opener, refresh = false) {
@@ -461,10 +456,6 @@ export function mountConversationReader(root, {read, readFile, preview = false, 
       }
       appendPage(page, query, opener);
       if (position) {
-        for (const number of position.expanded) {
-          const detail = view.rows.get(number)?.element.querySelector(".reader-long");
-          if (detail) detail.open = true;
-        }
         const anchor = view.rows.get(position.number)?.element;
         if (anchor) timeline.scrollTop += anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top - position.offset;
       }

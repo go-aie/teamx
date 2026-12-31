@@ -1,7 +1,7 @@
 import "./tooltips.mjs";
 import {parseCollaborationLink} from "./collaboration-links.mjs";
 import { installSessionController, observeAuthentication, beforeAuthenticatedRequest, temporaryAuthentication, authenticationMessage } from "./session.mjs";
-import { spaceURL, spaceStorage, mountSpacePicker } from "./space-context.mjs";
+import { spaceURL, spaceStorage, mountSpacePicker, enterPersonalSpace, personalSpaceError } from "./space-context.mjs";
 import { mountSpaceReset } from "./space-reset.mjs";
 import { randomUUID } from "./random-id.mjs";
 import { parseRoomLink } from "./room-links.mjs";
@@ -205,10 +205,9 @@ const personalLogin = "teamx.personal-login";
 let enteringSpace = false, gatewayAttempt;
 function resumedPersonalLogin() {
   try {
-    const key = location.search === "?enter=personal" ? "teamx.enter-personal" : personalLogin;
-    const until = Number(sessionStorage.getItem(key));
-    sessionStorage.removeItem(key);
-    return (location.search === "?sso=ok" || location.search === "?enter=personal") && until > Date.now();
+    const until = Number(sessionStorage.getItem(personalLogin));
+    sessionStorage.removeItem(personalLogin);
+    return location.search === "?sso=ok" && until > Date.now();
   } catch { return false; }
 }
 async function personalSpace(enter) {
@@ -218,29 +217,13 @@ async function personalSpace(enter) {
   $("login").hidden = true; $("logout").hidden = false; $("model").hidden = true;
   $("personal-space").hidden = false; $("enter-space").disabled = true;
   document.title = "TeamX · 我的空间";
-  const directory = () => request("/v1/spaces");
-  const published = view => view.spaces.some(space => space.id === view.default_space_id);
   try {
     if (!enter) return;
-    const view = await directory();
-    if (!published(view)) {
-      feedback("正在准备你的空间…");
-      try {
-        const result = await request("/v1/access/enter-space", {});
-        if (result.space_id !== view.default_space_id) throw Error();
-      } catch (error) {
-        // A lost response may have published the reservation. Never replay a
-        // write on reconnect, and never navigate to an unconfirmed Space.
-        const latest = await directory();
-        if (latest.default_space_id !== view.default_space_id || !published(latest)) throw error;
-      }
-    }
-    returnToApp(`/s/${view.default_space_id}/`);
+    const space = await enterPersonalSpace(request, () => feedback("正在准备你的空间…"));
+    returnToApp(`/s/${space.id}/`);
   } catch (error) {
     if (error.status === 401) { location.replace("/access"); return; }
-    feedback(error.code === "busy" ? "空间容量已满，请联系管理员后重试。" :
-      error.code === "commit_unknown" ? "空间创建结果待确认，请联系管理员重启服务后再进入。" :
-      "暂时无法确认空间状态，请稍后重新进入。", "error");
+    feedback(personalSpaceError(error), "error");
   } finally {
     enteringSpace = false; $("enter-space").disabled = false;
   }

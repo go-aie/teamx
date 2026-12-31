@@ -17,6 +17,7 @@ func shareHistoryFixture(t *testing.T, s RoomSnapshot) (*roomManager, *Store) {
 	entry := roomIndexEntry{roomSummary: roomSummary{RoomIdentity: s.RoomIdentity, Name: "架构讨论", Status: "ready", IsDirect: s.IsDirect}}
 	if s.IsDirect {
 		entry.AgentRoleID = s.Members[0].AgentID
+		entry.Selection.Avatar = assistantAvatar{Icon: "flower", Color: "sky"}
 	} else {
 		entry.AgentNames = map[string]agentDisplayName{"generation-A": {AgentID: "A", AgentName: "架构师"}}
 	}
@@ -82,12 +83,14 @@ func TestShareMessagePreviewAndPublishedHistory(t *testing.T) {
 				t.Fatal(p, err)
 			}
 			name := "架构师"
+			avatar := assistantAvatar{Color: "sage"} // Original color for A.
 			if s.IsDirect {
+				avatar = assistantAvatar{Icon: "flower", Color: "sky"}
 				name = p.title
 			}
 			want := shareMessagePage{Through: 2, Messages: []shareMessage{
 				{Number: 1, Kind: "human", Name: "分享者", Text: s.Messages[0].Text, At: s.Messages[0].CreatedAt},
-				{Number: 2, Kind: "agent", Name: name, Text: answer.Text, ReplyTo: 1, At: answer.CreatedAt},
+				{Number: 2, Kind: "agent", Name: name, Avatar: avatar, Text: answer.Text, ReplyTo: 1, At: answer.CreatedAt},
 			}}
 			check := func(h shareMessageHistory) {
 				got, err := h.page(p, shareMessageQuery{})

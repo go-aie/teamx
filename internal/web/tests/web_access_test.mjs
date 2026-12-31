@@ -8,6 +8,7 @@ import { randomUUID } from "../assets/random-id.mjs";
 import { parseRoomLink } from "../assets/room-links.mjs";
 import {parseCollaborationLink,collaborationLink} from "../assets/collaboration-links.mjs";
 import * as modelForm from "../assets/model-form.mjs";
+import { enterPersonalSpace, personalSpaceError } from "../assets/space-context.mjs";
 import { settle } from "./web_app_harness.mjs";
 
 const source = (await readFile(new URL("../assets/access.mjs", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "");
@@ -186,7 +187,7 @@ async function launch(api, saved = new Map(), hash = "", search = "") {
   const timers=[],navigation=[],documentEvents=new Map();
   const document={hidden:false,body:{},activeElement:null,getElementById:el,addEventListener:(name,fn)=>{const previous=documentEvents.get(name);documentEvents.set(name,()=>{previous?.();fn();});}};
   let controller;
-  vm.runInNewContext(source, {createSessionController,temporaryAuthentication,authenticationMessage,parseRoomLink,parseCollaborationLink,
+  vm.runInNewContext(source, {enterPersonalSpace,personalSpaceError,createSessionController,temporaryAuthentication,authenticationMessage,parseRoomLink,parseCollaborationLink,
     installSessionController: options => { controller = createSessionController({...options,setTimer:fn=>timers.push(fn),clearTimer:()=>{}}); controller.start(false); return controller; },
     observeAuthentication:(...args)=>controller?.observe(...args),beforeAuthenticatedRequest:(...args)=>controller?.beforeRequest(...args),...modelForm,randomUUID,URL,crypto:webcrypto, spaceURL:path=>path,spaceStorage:storage=>storage,mountSpacePicker:()=>{},mountSpaceReset:()=>{},
     document,navigator:{onLine:true},

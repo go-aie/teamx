@@ -293,7 +293,6 @@
 }
 @media(max-width:1100px) and (min-width:641px) {
   .managed .room-header { padding:0 20px; }
-  .managed .message { padding:10px 20px; }
   .managed .sidebar { padding:0 16px 24px; }
 }
 @media(max-width:640px) {

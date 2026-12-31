@@ -43,7 +43,7 @@ func TestConversationSharingBrowser(t *testing.T) {
 		}
 		m := hostedGitLabReady(t, s, space, cookie)
 		m.mu.Lock()
-		room, err := m.create(roomSelection{CreateID: "review", IsDirect: true, AgentRoleID: assistantRoleID, Name: "复核讨论"})
+		room, err := m.create(roomSelection{CreateID: "review", IsDirect: true, AgentRoleID: assistantRoleID, Name: "复核讨论", Avatar: assistantAvatar{Icon: "flower", Color: "sky"}})
 		m.mu.Unlock()
 		if err != nil {
 			t.Fatal(err)

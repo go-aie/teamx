@@ -12,6 +12,7 @@ import (
 // contain private identities and Room sequence numbers, even for an empty page.
 type shareMessageHistory struct {
 	room      RoomSnapshot
+	avatar    assistantAvatar
 	restartID string
 	title     string
 	names     *agentNameRegistry
@@ -34,6 +35,7 @@ type shareMessage struct {
 	Number           int             `json:"number"`
 	Kind             string          `json:"kind"`
 	Name             string          `json:"name"`
+	Avatar           assistantAvatar `json:"avatar,omitzero"`
 	Text             string          `json:"text"`
 	At               time.Time       `json:"at"`
 	ReplyTo          int             `json:"reply_to,omitempty"`
@@ -131,7 +133,25 @@ func (s shareMessageOrigin) history() (shareMessageHistory, error) {
 			}
 		}
 	}
-	return shareMessageHistory{room: room, title: s.entry.Name, names: s.names, restartID: s.restartID}, nil
+	avatar := s.entry.Avatar
+	if room.IsDirect && avatar == (assistantAvatar{}) {
+		avatar = assistantAvatar{Icon: "circle", Color: shareAvatarColor(room.RoomID)}
+		if s.entry.CreateID == defaultAssistantCreateID {
+			avatar.Color = "assistant"
+		}
+	}
+	return shareMessageHistory{room: room, avatar: avatar, title: s.entry.Name, names: s.names, restartID: s.restartID}, nil
+}
+
+// Match identityTone in avatars.mjs for group members and older direct
+// conversations. Only the palette color may leave the server, never the ID.
+func shareAvatarColor(id string) string {
+	var hash uint32
+	for _, c := range id {
+		hash = hash*31 + uint32(c)
+	}
+	tones := [...]string{"sage", "blue", "violet", "amber", "cyan"}
+	return tones[hash%uint32(len(tones))]
 }
 
 func (h shareMessageHistory) preview(owner string, now time.Time) (shareMessagePreview, error) {
@@ -317,6 +337,12 @@ func (h shareMessageHistory) page(p shareMessagePreview, q shareMessageQuery) (s
 		msg, err := p.message(m, i+1, visible)
 		if err != nil {
 			return shareMessagePage{}, err
+		}
+		if msg.Kind == "agent" {
+			msg.Avatar = h.avatar
+			if !h.room.IsDirect {
+				msg.Avatar.Color = shareAvatarColor(m.Author.ID)
+			}
 		}
 		p.projectLinks(m, &msg)
 		data, err := json.Marshal(msg)

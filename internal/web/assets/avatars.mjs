@@ -22,7 +22,7 @@ export function renderAvatar(document, avatar, { kind, id = "", roomID = "", pro
     avatar.classList.toggle(name, kind === match);
   }
   // The same assistant role can have many independent private conversations.
-  const color = direct && Object.hasOwn(colors, appearance?.color) ? appearance.color : identityTone(direct && roomID ? roomID : id);
+  const color = Object.hasOwn(colors, appearance?.color) ? appearance.color : identityTone(direct && roomID ? roomID : id);
   avatar.dataset.avatarTone = kind === "agent" ? defaultAssistant ? "assistant" : color : "";
   avatar.dataset.avatarProvider = kind === "integration" && label ? provider : "";
   avatar.replaceChildren();

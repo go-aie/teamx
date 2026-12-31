@@ -24,6 +24,9 @@
     background:transparent;
   }
 }
+@media(min-width:641px) and (max-width:1100px) {
+  .message { padding:10px 20px; }
+}
 @media(max-width:900px) {
   .workspace {
     --members-default-width:300px;
@@ -33,9 +36,6 @@
   }
   .room-header {
     padding:0 25px;
-  }
-  .message {
-    padding:10px 20px;
   }
   .day-divider {
     padding-left:25px;

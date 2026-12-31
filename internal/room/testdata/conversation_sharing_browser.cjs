@@ -25,6 +25,20 @@ async function visit(browser, site, external) {
   await owner.goto(base + "/s/" + space + "/");
   await owner.locator(".room-choice").filter({hasText:"复核讨论"}).click();
   await owner.locator("#room-name").filter({hasText:"复核讨论"}).waitFor();
+  // Compare the same message in all three surfaces, including the actual SVG
+  // and computed geometry. The read-only row has no reply or member controls.
+  const messageStyle = async (view, list) => view.locator(list + " .message").filter({hasText:"Word"}).last().evaluate(row => {
+    const avatar = row.querySelector(".avatar"), box = avatar.getBoundingClientRect();
+    const author = row.querySelector(".author").getBoundingClientRect();
+    const bubble = row.querySelector(".message-content").getBoundingClientRect();
+    const link = row.querySelector("button.workspace-file-link,button.shared-file-link");
+    return {shape:avatar.querySelector("svg path").getAttribute("d"), tone:avatar.dataset.avatarTone,
+      size:avatar.querySelector("svg").getBoundingClientRect().width, name:author.y + author.height/2 - box.y,
+      gap:bubble.x - box.right, top:bubble.y - box.y, font:getComputedStyle(link).fontSize,
+      time:getComputedStyle(row.querySelector("time")).opacity};
+  });
+  const originalStyle = await messageStyle(owner,"#messages");
+  assert.equal(originalStyle.tone,"sky");
   await owner.locator("#messages button.workspace-file-link").filter({hasText:"Word"}).click();
   const workspacePanel = owner.locator("#files-page");
   const liveDownload = workspacePanel.locator("#files-body").getByRole("link",{name:"下载文件"});
@@ -79,6 +93,7 @@ async function visit(browser, site, external) {
   }
   assert.equal(await owner.locator("#share-file-list input").count(),3);
   assert.equal(await owner.locator("#share-preview .shared-file-link").count(),1);
+  assert.deepEqual(await messageStyle(owner,"#share-preview"),originalStyle);
   await owner.locator("#share-file-list").getByText("下载核对").click();
   const original = owner.waitForEvent("download");
   await owner.locator(".shared-file").getByRole("link",{name:"下载文件"}).click();
@@ -134,13 +149,12 @@ async function visit(browser, site, external) {
     return route.fulfill({status:303,headers:{location:url.href}});
   });
   await waiting.goto(link);
-  await waiting.getByRole("button",{name:"登录后查看"}).click();
   await waiting.locator(external ? "#sso-login-submit" : "#token").waitFor();
   if (!external) await page.clock.install();
   const landing = await page.goto(link);
   assert.equal(landing.status(),200);
   assert.deepEqual(errors,[]);
-  await page.getByRole("button",{name:"登录后查看"}).click();
+  await page.waitForURL(base + "/access?return_to=share");
   if (external) {
     // A personal SSO attempt in another tab must keep its own target.
     const ordinary = await visitor.newPage();
@@ -164,6 +178,7 @@ async function visit(browser, site, external) {
     await page.locator(".history-load").click();
     await page.getByText("讨论记录 1",{exact:true}).waitFor();
   }
+  assert.deepEqual(await messageStyle(page,".reader-messages"),originalStyle);
   const word = page.getByRole("button",{name:"Word"});
   assert.equal(await page.locator(".shared-file-link").count(),1);
   assert.match(await page.locator(".reader-messages").innerText(), /文件未分享/);
@@ -182,7 +197,13 @@ async function visit(browser, site, external) {
   await closeFile(page);
   await page.goto(base + "/access?return_to=share");
   await page.getByText(/请重新打开原分享链接/).waitFor();
-  await page.goto(link);
+  if (!external) {
+    // A session that still cannot read after returning must stop at a manual
+    // recovery action. A third automatic attempt would silently skip it.
+    await page.route("**/v1/share/messages", route => route.fulfill({status:401,json:{code:"login_required"}}), {times:2});
+    await page.goto(link);
+    await page.getByRole("button",{name:"登录后查看"}).click();
+  } else await page.goto(link);
   await last.waitFor();
   await click("room-menu-label");
   assert.equal(await owner.locator("#conversation-open-share").innerText(),"管理分享");
@@ -400,8 +421,18 @@ async function visit(browser, site, external) {
   assert.deepEqual(unexpected,[]);
   reading = false;
   assert.deepEqual(await page.evaluate(() => fetch("/v1/spaces").then(r => r.json()).then(d => d.spaces)),[]);
+  const entries = [];
+  const recordEntry = request => {
+    const path = new URL(request.url()).pathname;
+    if (request.isNavigationRequest() || path === "/v1/access/enter-space") entries.push(path);
+  };
+  page.on("request",recordEntry);
   await page.getByRole("button",{name:"进入我的空间"}).click();
   await page.locator(external ? '#room-list [data-default-assistant="true"]' : "#api-key").waitFor();
+  page.off("request",recordEntry);
+  assert.equal(entries.filter(path => path === "/v1/access/enter-space").length,1);
+  assert.ok(!entries.includes("/access"),entries);
+  assert.match(entries[1],/^\/s\/[a-f0-9]{32}\/$/);
   await click("share-stop");
   await click("confirmation-accept");
   await owner.getByText("已停止分享。").waitFor();

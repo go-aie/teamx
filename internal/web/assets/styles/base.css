@@ -69,6 +69,9 @@ a {
   display:flex; flex-direction:column; align-items:center; justify-content:center;
   gap:16px; padding:24px; background:var(--canvas); text-align:center;
 }
+/* Keep fast document changes free of a transient loading screen. */
+@keyframes pending-content { from { visibility:hidden; } }
+.app-loading:has(#app-loading-retry[hidden]) > * { animation:pending-content 0s .15s backwards; }
 .app-loading .brand { color:var(--accent); }
 .app-loading p { margin:0; color:var(--muted); line-height:1.6; }
 .quiet {

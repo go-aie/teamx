@@ -1,6 +1,7 @@
 import "./tooltips.mjs";
 import { createBrowserNavigation } from "./features/browser-navigation.mjs";
 import { mountConversationReader } from "./features/conversation-reader.mjs";
+import { enterPersonalSpace, personalSpaceError } from "./space-context.mjs";
 import { rememberShare, resumeShare, validShareFragment } from "./share-links.mjs";
 
 const root = document.querySelector("main");
@@ -8,24 +9,23 @@ const notice = document.querySelector("#share-notice");
 const navigation = createBrowserNavigation({env:{window}, scope:() => location.hash,
   layers:() => reader?.taskLayer ? [reader.taskLayer] : []});
 let reader, check, taskRead, timer, deadline, fragment, snapshot, denied;
-let retryDelay = 2000;
+let retryDelay = 2000, resumed, entry;
 
-function login() {
+function login(automatic = false) {
   if (!rememberShare(fragment)) {
+    if (automatic) return false;
     window.alert("登录后请重新打开原分享链接。");
   }
-  location.assign("/access?return_to=share");
+  reader.clear();
+  denied = true;
+  location.replace("/access?return_to=share");
+  return true;
 }
 
-function enterSpace() {
-  try { sessionStorage.setItem("teamx.enter-personal", String(Date.now() + 60_000)); } catch {}
-  location.assign("/access?enter=personal");
-}
-
-async function get(path, signal) {
-  const response = await fetch("/v1/share/" + path, {
-    headers:{"X-TeamX-Share":fragment}, mode:"same-origin", credentials:"same-origin",
-    redirect:"error", referrerPolicy:"no-referrer", cache:"no-store",
+async function fetchResponse(path, signal, options) {
+  const response = await fetch(path, {
+    ...options, mode:"same-origin", credentials:"same-origin", redirect:"error",
+    referrerPolicy:"no-referrer", cache:"no-store",
     signal:AbortSignal.any([signal, AbortSignal.timeout(15000)])
   });
   if (!response.ok) {
@@ -33,6 +33,43 @@ async function get(path, signal) {
     throw Object.assign(new Error(), {status:response.status, code:body.code});
   }
   return response;
+}
+
+function get(path, signal) {
+  return fetchResponse("/v1/share/" + path, signal, {headers:{"X-TeamX-Share":fragment}});
+}
+
+async function enterSpace(preparing) {
+  const controller = entry = new AbortController();
+  const {signal} = controller;
+  // Personal requests never carry the share credential.
+  const request = async (path, data) => {
+    const options = data && {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)};
+    return (await fetchResponse(path, signal, options)).json();
+  };
+  try {
+    const space = await enterPersonalSpace(request, preparing);
+    // Stay on the conversation during normal startup. Leave prolonged starts
+    // and lifecycle problems to the Space page with its recovery controls.
+    if (space.runtime_state === "starting") {
+      preparing();
+      const until = Date.now() + 15000;
+      while (!signal.aborted && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const view = await request("/v1/spaces");
+        const current = view.spaces.find(item => item.id === space.id);
+        if (view.default_space_id !== space.id || !current) throw Error();
+        if (current.runtime_state !== "starting") break;
+      }
+    }
+    if (!signal.aborted) location.assign(`/s/${space.id}/`);
+  } catch (error) {
+    if (signal.aborted) return;
+    if (error.status === 401) { location.assign("/access"); return; }
+    return personalSpaceError(error);
+  } finally {
+    if (entry === controller) entry = null;
+  }
 }
 
 function stopCheck() {
@@ -61,6 +98,8 @@ function schedule(delay = snapshot?.live ? 10000 : 30000) {
 
 function failed(status) {
   if (status >= 400 && status < 500 && status !== 429) {
+    // Never bounce straight back to login if the resumed session was rejected.
+    if (status === 401 && !resumed && login(true)) return;
     reader.fail(status);
     denied = true;
     reveal();
@@ -79,7 +118,8 @@ function changed(next) {
   stopCheck();
   clearTimeout(deadline);
   denied = false;
-  if (!next) return;
+  if (!next) { entry?.abort(); return; }
+  resumed = false;
   retryDelay = 2000;
   // Expiry must not wait for a stalled check or a long multi-page catch-up.
   function expire() {
@@ -168,7 +208,8 @@ function open() {
   retryDelay = 2000;
   reveal();
   fragment = location.hash.slice(1);
-  if (fragment === "resume") {
+  resumed = fragment === "resume";
+  if (resumed) {
     fragment = resumeShare();
     history.replaceState(null, "", "/share" + (fragment ? "#" + fragment : ""));
   }
@@ -180,7 +221,7 @@ function open() {
     return;
   }
   const readFile = async (file, signal) => (await get("files?id=" + encodeURIComponent(file.file_id), signal)).arrayBuffer();
-  reader = mountConversationReader(root, {read, readFile, login, enterSpace, changed, onError:failed, onTaskOpen, navigationChanged:navigation.sync});
+  reader = mountConversationReader(root, {read, readFile, login:() => login(), enterSpace, changed, onError:failed, onTaskOpen, navigationChanged:navigation.sync});
   void verify();
 }
 
@@ -199,7 +240,7 @@ function resume() {
 
 navigation.mount();
 addEventListener("hashchange", open);
-addEventListener("pagehide", hide);
+addEventListener("pagehide", () => { entry?.abort(); hide(); });
 addEventListener("pageshow", event => { if (event.persisted) resume(); });
 addEventListener("offline", () => {
   hide();

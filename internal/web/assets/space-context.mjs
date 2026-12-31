@@ -76,6 +76,38 @@ export function spaceStorage(storage) {
 
 let picker, capabilities = {};
 export function spaceCapabilities() { return capabilities; }
+// Call only for an explicit personal entry. A read-only visitor may have a
+// reserved default ID without a published Space.
+export async function enterPersonalSpace(request, preparing) {
+  const directory = () => request("/v1/spaces");
+  const view = await directory();
+  const id = view.default_space_id;
+  const published = current => current.spaces.find(space => space.id === id);
+  const existing = published(view);
+  if (existing) return existing;
+  preparing();
+  let result;
+  try {
+    result = await request("/v1/access/enter-space", {});
+  } catch (error) {
+    // A lost response may have published the reservation. Never replay a
+    // write on reconnect, and never navigate to an unconfirmed Space.
+    if (error.status === 401 || error.name === "AbortError") throw error;
+    const latest = await directory();
+    const space = published(latest);
+    if (latest.default_space_id !== id || !space) throw error;
+    return space;
+  }
+  if (result.space_id !== id) throw Error();
+  return {id, runtime_state:result.runtime_state};
+}
+
+export function personalSpaceError(error) {
+  return error.code === "busy" ? "空间容量已满，请联系管理员后重试。" :
+    error.code === "commit_unknown" ? "空间创建结果待确认，请联系管理员重启服务后再进入。" :
+    "暂时无法确认空间状态，请稍后重新进入。";
+}
+
 export function spaceCanEnter(space) {
   return space.status === "active" && (!space.reset || space.reset.phase === "completed") && ["ready", "starting", "setup_required", "migration_required"].includes(space.runtime_state);
 }

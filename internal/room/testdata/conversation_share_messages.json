@@ -15,6 +15,10 @@
       "number": 2,
       "kind": "agent",
       "name": "成员 1",
+      "avatar": {
+        "icon": "",
+        "color": "sage"
+      },
       "text": "原文",
       "at": "2026-10-31T01:00:05Z",
       "reply_to": 1
