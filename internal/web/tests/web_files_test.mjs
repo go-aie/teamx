@@ -112,6 +112,24 @@ test('source changes require explicit reselection and never switch to another me
  assert.ok(last.path.includes('root_id=wr1_'+ 'c'.repeat(64)));
 });
 
+test('refresh removes the download action when a file grows beyond the download limit',async()=>{
+ const api=fileFixture(),ui=await launch(api);await open(ui);
+ const file={path:'note.md',name:'note.md',preview_kind:'unsupported',reason:'file_too_large',mtime:'2026-11-21T00:00:00Z',
+  size:2*1024**2,limits:{text_bytes:1024**2,download_bytes:64*1024**2},download_available:true};
+ api.delay(()=>({...file}));
+ await preview(ui);
+ const body=ui.el('files-body');
+ assert.match(ui.el('files-status').textContent,/^2\.0 MiB · 修改于 /);
+ assert.match(body.querySelectorAll('span')[0].textContent,/超过文本预览上限/);
+ assert.equal(body.querySelectorAll('a')[0].download,file.name);
+ assert.ok(ui.el('files-download').hidden);
+ file.size=file.limits.download_bytes+1;file.download_available=false;
+ await ui.el('files-refresh').emit('click');
+ assert.equal(body.querySelectorAll('a').length,0);
+ assert.ok(ui.el('files-download').hidden);
+ assert.ok(body.children.some(item=>item.textContent.includes('超过下载上限')));
+});
+
 test('a late preview cannot replace the directory selected from another source',async()=>{
  const api=fileFixture(),ui=await launch(api);await open(ui);
  let release;api.delay(url=>url.pathname.endsWith('/preview')?new Promise(resolve=>release=resolve):undefined);

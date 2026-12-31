@@ -1,6 +1,31 @@
-import { createPathIcon } from "../icons.mjs";
+import { createNavigationIcon, createPathIcon } from "../icons.mjs";
 import { markdownHTML, openImagePreview } from "../markdown.mjs";
+import { formatLocalMinute } from "../time.mjs";
 import { workspaceHeadingID } from "../workspace-file-path.mjs";
+
+export function fileSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  const unit = bytes < 1024 ** 2 ? 1024 : 1024 ** 2;
+  return (bytes / unit).toFixed(1) + (unit === 1024 ? " KiB" : " MiB");
+}
+
+export function fileMetadata(file) {
+  return fileSize(file.size) + " · 修改于 " + formatLocalMinute(file.mtime);
+}
+
+export function downloadDetail(document, target, reason = "暂不支持在线预览。") {
+  const detail = document.createElement("div"), hint = document.createElement("span");
+  detail.className = "file-download-detail";
+  hint.textContent = reason;
+  const save = document.createElement("a");
+  save.className = "primary";
+  save.href = target.href;
+  save.download = target.name;
+  save.textContent = "下载文件";
+  save.prepend(createNavigationIcon(document, "download"));
+  detail.append(createPathIcon(document, "M14 2H5v20h14V7Zm0 0v5h5M9 12h6m-6 4h4"), hint, save);
+  return detail;
+}
 
 // The host supplies native controls, navigation and authorized download targets.
 export function documentControls(document, toggle, download, change) {
@@ -30,7 +55,7 @@ export function documentControls(document, toggle, download, change) {
   };
 }
 
-export function documentContent(document, {text = "", path, sourceMode, follow, bindImage}) {
+export function documentContent(document, {text = "", path, sourceMode, follow, bindImage, shareOrigin}) {
   const content = document.createElement(sourceMode ? "pre" : "div");
   if (sourceMode) {
     content.className = "files-text";
@@ -38,6 +63,10 @@ export function documentContent(document, {text = "", path, sourceMode, follow, 
     return content;
   }
   content.className = "message-text files-markdown";
+  if (shareOrigin) {
+    content.innerHTML = markdownHTML(text, {shareOrigin});
+    return content;
+  }
   content.innerHTML = markdownHTML(text, path ? {workspaceDocument:{path}} : {});
   for (const link of content.querySelectorAll("button.workspace-file-link")) {
     link.addEventListener("click", () => follow(link.dataset.filePath,link.dataset.fileFragment,link));

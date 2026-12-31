@@ -1,5 +1,8 @@
 import { spaceURL } from "../space-context.mjs";
-import { documentContent, documentControls, scrollDocument, bindDocumentImage, showDocumentImage } from "./document-reader.mjs";
+import {
+  documentContent, documentControls, downloadDetail, fileMetadata, fileSize,
+  scrollDocument, bindDocumentImage, showDocumentImage,
+} from "./document-reader.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { compactViewport } from "../client.mjs";
 
@@ -9,20 +12,15 @@ const errors = {
   file_not_found: "文件已不存在，可返回所在目录查看。",
   file_not_allowed: "无法读取此路径：仅开放当前工作区内获准的普通文件和目录。",
   file_changed: "文件在读取时发生变化，请刷新重试。",
-  file_too_large: "文件超过预览上限，可在下载限制内下载查看。",
+  file_too_large: "文件超过预览上限。",
   image_limit_exceeded: "图片超过大小或像素上限，无法预览。",
-  preview_type_unavailable: "此类型不支持预览，可下载后查看。",
+  preview_type_unavailable: "暂不支持在线预览。",
   reference_unavailable: "原消息已清空或未记录文件来源，请在文件面板查找。",
   identity: "会话或服务身份已变化，请重新打开文件面板。",
 };
 
 const fileNames = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
 const fileDate = new Intl.DateTimeFormat(undefined, {month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false});
-function fileSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  const unit = bytes < 1024 ** 2 ? 1024 : 1024 ** 2;
-  return `${Number((bytes / unit).toFixed(1))} ${unit === 1024 ? "KB" : "MB"}`;
-}
 function modifiedDate(value) {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? fileDate.format(date) : "—";
@@ -245,12 +243,13 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
       const q = query(preview.path); q.set("download","true");
       target = {href:spaceURL("/v1/workspace/files/content?"+q),name:preview.name};
     }
-    controls(sourceMode,target,html);
+    const downloadOnly = preview?.preview_kind === "unsupported" && !!target;
+    controls(sourceMode,downloadOnly ? null : target,html);
     $("files-refresh").disabled = !state.managed || !state.info;
     $("files-refresh").setAttribute("aria-busy",String(loading));
     $("files-error").textContent = error; $("files-error").hidden = !error;
     const hasMetadata = preview && !["pending","failed"].includes(preview.preview_kind);
-    $("files-status").textContent = loading ? "正在读取…" : hasMetadata ? `${fileSize(preview.size)} · ${modifiedDate(preview.mtime)}` : "";
+    $("files-status").textContent = loading ? "正在读取…" : hasMetadata ? fileMetadata(preview) : "";
     $("files-status").title = hasMetadata ? `当前磁盘文件内容 · ${preview.size.toLocaleString()} 字节 · ${new Date(preview.mtime).toLocaleString()}` : "";
     $("files-status").hidden = !preview && !loading;
     $("files-status").classList.toggle("sr-only",!preview);
@@ -275,8 +274,13 @@ export function createFiles({ env, runtime, layoutUI, membersUI, conversationToo
         image.dataset.filePath = preview.path; image.dataset.imageAlt = preview.name; image.textContent = "加载图片";
         body.append(image); bindImage(image,true);
       } else if (!["pending","failed"].includes(preview.preview_kind)) {
-        const message = document.createElement("p"); message.className = "quiet";
-        message.textContent = preview.reason === "file_too_large" && limits?.text_bytes ? `文件超过文本预览上限（${limits.text_bytes.toLocaleString()} 字节）。` : errors[preview.reason] || "此类型不支持预览。"; body.append(message);
+        const reason = preview.reason === "file_too_large" && limits?.text_bytes
+          ? `文件超过文本预览上限（${limits.text_bytes.toLocaleString()} 字节）。` : errors[preview.reason];
+        if (downloadOnly) body.append(downloadDetail(document, target, reason));
+        else {
+          const message = document.createElement("p"); message.className = "quiet";
+          message.textContent = reason || "此类型不支持预览。"; body.append(message);
+        }
         if (!preview.download_available && limits?.download_bytes && preview.size > limits.download_bytes) {
           const hint = document.createElement("p"); hint.className = "quiet"; hint.textContent = `文件超过下载上限（${limits.download_bytes.toLocaleString()} 字节）。`; body.append(hint);
         }

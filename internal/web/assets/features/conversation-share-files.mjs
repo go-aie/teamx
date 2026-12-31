@@ -1,11 +1,7 @@
 import { compactViewport } from "../client.mjs";
-import { renderMessageBody } from "../markdown.mjs";
-import { formatLocalMinute } from "../time.mjs";
 import { retainDiscussion } from "./conversation-share-tasks.mjs";
 import { createNavigationIcon, createPathIcon, expandIconPath } from "../icons.mjs";
-import { documentControls } from "./document-reader.mjs";
-
-export const fileSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KiB" : (n/1048576).toFixed(1) + " MiB";
+import { documentContent, documentControls, downloadDetail, fileMetadata } from "./document-reader.mjs";
 
 // Both hosts supply a credentialed byte reader. No source paths, document
 // resolvers or workspace controls are installed here.
@@ -22,12 +18,12 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
         <button type="button" class="icon-button"></button>
       </div>
       <div class="panel-toolbar">
-        <span class="quiet"></span>
+        <span class="quiet file-metadata" role="status"></span>
         <button type="button" class="icon-button" hidden></button>
         <a class="icon-button" hidden referrerpolicy="no-referrer"></a>
       </div>
     </header>
-    <article class="message-text" tabindex="0"></article>`;
+    <article class="files-body" tabindex="0"></article>`;
   const [full, back, source] = panel.querySelectorAll("button");
   const name = panel.querySelector("h2"), download = panel.querySelector("a");
   const body = panel.querySelector("article"), meta = panel.querySelector(".quiet");
@@ -85,18 +81,7 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
     const target = {href:url, name:file.name};
     body.replaceChildren();
     if (downloadOnly) {
-      const detail = doc.createElement("div"), title = doc.createElement("strong"), hint = doc.createElement("span");
-      detail.className = "shared-download";
-      title.textContent = file.name;
-      hint.className = "quiet";
-      hint.textContent = fileSize(file.size) + " · 暂不支持在线预览";
-      const save = doc.createElement("a");
-      save.className = "primary";
-      save.href = url;
-      save.download = file.name;
-      save.append(createNavigationIcon(doc, "download"), "下载文件");
-      detail.append(createPathIcon(doc, "M14 2H5v20h14V7Zm0 0v5h5M9 12h6m-6 4h4"), title, hint, save);
-      body.append(detail);
+      body.append(downloadDetail(doc, target));
     } else if (file.kind === "image") {
       controls(false, target);
       const image = doc.createElement("img"), zoom = doc.createElement("button");
@@ -114,11 +99,7 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
       const scroll = [0,0];
       function render() {
         controls(raw, target);
-        if (raw) {
-          const pre = doc.createElement("pre");
-          pre.textContent = text;
-          body.replaceChildren(pre);
-        } else renderMessageBody(body, text, "", {shareOrigin:doc.location.origin});
+        body.replaceChildren(documentContent(doc, {text, sourceMode:raw, shareOrigin:doc.location.origin}));
         body.scrollTop = scroll[Number(raw)];
       }
       if (!raw) {
@@ -140,8 +121,8 @@ export function mountSharedFile(host, {timeline, read, preview, denied, navigati
     opener = trigger;
     expanded = false;
     downloadOnly = file.kind === "download";
-    name.textContent = name.title = downloadOnly ? "文件详情" : file.name;
-    meta.textContent = (downloadOnly ? "" : fileSize(file.size) + " · ") + "修改于 " + formatLocalMinute(file.mtime);
+    name.textContent = name.title = file.name;
+    meta.textContent = fileMetadata(file);
     body.textContent = "正在读取文件…";
     host.classList.add("shared-file-host");
     host.append(panel);

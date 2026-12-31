@@ -114,20 +114,27 @@ dialog.shared-file {
   }
 }
 .shared-file .back-button { order:-1; }
-.shared-download {
+
+/* Workspace and shared files use the same document layout. */
+.file-metadata { line-height:18px; font-variant-numeric:tabular-nums; text-wrap:balance; }
+.files-body { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:4px 16px 20px; scrollbar-gutter:stable; }
+.files-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--font-mono,monospace); font-size:13px; line-height:1.7; tab-size:4; }
+.files-markdown { user-select:text; overflow-wrap:anywhere; }
+.files-markdown > :first-child { margin-top:4px; }
+.files-body:has(> .file-download-detail) { padding-block:16px; scrollbar-gutter:auto; }
+.file-download-detail {
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  gap:6px; text-align:center; min-height:100%;
+  gap:12px; text-align:center; min-height:100%; overflow-wrap:anywhere; line-height:1.7;
 }
-.shared-download > svg { width:44px; height:44px; stroke:var(--muted); stroke-width:1.3; stroke-linejoin:round; fill:none; margin-bottom:8px; }
-.shared-download strong { max-width:100%; font-size:var(--font-heading); }
-.shared-download a.primary { color:white; text-decoration:none; margin-top:12px; }
-.shared-file article.message-text { min-height:0; overflow:auto; overscroll-behavior:contain; flex:1; padding:20px max(20px, (100% - 880px) / 2); line-height:1.75; }
+.file-download-detail > svg { width:44px; height:44px; stroke:var(--muted); stroke-width:1.3; stroke-linejoin:round; fill:none; }
+.file-download-detail span { color:var(--text-secondary); }
+.file-download-detail a.primary { margin-top:4px; }
+
 .shared-file-zoom { display:block; max-width:100%; background:none; cursor:zoom-in; padding:0; }
 .shared-file-zoom img { display:block; max-width:100%; }
 .shared-file-zoom.original, .shared-file-zoom.original img { max-width:none; cursor:zoom-out; }
 @media(max-width:640px), (max-height:500px) and (pointer:coarse) {
   .shared-file .auxiliary-header, .shared-tasks .auxiliary-header { padding-inline-start:0; --auxiliary-title-inset:52px; }
-  .shared-file article.message-text { padding:16px; }
 }
 @media(prefers-reduced-motion:no-preference) {
   .shared-file:modal { animation:shared-drawer-enter var(--motion-enter); }

@@ -1,4 +1,4 @@
-import { fileSize } from "./conversation-share-files.mjs";
+import { fileSize } from "./document-reader.mjs";
 import { formatLocalMinute } from "../time.mjs";
 
 const reasons = {
