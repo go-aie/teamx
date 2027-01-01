@@ -73,7 +73,7 @@ export function mountConversationReader(root, {read, readFile, initialPosition, 
   const [older, newer] = timeline.querySelectorAll(".history-control button");
   let snapshot, view, bookmark, pending, destroyed = false;
   const files = readFile && mountSharedFile(root, {timeline, read:readFile, preview, denied:onError || fail, navigationChanged});
-  let selected = new Map();
+  let selected = new Map(), checkingFiles = false;
   function bindFile(slot, link) {
     const label = document.createElement("span");
     label.append(...slot.childNodes);
@@ -83,6 +83,7 @@ export function mountConversationReader(root, {read, readFile, initialPosition, 
         const button = document.createElement("button");
         button.type = "button";
         button.className = "shared-file-link";
+        button.disabled = checkingFiles;
         button.title = file.name;
         button.append(label);
         if (!label.textContent.trim()) button.textContent = file.name;
@@ -102,8 +103,9 @@ export function mountConversationReader(root, {read, readFile, initialPosition, 
     snapshot?.tasks?.close();
     void files.open(file, opener);
   }
-  function selectFiles(items) {
+  function selectFiles(items, checking = false) {
     files?.close();
+    checkingFiles = checking;
     selected = new Map(items.map(item => [item.candidate_id,item]));
     for (const list of new Set([view?.list,bookmark?.view.list])) {
       for (const slot of list?.querySelectorAll(".shared-file-ref") || []) slot.refreshFile?.();

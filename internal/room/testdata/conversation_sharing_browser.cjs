@@ -96,10 +96,47 @@ async function visit(browser, site, external) {
   }
   const closeFile = view => view.locator(".shared-file").getByRole("button",{name:external ? "返回" : "关闭文件"}).click();
   const all = owner.locator("#share-all");
+  const files = owner.locator("#share-include-files");
+  const fileRow = suffix => owner.locator("#share-file-list > div").filter({hasText:suffix});
+  const selectFile = async suffix => {
+    await files.waitFor();
+    if (!await files.isChecked()) await files.check();
+    const row = fileRow(suffix);
+    await row.locator("input").check();
+    await row.locator("button").waitFor();
+  };
   assert.ok(await all.isChecked());
+  assert.ok(!await files.isChecked());
+  await files.check();
+  const wordBox = fileRow(".docx").locator("input");
+  await wordBox.waitFor();
+  if (external) assert.ok(await owner.locator("#share-preview .timeline").evaluate(el =>
+    el.scrollHeight - el.clientHeight - el.scrollTop <= 1));
+  const wordPosition = await wordBox.boundingBox();
+  await selectFile(".docx");
+  assert.deepEqual(await wordBox.boundingBox(),wordPosition);
+  // Hold a second check across deselect-all. Already verified links stay in
+  // place, but neither preview nor publication may reuse the previous check.
+  const checking = owner.waitForEvent("request", r => r.url().endsWith("/rooms/share/preview"));
+  const hold = Promise.withResolvers();
+  await owner.route("**/v1/rooms/share/preview", async route => {
+    await hold.promise;
+    await route.continue();
+  }, {times:1});
+  await fileRow(".md").locator("input").check();
+  await checking;
+  assert.deepEqual(await wordBox.boundingBox(),wordPosition);
+  assert.ok(await fileRow(".docx").locator("button").isDisabled());
+  assert.ok(await owner.locator("#share-apply").isDisabled());
   await all.uncheck();
+  hold.resolve();
+  assert.ok(!await files.isChecked() && await files.isDisabled());
+  assert.equal(await owner.locator("#share-file-list input").count(),0);
+  assert.equal(await owner.locator("#share-file-note").textContent(),"");
+  assert.equal(await owner.locator("#share-preview .shared-file-link").count(),0);
   assert.ok(await owner.locator("#share-apply").isDisabled());
   await all.check();
+  assert.ok(await files.isEnabled() && !await files.isChecked());
   const omitted = owner.locator('#share-preview [data-number="3"] .share-message');
   if (!external) {
     const reply = owner.locator('#share-preview [data-number="4"]');
@@ -110,15 +147,6 @@ async function visit(browser, site, external) {
     assert.ok(await all.evaluate(el => el.indeterminate));
     assert.equal(await owner.locator("#share-count").innerText(),"已选 52 条");
   }
-  const files = owner.locator("#share-include-files");
-  const selectFile = async suffix => {
-    await files.waitFor();
-    if (!await files.isChecked()) await files.check();
-    const row = owner.locator("#share-file-list > div").filter({hasText:suffix});
-    await row.locator("input").check();
-    await row.locator("button").waitFor();
-  };
-  assert.ok(!await files.isChecked());
   await selectFile(".docx");
   if (external) {
     await owner.setViewportSize({width:844,height:390});
@@ -141,6 +169,7 @@ async function visit(browser, site, external) {
   await closeFile(owner);
   await click("share-apply");
   assert.match(await owner.locator("#share-confirm").innerText(),/链接可转发.*登录本站.*无法收回/s);
+  assert.equal(await owner.locator("#share-changes").textContent(),"");
   const expiry = await owner.locator("#share-expiry").textContent();
   await owner.locator("#share-days").selectOption("1");
   assert.match(expiry, /预计 .* 到期/);
@@ -166,7 +195,6 @@ async function visit(browser, site, external) {
   await owner.getByText(external ? /手动复制选中/ : /已复制/).waitFor();
   if (!external) assert.ok(await owner.evaluate(url => navigator.clipboard.readText().then(text=>text===url),link));
   await owner.locator("#share-header button").click();
-  await owner.locator("#share-status").waitFor();
   // The browser dispatches the dialog close event asynchronously.
   await owner.waitForFunction(() => !document.querySelector("#share-dialog").open &&
     !document.querySelector("#share-link").value && !document.querySelector("#share-open").hasAttribute("href"));
@@ -255,6 +283,7 @@ async function visit(browser, site, external) {
   await last.waitFor();
   await click("room-menu-label");
   assert.equal(await owner.locator("#conversation-open-share").innerText(),"分享");
+  assert.ok(await owner.locator("#share-status").isHidden());
   await click("conversation-open-share");
   await owner.locator("#share-copy").waitFor();
   assert.ok(await owner.locator("#share-link").inputValue() === link);
@@ -593,6 +622,7 @@ async function visit(browser, site, external) {
   await page.getByText(/此分享已不可用/).waitFor();
   assert.equal(await page.locator(".message").count(),0);
   assert.deepEqual(writes.slice(-2).map(w=>w.mode),["live","snapshot"]);
+  await owner.locator("#share-status").waitFor({state:"hidden"});
   if (!external) {
     const stopped = requests.length;
     await page.clock.fastForward(30000);

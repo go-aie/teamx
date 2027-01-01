@@ -52,8 +52,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     syncChecks();
     // File references are numbered within the selected messages. A different
     // selection requires fresh candidates and a new confirmation digest.
-    reader.selectFiles([]);
-    selection.update({...snapshot}, current.grant?.files);
+    selection.update(snapshot, current.grant?.files, chosen.size);
   }
 
   function positionPreview() {
@@ -150,7 +149,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
         const changed = snapshot !== next;
         snapshot = next;
         syncChecks();
-        if (changed) selection.update(next, current?.grant?.files);
+        if (changed) selection.update(next, current?.grant?.files, chosen?.size);
       }
     });
     void reader.load();
@@ -264,6 +263,8 @@ export function createConversationSharing({env, runtime, roomsUI}) {
     const replacement = current.grant && !current.expired && !current.invalidated && !current.auth_changed;
     $("share-confirm-title").textContent = replacement ? "创建新链接" : "创建分享链接";
     const files = selection.payload().file_ids.length;
+    $("share-file-warning").hidden = !files;
+    $("share-file-live").hidden = options().mode !== "live";
     $("share-confirm-range").textContent = [chosen.size + " 条消息", options().include_tasks && "任务与进展",
       files && files + " 份文件", options().mode === "live" && "持续分享后续消息"].filter(Boolean).join(" · ");
     $("share-changes").textContent = [replacement && "原链接将立即失效。", selection.confirmation()].filter(Boolean).join("\n");
@@ -333,8 +334,7 @@ export function createConversationSharing({env, runtime, roomsUI}) {
   }
   function render() {
     const room = roomsUI.selectedEntry();
-    $("share-status").hidden = !manageable(room) || !room.share.active;
-    $("share-status").textContent = room?.share?.mode === "live" ? "正在持续分享" : "已分享";
+    $("share-status").hidden = !manageable(room) || !room.share.active || room.share.mode !== "live";
     if (!target || busy || !current) return;
     const entry = state.catalog?.rooms.find(item => item.room_id === target.room_id && item.room_instance === target.room_instance);
     if (!entry || target.service_epoch !== state.catalog.service_epoch || target.caller.id !== state.catalog.operator) return close();

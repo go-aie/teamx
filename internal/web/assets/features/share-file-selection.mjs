@@ -1,4 +1,5 @@
 import { fileSize } from "./document-reader.mjs";
+import { retainDiscussion } from "./conversation-share-tasks.mjs";
 import { formatLocalMinute } from "../time.mjs";
 
 const reasons = {
@@ -39,8 +40,8 @@ export function showDeliveredFiles(list, files) {
 export function createFileSelection({$, post, options, reader, refresh}) {
   const host = $("share-files"), doc = host.ownerDocument;
   const include = $("share-include-files"), list = $("share-file-list"), note = $("share-file-note");
-  let snapshot, pending, digest, entries = [], previous = [], recheck = [];
-  const selected = new Map();
+  let snapshot, pending, digest, previous = [], recheck = [];
+  const rows = new Map(), selected = new Map();
   const chosen = () => [...selected.values()];
   const valid = () => !pending && (!selected.size || !!digest);
   function payload() {
@@ -50,91 +51,124 @@ export function createFileSelection({$, post, options, reader, refresh}) {
     const kept = new Set(chosen().map(file => file.source));
     return files.filter(file => !kept.has(file.source));
   }
-  function show() {
-    const count = selected.size;
-    $("share-file-count").textContent = count ? "已选 " + count + " 项 · " + total(chosen()) : "";
-    $("share-file-warning").hidden = !count;
-    $("share-file-live").hidden = options().mode !== "live";
-    list.hidden = !include.checked;
-    const focus = list.contains(doc.activeElement) ? doc.activeElement.value : null;
-    const scroll = list.scrollTop;
+  function describe(file) {
+    const old = previous.find(item => item.source === file.source);
+    const changed = old && (file.mtime !== old.mtime || file.size !== old.size || file.version && file.version !== old.version);
+    return fileInfo(doc, file, ["分享中的消息 " + file.messages.map(n => "#" + n).join("、"),
+      file.reason ? reasons[file.reason] || "暂不可用" : fileSize(file.size),
+      old && (changed ? "版本已变化" : "原链接已包含")]);
+  }
+  function listCandidates(files = []) {
+    rows.clear();
     list.replaceChildren();
-    for (const file of entries) {
+    for (const file of files) {
       const row = doc.createElement("div"), tag = doc.createElement("label"), box = doc.createElement("input");
-      const id = file.candidate_id, old = previous.find(item => item.source === file.source);
+      const id = file.candidate_id, open = doc.createElement("button");
+      const item = {file, box, open};
+      rows.set(id, item);
       box.type = "checkbox";
       box.value = id;
-      box.checked = selected.has(id);
-      box.disabled = !box.checked && !!file.reason;
       box.onchange = () => {
-        if (box.checked) selected.set(id, {...file, version:undefined});
+        if (box.checked) selected.set(id, {...item.file, version:undefined});
         else selected.delete(id);
         void check(false);
       };
-      const changed = old && (file.mtime !== old.mtime || file.size !== old.size || file.version && file.version !== old.version);
-      tag.append(box, fileInfo(doc, file, ["分享中的消息 " + file.messages.map(n => "#" + n).join("、"),
-        file.reason ? reasons[file.reason] || "暂不可用" : fileSize(file.size),
-        old && (changed ? "版本已变化" : "原链接已包含")]));
-      row.append(tag);
-      if (box.checked && digest) {
-        const open = doc.createElement("button");
-        open.className = "text-button button-compact";
-        open.type = "button";
-        open.textContent = file.kind === "download" ? "下载核对" : "预览";
-        open.onclick = () => reader().openFile(file, open);
-        row.append(open);
-      }
+      tag.append(box, describe(file));
+      open.className = "text-button button-compact";
+      open.type = "button";
+      open.onclick = () => reader().openFile(item.file, open);
+      row.append(tag, open);
       list.append(row);
-      if (focus === id) box.focus({preventScroll:true});
     }
-    list.scrollTop = scroll;
+  }
+  function show(hint = "") {
+    retainDiscussion($("share-preview").querySelector(".timeline"), () => render(hint));
     refresh(valid());
   }
-  function reset() {
+  function render(hint) {
+    host.hidden = false;
+    const count = selected.size;
+    if (!hint && rows.size && recheck.length && !previous.length) hint = "请重新勾选文件";
+    $("share-file-count").textContent = count ? "已选 " + count + " 项 · " + total(chosen()) : hint;
+    $("share-file-progress").hidden = !pending;
+    list.hidden = !include.checked || !rows.size;
+    for (const [id, {file, box, open}] of rows) {
+      box.checked = selected.has(id);
+      box.disabled = !box.checked && !!file.reason;
+      open.hidden = !selected.get(id)?.version || !digest && !pending;
+      open.disabled = !digest;
+      open.textContent = open.hidden ? "" : file.kind === "download" ? "下载核对" : "预览";
+    }
+    // Keep previously verified links in place during a new check, but never
+    // let an old digest authorize a preview of the new selection.
+    reader().selectFiles(digest || pending ? chosen().filter(file => file.version) : [], !!pending);
+  }
+  function cancelCheck() {
     pending?.abort();
-    pending = snapshot = digest = null;
-    previous = entries = recheck = [];
+    pending = digest = null;
+    list.inert = false;
+  }
+  function reset() {
+    cancelCheck();
+    snapshot = null;
+    previous = recheck = [];
     selected.clear();
     host.hidden = true;
     include.checked = false;
-    list.replaceChildren();
+    listCandidates();
     note.textContent = "";
   }
-  function update(next, old) {
-    if (next === snapshot) return;
-    const carried = selected.size ? chosen() : recheck;
-    reset();
-    recheck = carried;
+  function update(next, old, messageCount) {
+    const samePreview = next && next === snapshot;
+    // Clearing every message also discards the draft file choices. Files
+    // already published are still accounted for separately in confirmation.
+    if (samePreview && !messageCount) recheck = [];
+    else if (selected.size) recheck = chosen();
+    selected.clear();
+    cancelCheck();
     snapshot = next;
-    if (!next) return;
     previous = old || [];
-    host.hidden = !next.hasFiles && !next.fileLimit && !previous.length && !recheck.length;
-    include.disabled = !next.hasFiles;
-    include.checked = !!(previous.length || recheck.length) && !!next.hasFiles;
-    if (next.fileLimit) note.textContent = "会话过长或文件链接过多，无法完整列出文件。本次只能分享消息和已选任务。";
-    else if (previous.length) note.textContent = "请重新选择要保留的文件，未选的文件将从新链接移除。";
-    if (include.checked) void check(true);
-    else show();
+    note.textContent = "";
+    if (!next || !next.hasFiles && !next.fileLimit && !previous.length && !recheck.length) {
+      host.hidden = true;
+      listCandidates();
+      return;
+    }
+    include.disabled = !messageCount || !next.hasFiles;
+    include.checked = !include.disabled && (samePreview ? include.checked : !!(previous.length || recheck.length));
+    if (include.checked) return void check(true);
+    listCandidates();
+    if (messageCount && next.fileLimit) note.textContent = "会话过长或文件链接过多，无法完整列出文件。本次只能分享消息和已选任务。";
+    else if (messageCount && previous.length) note.textContent = "请重新选择要保留的文件，未选的文件将从新链接移除。";
+    show(messageCount ? "" : "请先选择消息");
   }
   async function check(listFiles) {
-    pending?.abort();
-    pending = digest = null;
-    reader().selectFiles([]);
-    note.textContent = "";
+    cancelCheck();
     if (!include.checked || !listFiles && !selected.size) {
       selected.clear();
+      if (!include.checked) listCandidates();
+      note.textContent = "";
       show();
       return;
     }
     const controller = pending = new AbortController();
-    note.textContent = "正在核对文件…";
+    // A change in message scope renumbers references. Leave the old rows in
+    // place until the new list arrives, without allowing stale selections.
+    list.inert = listFiles;
     show();
+    let hint = "";
     try {
       const result = await post("preview", {...options(), boundary:snapshot.boundary, list_files:listFiles,
         file_ids:[...selected.keys()]}, controller.signal);
       if (pending !== controller) return;
-      if (listFiles) entries = result.candidates || [];
-      else {
+      if (listFiles) {
+        listCandidates(result.candidates);
+        if (!rows.size) {
+          include.checked = false;
+          include.disabled = true;
+          hint = "所选消息没有交付文件";
+        }
+      } else {
         const verified = new Map(result.candidates?.map(f => [f.candidate_id,f]));
         for (const [id, before] of selected) {
           const file = verified.get(id);
@@ -143,26 +177,33 @@ export function createFileSelection({$, post, options, reader, refresh}) {
             return;
           }
         }
-        entries = entries.map(item => verified.get(item.candidate_id) || item);
-        for (const [id,file] of verified) selected.set(id,file);
+        for (const [id,file] of verified) {
+          const item = rows.get(id);
+          item.file = file;
+          item.box.nextElementSibling.replaceWith(describe(file));
+          selected.set(id,file);
+        }
       }
       digest = result.files_digest;
-      if (digest) reader().selectFiles(chosen());
       note.textContent = selected.size && !digest ? "选中项无法分享，请取消该项或刷新预览。" : "";
-      if (listFiles && !entries.length) note.textContent = "所选消息没有可分享的交付文件。";
-      if (omitted(recheck).length) note.textContent += " 分享内容已变化，请重新核对要包含的文件。";
       const removed = omitted(previous);
       if (removed.length) {
-        const missing = removed.filter(old => !entries.some(f => f.source === old.source && !f.reason));
+        const available = new Set([...rows.values()].filter(item => !item.file.reason).map(item => item.file.source));
+        const missing = removed.filter(old => !available.has(old.source));
         note.textContent += " 请重新选择要保留的文件，未选的文件将从新链接移除。" +
           (missing.length ? " 已不可用　" + missing.map(label).join("、") : "");
       }
     } catch (error) {
       if (pending !== controller) return;
+      if (listFiles) listCandidates();
       note.textContent = error.status === 413 ? "最多选择 10 项、合计 32 MiB，请减少所选文件或停止其他分享。" :
         "无法核对文件，请刷新预览或取消选择。";
     } finally {
-      if (pending === controller) { pending = null; show(); }
+      if (pending === controller) {
+        pending = null;
+        list.inert = false;
+        show(hint);
+      }
     }
   }
   function confirmation() {

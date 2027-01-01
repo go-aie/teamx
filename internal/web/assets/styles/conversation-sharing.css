@@ -19,7 +19,7 @@
 #share-selection { margin-right:auto; }
 #share-validity { margin:18px 0; }
 #share-validity label { display:flex; align-items:center; gap:8px; }
-#share-confirm-range,#share-changes:not(:empty) { margin-top:12px; }
+#share-confirm-range,#share-file-warning,#share-changes:not(:empty) { margin-top:12px; }
 #share-changes { color:var(--danger); }
 #share-create { width:100%; }
 #share-details { margin-top:16px; }
@@ -114,16 +114,19 @@
   padding:10px 24px; border-top:1px solid var(--line); overflow-wrap:anywhere;
 }
 #share-files label { display:flex; gap:8px; align-items:center; cursor:pointer; min-width:0; }
+#share-files label:has(input:disabled) { color:var(--muted); cursor:default; }
 #share-files input { accent-color:var(--accent); flex:none; width:16px; height:16px; margin:0; }
+#share-file-progress { animation:pending-content 0s .2s backwards; }
+#share-preview .shared-file-link:disabled, #share-file-list button:disabled { opacity:1; cursor:progress; }
 #share-file-count { margin-left:auto; color:var(--muted); font-size:var(--font-small); }
-#share-file-list { min-height:64px; overflow:auto; overscroll-behavior:contain none; }
+#share-file-list { overflow:auto; overscroll-behavior:contain none; }
 #share-file-list > div, #share-delivered-list > div { display:flex; align-items:center; gap:8px; padding-block:6px; }
-#share-file-list > div { padding-left:24px; }
+#share-file-list > div { display:grid; grid-template-columns:minmax(0, 1fr) 5em; padding-left:24px; }
 .share-file-info { min-width:0; }
 .share-file-info small { display:block; color:var(--muted); font-size:var(--font-small); }
 .share-file-info time { display:inline-block; max-width:100%; margin-inline-start:8px; }
-#share-file-list button { margin-left:auto; color:var(--accent); flex:none; }
-#share-file-note:not(:empty), #share-file-warning { margin-top:6px; }
+#share-file-list button { justify-self:end; color:var(--accent); white-space:nowrap; }
+#share-file-note:not(:empty) { margin-top:6px; }
 #share-file-warning strong { color:var(--text-secondary); font-weight:var(--weight-medium); }
 #share-delivered { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }
 #share-delivered h3 { margin:0 0 4px; font-size:var(--font-body); }

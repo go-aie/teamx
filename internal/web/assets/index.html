@@ -14,6 +14,7 @@
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" class="icon-symbols">
+    <symbol id="conversation-share-icon" viewBox="0 0 24 24"><path d="M2.5 20C3 13 6.5 9 13 8V3l8.5 8.5L13 20v-5c-4.5 0-8 1.8-10.5 5Z"/></symbol>
     <symbol id="platform-link-icon" viewBox="0 0 24 24"><path transform="rotate(36 12 12)" d="M10.3 14.2A4.7 4.7 0 0 0 16.7 9.8V5.5a4.7 4.7 0 0 0-9.4 0V7M13.7 9.8A4.7 4.7 0 0 0 7.3 14.2v4.3a4.7 4.7 0 0 0 9.4 0V17"/></symbol>
     <symbol id="computer-local-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 17h20v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="computer-aio-icon" viewBox="0 0 24 24"><path d="M10 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6M10 17v4H7m3 0h2"/><path d="m13 10 9 5-4 1.4L16 21z"/></symbol>
@@ -91,7 +92,7 @@
       <header id="room-header" class="room-header">
         <button id="mobile-back-to-rooms" class="text-button mobile-conversation-back back-button" type="button" aria-label="返回会话列表" aria-controls="room-nav" hidden><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m16 4-8 8 8 8"/></svg></button>
         <div class="room-title">
-          <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span><button id="share-status" type="button" class="text-button button-compact" aria-haspopup="dialog" hidden>已分享</button></h1>
+          <h1 id="room-heading"><span id="room-name"></span><span id="room-title-count" hidden></span><button id="share-status" type="button" class="text-button button-compact" aria-haspopup="dialog" hidden>正在持续分享</button></h1>
         </div>
         <div id="conversation-actions" class="room-actions">
           <button id="conversation-tasks" class="icon-button conversation-shortcut" type="button" aria-label="任务" aria-controls="task-sets" hidden></button>
@@ -122,7 +123,7 @@
               <button id="conversation-pin-settings" class="icon-button conversation-pin" type="button" role="menuitemcheckbox" aria-label="取消固定设置" aria-checked="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-head" d="M9 3h6l-1 6 3 4v2H7v-2l3-4Z"/><path d="M12 15v6"/></svg></button>
             </div>
             <div id="conversation-tool-share" class="conversation-menu-row" role="none" hidden>
-              <button id="conversation-open-share" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg><span>分享</span></button>
+              <button id="conversation-open-share" class="conversation-menu-action" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#conversation-share-icon"/></svg><span>分享</span></button>
             </div>
           </div>
         </div>
@@ -798,7 +799,7 @@
     </aside>
   </main>
   <div id="room-action-menu" class="menu-surface" role="menu" aria-label="会话操作" hidden>
-    <button id="room-action-share" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/></svg>分享</button>
+    <button id="room-action-share" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true"><use href="#conversation-share-icon"/></svg>分享</button>
     <button id="room-action-delete" type="button" role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l.8 13a2 2 0 0 0 2 2h8.4a2 2 0 0 0 2-2L19 6M10 10v7m4-7v7"/></svg>删除</button>
   </div>
   <dialog id="delete-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="delete-title" aria-describedby="delete-status delete-hint">
@@ -845,14 +846,9 @@
     </div>
     <div id="share-preview" hidden></div>
     <section id="share-files" hidden>
-      <label><input id="share-include-files" type="checkbox">包含交付文件<span id="share-file-count"></span></label>
+      <label><input id="share-include-files" type="checkbox">包含交付文件<span id="share-file-progress" class="quiet" role="status" hidden>正在核对…</span><span id="share-file-count"></span></label>
       <div id="share-file-list" hidden></div>
       <div id="share-file-note" class="quiet" role="status"></div>
-      <div id="share-file-warning" class="quiet" hidden>
-        <strong>请检查文件中的敏感信息、批注和修订记录。</strong>
-        读者可下载副本，修改或删除原件不会影响副本。停止分享也无法收回已下载的文件。
-        <span id="share-file-live" hidden>后续消息中的新文件不会自动分享。</span>
-      </div>
     </section>
     <footer id="share-options" hidden>
       <label id="share-task-option" hidden><input type="checkbox" id="share-tasks"> 包含任务与进展</label>
@@ -871,6 +867,11 @@
     <div class="confirmation-body">
       <p>链接可转发，持有链接并登录本站的用户均可查看。请检查敏感信息，读者保存的副本或截图无法收回。</p>
       <p id="share-confirm-range"></p>
+      <div id="share-file-warning" class="quiet" hidden>
+        <strong>请检查文件中的敏感信息、批注和修订记录。</strong>
+        读者可下载副本，修改或删除原件不会影响副本。停止分享也无法收回已下载的文件。
+        <span id="share-file-live" hidden>后续消息中的新文件不会自动分享。</span>
+      </div>
       <p id="share-changes"></p>
       <div id="share-validity">
         <label>有效期 <select id="share-days" class="field-control"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
