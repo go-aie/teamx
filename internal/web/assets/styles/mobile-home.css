@@ -29,6 +29,20 @@
     background:var(--surface-muted); overscroll-behavior:contain none;
   }
   .mobile-profile-open .room-rail-header { display:none; }
+  /* Only expose both pages during a drag. The bottom bar stays in the first column. */
+  .workspace .room-rail.home-swiping {
+    display:grid; grid-template-columns:100% 100%; grid-template-rows:auto minmax(0,1fr) auto;
+    overflow:clip;
+  }
+  .workspace .home-swiping .room-rail-header { grid-area:1 / 1; display:flex; }
+  .home-swiping #room-nav { grid-area:2 / 1; }
+  .home-swiping .mobile-profile { grid-area:1 / 2 / 3; }
+  .home-swiping .mobile-primary-navigation { grid-area:3 / 1; }
+  .home-swiping :is(#room-nav,.mobile-profile)[hidden] { display:block!important; }
+  .workspace .home-swiping :is(.room-rail-header,#room-nav,.mobile-profile) {
+    transform:translateX(var(--home-offset)); pointer-events:none;
+  }
+  .workspace #room-nav,.mobile-profile { touch-action:pan-y pinch-zoom; }
   .mobile-profile-identity { display:flex; align-items:center; gap:16px; padding:28px 20px; background:var(--surface); }
   .mobile-profile-identity .user-avatar { width:56px; height:56px; flex:none; font-size:22px; }
   .mobile-profile-identity strong { min-width:0; overflow-wrap:anywhere; font-size:22px; font-weight:600; }

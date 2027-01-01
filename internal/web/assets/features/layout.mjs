@@ -8,6 +8,7 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
   let directMobileDetails = false, directMobileRooms = false;
   let mobileTab = "messages";
   const mobileScroll = { messages:0, profile:0 };
+  let swipe = null, lastMessagesTap = null;
   let auxiliary = null, auxiliaryExpanded = false, hiddenViews = [];
 
   function roomsPanelOpen() { return compactViewport(window) ? directMobileRooms || !!(state.managed && state.catalog && !roomsUI.selectedEntry()) : panels.rooms; }
@@ -163,6 +164,8 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
       $(`${kind}-expand-icon`).setAttribute("d", expandIconPath(auxiliaryExpanded));
     }
     const mobileHome = mobile && state.managed && roomsOpen && !membersOpen;
+    if (!mobileHome || mobileTab !== "messages") lastMessagesTap = null;
+    if (swipe && (!mobileHome || mobileTab !== swipe.tab)) cancelSwipe();
     const profileOpen = mobileHome && mobileTab === "profile";
     workspace.classList.toggle("mobile-profile-open", profileOpen);
     workspace.classList.toggle("direct-conversation", roomsUI.isDirect());
@@ -291,6 +294,80 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
     $("mobile-profile").focus({preventScroll:true});
   }
 
+  function tapMessages(event) {
+    // Touch browsers do not consistently dispatch dblclick. Keep single taps immediate.
+    const time = event.timeStamp;
+    if (event.detail && lastMessagesTap !== null && time - lastMessagesTap <= 320) {
+      lastMessagesTap = null;
+      roomsUI.scrollToNextUnread();
+      return;
+    }
+    lastMessagesTap = mobileTab === "messages" && event.detail ? time : null;
+    showMobileRooms();
+  }
+
+  function cancelSwipe() {
+    if (!swipe) return;
+    for (const animation of swipe.animations || []) animation.cancel();
+    if (swipe.dragging && !swipe.reducedMotion) {
+      $("room-rail").classList.remove("home-swiping");
+      $("room-rail").style.removeProperty("--home-offset");
+    }
+    swipe = null;
+  }
+
+  function mountHomeSwipe() {
+    const rail = $("room-rail"), nav = $("room-nav"), profile = $("mobile-profile");
+    rail.addEventListener("touchstart", event => {
+      if (event.touches.length !== 1) { cancelSwipe(); return; }
+      if (swipe || $("mobile-primary-navigation").hidden || contextDetailOpen() ||
+          !event.target.closest("#room-nav, #mobile-profile") || event.target.closest("input, .room-nav-tools")) return;
+      const {clientX:x, clientY:y} = event.touches[0];
+      if (x < 24 || x > window.innerWidth - 24 || window.visualViewport?.scale > 1) return;
+      swipe = {tab:mobileTab, x, y, width:rail.clientWidth, dragging:false};
+    }, {passive:true});
+    rail.addEventListener("touchmove", event => {
+      if (!swipe || swipe.animations) return;
+      if (event.touches.length !== 1 || !$("room-action-menu").hidden) { cancelSwipe(); return; }
+      const point = event.touches[0], dx = point.clientX - swipe.x, dy = point.clientY - swipe.y;
+      const fromProfile = swipe.tab === "profile";
+      if (!swipe.dragging) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) <= 10) return;
+        if (Math.abs(dx) <= Math.abs(dy) * 1.35 || (dx > 0) !== fromProfile) { cancelSwipe(); return; }
+        swipe.dragging = true;
+        swipe.reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        if (!swipe.reducedMotion) {
+          rail.classList.add("home-swiping");
+          if (fromProfile) nav.scrollTop = mobileScroll.messages;
+          else profile.scrollTop = mobileScroll.profile;
+        }
+      }
+      swipe.distance = Math.min(swipe.width, Math.max(0, fromProfile ? dx : -dx));
+      if (swipe.reducedMotion) return;
+      swipe.offset = fromProfile ? swipe.distance - swipe.width : -swipe.distance;
+      rail.style.setProperty("--home-offset", swipe.offset + "px");
+    }, {passive:true});
+    rail.addEventListener("touchcancel", cancelSwipe, {passive:true});
+    rail.addEventListener("touchend", event => {
+      if (!swipe || swipe.animations) return;
+      if (!swipe.dragging) { cancelSwipe(); return; }
+      if (event.cancelable) event.preventDefault();
+      const gesture = swipe, change = gesture.distance >= 48;
+      const toProfile = change ? gesture.tab === "messages" : gesture.tab === "profile";
+      const finish = () => {
+        if (swipe !== gesture) return;
+        cancelSwipe();
+        if (change) (toProfile ? showMobileProfile : showMobileRooms)();
+      };
+      if (gesture.reducedMotion) { finish(); return; }
+      const end = toProfile ? -gesture.width : 0;
+      const frames = [gesture.offset, end].map(x => ({transform:`translateX(${x}px)`}));
+      gesture.animations = [rail.querySelector(".room-rail-header"), nav, profile].map(panel =>
+        panel.animate(frames, {duration:170, easing:"ease-out", fill:"forwards"}));
+      void gesture.animations[0].finished.then(finish, () => {});
+    }, {passive:false});
+  }
+
   function updateViewport() {
     const viewport = window.visualViewport;
     const height = viewport?.scale === 1 ? viewport.height : window.innerHeight;
@@ -369,11 +446,13 @@ export function createLayout({ env, roomsUI, conversationUI, runtime, notificati
       event.preventDefault(); collapseMembers(); savePanels(); renderPanels(); $("room-menu-label").focus();
     });
     $("mobile-back-to-rooms").addEventListener("click", showMobileRooms);
-    $("mobile-tab-messages").addEventListener("click", showMobileRooms);
+    $("mobile-tab-messages").addEventListener("click", tapMessages);
     $("mobile-tab-profile").addEventListener("click", showMobileProfile);
+    mountHomeSwipe();
     window.visualViewport?.addEventListener("resize", updateViewport);
     window.visualViewport?.addEventListener("scroll", updateViewport);
     window.addEventListener("resize", () => {
+      cancelSwipe();
       updateViewport();
       // Explicitly opened details stay active when the viewport becomes compact.
       if (compactViewport(window) && ["activity-dialog", "notification-detail"].some(id =>

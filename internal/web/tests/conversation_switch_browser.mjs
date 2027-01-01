@@ -63,13 +63,13 @@ const releaseReading = () => { delayedReadingRoom = undefined; for (const done o
 try {
   for (const [name, width, height] of [["desktop",1440,900], ["phone",390,844]]) {
     seenMentions = true;
-    const context = await browser.newContext({viewport:{width,height}}), page = await context.newPage();
+    const context = await browser.newContext({viewport:{width,height},hasTouch:name === "phone",isMobile:name === "phone"}), page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.evaluate(async () => { const {createApp} = await import("/ui/application.mjs"); window.switchApp = await createApp(); });
     const ready = () => page.waitForFunction(() => document.querySelector("#connection").textContent === "服务已连接");
     const select = async room => {
-      if (width < 768 && !await page.locator("#room-nav").isVisible()) await page.locator("#mobile-back-to-rooms").click();
+      if (name === "phone" && !await page.locator("#room-nav").isVisible()) await page.locator("#mobile-back-to-rooms").click();
       await page.locator(".room-choice").filter({has:page.locator("strong", {hasText:new RegExp(`^${room}$`)})}).click();
     };
     await ready();
@@ -188,6 +188,7 @@ try {
       await page.waitForFunction(expected => document.querySelectorAll(".message.mentioned").length === expected, seen ? 0 : 2);
       reading.push({seen,unknownStateFrames:frames.samples,incorrectHighlightFrames:frames.highlighted,verifiedHighlights:seen ? 0 : 2});
     }
+    if (name === "phone") await checkPhoneHome(page);
     reports.push({viewport:name,cold,warm,directMessagePreserved:true,reading});
     await context.close();
   }
@@ -196,4 +197,100 @@ try {
   console.log(JSON.stringify({passed:true,reports}));
 } finally {
   release(); releaseReading(); await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done));
+}
+
+async function checkPhoneHome(page) {
+  const nav = page.locator("#room-nav"), messages = page.locator("#mobile-tab-messages");
+  for (let i = 1; i <= 28; i++) {
+    const id = (i === 4 ? "助理" : "会话") + i, unread = [4,12,26,28].includes(i);
+    rooms.push({room_id:id,room_instance:id,name:id,is_direct:unread,status:"ready",runtime_status:"ready",
+      service:{room_id:id,room_instance:id,service_epoch:id},
+      created_at:new Date(Date.UTC(2026,11,31-i)).toISOString(),
+      human_read:{status:"ready",revision:1,snapshot_seq:5,cleared_through:0,unread_count:unread ? 2 : 0,mention_count:0}});
+  }
+  await page.evaluate(() => window.switchApp.refresh());
+  await page.locator("#mobile-back-to-rooms").tap();
+  await page.locator(".room-unread").first().waitFor();
+  const doubleTap = async () => { await messages.tap(); await messages.tap(); };
+  const aligned = name => page.waitForFunction(name => {
+    const row = [...document.querySelectorAll(".room-entry")].find(el => el.querySelector("strong").textContent === name);
+    return Math.abs(row.getBoundingClientRect().top - document.querySelector(".room-nav-tools").getBoundingClientRect().bottom) < 1;
+  }, name, {timeout:3000});
+  await messages.tap();
+  assert.equal(await nav.evaluate(el => el.scrollTop),0);
+  await messages.tap(); await aligned("助理4");
+  await doubleTap(); await aligned("会话12");
+  await doubleTap();
+  await page.waitForFunction(() => {
+    const el = document.querySelector("#room-nav");
+    return el.scrollTop === el.scrollHeight - el.clientHeight;
+  }, null, {timeout:3000});
+  const last = await page.locator(".room-entry").last().boundingBox(), bar = await messages.boundingBox();
+  assert.ok(last.y + last.height <= bar.y && bar.y - last.y - last.height < last.height);
+  await page.screenshot({path:resolve(output,"home-bottom.png")});
+  await doubleTap(); await aligned("助理4");
+  assert.equal(await page.locator(".room-choice[aria-current=true] strong").innerText(),"R");
+  assert.equal(await page.locator("#mobile-messages-unread").innerText(),"8");
+
+  const session = await page.context().newCDPSession(page);
+  const touch = (type,x,y) => session.send("Input.dispatchTouchEvent",{type,touchPoints:x == null ? [] : [{x,y}]});
+  const drag = async (x,dx,dy=0,check) => {
+    await touch("touchStart",x,240);
+    for (let step=1;step<=5;step++) await touch("touchMove",x+dx*step/5,240+dy*step/5);
+    if (check) await check();
+    await touch("touchEnd");
+    await page.waitForFunction(()=>!document.querySelector(".home-swiping"),null,{timeout:2000});
+  };
+  await drag(270,-160,0,async () => {
+    // Measure both moving pages in the same frame, before lifting the finger.
+    await page.waitForFunction(() => {
+      const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+      const left = bounds("#room-nav"), right = bounds("#mobile-profile");
+      return left.x < 0 && right.x > 0 && left.right === right.left && bounds("#mobile-primary-navigation").x === 0;
+    }, null, {timeout:2000});
+    await page.screenshot({path:resolve(output,"home-swipe.png")});
+  });
+  assert.equal(await page.locator("#mobile-tab-profile").getAttribute("aria-current"),"page");
+  await drag(5,160);
+  assert.equal(await page.locator("#mobile-tab-profile").getAttribute("aria-current"),"page");
+  await drag(100,160);
+  assert.equal(await messages.getAttribute("aria-current"),"page");
+  await aligned("助理4");
+  await drag(220,-32);
+  assert.equal(await messages.getAttribute("aria-current"),"page");
+  const before = await nav.evaluate(el => el.scrollTop);
+  await drag(220,-25,-130);
+  await page.waitForFunction(top => document.querySelector("#room-nav").scrollTop > top,before);
+  assert.equal(await messages.getAttribute("aria-current"),"page");
+
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.locator("#room-search").fill("会话");
+  await page.locator("#room-search").blur();
+  await doubleTap();
+  await aligned("会话12");
+  await drag(270,-160);
+  await drag(100,160);
+  await aligned("会话12");
+  assert.equal(await page.locator("#room-search").inputValue(),"会话");
+  await page.locator("#conversation-filter").tap();
+  await page.locator("#conversation-filter-room").tap();
+  await nav.evaluate(el => el.scrollTop = 120);
+  assert.equal(await nav.evaluate(el => el.scrollTop),120);
+  await doubleTap();
+  assert.equal(await nav.evaluate(el => el.scrollTop),0);
+  await page.locator("#conversation-filter").tap();
+  await page.locator("#conversation-filter-all").tap();
+  await page.locator("#room-search").fill("会话26");
+  await page.locator("#room-search").blur();
+  await doubleTap();
+  assert.equal(await nav.evaluate(el=>el.scrollTop),0);
+  assert.equal(await page.locator(".room-entry").count(),1);
+  assert.equal(await page.locator("#mobile-messages-unread").innerText(),"8");
+  const row = await page.locator(".room-choice").boundingBox();
+  await touch("touchStart",120,row.y + row.height/2);
+  await page.locator("#room-action-menu").waitFor({timeout:2000});
+  await touch("touchEnd");
+  assert.equal(await page.locator("#room-action-menu").isVisible(),true);
+  assert.equal(await messages.getAttribute("aria-current"),"page");
+  await session.detach();
 }

@@ -193,6 +193,27 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
   const searchQuery = () => $("room-search").value.trim().toLowerCase();
   const matchesSearch = (room, query) => !query || room.name?.toLowerCase().includes(query);
 
+  // A second double tap can arrive while the previous smooth scroll is in flight.
+  let pendingUnreadTop = null;
+  function scrollToNextUnread() {
+    const nav = $("room-nav"), end = nav.scrollHeight - nav.clientHeight;
+    if (end <= 0) return;
+    const start = nav.querySelector(".room-nav-tools").getBoundingClientRect().bottom;
+    const stops = [];
+    // Use the displayed order, including the pinned assistant, filter and search.
+    for (const badge of $("room-list").querySelectorAll(".room-unread")) {
+      const row = badge.closest(".room-entry");
+      const top = Math.round(nav.scrollTop + row.getBoundingClientRect().top - start);
+      stops.push(Math.min(end, top));
+      if (top >= end) break; // All remaining unread rows share the final screen.
+    }
+    const current = pendingUnreadTop ?? nav.scrollTop;
+    const index = stops.findIndex(top => Math.abs(top - current) < 1);
+    const top = stops[index + 1] ?? stops[0] ?? 0;
+    pendingUnreadTop = top;
+    nav.scrollTo({top, behavior:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+  }
+
   let searchOpen = false;
   function renderRoomSearch(mobile) {
     const search = $("room-search");
@@ -240,6 +261,7 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
 
   function setConversationFilter(filter) {
     closeRoomActions();
+    pendingUnreadTop = null;
     conversationFilter = filter;
     closeFilterMenu();
     $("room-nav").scrollTop = 0;
@@ -1224,6 +1246,9 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     document.addEventListener("visibilitychange", () => { if (document.hidden) closeRoomActions(); });
     for (const type of ["blur", "pagehide", "resize", "popstate"]) window.addEventListener(type, closeRoomActions);
     $("room-nav").addEventListener("scroll", closeRoomActions, {passive:true});
+    for (const type of ["scrollend", "pointerdown", "wheel", "keydown"]) {
+      $("room-nav").addEventListener(type, () => { pendingUnreadTop = null; }, {passive:true});
+    }
 
     try { selectedRoom = JSON.parse(storage?.getItem(selectionKey)); } catch { /* Tab storage is optional. */ }
 
@@ -1293,6 +1318,7 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
       if (search.value) search.select();
     };
     const applySearch = () => {
+      pendingUnreadTop = null;
       $("room-nav").scrollTop = 0;
       if (state.catalog) renderRoomList(state.catalog);
     };
@@ -1522,6 +1548,7 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
     restoreManagement,
     renderRooms,
     renderConversationFilter,
+    scrollToNextUnread,
     isDirect, remoteConversation,
     avatarOptions, sourceDirect, syncMemberSources, assistantChoices, returnToAssistants,
     get viewingPresets() { return !createDirect && !pickingAssistants; },
