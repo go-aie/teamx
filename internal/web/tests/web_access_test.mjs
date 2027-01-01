@@ -234,6 +234,7 @@ test("deployment presets leave only missing inputs and match the key page after 
   const ui=await launch(api);
   const link=ui.el("key-link"),address=ui.el("base-url");
   assert.equal(ui.el("setup-title").textContent,"设置默认模型");
+  assert.equal(ui.el("model-route").hidden,true);
   assert.equal(ui.el("setup-intro").hidden,true);
   assert.equal(ui.el("key-state").textContent,"密钥保存在运行 TeamX 的设备上，下次登录免填。");
   assert.equal(ui.el("base-url-field").hidden,true);
@@ -490,6 +491,51 @@ test("share login accepts only a canonical time-limited fragment and clears it o
   Object.defineProperty(globalThis,"sessionStorage",{get(){throw Error("blocked")}});
   assert.equal(rememberShare(fragment),false);
   assert.equal(resumeShare(),"");
+});
+
+test("first use offers routing without changing the deployment preset or its credential scope", async()=>{
+  const model={...initial.model,base_url:"https://gateway.example/v1",input_modalities:["text","image"],max_tokens:8192};
+  const routing={protocol:model.protocol,base_url:model.base_url,model_id:"router",display_name:"智能选模",
+    description:"自动选择模型",initial_profile:"normal",profiles:[{value:"small",label:"轻量"},{value:"normal",label:"常规",description:"适合日常任务"}]};
+  const state={...initial,model,model_defaults:model,model_routing:routing,credential_configured:true};
+  const writes=[];
+  const api=async(path,body)=>{
+    if(path==="/v1/access/session")return {status:200,data:{operator:"tester"}};
+    if(path==="/v1/setup/model"){
+      writes.push(body);
+      return {status:400,data:{code:"request",field:"auto_profile",message:"档位不可用"}};
+    }
+    return {status:200,data:state};
+  };
+  const ui=await launch(api);
+  assert.equal(ui.el("model-route").hidden,false);
+  assert.equal(ui.el("model-route").textContent,"使用 "+routing.display_name);
+  assert.equal(ui.el("model-id-field").hidden,false);
+  assert.equal(ui.el("model-id").value,model.model_id);
+  assert.equal(ui.el("auto-profile").value,"");
+  await ui.el("model-route").emit("click");
+  assert.equal(ui.el("preset-address").textContent,model.base_url);
+  assert.equal(ui.el("model-id").value,routing.model_id);
+  assert.equal(ui.el("model-id-field").hidden,false);
+  assert.equal(ui.el("key-input").hidden,true);
+  assert.equal(ui.el("auto-profile").value,"normal");
+  assert.deepEqual(ui.el("auto-profile").options.map(p=>p.textContent),["不指定","轻量","常规 · 适合日常任务"]);
+  assert.match(ui.el("auto-profile-help").textContent,/自动选择模型/);
+  ui.el("auto-profile").value="small";await ui.el("auto-profile").emit("change");
+  const restored=await launch(api,ui.saved);
+  assert.equal(restored.el("auto-profile").value,"small");
+  assert.equal(restored.el("model-id-field").hidden,false);
+  assert.equal(restored.el("model-route").textContent,"恢复默认模型");
+  await restored.el("model-route").emit("click");
+  assert.equal(restored.el("model-id").value,model.model_id);
+  assert.equal(Number(restored.el("max-tokens").value),model.max_tokens);
+  assert.equal(restored.el("input-modalities").value,"text,image");
+  assert.equal(restored.el("auto-profile-field").hidden,true);
+  assert.equal(writes.length,0);
+  await ui.el("model-form").emit("submit");
+  assert.equal(writes[0].model_id,"router");
+  assert.equal(writes[0].auto_profile,"small");
+  for(const key of ["api_key","max_tokens","input_modalities"])assert.equal(key in writes[0],false);
 });
 
 test("first use waits for routing options, preserves the preset and restores an explicit draft without its key", async()=>{

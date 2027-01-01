@@ -10,19 +10,25 @@ import (
 	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
-// Expose only the form's match conditions and choices, never provider code.
+// Only the public preset and its matching conditions belong in the form.
 type modelRoutingView struct {
-	Protocol string                 `json:"protocol"`
-	ModelID  string                 `json:"model_id"`
-	BaseURL  string                 `json:"base_url"`
-	Profiles []modelrouting.Profile `json:"profiles"`
+	DisplayName    string                 `json:"display_name,omitempty"`
+	Description    string                 `json:"description,omitempty"`
+	InitialProfile string                 `json:"initial_profile,omitempty"`
+	Protocol       string                 `json:"protocol"`
+	ModelID        string                 `json:"model_id"`
+	BaseURL        string                 `json:"base_url"`
+	Profiles       []modelrouting.Profile `json:"profiles"`
 }
 
 func modelRoutingOptions(p modelrouting.Plugin) *modelRoutingView {
 	if p.ID == "" {
 		return nil
 	}
-	return &modelRoutingView{Protocol: p.Protocol, ModelID: p.ModelID, BaseURL: p.BaseURL, Profiles: p.Profiles}
+	return &modelRoutingView{
+		DisplayName: p.DisplayName, Description: p.Description, InitialProfile: p.InitialProfile,
+		Protocol: p.Protocol, ModelID: p.ModelID, BaseURL: p.BaseURL, Profiles: p.Profiles,
+	}
 }
 
 type modelMemberView struct {

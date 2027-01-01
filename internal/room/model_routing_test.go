@@ -94,9 +94,12 @@ func TestModelRoutingFormOptions(t *testing.T) {
 		if plugin.ID != "" {
 			var choices []any
 			for _, p := range plugin.Profiles {
-				choices = append(choices, map[string]any{"label": p.Label, "value": p.Value})
+				choices = append(choices, map[string]any{"label": p.Label, "value": p.Value, "description": p.Description})
 			}
-			want = map[string]any{"protocol": plugin.Protocol, "base_url": plugin.BaseURL, "model_id": plugin.ModelID, "profiles": choices}
+			want = map[string]any{
+				"display_name": "OpenCSG Auto", "description": plugin.Description, "initial_profile": "balanced",
+				"protocol": plugin.Protocol, "base_url": plugin.BaseURL, "model_id": plugin.ModelID, "profiles": choices,
+			}
 		}
 		for _, data := range [][]byte{first, online.Body.Bytes()} {
 			var fields map[string]any

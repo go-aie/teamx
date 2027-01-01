@@ -27,8 +27,30 @@ export function matchesModelRouting(model, routing) {
     modelAddress(model.base_url) === routing.base_url;
 }
 
-export function bindModelRouting($, Option, capability) {
-  const select = $("auto-profile");
+export function bindModelRouting($, Option, capability, {onPreset, original, canChoose = () => true}) {
+  const select = $("auto-profile"), shortcut = $("model-route");
+  function originalModel(routing) {
+    const model = original?.();
+    if (!model?.model_id || model.model_id === routing.model_id) return;
+    if (model.protocol === routing.protocol && modelAddress(model.base_url) === routing.base_url) return model;
+  }
+  shortcut.addEventListener("click", () => {
+    const routing = capability();
+    if (!routing || shortcut.hidden) return;
+    const current = modelTarget($);
+    const restore = matchesModelRouting(current, routing) && originalModel(routing);
+    const target = restore || routing;
+    if (current.protocol !== target.protocol || modelAddress(current.base_url) !== modelAddress(target.base_url)) {
+      $("api-key").value = "";
+    }
+    $("protocol").value = target.protocol;
+    $("base-url").value = target.base_url;
+    $("model-id").value = target.model_id;
+    sync(restore ? "" : routing.initial_profile);
+    syncModelProtocol($);
+    onPreset();
+    (restore ? $("model-id") : select).focus();
+  });
   // A saved or restored unsupported value needs an explicit decision. Only
   // discard a valid choice when the user edits its matching connection.
   function sync(value = select.value, targetChanged = false) {
@@ -37,13 +59,17 @@ export function bindModelRouting($, Option, capability) {
     const profiles = matches ? routing.profiles : [];
     if (targetChanged && !matches && routing?.profiles.some(p => p.value === value)) value = "";
     const unavailable = !!value && !profiles.some(p => p.value === value);
+    const offered = canChoose() && !unavailable && routing?.display_name &&
+      routing.initial_profile && routing.profiles.some(p => p.value === routing.initial_profile);
+    shortcut.hidden = !offered || (matches && !originalModel(routing));
+    shortcut.textContent = shortcut.hidden ? "" : matches ? "恢复默认模型" : "使用 " + routing.display_name;
     $("auto-profile-field").hidden = !matches && !value;
     if (!matches && !value) {
       select.replaceChildren();
       select.value = "";
       return true;
     }
-    const choices = [new Option("不指定", ""), ...profiles.map(p => new Option(p.label, p.value))];
+    const choices = [new Option("不指定", ""), ...profiles.map(p => new Option(p.description ? p.label + " · " + p.description : p.label, p.value))];
     if (unavailable) choices.push(new Option(value + "（不可用）", value));
     select.replaceChildren(...choices);
     select.value = value;
@@ -52,6 +78,8 @@ export function bindModelRouting($, Option, capability) {
       help.textContent = profiles.length
         ? "当前版本不支持原档位。请改选可用档位，或选择「不指定」清除。"
         : "当前版本或连接不支持原档位。选择「不指定」清除档位后才能保存。";
+    } else if (routing.display_name) {
+      help.textContent = [routing.display_name, value ? routing.description : "未指定档位，沿用原请求。"].filter(Boolean).join(" · ");
     } else {
       help.textContent = "不指定时沿用原请求。选档后，网关可在每轮重新选择模型。账号是否支持所选档位，以验证结果为准。";
     }

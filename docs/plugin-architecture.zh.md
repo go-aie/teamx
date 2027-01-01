@@ -152,7 +152,7 @@ model_id = "deepseek-v4.1-flash-1017"
 | 个人与本地登录 · [serverAccess](../internal/room/server_access.go) | 个人访问设置或多用户 `teamx/auth/local`，[本地入口](../builtin/application/auth/local/extension.go)绑定 Room 密码校验函数。关闭绑定后 Room 仍含本地账号代码 | 个人登记由 `registerPersonalSpace` 恢复。本地账号由 `hostedUsers` 管理，[浏览器会话](../internal/room/access_sessions.go)由宿主保存和撤销 |
 | 外部登录 · [Provider、RenewableProvider](../internal/authn/authn.go) | [Login](../builtin/application/auth/opencsg/extension.go) 提供身份源、显示名和 [OIDC 工厂](../internal/authn/opencsg/oidc.go)。协议实现负责身份验证与令牌刷新 | 宿主管理登录尝试、准入、账号、会话和撤销。持续登录所需的授权材料由[会话续期模块](../internal/room/access_session_renewal.go)持久化和恢复 |
 | 模型预填与个人 Key · [GatewaySource](../internal/app/deployment/catalog.go) | 多用户 `[profile.model]` 提供公开提示。[Gateway](../builtin/application/model-gateway/opencsg/extension.go) 提供可信目标、模型兼容参数和 Key 格式检查。匹配的登录另配 `hub_origin` 时，适配器构造 [Hub 客户端](../internal/authn/opencsg/gateway/oauth_gateway.go) | `hostedUsers` 按用户保存网关 Key。[modelService](../internal/room/model_service.go) 管理 Space 模型目录、凭据引用和验证回执，[modelController](../internal/room/model_management.go) 恢复未完成的变更 |
-| 模型路由 · [modelrouting.Plugin](../internal/modelrouting/plugin.go) | 配方选 [opencsg-auto](../builtin/modelrouting/opencsg/extension.go)，模型条目选择 `auto_profile` | [DSH](../internal/agent/dsh/routing.go) 校验目标、档位和执行凭据。Space 保存模型选择和验证结果，路由插件不发放 Key |
+| 模型路由 · [modelrouting.Plugin](../internal/modelrouting/plugin.go) | 配方选 [opencsg-auto](../builtin/modelrouting/opencsg/extension.go)。插件声明预设名称、说明、连接目标、可选档位及初选档位，模型条目保存 `auto_profile` | [DSH](../internal/agent/dsh/routing.go) 校验目标、档位和执行凭据。Space 保存模型选择和验证结果，路由插件不发放 Key |
 | Agent 与执行环境 · [agent.Factory](../internal/room/agent_assembly.go)、[agent.ExecutionFactory](../internal/room/agent_execution.go) | Room 固定依赖 DSH 和 Codex 工厂，成员按运行配置绑定后端。部署选 native 或 SRT，Space 不能覆盖隔离要求 | 宿主管理成员、调度和恢复，后端负责原生 Session 操作。离线维护按成员代际选择工厂，详见 [Agent 运行时](agent-runtime.zh.md) |
 | Computer · [ManagedProvider](../builtin/computer/register.go) | boot/selected 固定导入并注册 AIO，初始化只登记工厂。实际使用受 [Computer 配置](../internal/room/computer_config.go)和[部署策略](../internal/room/host_tools.go)限制 | Space 创建[连接控制器](../internal/room/computer_connection.go)，凭据独立存放，随所属服务关闭。多用户禁用 Computer |
 
@@ -175,6 +175,7 @@ model_id = "deepseek-v4.1-flash-1017"
 
 - **预填和复用。** [defaultModelSource](../internal/room/model_defaults.go) 读取公开提示。登录来源和[可信目标](../internal/opencsg/target.go)同时匹配时才读取 Owner 已保存的 Key。[地址匹配](../internal/modelrouting/plugin.go)允许多一个末尾斜杠。保留网关实现但去掉 `hub_origin` 后仍可复用匹配的 Key。未编入网关时不自动复用该 Key。多用户将模型从该网关改到其他目标时，[保存检查](../internal/room/model_management.go)要求替换密钥。缺少可信目标定义时，修改地址也必须提供新密钥。
 - **首次获取。** [首次设置](opencsg-login.zh.md#首次配置模型)缺少 Key 且网关可用时，`prepareGateway` 按 Owner 合并并发请求，借助当前会话向 Hub 查询。返回后再核对 Space、设置状态和会话，才保存到用户私有目录。登录和续期本身不取 Key，也不调用模型。
+- **选择路由预设。** [Room](../internal/room/model_http.go) 通过 `/v1/setup` 和 `/v1/models` 的 `model_routing` 返回公开声明。[共享表单](../internal/web/assets/model-form.mjs)在首次配置和添加模型时将预设放在「模型 ID」旁。只有主动选择预设才会填入连接目标和初选档位，手动输入仍按连接信息匹配档位选项。未装配路由时省略该字段，界面不按产品名或登录方式推断能力。
 - **执行路由。** [Auto 适配器](../builtin/modelrouting/opencsg/extension.go)和个人网关共用可信地址常量，各自独立装配。只有指定 `auto_profile` 才触发路由要求。[错误提示](../internal/room/model_diagnostics.go)使用当前路由声明的目标。缺插件或协议、网关、模型 ID、档位不匹配时，[CheckRouting](../internal/agent/dsh/routing.go) 拒绝验证或执行。未指定档位的普通模型仍走原有路径。
 
 ## 如何放置和验证新差异

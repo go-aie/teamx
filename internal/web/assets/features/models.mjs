@@ -87,10 +87,17 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     $("model-set-default").hidden=!entry || isDefault;
     $("model-save-actions").hidden=!!defaultReview?.parentElement;
     const disabled = saving || !!lastOperation?.unconfirmed || stale;
-    $("model-save").disabled = disabled;
+    $("model-save").disabled = field("model-route").disabled = disabled;
     for (const id of ["model-set-default", "model-delete"]) $(id).disabled=disabled || !!entry?.pending_deletion || !!defaultReview?.parentElement;
   }
-  const syncRouting = bindModelRouting(field, Option, () => data?.model_routing);
+  const syncRouting = bindModelRouting(field, Option, () => data?.model_routing, {
+    canChoose: () => !editor?.entry,
+    onPreset() {
+      clearRoutingError(); feedback(""); keyState();
+      $("model-entry-name").placeholder = field("model-id").value;
+      persist();
+    },
+  });
   const setKeyReuse = bindModelKeyField(field);
   function keyState() {
     const reuse = editor?.entry && data?.entry_states?.[editor.entry.id]?.credential_configured !== false && !field("replace-key").checked;
@@ -308,7 +315,7 @@ export function createModels({env, runtime, openSettings, onMemberStatus}) {
     const epoch = state.catalog.service_epoch, requestID = randomUUID(crypto);
     lastOperation={id:requestID,epoch,unconfirmed:true}; persist();
     let accepted;
-    $("model-save").disabled = true; $("model-new").disabled = true;
+    $("model-save").disabled = field("model-route").disabled = true; $("model-new").disabled = true;
     try {
       await request("/v1/models/change", {...envelope(),request_id:requestID,...input});
       if (state.catalog?.service_epoch !== epoch) return;

@@ -29,7 +29,13 @@ let lastSetupError, localAccount = false, settingDefaultModel = false;
 let modelDefaults, modelRouting, prefill = {}, editingPreset = false, presetFields;
 const setupFields = {protocol:"protocol",base_url:"base-url",model_id:"model-id",auto_profile:"auto-profile",api_key:"api-key",input_modalities:"input-modalities",context_window:"context-window",max_tokens:"max-tokens",reasoning_effort:"reasoning-effort","compat.supports_developer_role":"developer-role"};
 const advancedFields = new Set(["protocol", "input-modalities", "context-window", "max-tokens", "reasoning-effort", "developer-role"]);
-const syncRouting = bindModelRouting($, Option, () => modelRouting);
+const syncRouting = bindModelRouting($, Option, () => modelRouting, {
+  original: () => modelDefaults && prefill,
+  onPreset() {
+    if (lastSetupError) { clearSetupErrors(); feedback(""); }
+    syncPresetOptions(); renderPreset(); saveDraft();
+  },
+});
 let storage; try { storage=spaceStorage(sessionStorage); } catch {}
 function saveDraft() {
   if (!draftKey || !draftReady) return;
@@ -94,7 +100,7 @@ function keyState() {
   const keyHint = firstLoginSetup ? "密钥保存在运行 TeamX 的设备上，下次登录免填。" : undefined;
   setKeyReuse(!!canReuse && !$("replace-key").checked, modelDefaults, keyHint);
   const needsConnectionInfo = !$("base-url-field").hidden || !$("model-id-field").hidden;
-  $("setup-intro").hidden = !needsConnectionInfo && firstLoginSetup;
+  $("setup-intro").hidden = !!modelRouting?.display_name || (!needsConnectionInfo && firstLoginSetup);
   if ($("setup-intro").hidden) return;
   if (needsConnectionInfo) {
     $("setup-intro").textContent = "请填写模型服务商提供的连接信息。";
@@ -121,7 +127,7 @@ function syncPresetOptions() {
 function renderPreset() {
   const defaults = editingPreset ? null : modelDefaults;
   const address = defaults?.base_url && defaults.base_url === $("base-url").value;
-  const model = defaults?.model_id && defaults.model_id === $("model-id").value;
+  const model = !modelRouting?.display_name && defaults?.model_id && defaults.model_id === $("model-id").value;
   $("edit-preset").hidden = !address && !model;
   $("edit-preset").setAttribute("aria-label", model && address ? "修改模型和接口地址" : model ? "修改模型" : "修改接口地址");
   $("preset-address-row").hidden = !address;
@@ -196,7 +202,7 @@ function reconcileSetup(state) {
   saveDraft();
   if (pending) { showSetupProgress(operation.status === "saved" ? "preparing" : "validating"); return false; }
   modelRouting = state.model_routing;
-  syncRouting();
+  syncRouting(); renderPreset();
   $("external-setup").hidden = !state.external_available;
   busy(false); showSetupForm();
   if (operation?.status === "failed") showSetupError(operation);
@@ -267,7 +273,7 @@ async function showSession() {
     const nextKey=JSON.stringify(["teamx.setup-draft",session.installation_id || location.origin,operator]);
     if (draftKey !== nextKey) {
       editingPreset=false; requestID=undefined; draftReady=false;
-      modelRouting=undefined; $("auto-profile-field").hidden=true; $("reload-model-draft").hidden=true;
+      modelRouting=undefined; $("model-route").hidden=true; $("auto-profile-field").hidden=true; $("reload-model-draft").hidden=true;
     }
     draftKey=nextKey;
   } catch (error) {

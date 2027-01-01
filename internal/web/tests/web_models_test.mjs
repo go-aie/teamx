@@ -91,6 +91,7 @@ test("model settings match the configured key page on add and replacement, hidin
  const link=ui.el("catalog-key-link"),replace=ui.el("catalog-replace-key");
  await ui.el("model-list").children[0].children[0].emit("click");
  assert.equal(link.hidden,true);
+ assert.equal(ui.el("catalog-model-route").hidden,true);
  replace.checked=true;await replace.emit("change");assert.equal(link.hidden,false);
  assert.equal(link.href,api.models.model_defaults.api_key_url);
  replace.checked=false;await replace.emit("change");assert.equal(link.hidden,true);
@@ -581,6 +582,41 @@ test("enabling this Mac refreshes the open member profile without a target write
 
 const routing={protocol:"openai-completions",model_id:"auto",base_url:"https://models.example/v1",
  profiles:[{value:"economy",label:"经济"},{value:"balanced",label:"均衡"},{value:"quality",label:"高质量"}]};
+
+test("only new models offer the routing preset and switching endpoints clears typed keys",async()=>{
+ const api=fixture(),saved=new Map();
+ api.models.model_routing={...routing,display_name:"智能选模",initial_profile:"quality"};
+ const ui=await launch(api,saved);await openSettings(ui);
+ await ui.el("model-list").children[0].children[0].emit("click");
+ assert.equal(ui.el("catalog-model-route").hidden,true);
+ await ui.el("model-edit-back").emit("click");await ui.el("model-new").emit("click");
+ assert.equal(ui.el("catalog-model-route").hidden,false);
+ const field=id=>ui.el("catalog-"+id);
+ field("base-url").value="https://custom.example/v1";field("model-id").value="custom";
+ field("api-key").value="custom-secret";
+ await field("model-route").emit("click");
+ assert.equal(field("api-key").value,"");
+ assert.equal(field("api-key").required,true);
+ assert.equal(field("auto-profile").value,"quality");
+ assert.equal(field("model-route").hidden,true);
+ field("api-key").value="routing-secret";
+ field("model-id").value="custom";await field("model-id").emit("input");
+ assert.equal(field("base-url").value,routing.base_url);
+ assert.equal(field("auto-profile").value,"");
+ assert.equal(field("auto-profile-field").hidden,true);
+ assert.equal(field("model-route").hidden,false);
+ assert.doesNotMatch(JSON.stringify([...saved]),/custom-secret|routing-secret/);
+ await field("model-route").emit("click");
+ assert.equal(field("api-key").value,"routing-secret");
+ field("api-key").value="fixture";
+ await ui.el("model-edit-form").emit("submit");await settle();
+ const sent=api.calls.find(c=>c.path==="/v1/models/change").body;
+ assert.equal(sent.api_key,"fixture");
+ assert.equal(sent.entry.model_id,routing.model_id);
+ assert.equal(sent.entry.base_url,routing.base_url);
+ assert.equal(sent.entry.protocol,routing.protocol);
+ assert.equal(sent.entry.auto_profile,"quality");
+});
 
 test("online routing uses the server target and drops invalidated choices before persisting the draft",async()=>{
  const api=fixture(),saved=new Map();
