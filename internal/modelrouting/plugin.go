@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-const HostedGateway = "https://ai.space.opencsg.com/v1"
-
 // MatchBase also governs reuse of hosted credentials. Allow one trailing slash only.
 func MatchBase(base, want string) bool { return strings.TrimSuffix(base, "/") == want }
 

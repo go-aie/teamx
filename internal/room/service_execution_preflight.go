@@ -113,14 +113,31 @@ func checkServiceExecutionReferences(r serviceRegistration) error {
 	return checkExecutionInventory(inventory)
 }
 
+// Maintenance may run as root. Live identities belong to the registered
+// service account. A verified backup is staged by the maintenance process,
+// and its original absolute data path must never consult the running Home.
+func (app Application) checkServiceDeployment(r serviceRegistration, home string) error {
+	c, err := app.readDeployment(filepath.Join(home, "config.toml"), true, false)
+	if err != nil {
+		return err
+	}
+	if home == r.Home {
+		return checkDeploymentRootForUID(c, uint32(r.UID))
+	}
+	if c.Deployment.Mode == "multi-user" && !pathWithin(home, *c.Server.DataDir) {
+		rel, err := filepath.Rel(r.Home, *c.Server.DataDir)
+		if err != nil || !filepath.IsLocal(rel) {
+			return errors.New("backup deployment data outside original Home")
+		}
+		*c.Server.DataDir = filepath.Join(home, rel)
+	}
+	return checkDeploymentRoot(c)
+}
+
 // Check executable identities before stopping a working service or replacing
 // its Home. Backup format versions alone do not establish runtime compatibility.
 // Archive integrity and extraction protections remain owned by the backup reader.
-func verifyServiceRestoreContext(ctx context.Context, source string, r serviceRegistration) (serviceBackup, error) {
-	return verifyServiceRecovery(ctx, source, r, false)
-}
-
-func verifyServiceRecovery(ctx context.Context, source string, r serviceRegistration, rollback bool) (serviceBackup, error) {
+func (app Application) verifyServiceRecovery(ctx context.Context, source string, r serviceRegistration, rollback bool) (serviceBackup, error) {
 	if rollback {
 		m, err := loadServiceMigration(r)
 		if err != nil {
@@ -161,6 +178,9 @@ func verifyServiceRecovery(ctx context.Context, source string, r serviceRegistra
 		}
 		stagedHome = filepath.Join(stage, "home")
 	} else if _, err := verifyServiceBackupContext(ctx, source, r); err != nil {
+		return b, err
+	}
+	if err := app.checkServiceDeployment(r, stagedHome); err != nil {
 		return b, err
 	}
 	inventory, err := serviceExecutionDependenciesAt(r, stagedHome, b.Current, nil)

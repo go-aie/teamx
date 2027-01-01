@@ -223,7 +223,7 @@ func TestServiceMigrationBackupRetentionAndRollback(t *testing.T) {
 			}
 			update := archive(target, profile, "updated", "")
 			must(selectServiceRelease(r.Root, update))
-			if _, err := verifyServiceRecovery(t.Context(), before, after, true); err == nil {
+			if _, err := testApplication().verifyServiceRecovery(t.Context(), before, after, true); err == nil {
 				t.Fatal("rollback from unrelated release")
 			}
 			result, err := pruneServiceDeployment(after, backup, 2, 1)
@@ -240,10 +240,10 @@ func TestServiceMigrationBackupRetentionAndRollback(t *testing.T) {
 				must(writeServiceRegistration(r))
 				after = r
 			}
-			if _, err := verifyServiceRecovery(t.Context(), filepath.Join(base, "unrelated"), after, true); err == nil {
+			if _, err := testApplication().verifyServiceRecovery(t.Context(), filepath.Join(base, "unrelated"), after, true); err == nil {
 				t.Fatal("unrelated rollback admitted")
 			}
-			must(restoreServiceRecovery(t.Context(), after, before, true))
+			must(testApplication().restoreServiceRecovery(t.Context(), after, before, true))
 			name, err := serviceCurrentName(r.Root)
 			must(err)
 			var saved serviceRegistration

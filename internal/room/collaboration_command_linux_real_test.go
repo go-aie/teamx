@@ -27,7 +27,7 @@ import (
 	"github.com/go-aie/teamx/internal/app/collaboration"
 	"github.com/go-aie/teamx/internal/app/collaboration/taskapi"
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/authn"
+
 	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/platform"
 	"github.com/go-aie/teamx/internal/platform/scion"
@@ -92,6 +92,9 @@ func TestScionRestrictedCollaborationSingleWorker(t *testing.T) {
 	startup.Runtime = &launcher
 	startup.Deployment.Mode = "multi-user"
 	startup.Deployment.Authentication = externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}}
+	if err := startup.resolveLogin(hostedTestApplication().Deployment); err != nil {
+		t.Fatal(err)
+	}
 	startup.Deployment.Execution.Kind, startup.Deployment.Execution.Manifest = "srt", manifest
 	startup.Server.AccessMode, startup.Server.PublicBaseURL = accessLocal, ""
 	startup.Server.RemoteEnabled = new(false)
@@ -113,7 +116,9 @@ func TestScionRestrictedCollaborationSingleWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	factories := personalDeployment(nil).factories
-	factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return hostedProviderFixture{}, nil }
+	if err := startup.bindLogin(&factories); err != nil {
+		t.Fatal(err)
+	}
 	config := serviceConfig{access: access, settings: newSystemSettings(startup), platformCatalog: defaultPlatformCatalog(),
 		execution: startup.execution, hostTools: hostToolPolicy{restricted: true},
 		platformBinDir: filepath.Join(release, "bin"), teamsSource: filepath.Join(release, "share/teamx/teams"),

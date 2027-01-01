@@ -40,7 +40,7 @@ func TestOpenCSGStoppedSessionRefresh(t *testing.T) {
 		t.Fatal("Space runtime owner is still present")
 	}
 	defer unlockDirectory(runtimeLock)
-	c, err := readStartupConfig(path, true, false)
+	c, err := testApplication().readDeployment(path, true, false)
 	if err != nil {
 		t.Fatal("private deployment configuration unavailable")
 	}

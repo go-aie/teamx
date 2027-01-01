@@ -16,8 +16,6 @@ import (
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
 	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/authn"
-	"github.com/go-aie/teamx/internal/modelrouting"
 	"github.com/go-aie/teamx/internal/platform/notification"
 )
 
@@ -25,12 +23,13 @@ import (
 // their separate DSH budgets (five seconds each by default), plus assembly.
 const serviceShutdownTimeout = 30 * time.Second
 
-func serveWithCatalog(args []string, stdout, stderr io.Writer, create func(string, string, serviceConfig) (*service, error), catalog *platforms.Catalog, routing modelrouting.Plugin) (runErr error) {
+func (app Application) serve(args []string, stdout, stderr io.Writer, create func(string, string, serviceConfig) (*service, error)) (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	selected := personalDeployment(create)
-	selected.factories.routing = routing
-	return runConfiguredServer(ctx, args, stdout, stderr, serverOptions{create: create, deployment: &selected, platformCatalog: catalog})
+	selected.factories.routing = app.Routing
+	selected.catalog = app.Deployment
+	return runConfiguredServer(ctx, args, stdout, stderr, serverOptions{create: create, deployment: &selected, platformCatalog: app.Platforms})
 }
 
 // Process signals belong to the foreground adapter. The core can also be owned
@@ -57,6 +56,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		selected := personalDeployment(options.create)
 		options.deployment = &selected
 	}
+	app := Application{Deployment: options.deployment.catalog}
 	if err := options.deployment.validate(); err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		homeLock = lock
 		if layout.Root != "" {
-			if err := checkBundleIdentity(layout.Home); err != nil {
+			if err := app.checkBundleIdentity(layout.Home); err != nil {
 				return err
 			}
 			if err := registerServerInstallation(layout); err != nil {
@@ -157,7 +157,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		*configFile = path
 	}
-	startup, err := readStartupConfig(*configFile, explicit["config"], layout.Home == "")
+	startup, err := app.readDeployment(*configFile, explicit["config"], layout.Home == "")
 	if err != nil {
 		return err
 	}
@@ -165,18 +165,8 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return err
 	}
 	selectedFactories := options.deployment.factories
-	if startup.Deployment.Mode == "multi-user" && !startup.Deployment.Authentication.local() {
-		if selectedFactories.authentication == nil {
-			return errors.New("authentication binding missing")
-		}
-		provider, err := selectedFactories.authentication(startup.Deployment.Authentication)
-		if err != nil {
-			return err
-		}
-		if provider == nil {
-			return errors.New("authentication provider missing")
-		}
-		selectedFactories.authentication = func(externalAuthConfig) (authn.Provider, error) { return provider, nil }
+	if err := startup.bindLogin(&selectedFactories); err != nil {
+		return err
 	}
 	plannedListen := *listen
 	if !explicit["listen"] && startup.Server.Listen != nil {
@@ -202,6 +192,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if layout.Home != "" {
 		selectedSource := startup.source
 		selectedMode := startup.Deployment.Mode
+		selectedLogin := startup.login
 		if err := prepareFirstAccess(startup); err != nil {
 			return err
 		}
@@ -215,6 +206,7 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		if selectedMode != startup.Deployment.Mode || selectedMode == "multi-user" && !bytes.Equal(selectedSource, startup.source) {
 			return ErrConflict
 		}
+		startup.login = selectedLogin
 		if startup.Access.LoginEnabled == nil || *startup.Access.LoginEnabled {
 			fmt.Fprintf(stderr, "管理 token 文件：%s\n", adminTokenPath(startup))
 		}

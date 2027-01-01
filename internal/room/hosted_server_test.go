@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/authn"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -39,11 +41,7 @@ func startConfiguredHostedServer(t *testing.T, home string, admission externalAu
 		}
 	}
 	selection := personalDeployment(controlledActivationFactory(nil, nil))
-	if admission.local() {
-		selection.factories.authentication = nil
-	} else {
-		selection.factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return hostedProviderFixture{}, nil }
-	}
+	selection.catalog = hostedTestApplication().Deployment
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	ready := make(chan string, 1)
@@ -101,10 +99,17 @@ func startConfiguredHostedServer(t *testing.T, home string, admission externalAu
 
 func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	home := t.TempDir()
-	s, path, _ := startConfiguredHostedServer(t, home, externalAuthConfig{Provider: "fixture", AllowedSubjects: []string{"alice", "bob"}})
+	s, path, _ := startConfiguredHostedServer(t, home, externalAuthConfig{Provider: "fixture", HubOrigin: "https://hub.example", AllowedSubjects: []string{"alice", "bob"}})
+	gateway, ok := s.access.gateway.(*oauthModelGatewayFixture)
+	if !ok || gateway.calls.Load() != 0 {
+		t.Fatal("startup must bind the selected gateway without requesting a key")
+	}
+	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://another.example", Subject: "alice"}); !errors.Is(err, ErrIdentity) {
+		t.Fatal("foreign identity became the first account", err)
+	}
 	endpoint := s.access.internal
 	var out bytes.Buffer
-	if err := runUserManagement([]string{"list", "--config", path}, &out, io.Discard); err != nil {
+	if err := hostedTestApplication().Run([]string{"access", "users", "list", "--config", path}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var view struct {
@@ -122,7 +127,7 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	var method map[string]string
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&method) != nil || method["provider"] != "fixture" || method["method"] != "external" {
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&method) != nil || method["provider"] != "fixture" || method["display_name"] != "Example Login" || method["method"] != "external" {
 		t.Fatal("configured login entry unavailable")
 	}
 	if _, err := os.Stat(filepath.Join(home, "personal-space-registration.json")); !os.IsNotExist(err) {
@@ -132,14 +137,17 @@ func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 
 func TestHostedProviderFailurePrecedesPrivateRegistration(t *testing.T) {
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[deployment]\nmode='multi-user'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[deployment]\nmode='multi-user'\n[deployment.authentication]\nprovider='fixture'\nallow_all_authenticated=true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	selection := personalDeployment(nil)
-	selection.factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return nil, errors.New("provider unavailable") }
+	selection.catalog = hostedTestApplication().Deployment
+	selection.catalog.External.Resolve = func(string, string) (string, deployment.OpenProvider, error) {
+		return "https://hub.example", func(string) (authn.Provider, error) { return nil, errors.New("provider unavailable") }, nil
+	}
 	err := runConfiguredServer(t.Context(), []string{"--home", home}, io.Discard, io.Discard, serverOptions{deployment: &selection})
-	if err == nil {
-		t.Fatal("missing authentication accepted")
+	if err == nil || !strings.Contains(err.Error(), "provider unavailable") {
+		t.Fatal("provider error lost", err)
 	}
 	for _, name := range []string{"auth", "users.json", "spaces.json", "multi-user-registration.json"} {
 		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
@@ -156,7 +164,7 @@ func TestHostedRejectsRetiredProviderWithoutRewritingConfiguration(t *testing.T)
 		t.Fatal(err)
 	}
 	selection := personalDeployment(nil)
-	selection.factories.authentication = externalAuthConfig.provider
+	selection.catalog = testApplication().Deployment
 	err := runConfiguredServer(t.Context(), []string{"--home", home}, io.Discard, io.Discard, serverOptions{deployment: &selection})
 	if err == nil || !strings.Contains(err.Error(), "supported authentication provider") {
 		t.Fatal("retired provider was accepted or converted", err)

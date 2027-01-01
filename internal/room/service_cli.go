@@ -19,15 +19,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/delivery"
 )
 
-func runService(args []string, stdout, stderr io.Writer, catalogs ...*platforms.Catalog) error {
-	return runServiceWithManager(args, stdout, stderr, nil, catalogs...)
+func (app Application) runService(args []string, stdout, stderr io.Writer) error {
+	return app.runServiceWithManager(args, stdout, stderr, nil)
 }
 
-func runServiceWithManager(args []string, stdout, stderr io.Writer, runner serviceRunner, catalogs ...*platforms.Catalog) (resultErr error) {
+func (app Application) runServiceWithManager(args []string, stdout, stderr io.Writer, runner serviceRunner) (resultErr error) {
 	// Heartbeats and download/installer progress may write concurrently.
 	stderr = &spaceLogWriter{output: stderr}
 	if len(args) == 0 {
@@ -42,6 +41,9 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	if action == "__check-execution" && len(args) == 2 {
 		r, err := loadServiceRegistration(args[1])
 		if err != nil {
+			return err
+		}
+		if err := app.checkServiceDeployment(r, r.Home); err != nil {
 			return err
 		}
 		if err := checkServiceExecutionReferences(r); err != nil {
@@ -136,7 +138,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	}
 	if *initialConfigPath != "" {
 		var err error
-		initialConfig, err = readServiceInitialConfig(*initialConfigPath)
+		initialConfig, err = app.readServiceInitialConfig(*initialConfigPath)
 		if err != nil {
 			return err
 		}
@@ -254,6 +256,13 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				}
 			}
 		}
+		if _, err := os.Lstat(filepath.Join(r.Home, "config.toml")); err == nil {
+			if err := app.checkServiceDeployment(r, r.Home); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if *execution != "" {
 			if existing && (r.Execution != *execution && !(r.Execution == "" && *execution == "native") || !slices.Equal(r.SRTEndpoints, srtEndpoints)) {
 				return errors.New("installation execution selection cannot be changed by reinstall")
@@ -306,8 +315,8 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			// A repeated install may encounter the live Server's home lock.
 			// Attach only after checking the exact registered unit and identity.
 			if checkServiceUnit(r) == nil {
-				if status, statusErr := authenticatedServiceStatus(ctx, r, catalogs...); statusErr == nil {
-					return writeServiceInstallResult(r, status, stdout, stderr)
+				if status, statusErr := authenticatedServiceStatus(ctx, r, app.Platforms); statusErr == nil {
+					return app.writeServiceInstallResult(r, status, stdout, stderr)
 				}
 			}
 			return err
@@ -353,16 +362,21 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		if err := serviceManager(ctx, runner, r, "start"); err != nil {
 			return err
 		}
-		status, err := waitServiceStatus(ctx, r, catalogs...)
+		status, err := waitServiceStatus(ctx, r, app.Platforms)
 		if err != nil {
 			_ = serviceManager(context.Background(), runner, r, "stop")
 			return err
 		}
-		return writeServiceInstallResult(r, status, stdout, stderr)
+		return app.writeServiceInstallResult(r, status, stdout, stderr)
 	}
 	r, err := loadServiceRegistration(*root)
 	if err != nil {
 		return fmt.Errorf("无法读取安装登记（%s）；首次安装请运行官方 install.sh，已有安装请核对 --server-root 和部署账号: %w", *root, err)
+	}
+	if action == "upgrade" || action == "start" || action == "restart" || *executionCompatibility {
+		if err := app.checkServiceDeployment(r, r.Home); err != nil {
+			return err
+		}
 	}
 	if action == "inspect" {
 		if *executionCompatibility {
@@ -379,10 +393,10 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 				if !historicalStandard(current) {
 					return errors.New("historical standard registration and current release differ")
 				}
-				if len(catalogs) == 0 {
+				if app.Platforms == nil {
 					return errors.New("target platform catalog unavailable")
 				}
-				report.Platforms, err = checkMigrationSpaces(r, catalogs[0])
+				report.Platforms, err = checkMigrationSpaces(r, app.Platforms)
 				if err != nil {
 					return err
 				}
@@ -409,7 +423,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 	manager := func(action string) error { return serviceManager(ctx, runner, r, action) }
 	switch action {
 	case "prune":
-		status, err := authenticatedServiceStatus(ctx, r, catalogs...)
+		status, err := authenticatedServiceStatus(ctx, r, app.Platforms)
 		if err != nil {
 			return fmt.Errorf("清理前服务认证检查失败；未清理: %w", err)
 		}
@@ -429,7 +443,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		return writeJSON(stdout, result)
 	case "status":
 		managerState, managerErr := serviceManagerState(ctx, r)
-		status, err := authenticatedServiceStatus(ctx, r, catalogs...)
+		status, err := authenticatedServiceStatus(ctx, r, app.Platforms)
 		if err != nil {
 			status = map[string]any{"authenticated": false, "ready": false, "detail": err.Error(), "installation_id": r.InstallationID}
 		}
@@ -460,7 +474,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		if err := manager("start"); err != nil {
 			return err
 		}
-		status, err := waitServiceStatus(ctx, r, catalogs...)
+		status, err := waitServiceStatus(ctx, r, app.Platforms)
 		if err != nil {
 			_ = manager("stop")
 			return err
@@ -521,7 +535,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 			}
 		}
 		if action == "restore" {
-			if _, err := verifyServiceRecovery(ctx, *source, r, rollback); err != nil {
+			if _, err := app.verifyServiceRecovery(ctx, *source, r, rollback); err != nil {
 				return err
 			}
 		}
@@ -666,7 +680,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		}
 		if action == "restore" {
 			selected = true // Restore may partially replace data before returning an error.
-			if err := restoreServiceRecovery(ctx, r, *source, rollback); err != nil {
+			if err := app.restoreServiceRecovery(ctx, r, *source, rollback); err != nil {
 				return fmt.Errorf("service remains stopped; restore: %w", err)
 			}
 		} else {
@@ -717,7 +731,7 @@ func runServiceWithManager(args []string, stdout, stderr io.Writer, runner servi
 		var status map[string]any
 		err = serviceOperationStep(stderr, "等待认证控制面就绪", func() error {
 			var statusErr error
-			status, statusErr = waitServiceStatus(ctx, r, catalogs...)
+			status, statusErr = waitServiceStatus(ctx, r, app.Platforms)
 			return statusErr
 		})
 		if err != nil {

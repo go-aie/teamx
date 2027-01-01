@@ -6,8 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/modelrouting"
 	"io"
 	"os"
 	"os/exec"
@@ -16,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pelletier/go-toml/v2"
-
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/delivery"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // Existing portable homes retain their paths; fresh bundles share the personal home.
-func runBundleWithCatalog(command string, args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
+func (app Application) runBundle(command string, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("bundle-root", "", "distribution directory")
@@ -90,7 +88,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		return err
 	}
 	if command == "doctor" {
-		return bundleDoctor(*root, *config, stdout, catalog)
+		return app.bundleDoctor(*root, *config, stdout)
 	}
 	if err = os.MkdirAll(*home, 0700); err != nil {
 		return err
@@ -120,7 +118,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		}
 		managedBinary = filepath.Join(layout.Root, "current", "bin", "dsh")
 	}
-	if err := checkBundleIdentity(*home); err != nil {
+	if err := app.checkBundleIdentity(*home); err != nil {
 		return err
 	}
 	pending, err := homeHasPendingReset(*home)
@@ -131,16 +129,16 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 		return rejectPendingSpaceReset(*home)
 	}
 	if pending {
-		if err = refreshTeamDefaults(filepath.Join(*root, "share", "teamx", "teams"), *home, catalog); err != nil {
+		if err = refreshTeamDefaults(filepath.Join(*root, "share", "teamx", "teams"), *home, app.Platforms); err != nil {
 			return err
 		}
 	}
 	if !pending {
-		if err = initializeBundleRuntime(*root, *home, managedBinary, catalog); err != nil {
+		if err = initializeBundleRuntime(*root, *home, managedBinary, app.Platforms); err != nil {
 			return err
 		}
 	}
-	startup, err := readStartupConfig(*config, true, false)
+	startup, err := app.readDeployment(*config, true, false)
 	if err != nil {
 		return err
 	}
@@ -172,7 +170,7 @@ func runBundleWithCatalog(command string, args []string, stdout, stderr io.Write
 	if *listen != "" {
 		args = append(args, "--listen", *listen)
 	}
-	return serveWithCatalog(args, stdout, stderr, nil, catalog, routing)
+	return app.serve(args, stdout, stderr, nil)
 }
 
 func defaultBundleHome(root string) (string, error) {
@@ -280,7 +278,7 @@ type doctorCheck struct {
 	Required bool   `json:"required"`
 }
 
-func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Catalog) error {
+func (app Application) bundleDoctor(root, config string, out io.Writer) error {
 	checks := []doctorCheck{}
 	failed := false
 	add := func(name, path, status, detail string, required bool) {
@@ -289,13 +287,15 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 			failed = true
 		}
 	}
-	raw, err := os.ReadFile(config)
-	if err != nil {
+	c, err := app.readDeployment(config, true, false)
+	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("configuration %s: %w; run start init", config, err)
 	}
-	var c startupConfig
-	if err = toml.Unmarshal(raw, &c); err != nil {
-		return fmt.Errorf("invalid configuration %s; check TOML syntax", config)
+	if err != nil {
+		return err
+	}
+	if err := checkDeploymentRoot(c); err != nil {
+		return err
 	}
 	missing := []string{}
 	if c.externalOnly() {
@@ -358,7 +358,7 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 			if loaded.Models != nil && loaded.Runtime != nil {
 				loaded.Runtime.ManagedModels = true
 			}
-			teams, e := loadTeams(*loaded.Server.TeamsDir, loaded.Runtime, catalogs...)
+			teams, e := loadTeams(*loaded.Server.TeamsDir, loaded.Runtime, app.Platforms)
 			if e != nil {
 				add("teams", *loaded.Server.TeamsDir, "invalid", e.Error(), true)
 			} else if len(teams) == 0 {
@@ -459,7 +459,7 @@ func bundleDoctor(root, config string, out io.Writer, catalogs ...*platforms.Cat
 }
 
 // start delegates argument handling to Go and holds the home lock through shutdown.
-func bundleEntryWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
+func (app Application) bundleEntry(args []string, stdout, stderr io.Writer) error {
 	command := "launch"
 	filtered := []string{}
 	for i := 0; i < len(args); i++ {
@@ -481,7 +481,7 @@ func bundleEntryWithCatalog(args []string, stdout, stderr io.Writer, catalog *pl
 		}
 	}
 
-	return runBundleWithCatalog(command, filtered, stdout, stderr, catalog, routing)
+	return app.runBundle(command, filtered, stdout, stderr)
 }
 
 // Populated by the distribution build; ordinary source builds remain identifiable.

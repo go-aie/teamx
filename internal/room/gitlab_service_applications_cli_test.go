@@ -27,7 +27,7 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 	s.access.executionOrigin = server.URL
 	s.access.mu.Unlock()
 	config := filepath.Join(home, "admin-config.toml")
-	body := fmt.Sprintf("[server]\nlisten = %q\npublic_base_url = %q\n[deployment]\nmode = \"multi-user\"\n[deployment.gitlab]\nenabled = true\n", strings.TrimPrefix(server.URL, "http://"), s.access.public)
+	body := fmt.Sprintf("[server]\nlisten = %q\npublic_base_url = %q\n[deployment]\nmode = \"multi-user\"\n[deployment.authentication]\nprovider='fixture'\nallow_all_authenticated=true\n[deployment.gitlab]\nenabled = true\n", strings.TrimPrefix(server.URL, "http://"), s.access.public)
 	if err := os.WriteFile(config, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,9 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 		var out bytes.Buffer
 		cmd := append([]string{"access", "gitlab-applications"}, args...)
 		cmd = append(cmd, "--config", config)
-		if err := RunWithCatalog(cmd, &out, io.Discard, defaultPlatformCatalog()); err != nil {
+		cli := hostedTestApplication()
+		cli.Platforms = defaultPlatformCatalog()
+		if err := cli.Run(cmd, &out, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(out.String(), "only-control-secret") || strings.Contains(out.String(), "rotated-control-secret") {
@@ -79,7 +81,7 @@ func TestServiceGitLabLocalManagementCLIConfiguresRotatesAndDisables(t *testing.
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runApplicationManagement([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard, defaultPlatformCatalog().OAuthApplications("gitlab")); err == nil {
+	if err := hostedTestApplication().runApplicationManagement([]string{"configure", "--config", config, "--input", path}, io.Discard, io.Discard, defaultPlatformCatalog().OAuthApplications("gitlab")); err == nil {
 		t.Fatal("world-readable secret input accepted")
 	}
 }

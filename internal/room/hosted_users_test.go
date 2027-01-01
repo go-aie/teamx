@@ -83,9 +83,9 @@ func TestHostedOpenAdmissionKeepsOwnerIsolationAndDisable(t *testing.T) {
 		}
 	}
 	for _, id := range []authn.Identity{
-		{Provider: "test", Authority: "https://other.example", Subject: "another"},
+		{Provider: "fixture", Authority: "https://other.example", Subject: "another"},
 		{Provider: "other", Authority: "https://hub.example", Subject: "another"},
-		{Provider: "test", Authority: "https://hub.example"},
+		{Provider: "fixture", Authority: "https://hub.example"},
 	} {
 		if err := s.admitExternal(t.Context(), httptest.NewRecorder(), id); err == nil {
 			t.Fatal("open admission accepted invalid or different-source identity")
@@ -97,7 +97,7 @@ func TestHostedOpenAdmissionKeepsOwnerIsolationAndDisable(t *testing.T) {
 	if w := hostedRequest(s, "/v1/access/session", nil, a, ""); w.Code != 401 && w.Code != 403 {
 		t.Fatal("disabled open-registration user retained access", w.Code)
 	}
-	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "previously-unlisted-a"}); err == nil {
+	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "previously-unlisted-a"}); err == nil {
 		t.Fatal("open admission reenabled a disabled user")
 	}
 	if w := hostedRequest(s, "/v1/access/session", nil, b, ""); w.Code != 200 {
@@ -121,7 +121,7 @@ func (hostedProviderFixture) Complete(_ context.Context, values url.Values) (aut
 	if values.Get("code") == "fail" {
 		return authn.Identity{}, errors.New("offline")
 	}
-	return authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: values.Get("code"), DisplayName: "same display name", ValidUntil: time.Now().Add(time.Hour)}, nil
+	return authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: values.Get("code"), DisplayName: "same display name", ValidUntil: time.Now().Add(time.Hour)}, nil
 }
 
 func hostedFixture(t *testing.T, home string) *spaceServer {
@@ -139,6 +139,16 @@ func hostedFixtureWithProvider(t *testing.T, home string, admission externalAuth
 	source := spaceFixtureTemplates(t, c.path)
 	c.Deployment.Mode = "multi-user"
 	c.Deployment.Authentication = admission
+	app := testApplication()
+	if admission.Provider == "fixture" {
+		app = hostedTestApplication()
+	}
+	if err := c.resolveLogin(app.Deployment); err != nil {
+		t.Fatal(err)
+	}
+	if provider != nil {
+		c.login.Open = func(string) (authn.Provider, error) { return provider, nil }
+	}
 	c.Server.PublicBaseURL = "https://teamx.example"
 	c.Runtime = testTeamDefinition(t).Runtime
 	if err := prepareFirstAccess(c); err != nil {
@@ -151,7 +161,9 @@ func hostedFixtureWithProvider(t *testing.T, home string, admission externalAuth
 	a.sessionStore.ops = fixtureSnapshotOps()
 	a.users.writer.ops = fixtureSnapshotOps()
 	factories := spaceFixtureFactories()
-	factories.authentication = func(externalAuthConfig) (authn.Provider, error) { return provider, nil }
+	if err := c.bindLogin(&factories); err != nil {
+		t.Fatal(err)
+	}
 	config := serviceConfig{teamsSource: source, access: a, settings: newSystemSettings(c), platformCatalog: defaultPlatformCatalog(), maxTurns: 7, modelProbe: successfulModelProbe, endpoint: a.internal}
 	s, err := newHostedSpaceServer(t.Context(), c, config, factories, io.Discard)
 	if err != nil {
@@ -427,7 +439,7 @@ func TestHostedRegistrationRecoveryStableIdentityAndSessions(t *testing.T) {
 		t.Fatal("restart reallocated identity")
 	}
 	// A reserved user survives interruption before publishing its default Space.
-	entry, err := restored.access.users.reserve(authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "bob"}, externalAuthConfig{AllowedSubjects: []string{"bob"}})
+	entry, err := restored.access.users.reserve(authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "bob"}, externalAuthConfig{AllowedSubjects: []string{"bob"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +484,7 @@ func TestHostedConcurrentAdmissionAndDeniedSubject(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			w := httptest.NewRecorder()
-			if err := s.admitExternal(t.Context(), w, authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "alice"}); err != nil {
+			if err := s.admitExternal(t.Context(), w, authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "alice"}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -484,10 +496,10 @@ func TestHostedConcurrentAdmissionAndDeniedSubject(t *testing.T) {
 	if count != 1 {
 		t.Fatal("concurrent callbacks created multiple users")
 	}
-	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "unlisted"}); err == nil {
+	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "unlisted"}); err == nil {
 		t.Fatal("unlisted subject admitted")
 	}
-	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "test", Authority: "https://other.example", Subject: "alice"}); err == nil {
+	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://other.example", Subject: "alice"}); err == nil {
 		t.Fatal("provider change silently rebound local identity")
 	}
 }
@@ -504,7 +516,11 @@ func TestHostedRejectsCrossModeBeforeRegistration(t *testing.T) {
 	}
 	before, _ := os.ReadFile(filepath.Join(home, "users.json"))
 	personal.Deployment.Mode = "multi-user"
-	if _, err := registerHostedUsers(personal, "new"); err == nil {
+	personal.Deployment.Authentication = externalAuthConfig{Provider: "local"}
+	if err := personal.resolveLogin(testApplication().Deployment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registerHostedUsers(personal, "new"); err == nil || !strings.Contains(err.Error(), "deployment mode") {
 		t.Fatal("personal root adopted")
 	}
 	after, _ := os.ReadFile(filepath.Join(home, "users.json"))
@@ -566,11 +582,11 @@ func TestHostedUnknownIdentityCommitFencesUntilRestart(t *testing.T) {
 		}
 		return errors.New("lost publication receipt")
 	}
-	err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "alice"})
+	err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "alice"})
 	if !errors.Is(err, ErrCommitUnknown) {
 		t.Fatal("missing unknown commit", err)
 	}
-	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "alice"}); err == nil {
+	if err := s.admitExternal(t.Context(), httptest.NewRecorder(), authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "alice"}); err == nil {
 		t.Fatal("uncertain identity granted a session")
 	}
 	var published hostedUserSnapshot
@@ -589,7 +605,7 @@ func TestHostedUnknownIdentityCommitFencesUntilRestart(t *testing.T) {
 
 func TestHostedDisableRetainsUnsettledRuntime(t *testing.T) {
 	s := hostedFixture(t, t.TempDir())
-	entry, err := s.access.users.reserve(authn.Identity{Provider: "test", Authority: "https://hub.example", Subject: "alice"}, externalAuthConfig{AllowedSubjects: []string{"alice"}})
+	entry, err := s.access.users.reserve(authn.Identity{Provider: "fixture", Authority: "https://hub.example", Subject: "alice"}, externalAuthConfig{AllowedSubjects: []string{"alice"}})
 	if err != nil {
 		t.Fatal(err)
 	}

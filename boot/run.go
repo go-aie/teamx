@@ -9,7 +9,9 @@ import (
 	_ "github.com/go-aie/teamx/builtin/computer"
 
 	"github.com/go-aie/teamx/extension"
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/app/extensions"
+	"github.com/go-aie/teamx/internal/app/opencsg"
 	"github.com/go-aie/teamx/internal/execution/command"
 	"github.com/go-aie/teamx/internal/room"
 )
@@ -43,7 +45,10 @@ func Run(selected *extension.Composition, args []string, stdout, stderr io.Write
 			Notifications []notificationSummary `json:"notifications"`
 		}{extensions.Names(selected), tools, notificationSummaries(catalog)})
 	}
-	return room.RunWithRouting(args, stdout, stderr, catalog, extensions.Routing(selected))
+	app := room.Application{Platforms: catalog, Routing: extensions.Routing(selected), Deployment: deployment.Catalog{
+		Local: room.VerifyLocalPassword, External: opencsg.Login(), Gateway: opencsg.Gateway(),
+	}}
+	return app.Run(args, stdout, stderr)
 }
 
 type toolSummary struct {

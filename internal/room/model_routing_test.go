@@ -56,6 +56,11 @@ func TestModelRoutingSelection(t *testing.T) {
 			t.Fatalf("expected %s, got %v", reason, err)
 		}
 	}
+	alternative := plugin
+	alternative.BaseURL = "https://router.example/v1"
+	if err := dsh.CheckRouting(base.materialize(), alternative); err == nil || !strings.Contains(modelChangeError(err), alternative.BaseURL) || strings.Contains(modelChangeError(err), base.BaseURL) {
+		t.Fatal("diagnostic must name only the selected routing target", err)
+	}
 	base.BaseURL += "/"
 	for _, profile := range []string{"economy", "balanced", "quality"} {
 		base.AutoProfile = profile

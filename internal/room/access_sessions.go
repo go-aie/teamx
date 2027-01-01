@@ -68,7 +68,7 @@ func (a *serverAccess) sessionPath() string {
 func (a *serverAccess) sessionBinding() string {
 	if a.users != nil {
 		c := a.config.Deployment.Authentication
-		if c.local() {
+		if a.localAccounts() {
 			// A lifetime change invalidates the old fixed-duration sessions.
 			age, _ := c.sessionMaxAge()
 			hash := sha256.Sum256([]byte(a.installationID + "\x00local\x00" + age.String()))

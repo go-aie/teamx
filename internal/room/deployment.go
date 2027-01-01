@@ -8,6 +8,7 @@ import (
 	"net"
 	"runtime"
 
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
 	"github.com/go-aie/teamx/internal/modelrouting"
@@ -18,6 +19,7 @@ import (
 // Hosted development acceptance additionally requires the Linux/SRT and explicit
 // account admission checks in selectAgentExecution; release builds stay gated.
 type deploymentComposition struct {
+	catalog   deployment.Catalog
 	factories spaceFactories
 	spaces    *spaceServer  // retained through incomplete multi-space settlement
 	runtime   *SpaceRuntime // initial default assembly; multi-space shutdown is owned by spaces
@@ -28,7 +30,8 @@ type spaceFactories struct {
 	// Bound by deployment composition, never by Space settings or a request.
 	// Installed release combinations still require their separate acceptance.
 	hostedResetAccepted bool
-	authentication      func(externalAuthConfig) (authn.Provider, error)
+	provider            authn.Provider
+	gateway             deployment.GatewaySource
 	hostTools           func(string) (hostToolPolicy, error)
 	service             func(string, string, serviceConfig) (*service, error)
 	manager             func(string, string, uint64, *teamRuntime, *inputUpgradeOptions, *platforms.Catalog) (*roomManager, error)
@@ -45,7 +48,6 @@ func personalDeployment(create func(string, string, serviceConfig) (*service, er
 	}
 	return deploymentComposition{factories: spaceFactories{
 		hostedResetAccepted: runtime.GOOS == "linux" && multiUserDevelopmentBuild(distributionVersion),
-		authentication:      func(c externalAuthConfig) (authn.Provider, error) { return c.provider() },
 		hostTools:           deploymentHostTools,
 		service:             create, manager: openTeamRoomManagerWithCatalog,
 		models: loadModelExecution, modelController: newModelController,

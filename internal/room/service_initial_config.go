@@ -15,7 +15,7 @@ import (
 
 // A deployment seed selects only host settings before first-access reserves
 // an identity. Runtime paths, credentials and business state have other owners.
-func readServiceInitialConfig(path string) (map[string]any, error) {
+func (app Application) readServiceInitialConfig(path string) (map[string]any, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 64<<10 {
 		return nil, errors.New("deployment config requires a private 0600 regular TOML file (maximum 64 KiB)")
@@ -50,11 +50,10 @@ func readServiceInitialConfig(path string) (map[string]any, error) {
 		return nil, errors.New("initial deployment config requires deployment.mode personal or multi-user")
 	}
 	if c.Deployment.Mode == "multi-user" {
-		if auth := c.Deployment.Authentication; auth.local() {
-			if err := auth.validateAdmission(); err != nil {
-				return nil, err
-			}
-		} else if _, err := auth.provider(); err != nil {
+		if err := c.resolveLogin(app.Deployment); err != nil {
+			return nil, err
+		}
+		if err := c.bindLogin(&spaceFactories{}); err != nil {
 			return nil, err
 		}
 	} else if c.Deployment.Authentication.Provider != "" || c.Deployment.GitLab.Enabled {

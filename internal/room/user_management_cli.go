@@ -39,15 +39,19 @@ func accessConfigPath(explicit string) (string, error) {
 	return path, nil
 }
 
-func readAccessConfig(explicit string) (startupConfig, error) {
+func (app Application) readAccessConfig(explicit string) (startupConfig, error) {
 	path, err := accessConfigPath(explicit)
 	if err != nil {
 		return startupConfig{}, err
 	}
-	return readStartupConfig(path, true, false)
+	c, err := app.readDeployment(path, true, false)
+	if err == nil && c.Deployment.Mode == "multi-user" {
+		err = checkDeploymentRoot(c)
+	}
+	return c, err
 }
 
-func runUserManagement(args []string, stdout, stderr io.Writer) error {
+func (app Application) runUserManagement(args []string, stdout, stderr io.Writer) error {
 	action := "list"
 	if len(args) > 0 && (args[0] == "list" || args[0] == "disable" || args[0] == "enable" || args[0] == "create" || args[0] == "reset" || args[0] == "delete") {
 		action = args[0]
@@ -102,7 +106,7 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 			input.Status = "disabled"
 		}
 	}
-	c, err := readAccessConfig(*path)
+	c, err := app.readAccessConfig(*path)
 	if err != nil {
 		return err
 	}
@@ -110,7 +114,7 @@ func runUserManagement(args []string, stdout, stderr io.Writer) error {
 		return errors.New("user management requires a multi-user deployment")
 	}
 	issuing := action == "create" || action == "reset"
-	if input.Action != "" && !c.Deployment.Authentication.local() {
+	if input.Action != "" && c.login.Local == nil {
 		return errors.New("create, reset and delete require local authentication")
 	}
 	method := http.MethodGet
@@ -204,7 +208,7 @@ func localManagementRequest(c startupConfig, method, route string, body io.Reade
 	return resp.StatusCode, data, err
 }
 
-func runWebAdmin(args []string, stdout, stderr io.Writer) error {
+func (app Application) runWebAdmin(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("access web-admin", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
@@ -227,11 +231,11 @@ func runWebAdmin(args []string, stdout, stderr io.Writer) error {
 		flags.Usage()
 		return ErrRequest
 	}
-	c, err := readAccessConfig(*path)
+	c, err := app.readAccessConfig(*path)
 	if err != nil {
 		return err
 	}
-	if c.Deployment.Mode != "multi-user" || !c.Deployment.Authentication.local() {
+	if c.Deployment.Mode != "multi-user" || c.login.Local == nil {
 		return errors.New("web-admin requires a multi-user deployment with local authentication")
 	}
 	uncertain := errors.New("Web administrator token delivery uncertain. Check service status and restart if required. Initialization never replaces an existing token. Use web-admin reset explicitly if the token was lost")

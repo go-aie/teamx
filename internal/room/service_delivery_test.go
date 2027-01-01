@@ -310,7 +310,7 @@ func TestBundleDoctorSelectedDeliveryMatrix(t *testing.T) {
 					serviceTestFile(t, filepath.Join(root, "bin", name), script, 0755)
 				}
 				var output bytes.Buffer
-				_ = bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
+				_ = testApplication().bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
 				var report struct{ Checks []doctorCheck }
 				if err := json.Unmarshal(output.Bytes(), &report); err != nil {
 					t.Fatal(err)
@@ -527,7 +527,7 @@ func TestBundleDoctorRejectsMissingAndChangedSelectedHelper(t *testing.T) {
 			}
 			t.Setenv("PATH", t.TempDir())
 			var output bytes.Buffer
-			_ = bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
+			_ = testApplication().bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
 			var report struct{ Checks []doctorCheck }
 			if err := json.Unmarshal(output.Bytes(), &report); err != nil {
 				t.Fatal(err)

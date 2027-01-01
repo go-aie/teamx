@@ -302,7 +302,8 @@ async function showSession() {
         showPassword(false);
       }
       $("sso-login-form").hidden=!sso; $("login-form").hidden=sso;
-      $("sso-login-submit").textContent=method.provider === "opencsg" ? "使用 OpenCSG 登录" : "使用账号登录";
+      const providerName = method.display_name || (method.provider === "opencsg" ? "OpenCSG" : "");
+      $("sso-login-submit").textContent = providerName ? `使用 ${providerName} 登录` : "使用账号登录";
       if (shareLogin) feedback("登录后将返回分享会话，无需设置模型。");
       if (sso) {
         const result = loginParams.get("sso");

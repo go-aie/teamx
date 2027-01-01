@@ -216,12 +216,17 @@ func (c *modelController) submit(input modelChangeInput, owner string) (any, err
 			return nil, modelConfigDiagnostic(err)
 		}
 	}
-	// A provisioned personal key remains bound to the OpenCSG gateway after
-	// first use, even when deployment defaults subsequently change.
-	if input.Kind == "save" && input.APIKey == "" && m.config.access != nil && m.config.access.authority().users != nil && !isHostedGateway(input.Entry.BaseURL) {
+	// Credential scope survives changes to provisioning and model defaults.
+	if input.Kind == "save" && input.APIKey == "" && m.config.access != nil && m.config.access.authority().users != nil {
+		gateway := m.config.access.authority().config.login.Gateway
 		old, err := m.config.models.catalog().resolve(modelSelection{Mode: "explicit", EntryID: input.Entry.ID})
-		if err == nil && isHostedGateway(old.BaseURL) {
-			return nil, invalidField("api_key", "更换网关时，请选择「更换密钥」并填写新网关的 API Key。")
+		if err == nil && old.BaseURL != input.Entry.BaseURL {
+			if gateway.BaseURL == "" {
+				return nil, invalidField("api_key", "缺少个人网关实现，无法核对原密钥的适用范围。更换地址时请填写新密钥。")
+			}
+			if gateway.Matches(old.BaseURL) && !gateway.Matches(input.Entry.BaseURL) {
+				return nil, invalidField("api_key", "更换网关时，请选择「更换密钥」并填写新网关的 API Key。")
+			}
 		}
 	}
 	if len(c.operations) >= 10000 {
@@ -398,7 +403,7 @@ func modelSavedMessage(detected dsh.WebProbe) string {
 func modelChangeError(err error) string {
 	var field *dsh.ModelConfigError
 	if errors.As(err, &field) && field.Field == "auto_profile" {
-		return routingDiagnostic(field.Reason)
+		return routingDiagnostic(field)
 	}
 	if errors.Is(err, errModelExecutionUnavailable) {
 		return "模型运行环境不可用；请检查安装和环境兼容性，旧空间可能需要维护适配。"

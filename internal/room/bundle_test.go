@@ -235,7 +235,7 @@ func TestBundleDoctorProfileDependencies(t *testing.T) {
 				t.Helper()
 				var output bytes.Buffer
 				// This fixture intentionally has no configured model or executables.
-				_ = bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
+				_ = testApplication().bundleDoctor(root, filepath.Join(home, "config.toml"), &output)
 				var report struct{ Checks []doctorCheck }
 				if err := json.Unmarshal(output.Bytes(), &report); err != nil {
 					t.Fatal(err)

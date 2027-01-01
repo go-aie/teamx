@@ -10,7 +10,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"github.com/go-aie/teamx/internal/app/platforms"
 	"io"
 	"os"
 	"os/exec"
@@ -23,6 +22,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/delivery"
 )
 
@@ -90,13 +90,13 @@ func installedAccessConfig(executable string, uid int) (string, error) {
 	return path, nil
 }
 
-func writeServiceInstallResult(r serviceRegistration, status map[string]any, stdout, stderr io.Writer) error {
-	c, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), true, false)
+func (app Application) writeServiceInstallResult(r serviceRegistration, status map[string]any, stdout, stderr io.Writer) error {
+	c, err := app.readDeployment(filepath.Join(r.Home, "config.toml"), true, false)
 	if err != nil {
 		return err
 	}
 	if c.Deployment.Mode == "multi-user" {
-		if c.Deployment.Authentication.local() {
+		if c.login.Local != nil {
 			command := serviceShellQuote(filepath.Join(r.Root, "current", "bin", "teamx"))
 			if r.Platform == "linux" {
 				command = "sudo -u " + serviceShellQuote(r.User) + " " + command
@@ -456,7 +456,7 @@ func authenticatedServiceStatus(ctx context.Context, r serviceRegistration, cata
 	status["authenticated"] = true
 	status["installation_id"] = r.InstallationID
 	status["browser_url"] = serviceBrowserURL(endpoint.config)
-	if len(catalogs) > 0 {
+	if len(catalogs) > 0 && catalogs[0] != nil {
 		if caps := catalogs[0].DeploymentCapabilities(r.Platform); len(caps) > 0 {
 			status["platform_capabilities"] = caps
 		}

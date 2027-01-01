@@ -20,7 +20,7 @@ func TestServiceHostedInstallGuidesAccountLoginWithoutPrintingTokenCommand(t *te
 	home := t.TempDir()
 	serviceTestFile(t, filepath.Join(home, "config.toml"), "[server]\naccess_mode='proxy'\npublic_base_url='https://assistant.example.com'\ntrusted_proxies=['127.0.0.1']\n[deployment]\nmode='multi-user'\n[deployment.authentication]\nprovider='opencsg'\nissuer='https://iam.example'\nclient_id='teamx-client'\nallowed_subjects=['subject']\n", 0600)
 	var stdout, stderr bytes.Buffer
-	if err := writeServiceInstallResult(serviceRegistration{Home: home}, map[string]any{"authenticated": true}, &stdout, &stderr); err != nil {
+	if err := testApplication().writeServiceInstallResult(serviceRegistration{Home: home}, map[string]any{"authenticated": true}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stderr.String(), "https://assistant.example.com") || !strings.Contains(stderr.String(), "使用部署配置的账号登录") || strings.Contains(stderr.String(), "cat '") {
@@ -152,7 +152,15 @@ func TestServiceHostedStatusWithoutBusinessAccess(t *testing.T) {
 			if err := os.WriteFile(c.path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
+			app := hostedTestApplication()
+			r.UID = os.Getuid() + 1
+			if err := app.checkServiceDeployment(r, r.Home); err == nil {
+				t.Fatal("maintenance accepted identities owned by another service account")
+			}
 			r.UID = os.Getuid()
+			if err := app.checkServiceDeployment(r, r.Home); err != nil {
+				t.Fatal("registered service account rejected", err)
+			}
 			status, err = authenticatedServiceStatus(context.Background(), r)
 			if err != nil || status["authenticated"] != true {
 				t.Fatal(status, err)

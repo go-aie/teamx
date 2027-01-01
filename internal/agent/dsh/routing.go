@@ -19,11 +19,11 @@ func CheckRouting(m ModelConfig, p modelrouting.Plugin) error {
 	case p.ID == "" || p.Source == "":
 		return modelConfigError("auto_profile", "unavailable", "auto_profile requires a model routing extension")
 	case m.Protocol != p.Protocol:
-		return modelConfigError("auto_profile", "protocol", "auto_profile requires "+p.Protocol)
+		return &ModelConfigError{Field: "auto_profile", Reason: "protocol", Expected: p.Protocol, message: "auto_profile requires " + p.Protocol}
 	case m.ModelID != p.ModelID:
-		return modelConfigError("auto_profile", "model_id", "auto_profile requires model_id="+p.ModelID)
+		return &ModelConfigError{Field: "auto_profile", Reason: "model_id", Expected: p.ModelID, message: "auto_profile requires model_id=" + p.ModelID}
 	case !modelrouting.MatchBase(m.BaseURL, p.BaseURL):
-		return modelConfigError("auto_profile", "base_url", "auto_profile requires base_url="+p.BaseURL)
+		return &ModelConfigError{Field: "auto_profile", Reason: "base_url", Expected: p.BaseURL, message: "auto_profile requires base_url=" + p.BaseURL}
 	case !slices.ContainsFunc(p.Profiles, func(v modelrouting.Profile) bool { return m.AutoProfile == v.Value }):
 		return modelConfigError("auto_profile", "invalid", "unsupported auto_profile")
 	}

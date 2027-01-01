@@ -9,12 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/authn"
-	"github.com/go-aie/teamx/internal/authn/opencsg"
 )
 
 type externalAuthConfig struct {
@@ -28,49 +27,20 @@ type externalAuthConfig struct {
 	SessionMaxAge         string   `toml:"session_max_age"`
 }
 
-func (c externalAuthConfig) local() bool { return c.Provider == "local" }
-
 func (c externalAuthConfig) validateAdmission() error {
-	if c.local() {
+	if _, err := c.sessionMaxAge(); err != nil {
+		return err
+	}
+	if c.Provider == "local" {
 		if c.Issuer != "" || c.HubOrigin != "" || c.ClientID != "" || c.ClientSecretFile != "" || c.AllowAllAuthenticated || len(c.AllowedSubjects) != 0 {
 			return errors.New("local authentication accepts only pre-created accounts and no external provider settings")
 		}
-		_, err := c.sessionMaxAge()
-		return err
+		return nil
 	}
 	if c.Provider == "" || !c.AllowAllAuthenticated && len(c.AllowedSubjects) == 0 {
 		return errors.New("multi-user deployment requires an authentication provider and explicit admission policy (allowed_subjects or allow_all_authenticated)")
 	}
 	return nil
-}
-
-func (c externalAuthConfig) provider() (authn.Provider, error) {
-	if _, err := c.sessionMaxAge(); err != nil {
-		return nil, err
-	}
-	if err := c.validateAdmission(); err != nil {
-		return nil, err
-	}
-	if c.Provider != "opencsg" {
-		return nil, errors.New("multi-user deployment requires an explicit supported authentication provider")
-	}
-	if c.HubOrigin != "" {
-		if _, err := opencsg.NewOAuthGateway(c.HubOrigin, nil); err != nil {
-			return nil, err
-		}
-	}
-	var secret string
-	if c.ClientSecretFile != "" {
-		if !filepath.IsAbs(c.ClientSecretFile) {
-			return nil, errors.New("client_secret_file must be absolute")
-		}
-		data, info, err := readSettingsFile(c.ClientSecretFile)
-		if err != nil || info == nil || info.Mode().Perm() != 0600 || len(data) > 16<<10 || strings.TrimSpace(string(data)) == "" {
-			return nil, errors.New("client_secret_file must be a nonempty private 0600 regular file (maximum 16 KiB)")
-		}
-		secret = strings.TrimSpace(string(data))
-	}
-	return opencsg.NewRenewable(strings.TrimRight(c.Issuer, "/"), c.ClientID, secret, nil)
 }
 
 type externalUser struct {
@@ -90,6 +60,7 @@ type hostedUserSnapshot struct {
 }
 
 type hostedUsers struct {
+	login          deployment.Selection
 	mu             sync.Mutex
 	failed         bool
 	home           string
@@ -101,36 +72,27 @@ type hostedUsers struct {
 
 // Check the persisted source before first-access, bundle refresh or session
 // pruning can modify a registered deployment. Local accounts belong to this
-// installation. OpenCSG binds accounts to the configured issuer.
-func (c externalAuthConfig) checkSource(saved hostedUserSnapshot) error {
+// installation. External accounts belong to the adapter's identity source.
+func (c startupConfig) checkSource(saved hostedUserSnapshot) error {
 	if saved.WebAdminDigest != "" && (saved.Source != [2]string{"local", saved.InstallationID} || !validAccessToken(saved.WebAdminDigest)) {
 		return ErrIdentity
 	}
 	if saved.Source == ([2]string{}) && len(saved.Users) == 0 {
 		return nil
 	}
-	switch {
-	case c.local():
-		if saved.Source == ([2]string{"local", saved.InstallationID}) {
-			return nil
-		}
-	case c.Provider == "opencsg":
-		if saved.Source == ([2]string{"opencsg", strings.TrimRight(c.Issuer, "/")}) {
-			return nil
-		}
-	case saved.Source[0] != "local" && saved.Source[0] != "opencsg":
+	if saved.Source == c.login.Source(saved.InstallationID) {
 		return nil
 	}
 	return errors.New("saved authentication source does not match the configured provider or authority")
 }
 
-func checkBundleIdentity(home string) error {
+func (app Application) checkBundleIdentity(home string) error {
 	if _, err := os.Lstat(filepath.Join(home, "multi-user-registration.json")); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	c, err := readStartupConfig(filepath.Join(home, "config.toml"), true, false)
+	c, err := app.readDeployment(filepath.Join(home, "config.toml"), true, false)
 	if err != nil {
 		return err
 	}
@@ -138,6 +100,10 @@ func checkBundleIdentity(home string) error {
 }
 
 func checkDeploymentRoot(c startupConfig) error {
+	return checkDeploymentRootForUID(c, uint32(os.Geteuid()))
+}
+
+func checkDeploymentRootForUID(c startupConfig, uid uint32) error {
 	home := filepath.Dir(c.path)
 	foreign := "multi-user-registration.json"
 	if c.Deployment.Mode == "multi-user" {
@@ -162,8 +128,8 @@ func checkDeploymentRoot(c startupConfig) error {
 			return err
 		} else {
 			var saved hostedUserSnapshot
-			if err := readIdentitySnapshot(filepath.Join(home, "users.json"), &saved); err == nil {
-				return c.Deployment.Authentication.checkSource(saved)
+			if err := readIdentitySnapshotForUID(filepath.Join(home, "users.json"), &saved, uid); err == nil {
+				return c.checkSource(saved)
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -173,6 +139,9 @@ func checkDeploymentRoot(c startupConfig) error {
 }
 
 func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, runErr error) {
+	if err := c.requireHostedLogin(); err != nil {
+		return nil, err
+	}
 	if err := checkDeploymentRoot(c); err != nil {
 		return nil, err
 	}
@@ -189,7 +158,7 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 		return nil, err
 	}
 	defer func() { runErr = errors.Join(runErr, unlockDirectory(lock)) }()
-	u := &hostedUsers{home: home, writer: snapshotWriter{ops: defaultSnapshotOps()}}
+	u := &hostedUsers{login: c.login, home: home, writer: snapshotWriter{ops: defaultSnapshotOps()}}
 	var journal struct {
 		Version        int    `json:"version"`
 		InstallationID string `json:"installation_id"`
@@ -250,7 +219,7 @@ func registerHostedUsers(c startupConfig, installation string) (_ *hostedUsers, 
 		}
 		ids[entry.ID], keys[key] = true, true
 	}
-	if err := c.Deployment.Authentication.checkSource(u.saved); err != nil {
+	if err := c.checkSource(u.saved); err != nil {
 		return nil, err
 	}
 	var spaces spaceDirectory
@@ -307,12 +276,12 @@ func (u *hostedUsers) reserve(identity authn.Identity, admission externalAuthCon
 	if u.failed {
 		return externalUser{}, ErrCommitUnknown
 	}
-	if admission.local() || identity.Provider == "local" || identity.Provider == "" || identity.Authority == "" || identity.Subject == "" ||
+	if u.login.Local != nil || identity.Provider == "local" || identity.Provider == "" || identity.Authority == "" || identity.Subject == "" ||
 		!admission.AllowAllAuthenticated && !slices.Contains(admission.AllowedSubjects, identity.Subject) {
 		return externalUser{}, ErrIdentity
 	}
 	source := [2]string{identity.Provider, identity.Authority}
-	if u.saved.Source != ([2]string{}) && u.saved.Source != source {
+	if source != u.login.Source(u.saved.InstallationID) || u.saved.Source != ([2]string{}) && u.saved.Source != source {
 		return externalUser{}, ErrIdentity
 	}
 	for i, entry := range u.saved.Users {

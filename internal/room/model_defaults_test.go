@@ -16,6 +16,17 @@ import (
 	"github.com/go-aie/teamx/internal/agent/dsh"
 )
 
+const hostedDefaultModel = "deepseek-v4.1-flash-1017"
+const hostedGatewayBaseURL = "https://ai.space.opencsg.com/v1"
+
+func hostedDefaultModelParameters() ModelParameters {
+	return ModelParameters{
+		Protocol: "openai-completions", BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel,
+		InputModalities: []string{"text", "image"}, ContextWindow: dsh.DefaultContextWindow, MaxTokens: dsh.DefaultMaxTokens,
+		ReasoningEffort: "off", Compat: dsh.ModelCompat{SupportsDeveloperRole: new(false)},
+	}
+}
+
 func gatewayDefaultsForTest() *deploymentModel {
 	return &deploymentModel{BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel, APIKeyURL: "https://console.example/keys"}
 }
@@ -57,11 +68,6 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		credential, err := models.Credentials.get(entry.CredentialRef)
 		if err != nil || credential.Value != "gk_quota-for-"+account {
 			t.Fatal("runtime catalog is bound to another quota", err)
-		}
-		changed := entry
-		changed.BaseURL = "https://other.example/v1"
-		if _, err := runtime.manager.modelControl.submit(modelChangeInput{Kind: "save", RequestID: "change-gateway", Entry: changed, ExpectedVersion: models.catalog().Version}, subject.UserID); !errors.Is(err, ErrRequest) {
-			t.Fatal("editing a provisioned model reused its key on another gateway", err)
 		}
 		refs[account] = entry.CredentialRef
 		if account == "bob" {
@@ -123,6 +129,12 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		}
 		key, err := runtime.manager.config.models.Credentials.get(entry.CredentialRef)
 		owner, _ := restored.access.users.user(record.OwnerUserID)
+		// Neither Hub nor the public preset is configured after restart.
+		changed := entry
+		changed.BaseURL = "https://other.example/v1"
+		if _, err := runtime.manager.modelControl.submit(modelChangeInput{Kind: "save", RequestID: "change-gateway", Entry: changed, ExpectedVersion: runtime.manager.config.models.catalog().Version}, owner.ID); !errors.Is(err, ErrRequest) {
+			t.Fatal("editing a provisioned model reused its key on another gateway", err)
+		}
 		if err != nil || key.Value != "gk_quota-for-"+owner.Identity.Subject {
 			t.Fatal("restart changed credential ownership", err)
 		}
@@ -290,14 +302,26 @@ func TestDeploymentModelPrefillWithoutGatewayCredential(t *testing.T) {
 		want           ModelParameters
 	}{
 		{"absent", "opencsg", nil, ModelParameters{}},
+		{"local preset", "local", gatewayDefaultsForTest(), hostedDefaultModelParameters()},
 		{"address", "local", &deploymentModel{BaseURL: base}, ModelParameters{Protocol: "openai-completions", BaseURL: base}},
 		{"model", "local", &deploymentModel{ModelID: "example"}, ModelParameters{Protocol: "openai-completions", ModelID: "example"}},
 		{"other gateway", "opencsg", &deploymentModel{BaseURL: base, ModelID: hostedDefaultModel}, ModelParameters{Protocol: "openai-completions", BaseURL: base, ModelID: hostedDefaultModel}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &serverAccess{users: &hostedUsers{}}
+			a.config.Deployment.Mode = "multi-user"
 			a.config.Deployment.Model = tc.model
-			a.config.Deployment.Authentication.Provider = tc.provider
+			auth := externalAuthConfig{Provider: tc.provider}
+			if tc.provider == "opencsg" {
+				auth.Issuer, auth.ClientID, auth.AllowAllAuthenticated = "https://issuer.example", "test-client", true
+			}
+			a.config.Deployment.Authentication = auth
+			if err := a.config.resolveLogin(testApplication().Deployment); err != nil {
+				t.Fatal(err)
+			}
+			if _, key, changed := a.defaultModelSource(); key != "" || changed != nil {
+				t.Fatal("unrelated login or destination subscribed to owner credentials")
+			}
 			f := &firstModelSetup{service: &modelService{document: &configDocument{}}}
 			f.initializeModelDefaults(t.Context(), a)
 			if !reflect.DeepEqual(f.prefill, tc.want) || f.prefillKey != "" || f.operation != nil {

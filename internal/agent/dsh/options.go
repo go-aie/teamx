@@ -140,6 +140,7 @@ func (m ModelConfig) imageInput() bool { return slices.Contains(m.InputModalitie
 // values. Callers can present authored guidance instead of parsing error text.
 type ModelConfigError struct {
 	Field, Reason string
+	Expected      string // Trusted routing constraint, never a submitted model value.
 	message       string
 }
 

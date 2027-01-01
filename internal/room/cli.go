@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/go-aie/teamx/internal/app/platforms"
-	"github.com/go-aie/teamx/internal/inputstream"
-	"github.com/go-aie/teamx/internal/modelrouting"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/go-aie/teamx/internal/app/deployment"
+	"github.com/go-aie/teamx/internal/app/platforms"
+	"github.com/go-aie/teamx/internal/inputstream"
+	"github.com/go-aie/teamx/internal/modelrouting"
 )
 
 type cliClient struct {
@@ -439,12 +441,15 @@ func writeOutput(w io.Writer, data []byte) error {
 	return err
 }
 
-// RunWithCatalog dispatches the TeamX Room CLI. The caller owns process exit reporting.
-func RunWithCatalog(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog) error {
-	return RunWithRouting(args, stdout, stderr, catalog, modelrouting.Plugin{})
+// Application is supplied by the trusted entry point. Empty selections stay empty.
+type Application struct {
+	Platforms  *platforms.Catalog
+	Routing    modelrouting.Plugin
+	Deployment deployment.Catalog
 }
 
-func RunWithRouting(args []string, stdout, stderr io.Writer, catalog *platforms.Catalog, routing modelrouting.Plugin) error {
+func (app Application) Run(args []string, stdout, stderr io.Writer) error {
+	catalog := app.Platforms
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
 		_, err := fmt.Fprintf(stdout, "teamx %s commit=%s dirty=%s\n", distributionVersion, distributionCommit, distributionDirty)
 		return err
@@ -454,7 +459,7 @@ func RunWithRouting(args []string, stdout, stderr io.Writer, catalog *platforms.
 		case "worker-server":
 			return runWorkerServer(args[1:], os.Stdin, stdout, stderr)
 		case "service":
-			return runService(args[1:], stdout, stderr, catalog)
+			return app.runService(args[1:], stdout, stderr)
 		case "upgrade":
 			return fmt.Errorf("请使用 teamx service upgrade；参数和示例见 teamx service upgrade --help")
 		case "access":
@@ -464,24 +469,24 @@ func RunWithRouting(args []string, stdout, stderr io.Writer, catalog *platforms.
 			}
 			switch args[1] {
 			case "init":
-				return runAccessInit(args[2:], stdout, stderr)
+				return app.runAccessInit(args[2:], stdout, stderr)
 			case "users":
-				return runUserManagement(args[2:], stdout, stderr)
+				return app.runUserManagement(args[2:], stdout, stderr)
 			case "web-admin":
-				return runWebAdmin(args[2:], stdout, stderr)
+				return app.runWebAdmin(args[2:], stdout, stderr)
 			}
 			if control := catalog.ApplicationCommand(args[1]); control != nil {
-				return runApplicationManagement(args[2:], stdout, stderr, control)
+				return app.runApplicationManagement(args[2:], stdout, stderr, control)
 			}
 			return fmt.Errorf("%w: 未知访问管理命令 %q，请使用 teamx access --help", ErrRequest, args[1])
 		case "init", "doctor":
-			return runBundleWithCatalog(args[0], args[1:], stdout, stderr, catalog, routing)
+			return app.runBundle(args[0], args[1:], stdout, stderr)
 		case "bundle":
-			return bundleEntryWithCatalog(args[1:], stdout, stderr, catalog, routing)
+			return app.bundleEntry(args[1:], stdout, stderr)
 		}
 	}
 	if len(args) > 0 && args[0] == "serve" {
-		return serveWithCatalog(args[1:], stdout, stderr, nil, catalog, routing)
+		return app.serve(args[1:], stdout, stderr, nil)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

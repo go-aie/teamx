@@ -16,7 +16,7 @@ func modelConfigDiagnostic(err error) error {
 	message := "请检查此项模型设置。"
 	switch field.Field {
 	case "auto_profile":
-		message = routingDiagnostic(field.Reason)
+		message = routingDiagnostic(field)
 	case "protocol":
 		message = "请选择支持的接口协议：OpenAI 兼容或 DeepSeek Messages。"
 	case "base_url":
@@ -55,16 +55,19 @@ func modelConfigDiagnostic(err error) error {
 	return invalidField(field.Field, message)
 }
 
-func routingDiagnostic(reason string) string {
-	switch reason {
+func routingDiagnostic(field *dsh.ModelConfigError) string {
+	switch field.Reason {
 	case "unavailable":
 		return "当前版本未启用自动路由。请使用支持该功能的版本，或明确清除档位。"
 	case "protocol":
-		return "自动路由需要 OpenAI 兼容接口。"
+		if field.Expected == "openai-completions" {
+			return "自动路由需要 OpenAI 兼容接口。"
+		}
+		return "自动路由需要使用 " + field.Expected + " 接口。"
 	case "model_id":
-		return "自动路由需要模型 ID 为 auto。"
+		return "自动路由需要模型 ID 为 " + field.Expected + "。"
 	case "base_url":
-		return "自动路由需要使用 " + hostedGatewayBaseURL + "。"
+		return "自动路由需要使用 " + field.Expected + "。"
 	default:
 		return "请选择有效的自动路由档位。"
 	}

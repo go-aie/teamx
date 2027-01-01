@@ -37,14 +37,21 @@ type SSO struct {
 
 var _ authn.Provider = (*SSO)(nil)
 
+func ValidateClient(issuer, clientID string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || strings.TrimSpace(clientID) != clientID || clientID == "" || len(clientID) > 256 || strings.ContainsAny(clientID, "\x00\r\n") {
+		return errors.New("OpenCSG requires an HTTPS root issuer and client_id")
+	}
+	return nil
+}
+
 // New does not contact the issuer, so configuration validation stays offline.
 // An empty secret selects a public client with PKCE; confidential clients use
 // client_secret_post in addition to PKCE. Identity-only callers do not request
 // offline access; renewable grants are explicitly enabled by NewRenewable.
 func New(issuer, clientID, secret string, transport http.RoundTripper) (*SSO, error) {
-	u, err := url.Parse(issuer)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || strings.TrimSpace(clientID) != clientID || clientID == "" || len(clientID) > 256 || strings.ContainsAny(clientID, "\x00\r\n") {
-		return nil, errors.New("OpenCSG requires an HTTPS root issuer and client_id")
+	if err := ValidateClient(issuer, clientID); err != nil {
+		return nil, err
 	}
 	return &SSO{issuer: issuer, clientID: clientID, secret: secret, attempts: map[string]attempt{}, client: &http.Client{
 		Transport: boundedTransport{transport}, Timeout: 10 * time.Second,

@@ -246,13 +246,12 @@ func (s *spaceServer) openHostedLogin() error {
 	if access.localAccounts() {
 		return access.restoreSessions()
 	}
-	if s.assembly.factories.authentication == nil {
+	provider := s.assembly.factories.provider
+	if provider == nil {
 		return errors.New("authentication binding missing")
 	}
-	provider, err := s.assembly.factories.authentication(access.config.Deployment.Authentication)
-	if err != nil {
-		return err
-	}
+	access.gateway = s.assembly.factories.gateway
+	var err error
 	if renewable, ok := provider.(authn.RenewableProvider); ok {
 		access.renewal, err = newAccessSessionRenewal(s.ctx, access, renewable)
 		if err != nil {
@@ -272,7 +271,7 @@ func (s *spaceServer) openHostedLogin() error {
 	if access.renewal != nil {
 		access.login.admitRenewable = s.admitRenewable
 	}
-	return s.configureModelDefaults()
+	return nil
 }
 
 func spaceRoute(id string) string { return "/s/" + id }

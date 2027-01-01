@@ -200,6 +200,9 @@ func TestOpenCSGClientChangesInvalidateSavedSessionsAndIssuerChangesAreRejected(
 	c.Issuer = "https://another.example"
 	config := s.access.config
 	config.Deployment.Authentication = c
+	if err := config.resolveLogin(testApplication().Deployment); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := newServerAccess(config, "http://127.0.0.1:8088"); err == nil {
 		t.Fatal("another issuer adopted the saved users or sessions")
 	}
@@ -242,6 +245,9 @@ func TestOpenCSGRejectsMismatchedSavedIdentitySourcesWithoutRewritingThem(t *tes
 			}
 			config := s.access.config
 			config.Deployment.Authentication = c
+			if err := config.resolveLogin(testApplication().Deployment); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := newServerAccess(config, "http://127.0.0.1:8088"); err == nil || !strings.Contains(err.Error(), "authentication source") {
 				t.Fatal("mismatched identity source was accepted", err)
 			}

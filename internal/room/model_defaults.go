@@ -10,9 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
-	"github.com/go-aie/teamx/internal/authn"
-	"github.com/go-aie/teamx/internal/authn/opencsg"
-	"github.com/go-aie/teamx/internal/modelrouting"
+	"github.com/go-aie/teamx/internal/app/deployment"
 )
 
 // These public hints never contain an API key or grant access to a model.
@@ -55,40 +53,6 @@ func (a *serverAccess) deploymentModel() *deploymentModel {
 	return a.authority().config.Deployment.Model
 }
 
-const hostedDefaultModel = "deepseek-v4.1-flash-1017"
-const hostedGatewayBaseURL = modelrouting.HostedGateway
-
-func isHostedGateway(baseURL string) bool {
-	return modelrouting.MatchBase(baseURL, hostedGatewayBaseURL)
-}
-
-func hostedDefaultModelParameters() ModelParameters {
-	return ModelParameters{
-		Protocol: "openai-completions", BaseURL: hostedGatewayBaseURL, ModelID: hostedDefaultModel,
-		InputModalities: []string{"text", "image"}, ContextWindow: dsh.DefaultContextWindow, MaxTokens: dsh.DefaultMaxTokens,
-		ReasoningEffort: "off", Compat: dsh.ModelCompat{SupportsDeveloperRole: new(false)},
-	}
-}
-
-// The deployment owns the Hub adapter. Only first-use setup can ask the
-// browser session owner to use it. No token is copied into the Space.
-func (s *spaceServer) configureModelDefaults() error {
-	origin := s.access.config.Deployment.Authentication.HubOrigin
-	if origin == "" {
-		return nil
-	}
-	gateway, err := opencsg.NewOAuthGateway(origin, nil)
-	if err != nil {
-		return err
-	}
-	s.access.gateway = gateway
-	return nil
-}
-
-type oauthGatewaySource interface {
-	GatewayAPIKey(context.Context, authn.Identity, string) (string, error)
-}
-
 type gatewayFlight struct {
 	done chan struct{}
 	err  error
@@ -98,7 +62,11 @@ var errGatewayBootstrap = errors.New("personal Gateway key unavailable")
 
 func (a *serverAccess) gatewayAvailable() bool {
 	m := a.deploymentModel()
-	return m != nil && isHostedGateway(m.BaseURL) && a.authority().gateway != nil
+	if m == nil {
+		return false
+	}
+	auth := a.authority()
+	return auth.gateway != nil && auth.config.login.SupportsGateway() && auth.config.login.Gateway.Matches(m.BaseURL)
 }
 
 // A concurrent tab can join the same owner's lookup, but cannot supply a
@@ -137,7 +105,7 @@ func (a *serverAccess) prepareGateway(r *http.Request, setup *firstModelSetup) e
 
 func (a *serverAccess) fetchGatewayKey(r *http.Request, target *serverAccess, setup *firstModelSetup) error {
 	setup.mu.Lock()
-	needed := setup.needsGatewayLocked()
+	needed := setup.needsGatewayLocked(a.config.login.Gateway)
 	setup.mu.Unlock()
 	if !needed {
 		return nil
@@ -163,7 +131,7 @@ func (a *serverAccess) fetchGatewayKey(r *http.Request, target *serverAccess, se
 	}
 	setup.mu.Lock()
 	defer setup.mu.Unlock()
-	if !setup.needsGatewayLocked() {
+	if !setup.needsGatewayLocked(a.config.login.Gateway) {
 		return nil
 	}
 	if !a.currentBrowserSubject(r, target.subject()) {
@@ -175,9 +143,9 @@ func (a *serverAccess) fetchGatewayKey(r *http.Request, target *serverAccess, se
 	return nil
 }
 
-func (f *firstModelSetup) needsGatewayLocked() bool {
+func (f *firstModelSetup) needsGatewayLocked(gateway deployment.Gateway) bool {
 	return f.blocked == nil && f.service != nil && f.ctx.Err() == nil && f.operation == nil &&
-		f.prefillKey == "" && isHostedGateway(f.prefill.BaseURL) && len(f.service.snapshot().Entries) == 0
+		f.prefillKey == "" && gateway.Matches(f.prefill.BaseURL) && len(f.service.snapshot().Entries) == 0
 }
 
 type hostedGatewayCredential struct {
@@ -203,7 +171,7 @@ func (u *hostedUsers) gatewayKey(user string) (string, <-chan struct{}, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	signal := u.gatewaySignalLocked(user)
-	if u.failed || !validOperatorID(user) {
+	if u.failed || !validOperatorID(user) || !u.login.SupportsGateway() {
 		return "", signal, ErrIdentity
 	}
 	var saved hostedGatewayCredential
@@ -214,20 +182,16 @@ func (u *hostedUsers) gatewayKey(user string) (string, <-chan struct{}, error) {
 	if err != nil {
 		return "", signal, err
 	}
-	if !validGatewayKey(saved.APIKey) {
+	if !u.login.Gateway.ValidKey(saved.APIKey) {
 		return "", signal, ErrIdentity
 	}
 	return saved.APIKey, signal, nil
 }
 
-func validGatewayKey(key string) bool {
-	return strings.HasPrefix(key, "gk_") && len(key) > 3 && len(key) <= 64<<10 && !strings.ContainsAny(key, "\x00\r\n")
-}
-
 func (u *hostedUsers) saveGatewayKey(user, key string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.failed || !validOperatorID(user) || !validGatewayKey(key) {
+	if u.failed || !validOperatorID(user) || !u.login.SupportsGateway() || !u.login.Gateway.ValidKey(key) {
 		return ErrIdentity
 	}
 	active := false
@@ -311,8 +275,8 @@ func (s *spaceServer) initialSpaceModel(record SpaceRecord) (ModelParameters, st
 	return parameters, credential.Value, nil
 }
 
-// Deployment hints apply independently of login. Only the OpenCSG gateway
-// can use the owner's provisioned key and follow its later arrival.
+// Public model hints are independent of login. Following an owner's key
+// requires both the selected identity source and its trusted destination.
 func (a *serverAccess) defaultModelSource() (ModelParameters, string, <-chan struct{}) {
 	authority := a.authority()
 	if authority.users != nil {
@@ -321,14 +285,15 @@ func (a *serverAccess) defaultModelSource() (ModelParameters, string, <-chan str
 			return ModelParameters{}, "", nil
 		}
 		parameters := ModelParameters{Protocol: "openai-completions", BaseURL: m.BaseURL, ModelID: m.ModelID}
-		if !isHostedGateway(m.BaseURL) {
+		login := authority.config.login
+		if !login.Gateway.Matches(m.BaseURL) {
 			return parameters, "", nil
 		}
-		if m.ModelID == hostedDefaultModel {
-			parameters = hostedDefaultModelParameters()
+		if login.Gateway.Preset != nil {
+			parameters = parametersFromLegacyModel(dsh.ModelConfig(login.Gateway.Preset(m.ModelID)))
 			parameters.BaseURL = m.BaseURL
 		}
-		if authority.config.Deployment.Authentication.local() {
+		if !login.SupportsGateway() {
 			return parameters, "", nil
 		}
 		key, changed, err := authority.users.gatewayKey(a.space.OwnerUserID)

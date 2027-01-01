@@ -359,6 +359,9 @@ func TestLocalAccountDeploymentSelection(t *testing.T) {
 			}
 			c := s.access.config
 			c.Deployment.Authentication = other
+			if err := c.resolveLogin(testApplication().Deployment); err != nil {
+				t.Fatal(err)
+			}
 			// Missing deployment credentials would normally be initialized by first access.
 			if err := os.Remove(adminTokenPath(c)); err != nil {
 				t.Fatal(err)

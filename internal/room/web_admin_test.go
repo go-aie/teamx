@@ -105,7 +105,10 @@ func TestWebAdminCredentialPersistenceAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := s.access.config
-	config.Deployment.Authentication = externalAuthConfig{Provider: "opencsg", Issuer: "https://other.example"}
+	config.Deployment.Authentication = externalAuthConfig{Provider: "opencsg", Issuer: "https://other.example", ClientID: "client", AllowAllAuthenticated: true}
+	if err := config.resolveLogin(testApplication().Deployment); err != nil {
+		t.Fatal(err)
+	}
 	if checkDeploymentRoot(config) == nil {
 		t.Fatal("administrator credential failed to bind local deployment before first user")
 	}

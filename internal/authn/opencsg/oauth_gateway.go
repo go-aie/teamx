@@ -24,12 +24,20 @@ type OAuthGateway struct {
 	client http.Client
 }
 
-func NewOAuthGateway(hub string, transport http.RoundTripper) (*OAuthGateway, error) {
+func ValidateHubOrigin(hub string) error {
 	hub = strings.TrimRight(hub, "/")
 	u, err := url.Parse(hub)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return errors.New("an HTTPS root origin is required")
+	}
+	return nil
+}
+
+func NewOAuthGateway(hub string, transport http.RoundTripper) (*OAuthGateway, error) {
+	if err := ValidateHubOrigin(hub); err != nil {
 		return nil, ErrGatewayCredentials
 	}
+	hub = strings.TrimRight(hub, "/")
 	return &OAuthGateway{hub: hub, client: http.Client{Transport: transport, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
@@ -66,8 +74,12 @@ func (g *OAuthGateway) GatewayAPIKey(ctx context.Context, identity authn.Identit
 		return "", ErrGatewayCredentials
 	}
 	key := strings.TrimSpace(result.Data.Token)
-	if !strings.HasPrefix(key, "gk_") || len(key) <= 3 || strings.ContainsAny(key, "\x00\r\n") {
+	if !ValidGatewayKey(key) {
 		return "", ErrGatewayCredentials
 	}
 	return key, nil
+}
+
+func ValidGatewayKey(key string) bool {
+	return strings.HasPrefix(key, "gk_") && len(key) > 3 && len(key) <= 64<<10 && !strings.ContainsAny(key, "\x00\r\n")
 }

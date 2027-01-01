@@ -389,12 +389,8 @@ func verifyServiceBackupContext(ctx context.Context, dir string, r serviceRegist
 
 // Restore only the same installation at the same absolute paths. Keep the
 // replaced home, every existing release and a pre-restore backup for recovery.
-func restoreServiceBackup(ctx context.Context, r serviceRegistration, source string) error {
-	return restoreServiceRecovery(ctx, r, source, false)
-}
-
-func restoreServiceRecovery(ctx context.Context, r serviceRegistration, source string, rollback bool) error {
-	b, err := verifyServiceRecovery(ctx, source, r, rollback)
+func (app Application) restoreServiceRecovery(ctx context.Context, r serviceRegistration, source string, rollback bool) error {
+	b, err := app.verifyServiceRecovery(ctx, source, r, rollback)
 	if err != nil {
 		return err
 	}
@@ -415,6 +411,9 @@ func restoreServiceRecovery(ctx context.Context, r serviceRegistration, source s
 			}
 		}
 		source, releases = stage, filepath.Join(stage, "server", "releases")
+	}
+	if err := app.checkServiceDeployment(r, filepath.Join(source, "home")); err != nil {
+		return err
 	}
 	// Old backups have no composition field: inspect every staged release
 	// before copying programs or replacing Home. Inventory integrity alone does

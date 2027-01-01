@@ -67,26 +67,29 @@ func (u *hostedUsers) authenticateLocal(input localLogin) (externalUser, error) 
 		}
 	}
 	u.mu.Unlock()
-	if input.Name != "" {
-		// Do the same work for unknown, disabled and initial-password accounts.
-		salt := passwordSalt(candidate.CredentialDigest)
-		initial := salt == nil
-		if initial {
-			salt = make([]byte, 16)
-		}
-		digest := passwordDigest(input.Password, salt)
-		if initial {
-			digest = localDigest(tokenDigest(input.Password))
-		}
-		if subtle.ConstantTimeCompare([]byte(digest), []byte(candidate.CredentialDigest)) == 1 {
-			return candidate, nil
-		}
+	if input.Name != "" && u.login.Local != nil && u.login.Local(input.Password, candidate.CredentialDigest) && candidate.ID != "" {
+		return candidate, nil
 	}
 	return externalUser{}, ErrIdentity
 }
 
+// VerifyLocalPassword checks both administrator-issued and user-chosen passwords.
+func VerifyLocalPassword(password, saved string) bool {
+	// Do the same work for unknown, disabled and initial-password accounts.
+	salt := passwordSalt(saved)
+	initial := salt == nil
+	if initial {
+		salt = make([]byte, 16)
+	}
+	digest := passwordDigest(password, salt)
+	if initial {
+		digest = localDigest(tokenDigest(password))
+	}
+	return subtle.ConstantTimeCompare([]byte(digest), []byte(saved)) == 1
+}
+
 func (a *serverAccess) localAccounts() bool {
-	return a.users != nil && a.config.Deployment.Authentication.local()
+	return a.users != nil && a.config.login.Local != nil
 }
 
 func (a *serverAccess) loginLocal(w http.ResponseWriter, r *http.Request) {

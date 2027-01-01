@@ -48,7 +48,7 @@ func remoteAccessEnabled(c startupConfig) bool {
 
 func validateRemoteAccess(c startupConfig, login bool) error {
 	mode := configuredAccessMode(c)
-	if c.Deployment.Mode == "multi-user" && c.Deployment.Authentication.local() && mode == accessLAN {
+	if c.Deployment.Mode == "multi-user" && c.Deployment.Authentication.Provider == "local" && mode == accessLAN {
 		return errors.New("local accounts require HTTPS proxy or loopback access")
 	}
 	if mode != accessLocal && mode != accessLAN && mode != accessProxy {

@@ -108,10 +108,12 @@ test("OpenCSG starts a same-origin POST then navigates outside the form CSP",asy
 });
 
 test("external authentication can replace the provider without changing the login transaction",async()=>{
-  const ui=await launch(async(path)=>path==="/v1/access/method" ? {status:200,data:{method:"external",provider:"fixture"}} : {status:401,data:{}});
-  assert.equal(ui.el("sso-login-form").hidden,false);
-  assert.equal(ui.el("login-form").hidden,true);
-  assert.equal(ui.el("sso-login-submit").textContent,"使用账号登录");
+  for (const [display_name, label] of [[undefined,"使用账号登录"],["Example Login","使用 Example Login 登录"]]) {
+    const ui=await launch(async(path)=>path==="/v1/access/method" ? {status:200,data:{method:"external",provider:"fixture",display_name}} : {status:401,data:{}});
+    assert.equal(ui.el("sso-login-form").hidden,false);
+    assert.equal(ui.el("login-form").hidden,true);
+    assert.equal(ui.el("sso-login-submit").textContent,label);
+  }
 });
 
 

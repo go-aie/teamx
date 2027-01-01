@@ -41,7 +41,7 @@ func TestSessionRuntimeInstalledUsers(t *testing.T) {
 	if r.Home != "/var/lib/teamx" || r.UID != os.Geteuid() {
 		t.Fatal("unexpected installed fixture identity")
 	}
-	c, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), true, false)
+	c, err := testApplication().readDeployment(filepath.Join(r.Home, "config.toml"), true, false)
 	must(err)
 	release, err := filepath.EvalSymlinks(filepath.Join(r.Root, "current"))
 	must(err)

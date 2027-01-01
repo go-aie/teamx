@@ -25,7 +25,7 @@ func prepareFirstAccess(c startupConfig) error {
 		return err
 	}
 	if c.Deployment.Mode == "multi-user" {
-		if err := c.Deployment.Authentication.validateAdmission(); err != nil {
+		if err := c.requireHostedLogin(); err != nil {
 			return err
 		}
 		if err := makeDurableDir(filepath.Dir(adminTokenPath(c))); err != nil {

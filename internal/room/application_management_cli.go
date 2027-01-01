@@ -14,7 +14,7 @@ import (
 
 // Secret-bearing configuration is read from a private file, never a flag or a
 // response. Administration uses the same local-only token gate as user status.
-func runApplicationManagement(args []string, stdout, stderr io.Writer, control *platforms.OAuthApplications) error {
+func (app Application) runApplicationManagement(args []string, stdout, stderr io.Writer, control *platforms.OAuthApplications) error {
 	if control == nil {
 		return ErrRequest
 	}
@@ -25,7 +25,7 @@ func runApplicationManagement(args []string, stdout, stderr io.Writer, control *
 	if command.Help {
 		return nil
 	}
-	c, err := readAccessConfig(command.ConfigPath)
+	c, err := app.readAccessConfig(command.ConfigPath)
 	if err != nil {
 		return err
 	}

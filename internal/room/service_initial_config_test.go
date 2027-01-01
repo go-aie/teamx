@@ -4,11 +4,13 @@ package room
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -42,7 +44,7 @@ func TestServiceInitialConfigLocalAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, info bytes.Buffer
-	if err := writeServiceInstallResult(serviceRegistration{Home: home, Platform: "linux", Root: "/custom root", User: "teamx"}, map[string]any{}, &out, &info); err != nil || !strings.Contains(info.String(), "access users create") || !strings.Contains(info.String(), "sudo -u 'teamx' '/custom root/current/bin/teamx' access web-admin init") || strings.Contains(info.String(), "--config") || strings.Contains(info.String(), "admin-token") {
+	if err := testApplication().writeServiceInstallResult(serviceRegistration{Home: home, Platform: "linux", Root: "/custom root", User: "teamx"}, map[string]any{}, &out, &info); err != nil || !strings.Contains(info.String(), "access users create") || !strings.Contains(info.String(), "sudo -u 'teamx' '/custom root/current/bin/teamx' access web-admin init") || strings.Contains(info.String(), "--config") || strings.Contains(info.String(), "admin-token") {
 		t.Fatal("missing local account guidance", err)
 	}
 }
@@ -77,6 +79,77 @@ func TestServiceInitialConfigAcceptsDirectOpenCSGWithoutEmbeddingSecret(t *testi
 	c, err := loadStartupConfig(filepath.Join(r.Home, "config.toml"), true)
 	if err != nil || c.Deployment.Authentication.Provider != "opencsg" || c.Deployment.Authentication.ClientSecretFile != secret {
 		t.Fatal("installation did not preserve OpenCSG settings", err)
+	}
+}
+
+func TestDeploymentLoginRequiresExplicitImplementations(t *testing.T) {
+	empty := Application{}
+	noGateway := testApplication()
+	noGateway.Deployment.Gateway = deployment.Gateway{}
+	wrongSource := testApplication()
+	wrongSource.Deployment.Gateway.Provider = "unrelated"
+	local, _, _ := strings.Cut(hostedServiceSeed, "provider =")
+	for _, tc := range []struct {
+		name        string
+		app         Application
+		seed, field string
+	}{
+		{"local", empty, local + "provider='local'\n", "authentication.provider"},
+		{"external", empty, hostedServiceSeed, "authentication.provider"},
+		{"gateway", noGateway, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
+		{"source", wrongSource, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "config.toml")
+			serviceTestFile(t, path, tc.seed, 0600)
+			for _, args := range [][]string{
+				{"service", "install", "--archive", "unused.tar.gz", "--deployment-config", path},
+				{"access", "init", "--config", path},
+				{"serve", "--home", home},
+			} {
+				err := tc.app.Run(args, io.Discard, io.Discard)
+				if err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "server-proven-subject") {
+					t.Fatalf("%s: %v", args[0], err)
+				}
+			}
+			for _, file := range []string{"auth", "users.json", "spaces.json", "multi-user-registration.json"} {
+				if _, err := os.Lstat(filepath.Join(home, file)); !os.IsNotExist(err) {
+					t.Fatalf("missing capability reached %s", file)
+				}
+			}
+		})
+	}
+}
+
+func TestDeploymentLoginResolvesWithoutReadingSecret(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.toml")
+	seed := strings.Replace(hostedServiceSeed, "https://iam.example", "https://iam.example///", 1) + "client_secret_file='" + filepath.Join(home, "not-created") + "'\n"
+	serviceTestFile(t, path, seed, 0600)
+	app := testApplication()
+	app.Deployment.Gateway = deployment.Gateway{}
+	c, err := app.readDeployment(path, true, false)
+	if err != nil || c.login.Authority != "https://iam.example" || c.Deployment.Authentication.Issuer != "https://iam.example///" {
+		t.Fatal("static selection altered session binding or required private credentials", err)
+	}
+	if _, err := app.readServiceInitialConfig(path); err == nil || !strings.Contains(err.Error(), "client_secret_file") || strings.Contains(err.Error(), "not-created") {
+		t.Fatal("installer must validate the private file without disclosing it", err)
+	}
+}
+
+func TestServiceHostedRecoveryChecksOnlyStagedData(t *testing.T) {
+	r := serviceRegistration{Home: t.TempDir(), UID: os.Getuid()}
+	stage := t.TempDir()
+	serviceTestFile(t, filepath.Join(stage, "config.toml"), strings.Replace(hostedServiceSeed, "[server]", "[server]\ndata_dir='"+filepath.Join(r.Home, "data")+"'", 1), 0600)
+	app := testApplication()
+	serviceTestFile(t, filepath.Join(r.Home, "data", "live"), "live", 0600)
+	if err := app.checkServiceDeployment(r, stage); err != nil {
+		t.Fatal("preflight consulted live data", err)
+	}
+	serviceTestFile(t, filepath.Join(stage, "data", "old"), "old", 0600)
+	if err := app.checkServiceDeployment(r, stage); err == nil || !strings.Contains(err.Error(), "existing business data") {
+		t.Fatal("preflight ignored staged data", err)
 	}
 }
 
@@ -177,7 +250,7 @@ api_key_url = "https://console.example/keys"
 	if _, err := os.Stat(filepath.Join(r.Home, "first-access.json")); !os.IsNotExist(err) {
 		t.Fatal("seed reserved a personal identity", err)
 	}
-	initialized, err := readStartupConfig(path, true, false)
+	initialized, err := testApplication().readDeployment(path, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

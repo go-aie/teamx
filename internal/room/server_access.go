@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/agent"
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/web"
 	"github.com/pelletier/go-toml/v2"
@@ -65,7 +66,7 @@ func requestWorkspaceRoot(r *http.Request, info ServiceInfo, caller Caller) stri
 type serverAccess struct {
 	users                 *hostedUsers
 	login                 *externalLogin
-	gateway               oauthGatewaySource
+	gateway               deployment.GatewaySource
 	gatewayFlights        map[string]*gatewayFlight // guarded by mu
 	localLoginMu          sync.Mutex
 	revoked               atomic.Bool   // fences an archived runtime without mutating its immutable identity
@@ -464,7 +465,7 @@ func (a *serverAccess) wrap(next http.Handler) http.Handler {
 					_ = writeJSON(w, map[string]string{"method": "token", "provider": "local"})
 					return
 				}
-				_ = writeJSON(w, map[string]string{"method": "external", "provider": auth.config.Deployment.Authentication.Provider, "login_url": externalLoginPath})
+				_ = writeJSON(w, map[string]string{"method": "external", "provider": auth.config.login.Provider, "display_name": auth.config.login.DisplayName, "login_url": externalLoginPath})
 				return
 			}
 			if r.URL.Path == externalLoginPath || r.URL.Path == externalCallbackPath {
@@ -895,7 +896,7 @@ func requestOperator(r *http.Request) string {
 
 // Only this explicit deployment-machine command creates credentials. Start never
 // regenerates a missing token or changes an existing operator identity.
-func runAccessInit(args []string, stdout, stderr io.Writer) error {
+func (app Application) runAccessInit(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("access init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
@@ -929,7 +930,7 @@ func runAccessInit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer unlockDirectory(lock)
-	startup, loadErr := readStartupConfig(abs, *path == "", false)
+	startup, loadErr := app.readDeployment(abs, *path == "", false)
 	if loadErr != nil {
 		return loadErr
 	}

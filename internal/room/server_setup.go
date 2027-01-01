@@ -250,7 +250,7 @@ func (f *firstModelSetup) state(access *serverAccess) any {
 		SpaceID: f.spaceID, RuntimeEpoch: f.runtimeEpoch, ResetRequestID: f.resetRequestID,
 		ExternalAvailable: f.external != nil, Writable: f.blocked == nil, Message: setupBlockedMessage(f.blocked),
 		SetupRequired: !f.externalSaved.Load(), Version: version, Model: f.prefill, Defaults: access.deploymentModel(), Routing: f.routing,
-		GatewayAvailable:     access.gatewayAvailable() && f.needsGatewayLocked(),
+		GatewayAvailable:     access.gatewayAvailable() && f.needsGatewayLocked(access.authority().config.login.Gateway),
 		CredentialConfigured: f.prefillKey != "", Operation: operation,
 	}
 }
