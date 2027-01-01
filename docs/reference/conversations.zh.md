@@ -23,7 +23,11 @@
 }
 ```
 
-普通房间使用 `team_id`；私信使用 `agent_role_id`，两者互斥。名称可省略。私信使用服务默认 runtime，模型和角色在创建时冻结，恢复不重新读取当前模板。新建个人助理使用 `assistant` 角色；已有默认助理保留冻结的角色与成员身份，内置角色更名不会重建会话或改写订阅、规则及历史回执。相同 `create_id` 的重试必须保留类型、来源和名称；改变参数报冲突。创建后使用原 `/v1/rooms/open` 流程，详见[运行手册](../../internal/room/README.zh.md#多房间服务)。
+选助理建房时，按顺序把 `GET /v1/rooms/assistants` 中所选项的完整 `source` 放入 `assistants` 数组。没有 `source` 的项不可选，`issue` 给出原因。预设团队建房只传 `team_id` 和通用创建字段。两种来源与私信的 `is_direct`、`agent_role_id` 互斥。名称可省略。
+
+只有选助理创建的房间支持中途邀请。向 `POST /v1/rooms/members` 提交当前房间服务身份、human `caller`、最新 `roster_version` 和单个完整来源 `invite`。接收方变化时，刷新人选并重新确认。
+
+新建个人助理使用 `assistant` 角色；已有默认助理保留冻结的角色与成员身份，内置角色更名不会重建会话或改写订阅、规则及历史回执。相同 `create_id` 的重试必须保留类型、来源和名称；改变参数报冲突。创建后使用原 `/v1/rooms/open` 流程，详见[运行手册](../../internal/room/README.zh.md#多房间服务)。
 
 默认初始化的管理入口如下：
 

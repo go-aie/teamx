@@ -576,12 +576,14 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     renderActivityNavigation();
     const selected=selectedAgent();
     $("activity-title").textContent = !roomsUI.isDirect() && selected ? `${compactAgentName(selected, state.members)} · 设置` : "设置";
-    $("open-source-direct").hidden = !selected || !memberRole(selected)?.source;
+    const source = selected && roomsUI.sourceDirect(selected.agent_id);
+    $("open-source-direct").hidden = !source;
+    $("open-source-direct").textContent = source ? `给 ${source.name} 发私信` : "";
     const room = assistantRoom();
     $("remove-assistant").hidden = !room || !!room.removal_pending || !selected || state.members.length < 2;
     $("remove-assistant").disabled = !rosterReady(room);
     $("agent-profile-name").textContent = selected ? agentName(selected) : "";
-    if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),...roomsUI.avatarOptions()});
+    if (selected) renderAvatar(document, $("activity-avatar"), {kind:"agent",id:selected.agent_id,name:agentName(selected),...roomsUI.avatarOptions(selected.agent_id)});
     $("agent-tabs").hidden = false;
     $("agent-tab-platforms").hidden = !state.managed || !!selected?.remote;
     $("agent-tab-inbox").hidden = $("agent-tab-policy").hidden = !!selected?.remote;
@@ -758,6 +760,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   }
 
   function syncDirectDetail() {
+    // A background member refresh must not let dialog.show() steal the creation menu's focus.
+    if ($("new-room").getAttribute("aria-expanded") === "true" || $("create-dialog").open) return;
     if (!roomsUI.isDirect() || !state.connected || !layoutUI.membersPanelOpen() || $("notification-detail").open || state.members.length !== 1) return;
     if ($("activity-dialog").open && selectedAgent()?.membership_id === state.members[0].membership_id) return;
     void openMemberActivity(state.members[0], $("room-menu-label"), "profile", {automatic:true});
@@ -780,7 +784,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("member-empty").hidden = loading || state.members.length > 0;
     const human = showHumanMember() && !loading ? {id:state.operator, name:userMenuUI.displayName()} : null;
     // Keep focus and controls stable when polling reports no visible changes.
-    const signature = JSON.stringify([state.members, human]) + [...memberBusy].join(",") + state.connected + discussionBusy();
+    const signature = JSON.stringify([state.members, human, state.members.map(m => roomsUI.avatarOptions(m.agent_id))]) + [...memberBusy].join(",") + state.connected + discussionBusy();
     if ($("members").dataset.signature === signature) return;
     $("members").dataset.signature = signature;
     const fragment = document.createDocumentFragment();
@@ -799,7 +803,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       summary.dataset.state = runtimeFailed(member) || /failed|blocked|unavailable|interrupted/.test(member.status) ? "error" : running || recovering(member) ? "running" : "idle";
       summary.disabled = !state.connected;
       summary.addEventListener("click", () => openMemberActivity(member, summary));
-      renderAvatar(document, el.querySelector(".avatar"), {kind:"agent", id:member.agent_id, name:agentName(member), ...roomsUI.avatarOptions()});
+      renderAvatar(document, el.querySelector(".avatar"), {kind:"agent", id:member.agent_id, name:agentName(member), ...roomsUI.avatarOptions(member.agent_id)});
       const profile = el.querySelector(".member-profile"), description = role?.name || member.runner?.profile;
       profile.textContent = description || "";
       profile.hidden = roomsUI.isDirect() || !description || description === agentName(member) || description === member.agent_id;
@@ -1086,49 +1090,52 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     $("removal-reconcile").hidden = !room?.removal_pending;
     $("removal-reconcile").disabled = !rosterReady(room);
     if (state.managed) {
+      toggle.setAttribute("aria-label", "邀请助理");
       toggle.disabled = !rosterReady(room);
-      $("invite-assistant").disabled = !!invitation?.loading || !!invitation?.failed;
-      $("invite-submit").disabled = !rosterReady(room) || !invitation?.selected || $("invite-assistant").disabled;
-      $("invite-refresh").disabled = rosterSaving || !!invitation?.loading;
+      const disabled = !rosterReady(room) || invitation?.loading || invitation?.failed;
+      for (const {input,choice} of invitation?.rows || []) input.disabled = disabled || !choice.source;
+      $("invite-submit").disabled = !!disabled || !invitation?.selected;
+      $("invite-refresh").disabled = !rosterReady(room) || !!invitation?.loading;
     }
+  }
+
+  function selectInvitation(choice) {
+    invitation.selected = choice?.source;
+    $("invite-destination").textContent = choice?.source
+      ? `助理只能查看加入后的新消息。房间正文、可见历史和角色指令将发送至${choice.destination}。${choice.remote ? "房间将仅支持文本。" : ""}` : "";
+    renderRosterControls();
   }
 
   async function loadInvitation() {
     const room = assistantRoom();
     if (!rosterReady(room)) return;
     const previous = invitation;
-    const read = invitation = { view:runtime.viewVersion, version:room.roster_version, choices:[], loading:true };
+    const read = invitation = { view:runtime.viewVersion, version:room.roster_version, rows:previous?.rows || [], loading:true };
+    const list = $("invite-assistant");
     $("invite-form").hidden = false;
     $("toggle-add").setAttribute("aria-expanded","true");
     notice("roster-feedback","");
     if (!previous) {
-      runtime.setSelectOptions("invite-assistant",[new Option("正在读取助理…","")],"");
+      list.textContent = "正在读取助理…";
       $("invite-destination").textContent = "";
     }
     renderRosterControls();
     try {
       const choices = await request("/v1/rooms/assistants");
       if (invitation !== read || !currentView(read.view)) return;
-      read.choices = choices.filter(c => !c.source || !room.members?.some(m => m.source?.room_instance === c.source.room_instance && m.source?.room_id === c.source.room_id));
-      const options = read.choices.map((c,i) => {
-        const duplicate = read.choices.some(other => other !== c && other.name === c.name);
-        const label = duplicate && c.source ? c.name + " · " + c.source.room_id.slice(0,8) : c.name;
-        const option = new Option(c.issue ? label + " · " + c.issue : label,String(i));
-        option.disabled = !c.source;
-        return option;
-      });
-      // Keep a choice only if the source revision and displayed destination still match.
-      const choice = previous?.choices[$("invite-assistant").value];
-      const index = choice?.source ? read.choices.findIndex(c => JSON.stringify(c) === JSON.stringify(choice)) : -1;
-      runtime.setSelectOptions("invite-assistant",[new Option(options.length ? "选择助理" : "暂无可邀请的助理",""),...options],index < 0 ? "" : String(index));
-      read.selected = read.choices[index]?.source;
-      if (!read.selected) $("invite-destination").textContent = "";
+      const available = choices.filter(c => !c.source || !room.members?.some(m => m.source?.room_instance === c.source.room_instance && m.source?.room_id === c.source.room_id));
+      read.rows = roomsUI.assistantChoices(available, "radio", selectInvitation, read.rows);
+      list.replaceChildren(...read.rows.map(r => r.row));
+      if (!available.length) list.textContent = "暂无可邀请的助理";
+      selectInvitation(read.rows.find(r => r.input.checked)?.choice);
+      if (previous?.selected && !read.selected) notice("roster-feedback", "原助理已不可用或设置已变化，请重新选择。");
     } catch (error) {
       if (invitation !== read || !currentView(read.view)) return;
       read.failed = true;
-      if (previous && transientReadFailure(error)) read.choices = previous.choices;
+      if (previous && transientReadFailure(error)) read.selected = previous.selected;
       else {
-        runtime.setSelectOptions("invite-assistant",[new Option("未能读取助理","")],"");
+        read.rows = [];
+        list.textContent = "未能读取助理";
         $("invite-destination").textContent = "";
       }
       notice("roster-feedback","未能读取助理，请刷新列表。"+error.message);
@@ -1136,7 +1143,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       if (invitation === read) {
         read.loading = false;
         renderRosterControls();
-        if (!previous && invitation === read) $("invite-assistant").focus();
+        if (!previous && invitation === read) (read.rows.find(r => !r.input.disabled)?.input || $("invite-refresh")).focus();
       }
     }
   }
@@ -1147,18 +1154,25 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     rosterSaving = true;
     renderRosterControls();
     notice("roster-feedback","正在更新成员…");
-    let message = "";
+    let message = "", rejected = false;
     try {
       await rpc("/v1/rooms/members",{roster_version:room.roster_version,...change});
       message = change.invite ? "助理已加入。" : change.remove ? "已移出房间。" : "原执行已结束。";
     } catch (error) {
-      message = "请先核对成员列表。"+error.message;
+      rejected = change.invite && error.code === "conflict" && error.field === "invite";
+      message = rejected ? error.message + "请刷新助理列表后重新确认。" : "请先核对成员列表。"+error.message;
     } finally {
       rosterSaving = false;
       if (currentView(view)) {
-        invitation = null;
-        $("invite-form").hidden = true;
-        $("toggle-add").setAttribute("aria-expanded","false");
+        if (rejected && invitation) {
+          invitation.failed = true;
+          for (const {input} of invitation.rows) input.checked = false;
+          selectInvitation(null);
+        } else {
+          invitation = null;
+          $("invite-form").hidden = true;
+          $("toggle-add").setAttribute("aria-expanded","false");
+        }
         notice("roster-feedback",message);
         await refresh();
         renderRosterControls();
@@ -1220,7 +1234,7 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
   function mount() {
     $("open-source-direct").addEventListener("click", () => {
       const member = selectedAgent();
-      const source = member && memberRole(member)?.source;
+      const source = member && roomsUI.sourceDirect(member.agent_id);
       if (source) roomsUI.openRoomLink(source);
     });
     executionHint.mount();
@@ -1339,14 +1353,6 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     });
 
     $("invite-refresh").addEventListener("click",loadInvitation);
-    $("invite-assistant").addEventListener("change", () => {
-      if (!invitation) return;
-      const choice = invitation.choices[$("invite-assistant").value];
-      invitation.selected = choice?.source;
-      $("invite-destination").textContent = choice?.source
-        ? `助理只能查看加入后的新消息。消息将发往 ${choice.destination}。${choice.remote ? "房间将仅支持文本。" : ""}` : "";
-      renderRosterControls();
-    });
     $("invite-form").addEventListener("submit", event => {
       event.preventDefault();
       if (invitation?.selected && !$("invite-submit").disabled) return changeRoster({invite:invitation.selected});

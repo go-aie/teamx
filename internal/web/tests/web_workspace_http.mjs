@@ -5,7 +5,8 @@ import { launch, openWorkspaceSettings } from "./web_app_harness.mjs";
 // Real HTTP + actual app events, with a DOM substitute. Browser evidence is
 // recorded separately. No credential values are accepted by this driver.
 const endpoint = process.env.TEAMX_WEB_ENDPOINT;
-const api = { request: (path, payload) => request(path, payload, (url, options) => fetch(endpoint + url, options)) };
+const api = { request: (path, payload) => request(path, payload, (url, options) =>
+  fetch(endpoint + url, { ...options, headers: { ...options.headers, Origin: endpoint } })) };
 const ui = await launch(api);
 async function ready() {
   for (let i=0; i<1200; i++) {

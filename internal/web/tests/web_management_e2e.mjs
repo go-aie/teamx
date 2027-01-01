@@ -6,7 +6,8 @@ import { launch, settle } from "./web_app_harness.mjs";
 // model backend is controlled. The actual app entry point drives the requests.
 const endpoint = process.env.TEAMX_WEB_ENDPOINT;
 assert.ok(endpoint, "TEAMX_WEB_ENDPOINT is required");
-const api = { request: (path, payload) => request(path, payload, (url, options) => fetch(endpoint + url, options)) };
+const api = { request: (path, payload) => request(path, payload, (url, options) =>
+  fetch(endpoint + url, { ...options, headers: { ...options.headers, Origin: endpoint } })) };
 const ui = await launch(api);
 const messageCount = () => ui.el("messages").children.filter(el => /^message-\d+$/.test(el.id)).length;
 async function catalog() {
@@ -25,7 +26,7 @@ async function ready(name) {
     catch (error) { if (error.code !== "busy") throw error; }
     if (!list) { await new Promise(resolve => setTimeout(resolve, 10)); continue; }
     if (!list.busy && list.rooms.find(r => r.name === name)?.service &&
-      ui.el("room-name").textContent === name && !ui.el("new-room").disabled && !ui.el("toggle-add").disabled) return { ...list, selected: list.rooms.find(r => r.name === name).service };
+      ui.el("room-name").textContent === name && !ui.el("new-room").disabled && ui.el("toggle-add").hidden && !ui.el("message-input").disabled) return { ...list, selected: list.rooms.find(r => r.name === name).service };
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error(`Room ${name} never ready: ${ui.el("management-notice").textContent} ${ui.el("sync-error").textContent}`);

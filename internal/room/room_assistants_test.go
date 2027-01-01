@@ -161,6 +161,17 @@ func TestRemoteGroupAssistantSources(t *testing.T) {
 		t.Fatal("revoked device offered")
 	}
 	chooseAssistants(t, m, "revoked", 409, src[2])
+	// The same device can be revoked after the picker opens in an existing room.
+	entry, err := m.workspaceRoom(second.RoomIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("POST", "/v1/rooms/members", nil)
+	_, err = m.prepareGroupChange(request, groupChangeRequest{Invite: &src[2]}, entry, secondConfig, 0)
+	var diagnostic *requestDiagnostic
+	if !errors.As(err, &diagnostic) || diagnostic.Field != "invite" || !strings.Contains(diagnostic.Message, "设备已解除绑定") {
+		t.Fatal("invitation lost the device rejection", err)
+	}
 	if err := m.close(); err != nil {
 		t.Fatal(err)
 	}

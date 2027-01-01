@@ -232,7 +232,7 @@ func (m *roomManager) prepareGroupChange(r *http.Request, q groupChangeRequest, 
 		}
 		choice, member := m.assistantChoice(r, direct)
 		if choice.Source == nil || *choice.Source != src {
-			return nil, conflictReason("invite", "私信、模型或接收设备已变化，未邀请。", "请刷新助理列表后重新确认。")
+			return nil, conflictReason("invite", fmt.Sprintf("%s：%s，未邀请。", choice.Name, choice.changeReason()), "请刷新助理列表后重新确认。")
 		}
 		// Reuse creation admission for just the new assistant. Existing
 		// members keep their frozen settings even if their DMs are gone.
@@ -249,7 +249,7 @@ func (m *roomManager) prepareGroupChange(r *http.Request, q groupChangeRequest, 
 		config := prepared.Initialization.Config
 		added := config.Members[0]
 		if added.Runner.Host != member.Runner.Host {
-			return nil, ErrConflict
+			return nil, conflictReason("invite", "设备已变化，未邀请。", "请刷新助理列表后重新确认。")
 		}
 		if config.Runtime != nil {
 			if before.Runtime == nil {

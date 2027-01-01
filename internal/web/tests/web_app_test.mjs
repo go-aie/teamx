@@ -352,6 +352,7 @@ function server(rooms = []) {
       if (api.hook) { const intercepted = api.hook(path, data); if (intercepted !== undefined) return intercepted; }
       if (path.startsWith("/v1/platforms?")) return { platforms: [{ id: "a".repeat(32), name: "GitLab", provider: "gitlab", url: "https://gitlab.invalid", validation: { status: "valid", user_id: 101, username: "alice" } }] };
       if (path === "/v1/ui") return { managed: true, platform_guidance:api.platformGuidance ?? platformGuidance };
+      if (path === "/v1/rooms/assistants") return [];
       if (path === "/v1/rooms") {
         return structuredClone(catalog);
       }
@@ -1095,17 +1096,51 @@ test("opening response loss and reload keep the original open_id without replay"
   assert.equal(reload.el("open-error").textContent, "interrupted operation");
 });
 
-test("creation selects only a team and an empty team catalog explains configuration", async () => {
- const api=server();
- api.catalog.teams[0].members=[{id:"reviewer",name:"Reviewer"}];
- const ui=await launch(api);
- assert.equal(ui.el("team").options[0].textContent,"Sample");
- assert.equal(ui.el("team-members").children[0].textContent,"Reviewer · reviewer");
- await ui.create("A");
- const create=api.calls.find(call=>call.path==="/v1/rooms/create").data;
- assert.equal(create.team_id,"sample");assert.equal("runtime_profile" in create,false);assert.equal("example_id" in create,false);
- api.catalog.teams=[];await ui.refresh();await ui.el("new-room").emit("click");
- assert.equal(ui.el("create-room").disabled,true);assert.match(ui.el("team-description").textContent,/team.json/);
+test("room creation starts with people and requires a fresh choice after a preset changes or disappears", async () => {
+  const api = server();
+  const team = api.catalog.teams[0];
+  team.members = [{id:"reviewer",name:"Reviewer"}];
+  const ui = await launch(api);
+  await ui.el("new-room").emit("click"); await ui.el("new-team-room").emit("click"); await settle();
+  assert.match(ui.el("assistant-count").textContent,/暂无助理/);
+  assert.match(ui.el("choose-team").textContent,/体验多人协作/);
+  assert.ok(ui.el("create-room").disabled && !ui.el("create-first-assistant").hidden);
+  await ui.el("choose-team").emit("click");
+  const select = ui.el("team");
+  assert.equal(select.value,"");
+  assert.ok(select.required && ui.el("create-room").disabled);
+  select.value = team.id; await select.emit("change");
+  assert.equal(ui.el("team-description").textContent,"Example");
+  assert.equal(ui.el("team-members").children[0].textContent,"Reviewer");
+  assert.equal(ui.el("create-room").disabled,false);
+  team.description = "Custom team"; await ui.el("team-refresh").emit("click");
+  assert.equal(select.value,"");
+  assert.match(ui.el("team-description").textContent,/重新选择/);
+  assert.ok(ui.el("create-room").disabled && ui.el("create-assistant-fields").inert);
+  select.value = team.id; await select.emit("change");
+  api.catalog.teams = []; await ui.refresh();
+  assert.ok(ui.el("create-room").disabled && ui.el("create-assistant-fields").inert);
+  assert.doesNotMatch(ui.el("team-description").textContent,/team.json/);
+  await ui.el("choose-assistants").emit("click"); await settle();
+  assert.ok(ui.el("choose-team").hidden && !select.required && select.disabled);
+  assert.equal(api.calls.some(c=>c.path==="/v1/rooms/create"),false);
+  await ui.el("create-first-assistant").emit("click");
+  assert.equal(ui.el("create-title").textContent,"新建助理");
+});
+
+test("a failed assistant read leaves presets usable and submits only the chosen team", async () => {
+  const api=server();
+  api.hook=path=>{ if (path==="/v1/rooms/assistants") throw Error("暂不可用"); };
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
+  assert.match(ui.el("assistant-count").textContent,/无法读取/);
+  await ui.el("choose-team").emit("click");
+  ui.el("team").value="sample"; await ui.el("team").emit("change");
+  await ui.el("create-form").emit("submit"); await settle();
+  const create=api.calls.find(call=>call.path==="/v1/rooms/create").data;
+  assert.equal(create.team_id,"sample");
+  assert.deepEqual(Object.keys(create).sort(),["caller","create_id","name","service_epoch","team_id"]);
+  assert.equal(ui.el("message-input").value,"Opening");
 });
 
 test("unconfirmed discussion restart blocks new rooms but permits explicit retry with its original ID", async () => {
@@ -4480,8 +4515,19 @@ test("room assistant search and refresh preserve unchanged selections and submit
   assert.equal(search.value,"helper-6");
   assert.equal(ui.el("assistant-list").children[6],visibleRow);
   assert.equal(selected.children.length,2);
+  ui.el("new-room-name").value="计划";
+  await ui.el("choose-team").emit("click");
+  ui.el("team").value="sample";await ui.el("team").emit("change");
+  choices[2].name="Other";
+  await ui.el("choose-assistants").emit("click");await settle();
+  assert.equal(selected.children.length,2);
+  assert.equal(search.value,"helper-6");
+  assert.equal(ui.el("new-room-name").value,"计划");
+  assert.ok(ui.el("team").disabled && !ui.el("team").required);
   await ui.el("create-form").emit("submit");await settle();
-  assert.deepEqual(api.calls.find(c=>c.path==="/v1/rooms/create").data.assistants,[choices[0].source,choices[6].source]);
+  const created=api.calls.find(c=>c.path==="/v1/rooms/create").data;
+  assert.deepEqual(created.assistants,[choices[0].source,choices[6].source]);
+  assert.equal(created.team_id,undefined);
 });
 
 test("room creation confirms the selected destination and refresh never silently retargets a stale source",async()=>{
@@ -4501,8 +4547,16 @@ test("room creation confirms the selected destination and refresh never silently
   const list=ui.el("assistant-list"),create=ui.el("create-room");
   assert.equal(ui.el("create-room-description").hidden,false);
   assert.match(ui.el("assistant-count").textContent,/一位或多位/);
-  assert.deepEqual(list.querySelectorAll("small").map(el=>el.textContent),
-    [choice.destination,"办公电脑","离线",choices[2].destination,choices[3].destination,"深度推理"]);
+  assert.deepEqual(list.querySelectorAll("small").map(el=>el.textContent),["办公电脑 · 离线"]);
+  for (const index of [2,3]) {
+    const input=list.children[index].children[0];
+    input.checked=true;await input.emit("change");
+  }
+  assert.match(ui.el("assistant-delivery").textContent,/one.test.*two.test/);
+  for (const index of [2,3]) {
+    const input=list.children[index].children[0];
+    input.checked=false;await input.emit("change");
+  }
   assert.ok(list.children[1].children[0].disabled && create.disabled);
   const bob=list.children[0].children[0];
   bob.checked=true;await bob.emit("change");
@@ -4515,6 +4569,7 @@ test("room creation confirms the selected destination and refresh never silently
   assert.match(ui.el("create-error").textContent,/未创建房间.*刷新助理列表/);
   choice.source={...source,revision:"changed"};
   await ui.el("assistant-refresh").emit("click");
+  assert.match(ui.el("create-error").textContent,/Bob.*取消勾选/);
   assert.ok(create.disabled && !list.children[0].children[0].checked);
   assert.ok(ui.el("selected-assistants").hidden);
   assert.ok(ui.el("assistant-delivery").hidden);
@@ -4529,7 +4584,10 @@ test("external only first use offers pairing before the first device is online",
     if(path==="/v1/collaboration/workers")return {devices:[]};
   };
   const ui=await launch(api);
-  await ui.el("new-room").emit("click");await ui.el("new-direct").emit("click");await settle();
+  await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
+  assert.ok(ui.el("choose-team").hidden && ui.el("create-room").disabled);
+  assert.match(ui.el("assistant-count").textContent,/配对设备/);
+  await ui.el("create-first-assistant").emit("click");await settle();
   assert.equal(ui.el("direct-backend").value,"codex");
   assert.equal(ui.el("create-execution").hidden,false);
   assert.equal(ui.el("create-execution").open,true);
@@ -4539,6 +4597,35 @@ test("external only first use offers pairing before the first device is online",
   assert.equal(ui.el("direct-remote").hidden,false);
   assert.equal(ui.el("direct-manage").disabled,false);
   assert.ok(api.calls.some(c=>c.path==="/v1/collaboration/workers"));
+});
+
+test("external-only rooms retain just the valid same-name choice on return from a refresh",async()=>{
+  const rooms=["left","right"].map(id=>({...makeRoom("Bob",id),is_direct:true}));
+  const api=server(rooms);
+  const choices=rooms.map(({name,room_id,room_instance})=>({name,source:{room_id,room_instance,revision:"old"},remote:true,destination:"Mac · Codex"}));
+  api.hook=path=>{
+    if(path==="/v1/ui")return {managed:true,remote_direct:true,external_only:true};
+    if(path==="/v1/rooms/assistants")return structuredClone(choices);
+  };
+  const ui=await launch(api);
+  await ui.el("new-room").emit("click");await ui.el("new-team-room").emit("click");await settle();
+  assert.ok(ui.el("choose-team").hidden);
+  const list=ui.el("assistant-list");
+  const labels=list.querySelectorAll("strong").map(el=>el.textContent);
+  assert.notEqual(labels[0],labels[1]);
+  assert.doesNotMatch(labels.join(" "),/left|right/);
+  for(const input of list.querySelectorAll("input")) {
+    input.checked=true;await input.emit("change");
+  }
+  choices[0].source.revision="new";
+  choices.reverse();
+  await ui.el("assistant-refresh").emit("click");
+  assert.deepEqual(list.querySelectorAll("input").map(el=>el.checked),[true,false]);
+  assert.match(ui.el("create-error").textContent,/已取消勾选/);
+  await ui.el("create-form").emit("submit");await settle();
+  const created=api.calls.find(c=>c.path==="/v1/rooms/create").data;
+  assert.deepEqual(created.assistants,[choices[0].source]);
+  assert.equal(created.team_id,undefined);
 });
 
 test("remote direct creation keeps only usable selections and refreshes model and capacity separately",async()=>{
@@ -5790,8 +5877,9 @@ test("browser retry reconciles lost receipts and stays in its original conversat
 
 test("assistant rooms confirm destination, bind removal to the live member and discard stale invitations", async () => {
   const group = {...makeRoom("Room"),team_id:"",roster_version:1}, other = makeRoom("Team");
-  const api = server([group,other]);
-  const source = {room_id:"dm",room_instance:"source",agent_id:"assistant",membership_id:"private",revision:"saved"};
+  const dm={...makeRoom("Bob","dm"),is_direct:true,avatar:{color:"rose",icon:"cloud"}};
+  const api = server([group,other,dm]);
+  const source = {room_id:"dm",room_instance:dm.room_instance,agent_id:"assistant",membership_id:"private",revision:"saved"};
   const members = [{agent_id:"first",membership_id:"original",runner:{profile:"runtime"},status:"idle"}];
   api.hook = (path,data) => {
     if (path === "/v1/member/list") return {members:structuredClone(members)};
@@ -5813,7 +5901,10 @@ test("assistant rooms confirm destination, bind removal to the live member and d
   assert.equal(ui.el("toggle-add").hidden,false);
   await ui.el("toggle-add").emit("click");
   assert.ok(ui.el("invite-submit").disabled);
-  ui.el("invite-assistant").value = "0";await ui.el("invite-assistant").emit("change");
+  const candidate=()=>ui.el("invite-assistant").children[0].children[0];
+  assert.equal(candidate().type,"radio");
+  assert.equal(ui.el("invite-assistant").children[0].children[1].dataset.avatarTone,"rose");
+  candidate().checked=true;await candidate().emit("change");
   const destination=ui.el("invite-destination").textContent;
   assert.match(destination,/加入后.*Mac.*OpenAI.*文本/);
   const original=api.hook;
@@ -5823,14 +5914,26 @@ test("assistant rooms confirm destination, bind removal to the live member and d
   assert.equal(ui.el("invite-destination").textContent,destination);
   assert.ok(ui.el("invite-submit").disabled);
   release();await refresh;api.hook=original;
-  assert.equal(ui.el("invite-assistant").value,"0");
+  assert.equal(candidate().checked,true);
   assert.equal(ui.el("invite-submit").disabled,false);
   source.revision="changed";
   await ui.el("invite-refresh").emit("click");
-  assert.equal(ui.el("invite-assistant").value,"");
+  assert.equal(candidate().checked,false);
+  assert.match(ui.el("roster-feedback").textContent,/重新选择/);
   assert.equal(ui.el("invite-destination").textContent,"");
   assert.ok(ui.el("invite-submit").disabled);
-  ui.el("invite-assistant").value="0";await ui.el("invite-assistant").emit("change");
+  candidate().checked=true;await candidate().emit("change");
+  api.hook=(path,data)=>{
+    if(path==="/v1/rooms/members")throw Object.assign(Error("设备已解除绑定，未邀请。"),{code:"conflict",field:"invite"});
+    return original(path,data);
+  };
+  await ui.el("invite-form").emit("submit");await settle();
+  assert.match(ui.el("roster-feedback").textContent,/解除绑定.*刷新/);
+  assert.ok(!ui.el("invite-form").hidden && ui.el("invite-submit").disabled);
+  api.hook=original;
+  await ui.el("invite-refresh").emit("click");
+  assert.equal(candidate().checked,false);
+  candidate().checked=true;await candidate().emit("change");
   await ui.el("invite-form").emit("submit");await settle();
   assert.equal(members.length,2);
   await ui.el("members").children[1].querySelector(".member-summary").emit("click");
@@ -5842,5 +5945,5 @@ test("assistant rooms confirm destination, bind removal to the live member and d
   await ui.el("toggle-add").emit("click");
   await ui.select("Team");
   assert.ok(ui.el("toggle-add").hidden && ui.el("invite-form").hidden);
-  assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/members").length,2);
+  assert.equal(api.calls.filter(c=>c.path==="/v1/rooms/members").length,3);
 });

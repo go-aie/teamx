@@ -230,7 +230,12 @@ export async function launch(api, saved = new Map(), environment = {}) {
       }
     },
     async create(name) {
-      await elements.get("new-room").emit("click"); await elements.get("new-team-room").emit("click"); elements.get("new-room-name").value = name;
+      await elements.get("new-room").emit("click"); await elements.get("new-team-room").emit("click");
+      await elements.get("choose-team").emit("click");
+      const team = elements.get("team");
+      team.value = team.options.find(option => option.value).value;
+      await team.emit("change");
+      elements.get("new-room-name").value = name;
       await elements.get("create-form").emit("submit"); await settle();
     } };
 }

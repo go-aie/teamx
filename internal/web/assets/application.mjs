@@ -149,6 +149,9 @@ export async function createApp(overrides = {}) {
           valid:() => !member || state.members.some(current => current.membership_id === member.membership_id),
           close:() => id === "settings-dialog" ? settingsUI.backSettings() : $(button)?.click?.()});
       }
+      if (id === "create-dialog" && $(id).open && roomsUI.viewingPresets) {
+        layers.push({id:"room-presets", close:roomsUI.returnToAssistants});
+      }
       if (id === "settings-dialog" && $(id).open) {
         if (settingsUI.settingsTab === "platforms" && !$("connection-form").hidden) layers.push({id:"connection-form",close:connectionsUI.returnFromPlatform});
         if (settingsUI.settingsTab === "models" && !$("model-edit-form").hidden) layers.push({id:"model-editor",close:settingsUI.returnFromModelEditor});
@@ -364,7 +367,9 @@ export async function createApp(overrides = {}) {
     const catalog = await request("/v1/rooms");
     if (!currentView(version) || !current()) return;
     roomsUI.acceptCatalog(catalog);
+    const previous = state.catalog;
     state.catalog = catalog; state.catalogConnected = true;
+    roomsUI.syncMemberSources(previous);
     collaborationUI.syncEntry?.();
     filesUI.syncIdentity?.();
     environmentUI.syncIdentity?.();

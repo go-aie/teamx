@@ -34,7 +34,11 @@ func directConversationBrowser(t *testing.T, restore bool) {
 		m = directTestManager(t, t.TempDir(), testTeamDefinition(t).Runtime)
 		ensureAssistant(t, m)
 		assistant := assistantSummary(t, m)
-		m.teams = map[string]teamDefinition{"sample": testTeamDefinition(t)}
+		teams, err := loadTeams("../../.teamx/teams", m.defaultRuntime, defaultPlatformCatalog())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.teams = map[string]teamDefinition{"sample": testTeamDefinition(t), "takeout-dinner": teams["takeout-dinner"]}
 		team := createTeamRoom(t, m, "browser-team")
 		m.factory = controlledActivationFactory(nil, nil)
 		openRoomOK(t, m, assistant, "browser-open-assistant")
@@ -61,4 +65,30 @@ func directConversationBrowser(t *testing.T, restore bool) {
 		t.Fatalf("Chromium: %v\n%s", err, output)
 	}
 	t.Log(string(output))
+	if !restore {
+		var dinners []roomSummary
+		m.mu.Lock()
+		for _, entry := range m.index.Rooms {
+			if entry.TeamID == "takeout-dinner" {
+				dinners = append(dinners, entry.roomSummary)
+			}
+		}
+		m.mu.Unlock()
+		if len(dinners) != 2 {
+			t.Fatalf("created %d dinner rooms", len(dinners))
+		}
+		seen := map[string]bool{}
+		for _, dinner := range dinners {
+			config, snapshot := readManagedRoom(t, m, dinner)
+			if len(config.Members) != 3 || snapshot.LatestSeq != 0 {
+				t.Fatal("unexpected dinner members or messages", dinner.RoomID)
+			}
+			for _, member := range config.Members {
+				if seen[member.MembershipID] || seen[member.Workspace] {
+					t.Fatal("shared membership or workspace", member.AgentID)
+				}
+				seen[member.MembershipID], seen[member.Workspace] = true, true
+			}
+		}
+	}
 }

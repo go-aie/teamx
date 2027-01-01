@@ -220,6 +220,7 @@ test("room drafts survive reload independently, while uncertain sends keep the o
     operator: "operator", text: "draft A", client_message_id: "original" } });
   drafts.save(a, "operator", da); drafts.seed(b, "operator", "opening B");
   const restored = createRoomDrafts(storage), newA = { ...a, service_epoch: "another-activation" };
+  restored.seed(newA, "operator", "late opening");
   const back = restored.get(newA, "operator");
   assert.equal(back.text, "draft A"); assert.equal(back.replyTo, 7); assert.equal(back.replyLabel, "quote A");
   assert.equal(back.replyAuthor,"reviewer");

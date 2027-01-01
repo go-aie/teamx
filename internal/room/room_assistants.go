@@ -26,6 +26,13 @@ type assistantChoice struct {
 	Source      *assistantSource `json:"source,omitempty"`
 }
 
+func (v assistantChoice) changeReason() string {
+	if v.Issue != "" {
+		return v.Issue
+	}
+	return "私信设置或接收方已变化"
+}
+
 func validAssistantSources(sources []assistantSource) bool {
 	if len(sources) == 0 || len(sources) > maxMembers {
 		return false
@@ -197,11 +204,7 @@ func (m *roomManager) createAssistantRoom(r *http.Request, caller Caller, select
 		}
 		v, member := m.assistantChoice(r, e)
 		if v.Source == nil || *v.Source != source {
-			reason := v.Issue
-			if reason == "" {
-				reason = "私信设置或接收方已变化"
-			}
-			return roomSummary{}, conflictReason("assistants", fmt.Sprintf("%s：%s，未创建房间。", e.Name, reason), "请刷新助理列表后重新确认。")
+			return roomSummary{}, conflictReason("assistants", fmt.Sprintf("%s：%s，未创建房间。", e.Name, v.changeReason()), "请刷新助理列表后重新确认。")
 		}
 		id := fmt.Sprintf("assistant-%d", i+1)
 		group.Members = append(group.Members, roomMemberTarget{AgentID: id, Device: member.Runner.Device, Choice: v.choice})

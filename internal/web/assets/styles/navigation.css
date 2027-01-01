@@ -483,12 +483,20 @@
   .room-more { display:none; }
 }
 
-#room-source { margin-top:8px; }
-/* Both tabs size the same grid cell so switching leaves the dialog in place. */
+/* Keep the dialog and its submit button in place when opening presets. */
 .room-source-panels { display:grid; grid-template-columns:minmax(0,1fr); }
-.room-source-panels > [role="tabpanel"] { grid-area:1 / 1; min-width:0; overflow-wrap:anywhere; }
+.room-source-panels > div { grid-area:1 / 1; min-width:0; overflow-wrap:anywhere; }
 .room-source-panels > [inert] { visibility:hidden; }
-#assistant-count { flex:1; font-size:var(--font-small); color:var(--muted); }
+#choose-team,#choose-assistants,#create-first-assistant { display:flex; align-items:center; gap:6px; margin-top:8px; min-height:36px; }
+#choose-team::before,#choose-assistants::before { content:""; width:7px; height:7px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
+#choose-assistants::before { transform:rotate(-135deg); }
+#choose-team::before { order:1; }
+#choose-team { color:var(--text); }
+#choose-team:hover { color:var(--accent); }
+#team-members { display:flex; flex-wrap:wrap; gap:0 16px; }
+#create-team-fields label { margin:0; }
+#create-team-fields p { font-size:var(--font-small); line-height:1.55; }
+#invite-heading,#create-team-fields label,#assistant-count { flex:1; font-size:var(--font-small); color:var(--muted); }
 #selected-assistants { display:flex; flex-wrap:wrap; gap:6px; max-height:calc(2 * var(--control-compact) + 6px); overflow:auto; overscroll-behavior-y:none; margin:0 0 10px; }
 #selected-assistants button { display:flex; align-items:center; gap:6px; max-width:100%; min-height:var(--control-compact); padding:4px 8px; border-radius:var(--radius-control); background:var(--soft); color:var(--accent); font-size:var(--font-small); }
 #selected-assistants span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -520,15 +528,17 @@
   #create-room-description,#create-assistant-fields .assistant-picker-heading { margin-top:8px; }
   #create-room-description:not([hidden]) ~ label[for="new-room-name"] { margin-top:10px; }
 }
-#assistant-list label { display:flex; align-items:center; min-height:44px; gap:10px; margin:0; padding:8px 12px; color:var(--text); cursor:pointer; }
-#assistant-list label:hover:not(:has(:disabled)) { background:var(--surface-hover); }
-#assistant-list label:has(:disabled) { color:var(--muted); cursor:default; }
-#assistant-list input { width:18px; height:18px; margin:0; flex:none; accent-color:var(--accent); }
-#assistant-list .avatar { width:28px; height:28px; border:0; }
-#assistant-list :disabled + .avatar { filter:grayscale(1); opacity:.65; }
-#assistant-list :where(label > span:last-child) { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
-#assistant-list .assistant-model { display:flex; flex:1; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:12px; }
-#assistant-list strong { font-weight:var(--weight-medium); }
-#assistant-list small { font-size:var(--font-small); color:var(--muted); }
-#assistant-list .assistant-issue { color:var(--warning); }
+#invite-form .assistant-picker-heading { margin-top:0; }
+#invite-assistant { max-height:220px; overflow:auto; }
+#invite-destination,#open-source-direct { overflow-wrap:anywhere; white-space:normal; }
+.assistant-choices label { display:flex; align-items:center; min-height:44px; gap:10px; margin:0; padding:8px 12px; color:var(--text); cursor:pointer; }
+.assistant-choices label:hover:not(:has(:disabled)) { background:var(--surface-hover); }
+.assistant-choices label:has(:disabled) { color:var(--muted); cursor:default; }
+.assistant-choices input { width:18px; height:18px; margin:0; flex:none; accent-color:var(--accent); }
+.assistant-choices .avatar { width:28px; height:28px; border:0; }
+.assistant-choices :disabled + .avatar { filter:grayscale(1); opacity:.65; }
+.assistant-choices :where(label > span:last-child) { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.assistant-choices strong { font-weight:var(--weight-medium); }
+.assistant-choices small { font-size:var(--font-small); color:var(--muted); }
+.assistant-choices .assistant-issue { color:var(--warning); }
 #create-assistant-fields p { font-size:var(--font-small); line-height:1.55; margin:10px 0 0; overflow-wrap:anywhere; }

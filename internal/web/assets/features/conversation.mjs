@@ -328,8 +328,8 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
 
   const messageNodes = new Map(), dayNodes = new Map(), references = new Map(), interactionNodes = new Map(), collaborationNoticeTargets = new Map();
   let renderedKey = null, messageOrder = [];
-  const renderingKey = () => JSON.stringify([state.members.map(m => [m.agent_id,m.membership_id,agentName(m)]),
-    state.platformGuidance, operatorNames(), userMenuUI.displayName(), roomsUI.avatarOptions(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
+  const renderingKey = () => JSON.stringify([state.members.map(m => [m.agent_id,m.membership_id,agentName(m),roomsUI.avatarOptions(m.agent_id)]),
+    state.platformGuidance, operatorNames(), userMenuUI.displayName(), settingsUI.systemTime.zone, settingsUI.systemTime.error]);
   const messageDay = message => settingsUI.systemTime.day(new Date(message.created_at));
   function dayElement(message, day = messageDay(message)) {
     return dayDivider(document, dayNodes, day, message.created_at, settingsUI.formatDate, settingsUI.systemTime.error);
@@ -458,7 +458,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     const el = messageRow(document, {
       name:integration ? presentation.title : name, at:message.created_at, formatDate:settingsUI.formatDate,
       avatar:{kind:message.author.kind, id:message.author.id, label:presentation.avatarLabel,
-        provider:message.source?.provider || message.author.id, ...roomsUI.avatarOptions(), name},
+        provider:message.source?.provider || message.author.id, ...roomsUI.avatarOptions(message.author.id, message.author_membership_id), name},
       renderBody:node => renderMessageContent(node, message),
       openAuthor:message.author.kind === "agent" && (opener => {
         const member = state.members.find(item => item.agent_id === message.author.id && (!message.author_membership_id || item.membership_id === message.author_membership_id));
@@ -544,7 +544,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       el.classList.toggle("own", own);
       if (message.author.kind !== "integration") el.querySelector(".author").textContent = authorName(message.author,message);
       if(message.author.kind==="agent")for(const selector of [".avatar",".author"])el.querySelector(selector).setAttribute("aria-label",`查看 ${authorName(message.author,message)} 的详情`);
-      if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),...roomsUI.avatarOptions()});
+      if(message.author.kind==="agent" && cached.memberNames!==memberNamesKey)renderAvatar(document,el.querySelector(".avatar"),{kind:"agent",id:message.author.id,name:authorName(message.author,message),...roomsUI.avatarOptions(message.author.id, message.author_membership_id)});
       if (cached.memberNames !== memberNamesKey) {
         if (message.author.kind === "integration") {
           const presentation = platformMessages.present(message.source || {provider:message.author.id});
@@ -856,7 +856,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
     if (!icon.hidden) icon.textContent = "#";
     $("empty").querySelector("h2").textContent = availability ? availability.title : !state.info ? "开始一个新任务"
       : direct ? "想先处理什么？" : roomsUI.selectedEntry()?.collaboration ? "与负责人沟通" : "从一条消息开始";
-    $("empty").querySelector("p").textContent = availability ? availability.message : !state.info ? "从左侧新建私信与助理交流，或新建房间与团队协作。"
+    $("empty").querySelector("p").textContent = availability ? availability.message : !state.info ? "点击「＋」新建助理，开始私信，或新建房间一起讨论。"
       : direct ? "告诉我你想处理的事，也可以粘贴一段内容。" : roomsUI.selectedEntry()?.collaboration ? "在主对话补充整体要求；针对执行者的补充请打开任务详情。" : "发送任务或想法，让房间里的 Agent 一起参与。";
   }
 
@@ -1039,7 +1039,7 @@ export function createConversation({ env, runtime, roomsUI, membersUI, settingsU
       }
       if(row.key!==key) {
         row.element.querySelector(".author").textContent=authorName(message.author,message);
-        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),...roomsUI.avatarOptions()});
+        renderAvatar(document,row.element.querySelector(".avatar"),{kind:"agent",id:entry.agentID,name:authorName(message.author,message),...roomsUI.avatarOptions(message.author.id, message.author_membership_id)});
         const clock=row.element.querySelector("time");clock.textContent=settingsUI.formatDate(entry.createdAt,{hour:"2-digit",minute:"2-digit"});clock.title=settingsUI.formatDate(entry.createdAt);row.key=key;
       }
       visible.add(entry.id);hosts.set(entry.id,row.element.querySelector(".message-interactions"));

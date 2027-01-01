@@ -93,7 +93,7 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
     row.member = member;
     row.tab = group === "attention" || group === "paused" ? "profile" : "activity";
     const name = compactAgentName(member, state.members), full = agentName(member);
-    renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, ...avatarOptions()});
+    renderAvatar(document, row.avatar, {kind:"agent", id:member.agent_id, name:full, ...avatarOptions(member.agent_id)});
     const stopping = member.execution?.stopping || ["requesting", "settling"].includes(request?.phase);
     const moving = group === "running" && !member.execution?.paused && request?.phase !== "error";
     updateStateIcon(row.icon, {mark:moving ? "run" : markFor(group), moving});
@@ -113,13 +113,13 @@ export function createExecutionHint({env, runtime, stopRequests, onOpen, onStop,
   }
 
   function renderStack(count) {
-    const signature = JSON.stringify([runtime.viewVersion,count,avatarOptions(),model.map(({member}) =>
-      [member.agent_id,member.membership_id,agentName(member),compactAgentName(member,state.members)])]);
+    const signature = JSON.stringify([runtime.viewVersion,count,model.map(({member}) =>
+      [member.agent_id,member.membership_id,agentName(member),compactAgentName(member,state.members),avatarOptions(member.agent_id)])]);
     if (signature === stackSignature) return;
     stackSignature = signature;
     const avatars = model.slice(0,count).map(({member}) => {
       const avatar = document.createElement("span");
-      renderAvatar(document, avatar, {kind:"agent", id:member.agent_id, name:agentName(member), ...avatarOptions()});
+      renderAvatar(document, avatar, {kind:"agent", id:member.agent_id, name:agentName(member), ...avatarOptions(member.agent_id)});
       avatar.title = compactAgentName(member,state.members);
       avatar.dataset.avatarMember = member.membership_id;
       return avatar;

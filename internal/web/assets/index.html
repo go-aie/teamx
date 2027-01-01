@@ -52,7 +52,7 @@
           </div>
         </div>
         <div id="default-assistant-notice" class="management-notice" role="status" hidden></div><button id="retry-default-assistant" class="text-button" type="button" hidden>重试初始化助理</button>
-        <p id="rooms-empty" class="quiet" hidden>还没有会话。点击右上角 ＋，新建私信或房间。</p>
+        <p id="rooms-empty" class="quiet" hidden>还没有会话。点击右上角 ＋，新建助理或房间。</p>
         <div id="room-list"></div>
         <section id="management-feedback" class="management-feedback" aria-label="会话操作状态" hidden>
           <div id="management-notice" class="management-notice" role="status" hidden></div>
@@ -487,11 +487,12 @@
           </section>
           <div id="room-members-heading" class="sources-heading room-members-heading"><h2><button id="toggle-member-list" class="member-list-toggle" type="button" aria-label="展开成员列表" aria-expanded="false" aria-controls="members" data-tooltip><span>成员 <span id="member-count">0</span></span><svg class="navigation-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2><button id="toggle-add" class="add-button" type="button" aria-label="添加成员" aria-expanded="false" aria-controls="add-form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <form id="invite-form" class="add-form" hidden>
-            <label for="invite-assistant">邀请已有助理</label>
-            <select id="invite-assistant" class="field-control" required></select>
+            <div class="assistant-picker-heading"><span id="invite-heading">邀请助理</span>
+              <button type="button" id="invite-refresh" class="icon-button" aria-label="刷新助理列表" data-refresh-icon></button>
+            </div>
+            <div id="invite-assistant" class="assistant-choices" role="radiogroup" aria-labelledby="invite-heading"></div>
             <p id="invite-destination" class="quiet" aria-live="polite"></p>
             <button type="submit" id="invite-submit" class="primary" disabled>确认邀请</button>
-            <button type="button" id="invite-refresh" class="text-button">刷新助理列表</button>
           </form>
           <button type="button" id="removal-reconcile" class="text-button" hidden>成员已移除，核对执行是否结束</button>
           <p id="roster-feedback" class="quiet" role="status" hidden></p>
@@ -578,7 +579,7 @@
             </div>
             <div class="agent-state-row"><div class="agent-profile-status"><span id="agent-status" class="member-status" role="status"></span><span id="agent-model-alert" role="status" aria-live="polite" hidden></span></div><div id="agent-actions" class="member-actions" hidden></div></div>
           </div>
-          <button type="button" id="open-source-direct" class="text-button" hidden>打开原私信</button>
+          <button type="button" id="open-source-direct" class="text-button" hidden>发私信</button>
           <button type="button" id="remove-assistant" class="text-button" hidden>移出房间</button>
           <p id="agent-remote" class="agent-enable-hint quiet" hidden></p>
           <section id="agent-reads" class="agent-enable-hint" aria-label="平台只读查询" hidden>
@@ -884,7 +885,7 @@
     <header class="dialog-header"><h2 id="create-title">新建房间</h2><button id="close-create" class="icon-button" type="button" aria-label="关闭新建房间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
     <form id="create-form" class="create-form">
       <p id="create-room-description" class="quiet">邀请助理一起讨论、分工协作。</p>
-      <p id="create-direct-description" class="quiet" hidden>创建一位 AI 助理，单独交流。聊天记录和设置独立保存。</p>
+      <p id="create-direct-description" class="quiet" hidden>在私信中单独交流。聊天记录和设置独立保存。</p>
       <button id="edit-avatar" type="button" aria-label="修改头像" title="修改头像" aria-controls="avatar-picker" aria-expanded="false" hidden>
         <span id="avatar-preview" aria-hidden="true"></span>
         <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z"/></svg>
@@ -919,13 +920,9 @@
         </div>
       </details>
       <p id="direct-device-notice" class="quiet" hidden>私信正文、你发送的附件、可见历史和角色指令将提供给所选设备及其模型服务<span id="direct-service"></span>。不同步设备目录。设备不可更换。</p>
-      <div id="room-source" class="dialog-tabs" role="tablist" aria-label="房间成员来源" hidden>
-        <button type="button" id="choose-assistants" role="tab" aria-selected="true" aria-controls="create-assistant-fields"><span>选择助理</span></button>
-        <button type="button" id="choose-team" role="tab" aria-selected="false" aria-controls="create-team-fields" tabindex="-1"><span>团队模板</span></button>
-      </div>
       <div class="room-source-panels">
-        <div id="create-assistant-fields" role="tabpanel" aria-labelledby="choose-assistants" hidden>
-          <div class="assistant-picker-heading"><span id="assistant-count" role="status"></span>
+        <div id="create-assistant-fields" hidden>
+          <div class="assistant-picker-heading"><span id="assistant-count" tabindex="-1" role="status"></span>
             <button id="assistant-refresh" class="icon-button" type="button" aria-label="刷新助理列表" data-refresh-icon></button>
           </div>
           <div id="selected-assistants" role="group" aria-label="已选助理" hidden></div>
@@ -934,16 +931,22 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
               <input id="assistant-search" type="search" placeholder="搜索助理" aria-label="搜索助理名称" aria-controls="assistant-list" autocomplete="off" spellcheck="false">
             </div>
-            <div id="assistant-list" role="group" aria-label="选择助理"></div>
+            <div id="assistant-list" class="assistant-choices" role="group" aria-label="选择助理"></div>
             <div id="assistant-no-results" class="quiet" role="status" hidden>没有匹配的助理</div>
           </div>
-          <p class="quiet">聊天记录独立保存。助理不会自动读取私信或其他房间的消息。</p>
+          <button type="button" class="text-button" id="create-first-assistant" hidden>新建助理</button>
+          <button type="button" class="text-button" id="choose-team" hidden>使用预设团队</button>
+          <p class="quiet">助理不会自动读取私信或其他房间的消息。</p>
           <p id="assistant-delivery" aria-live="polite" hidden></p>
         </div>
-        <div id="create-team-fields" role="tabpanel" aria-labelledby="choose-team">
-          <label for="team">团队</label><select id="team" required class="field-control"></select>
-          <p id="team-description" class="quiet"></p><ul id="team-members" class="team-members"></ul>
-          <p class="quiet">每个房间独立运行。开场消息会填入草稿，由你发送。</p>
+        <div id="create-team-fields" hidden>
+          <button type="button" class="text-button" id="choose-assistants">返回选择助理</button>
+          <div class="assistant-picker-heading"><label for="team">预设团队</label>
+            <button type="button" id="team-refresh" class="icon-button" aria-label="刷新预设团队" data-refresh-icon></button>
+          </div>
+          <select id="team" class="field-control"></select>
+          <p id="team-description" class="quiet" role="status"></p><ul id="team-members" class="team-members"></ul>
+          <p class="quiet">成员只在这个房间工作，不会新增私信。开场消息会填入草稿，可修改后再发送。</p>
         </div>
       </div>
       <div id="create-error" class="form-error" role="alert" hidden></div>
@@ -1197,7 +1200,7 @@
         </div>
         <div id="worker-review" hidden>
           <p>允许绑定这台设备吗？</p>
-          <p id="worker-members-review" hidden>这台设备支持文本私信和房间讨论。新建私信或选助理建房时，确认使用这台设备后，会话正文、可见历史和角色指令会发送给设备及其模型服务。</p>
+          <p id="worker-members-review" hidden>这台设备支持文本私信和房间讨论。新建助理或选助理建房时，确认使用这台设备后，会话正文、可见历史和角色指令会发送给设备及其模型服务。</p>
           <strong id="worker-host"></strong>
           <p>设备授权有效期为 24 小时。每次协作仍需单独授权仓库。</p>
           <p>仅 Codex 可在单独授权后接收源码并使用协作工具。</p>
@@ -1557,7 +1560,7 @@
     <button id="conversation-filter-room" type="button" role="menuitemradio" aria-checked="false" tabindex="-1"><span>房间</span></button>
   </div>
   <div id="create-menu" class="create-menu menu-surface" role="menu" aria-labelledby="new-room" hidden>
-    <button id="new-direct" type="button" role="menuitem" tabindex="-1" aria-labelledby="new-direct-label" aria-describedby="new-direct-hint"><span id="new-direct-label" class="create-menu-label">新建私信</span><span id="new-direct-hint" class="create-menu-hint">创建一位 AI 助理，单独交流</span></button>
+    <button id="new-direct" type="button" role="menuitem" tabindex="-1" aria-labelledby="new-direct-label" aria-describedby="new-direct-hint"><span id="new-direct-label" class="create-menu-label">新建助理</span><span id="new-direct-hint" class="create-menu-hint">在私信中单独交流</span></button>
     <button id="new-team-room" type="button" role="menuitem" tabindex="-1" aria-labelledby="new-team-room-label" aria-describedby="new-team-room-hint"><span id="new-team-room-label" class="create-menu-label">新建房间</span><span id="new-team-room-hint" class="create-menu-hint"></span></button>
   </div>
   <template id="member-template"><section class="member"><button class="member-summary" type="button" aria-controls="activity-dialog"><span class="member-top"><span class="avatar agent-avatar" aria-hidden="true"></span><span class="member-title"><span class="member-name"></span><span class="member-profile quiet"></span></span><span class="member-status"></span><svg class="navigation-icon member-chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></span><span class="member-details"></span><span class="member-error" hidden></span></button></section></template>
