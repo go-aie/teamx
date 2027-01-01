@@ -1,3 +1,5 @@
+import { bindDialogClose } from "./dialogs.mjs";
+
 // One shared, cancellable confirmation surface for destructive operations.
 export function createConfirmation(document) {
   const $ = id => document.getElementById(id), dialog = $("confirmation-dialog");
@@ -11,9 +13,8 @@ export function createConfirmation(document) {
     resolve(accepted);
   }
   $("confirmation-accept").addEventListener("click", () => finish(true));
-  $("confirmation-cancel").addEventListener("click", () => finish(false));
-  $("confirmation-close").addEventListener("click", () => finish(false));
-  dialog.addEventListener("cancel", event => { event.preventDefault(); finish(false); });
+  const {close} = bindDialogClose({dialog, button:$("confirmation-close"), onClose:() => finish(false)});
+  $("confirmation-cancel").addEventListener("click", close);
   dialog.addEventListener("close", () => { if (!dialog.open) finish(false); });
   return ({ title, message, confirmLabel = "确认", danger = true }) => {
     if (pending) return Promise.resolve(false);

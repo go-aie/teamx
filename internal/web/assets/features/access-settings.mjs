@@ -1,5 +1,6 @@
 import { spaceURL } from "../space-context.mjs";
 import { assessPassword } from "../password-policy.mjs";
+import { bindDialogClose } from "../dialogs.mjs";
 
 // Personal access settings and local accounts share the password editor and confirmation.
 export function createAccessSettings({env, runtime}) {
@@ -348,11 +349,10 @@ export function createAccessSettings({env, runtime}) {
       $("access-current-token").value = "";
       await save(pending.body, token);
     });
-    const cancel = () => {if (!saving) closeConfirmation();};
-    $("access-confirm-cancel").addEventListener("click", cancel);
-    $("access-confirm-close").addEventListener("click", cancel);
-    $("access-confirm-dialog").addEventListener("cancel", event => {event.preventDefault(); cancel();});
-    $("access-confirm-dialog").addEventListener("close", () => {if (!$("access-confirm-dialog").open && pending && !saving) cancel();});
+    const dialog = $("access-confirm-dialog");
+    const {close} = bindDialogClose({dialog, button:$("access-confirm-close"), canClose:() => !saving, onClose:closeConfirmation});
+    $("access-confirm-cancel").addEventListener("click", close);
+    dialog.addEventListener("close", () => {if (!dialog.open && pending) close();});
     $("access-settings-login").addEventListener("click", () => {clear();window.location.assign(account ? "/access" : spaceURL("/access"));});
     window.addEventListener("pagehide", clear);
   }

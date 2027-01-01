@@ -43,6 +43,19 @@ test("Escape and closing confirmation dismiss it; duplicate requests cannot repl
   assert.equal(api.calls.some(c=>c.path==="/v1/rooms/delete"),false);
 });
 
+test("backdrop dismissal cancels deletion and restart without submitting either action", async () => {
+  const api=fixture(),ui=await launch(api,new Map(),{confirmAction:null});
+  const outside={button:0,clientX:-10,clientY:-10};
+  for (const [id,open] of [["delete-dialog",()=>requestDelete(ui)],["confirmation-dialog",()=>ui.el("restart-discussion").emit("click")]]) {
+    const dialog=ui.el(id),click=open();await settle();
+    assert.equal(dialog.open,true);
+    await dialog.emit("pointerdown",outside);await dialog.emit("click",outside);
+    assert.equal(dialog.open,false);
+    await click;
+  }
+  assert.equal(api.calls.some(c=>["/v1/rooms/delete","/v1/discussion/restart"].includes(c.path)),false);
+});
+
 test("confirming after service replacement cannot delete or restart a stale conversation", async () => {
   const api=fixture(),ui=await launch(api,new Map(),{confirmAction:null});
   let click=requestDelete(ui);await settle();

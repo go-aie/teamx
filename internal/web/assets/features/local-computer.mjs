@@ -1,3 +1,5 @@
+import { bindDialogClose } from "../dialogs.mjs";
+
 const reasons = {
   browser_install:"请安装 Chrome 扩展并在私聊中选择仅浏览器。",
   browser_update:"请更新 Chrome 扩展后再发起网页任务。",
@@ -43,7 +45,7 @@ export function authorizeMac({request, runtime, data, active, done, repair = fal
   const {$, state} = runtime;
   const dialog = $("mac-authorization");
   if (dialog.open || !active()) return;
-  const confirm = $("mac-auth-confirm"), cancel = $("mac-auth-cancel");
+  const confirm = $("mac-auth-confirm"), cancel = $("mac-auth-cancel"), closeButton = $("mac-auth-close");
   const status = $("mac-auth-status"), help = $("mac-auth-help"), reveal = $("mac-auth-reveal");
   const controller = new AbortController();
   const valid = () => dialog.open && !controller.signal.aborted && active();
@@ -61,16 +63,7 @@ export function authorizeMac({request, runtime, data, active, done, repair = fal
   function close(event) {
     if (controller.signal.aborted || event?.type === "close" && dialog.open) return;
     controller.abort();
-    confirm.removeEventListener("click", proceed);
-    cancel.removeEventListener("click", close);
-    reveal.removeEventListener("click", locate);
-    dialog.removeEventListener("cancel", escape);
-    dialog.removeEventListener("close", close);
     if (dialog.open) dialog.close();
-  }
-  function escape(event) {
-    event.preventDefault();
-    if (!cancel.disabled) close();
   }
   async function locate() {
     try { await send("reveal"); }
@@ -114,7 +107,7 @@ export function authorizeMac({request, runtime, data, active, done, repair = fal
         return;
       }
       help.hidden = true;
-      cancel.disabled = true;
+      closeButton.disabled = cancel.disabled = true;
       confirm.textContent = "正在启用…";
       status.textContent = "正在核对两项权限并启用访问…";
       const local = await send("enable");
@@ -140,13 +133,14 @@ export function authorizeMac({request, runtime, data, active, done, repair = fal
   $("mac-auth-device").textContent = data.local.name + " · 仅限本人在场时使用";
   show(null);
   help.open = false;
-  cancel.disabled = false;
+  closeButton.disabled = cancel.disabled = false;
   confirm.textContent = "检查中…";
-  confirm.addEventListener("click", proceed);
-  cancel.addEventListener("click", close);
-  reveal.addEventListener("click", locate);
-  dialog.addEventListener("cancel", escape);
-  dialog.addEventListener("close", close);
+  const {signal} = controller;
+  const dismissal = bindDialogClose({dialog, button:closeButton, canClose:() => !cancel.disabled, onClose:close, signal});
+  confirm.addEventListener("click", proceed, {signal});
+  cancel.addEventListener("click", dismissal.close, {signal});
+  reveal.addEventListener("click", locate, {signal});
+  dialog.addEventListener("close", close, {signal});
   dialog.showModal();
   void proceed();
 }

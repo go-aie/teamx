@@ -10,6 +10,7 @@ import {renderCollaborationViewer} from './collaboration-viewer.mjs';
 import { agentName, compactAgentName } from "../agent-names.mjs";
 import { markdownHTML } from "../markdown.mjs";
 import { createMoreIcon } from "../icons.mjs";
+import { addDialogClose } from "../dialogs.mjs";
 import { taskKey, taskNumber, sameTask, withWorkerWait, recoveryCheck, stageLabel, runtimeLabel, reasonLabel, taskListSummary, codeHandlerLabel, taskVisual, taskWorker, deliveryOverview, acceptanceLabel, codeBlockerLabel, codePolicySummary, codeReceiptRows } from "./collaboration-presentation.mjs";
 
 // One inspector over managed operations. Pending writes retain their original
@@ -769,7 +770,7 @@ export function createCollaboration({env,runtime,roomsUI,layoutUI,membersUI,conv
   document.addEventListener('pointerdown',event=>{if(!opened)return;for(const menu of [$('collaboration-info'),$('collaboration-controls').firstElementChild,taskMenu()])if(menu?.open&&!menu.contains(event.target)){menu.open=false;if(menu!==$('collaboration-info'))moreOpen=false;}});
   $('collaboration-expand').addEventListener('click',()=>layoutUI.toggleAuxiliaryExpanded());
   const panel=$('collaboration-page'),dialog=$('collaboration-create-dialog');
-  $('collaboration-create-close').addEventListener('click',()=>dialog.close());
+  addDialogClose({document,dialog,header:$('collaboration-create-header')});
   $('collaboration-close').addEventListener('click',()=>close());$('collaboration-back').addEventListener('click',()=>back({restoreExpanded:false}));
   $('collaboration-target').addEventListener('change',targetChanged);$('collaboration-input').addEventListener('input',saveDraft);
   $('collaboration-send').addEventListener('click',async()=>{if(!task()||!$('collaboration-input').value.trim())return;const sentKey=draftKey;const delivered=await write('message',{...(assignment()?{assignment_id:selected.assignment_id}:{task:task().ref}),target_membership:$('collaboration-target').value,text:$('collaboration-input').value});if(delivered&&sentKey===draftKey){$('collaboration-input').value='';saveDraft();}});

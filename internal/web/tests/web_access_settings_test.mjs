@@ -6,7 +6,7 @@ import {createAccessSettings} from "../assets/features/access-settings.mjs";
 const html = await readFile(new URL("../assets/index.html",import.meta.url),"utf8");
 const passwordPolicy = JSON.parse(await readFile(new URL("../../room/access_password_policy.json",import.meta.url),"utf8"));
 async function launch(api,localAccount="") {
-  const fields=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,{value:"",checked:false,hidden:false,type:"password",open:false,dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=value;},listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},async emit(name){await this.listeners[name]?.({preventDefault(){}});},focus(){},select(){},showModal(){this.open=true;},close(){this.open=false;this.listeners.close?.();}}]));
+  const fields=new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,{value:"",checked:false,hidden:false,type:"password",open:false,dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=value;},listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},async emit(name,data){await this.listeners[name]?.({preventDefault(){},target:this,...data});},focus(){},select(){},showModal(){this.open=true;},close(){this.open=false;this.listeners.close?.();}}]));
   const events={},writes=[],copied=[],navigation=[],timers=new Map();
   const ui=createAccessSettings({env:{setTimeout:(fn)=>{timers.set(fn,fn);return fn;},clearTimeout:id=>timers.delete(id),document:{activeElement:fields.get("access-settings-save")},request:async(path,body)=>{if(body)writes.push({path,body:structuredClone(body)});return api(path,body);},window:{navigator:{clipboard:{writeText:async value=>copied.push(value)}},location:{assign:path=>navigation.push(path),replace:path=>navigation.push(path)},addEventListener:(name,fn)=>events[name]=fn}},runtime:{$:id=>fields.get(id),state:{operator:"owner",localAccount}}});
   ui.mount();await ui.load();
@@ -15,6 +15,11 @@ async function launch(api,localAccount="") {
 const initial={version:1,login_enabled:false,remote_enabled:false,public_base_url:"",remote_active:false,writable:true,password_policy:passwordPolicy};
 const active={...initial,login_enabled:true};
 const settle=async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));};
+async function clickBackdrop(view) {
+  const dialog=view.el("access-confirm-dialog"),outside={button:0,clientX:0,clientY:0};
+  dialog.getBoundingClientRect=()=>({left:10,top:10,right:400,bottom:300});
+  await dialog.emit("pointerdown",outside);await dialog.emit("click",outside);
+}
 
 test("managed background service explains its required login boundary",async()=>{
   const view=await launch(async()=>({...active,login_required:true}));
@@ -75,12 +80,14 @@ test("unchecking login only marks a draft; save opens a cancellable verification
   view.el("access-login-enabled").checked=false;await view.el("access-login-enabled").emit("change");
   assert.equal(view.el("access-draft-hint").hidden,false);assert.equal(view.el("access-token-fields").hidden,true);
   assert.equal(view.writes.length,0);
-  await view.el("access-settings-form").emit("submit");
-  assert.equal(view.el("access-confirm-dialog").open,true);assert.equal(view.el("access-confirm-title").textContent,"关闭登录验证");
-  assert.equal(view.writes.length,0);
-  view.el("access-current-token").value="private-proof";await view.el("access-confirm-cancel").emit("click");
-  assert.equal(view.el("access-confirm-dialog").open,false);assert.equal(view.el("access-current-token").value,"");
-  assert.equal(view.el("access-draft-hint").hidden,false);assert.equal(view.writes.length,0);
+  for (const dismiss of [()=>view.el("access-confirm-cancel").emit("click"),()=>clickBackdrop(view)]) {
+    await view.el("access-settings-form").emit("submit");
+    assert.equal(view.el("access-confirm-dialog").open,true);assert.equal(view.el("access-confirm-title").textContent,"关闭登录验证");
+    assert.equal(view.writes.length,0);
+    view.el("access-current-token").value="private-proof";await dismiss();
+    assert.equal(view.el("access-confirm-dialog").open,false);assert.equal(view.el("access-current-token").value,"");
+    assert.equal(view.el("access-draft-hint").hidden,false);assert.equal(view.writes.length,0);
+  }
 });
 
 test("failed proof stays inside confirmation and a corrected proof applies the original draft",async()=>{
@@ -248,6 +255,7 @@ test("an in-flight confirmation cannot submit twice and pagehide clears both cre
   view.el("access-login-enabled").checked=false;await view.el("access-login-enabled").emit("change");
   await view.el("access-settings-form").emit("submit");view.el("access-current-token").value="current-proof-token";
   const first=view.el("access-confirm-form").emit("submit");await settle();
+  await clickBackdrop(view);assert.equal(view.el("access-confirm-dialog").open,true);
   await view.el("access-confirm-form").emit("submit");assert.equal(view.writes.length,1);
   view.events.pagehide();assert.equal(view.el("access-confirm-dialog").open,false);
   assert.equal(view.el("access-current-token").value,"");assert.equal(view.el("access-new-token").value,"");

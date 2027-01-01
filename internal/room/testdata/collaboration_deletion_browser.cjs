@@ -41,6 +41,17 @@ const assert=require('node:assert/strict');
   assert.equal(target.status,'ready');assert.equal(target.deletion.end_pending,true);
   assert.equal(target.deletion.end_done,false);assert.equal(target.busy,true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // Dismissing progress must leave the same deletion running and accessible.
+  const dialog=page.locator('#delete-dialog');
+  const cross=dialog.getByRole('button',{name:'关闭',exact:true});
+  assert.equal(await cross.isVisible(),true);
+  if(Number(width)<600)await page.touchscreen.tap(6,6);
+  else await cross.click();
+  await dialog.waitFor({state:'hidden'});
+  await choice.click();
+  await dialog.waitFor({state:'visible'});
+  assert.equal(await page.locator('#delete-dismiss').textContent(),'转到后台');
+  assert.equal(await page.locator('#delete-submit').isVisible(),false);
   const release=await page.request.post(endpoint+'/__lifecycle/release',{headers:{Origin:endpoint}});
   assert.equal(release.status(),204,await release.text());
   await row.waitFor({state:'detached'}).catch(async error=>{console.log('DELETION_STATE',JSON.stringify({catalog:await page.request.get(endpoint+'/v1/rooms').then(r=>r.json()),message:await page.locator('#delete-message').textContent(),error:await page.locator('#delete-error-detail').textContent()}));throw error;});

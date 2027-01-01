@@ -45,6 +45,7 @@ dialog p { margin:8px 0 16px; font-size:14px; text-wrap:balance; }
   li .actions { margin-top:8px; }
   #name { font-size:16px; }
 }
+#delete-form > p { margin-bottom:16px; }
 #delete-form label { font-size:14px; overflow-wrap:anywhere; }
 #delete-name { display:block; width:100%; margin:8px 0 20px; }
 li .actions { flex-wrap:wrap; }

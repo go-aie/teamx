@@ -1,5 +1,6 @@
 import "./tooltips.mjs";
 import { createConfirmation } from "./confirmation.mjs";
+import { addDialogClose } from "./dialogs.mjs";
 import { createCopyIcon, createRefreshIcon } from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
@@ -10,6 +11,8 @@ const copy = byId("copy"), copyFeedback = byId("copy-feedback");
 const main = document.querySelector("main");
 if (history.state?.adminLayout) main.dataset.layout = history.state.adminLayout;
 const confirmAction = createConfirmation(document);
+const deleteDismissal = addDialogClose({document, dialog:byId("delete-dialog"), header:byId("delete-header")});
+byId("delete-cancel").addEventListener("click", deleteDismissal.close);
 refresh.append(createRefreshIcon(document));
 copy.append(createCopyIcon(document));
 
@@ -97,7 +100,6 @@ function confirmDeletion(user) {
     dialog.close();
     run("users", {action:"delete", user_id:user.id, name:user.name});
   };
-  byId("delete-cancel").onclick = () => dialog.close();
   dialog.showModal();
 }
 

@@ -6,6 +6,7 @@ import { createNavigationIcon } from "../icons.mjs";
 import { compactViewport, mentionRanges } from "../client.mjs";
 import { markdownPreview } from "../markdown.mjs";
 import { parseRoomLink } from "../room-links.mjs";
+import { addDialogClose } from "../dialogs.mjs";
 
 const graphemes = Intl.Segmenter && new Intl.Segmenter();
 
@@ -1144,8 +1145,8 @@ export function createRooms({ env, runtime, sharingUI, layoutUI, workspaceUI, co
       items[next]?.focus();
     });
     $("delete-submit").addEventListener("click", submitDeletion);
-    $("delete-dismiss").addEventListener("click", closeDeletion);
-    $("delete-dialog").addEventListener("cancel", event => { event.preventDefault(); closeDeletion(); });
+    const dismissal = addDialogClose({document, dialog:$("delete-dialog"), header:$("delete-header"), onClose:closeDeletion});
+    $("delete-dismiss").addEventListener("click", dismissal.close);
     $("delete-dialog").addEventListener("close", () => {
       if (!$("delete-dialog").open && deletion) closeDeletion();
     });

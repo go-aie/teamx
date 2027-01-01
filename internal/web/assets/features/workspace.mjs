@@ -5,6 +5,7 @@ import { randomUUID } from "../random-id.mjs";
 import { captureReturnView } from "../view-return.mjs";
 import { beginRead } from "../read-state.mjs";
 import { createWorkspaceSelector, workspaceDirectoryLabel } from "./workspace-selector.mjs";
+import { bindDialogClose } from "../dialogs.mjs";
 // Workspace configuration, platform choices and durable operation recovery.
 export function createWorkspace({ env, runtime, notificationsUI, membersUI, roomsUI, conversationUI, settingsUI, connectionsUI, repositoryUI = {}, sourceUI = {}, profileUI = {} }) {
   const { document, window, Option, request, requestAnimationFrame } = env;
@@ -404,7 +405,7 @@ export function createWorkspace({ env, runtime, notificationsUI, membersUI, room
     directories.mount();
     selector.mount();
 
-    $("close-workspace").addEventListener("click", () => $("workspace-dialog").close());
+    bindDialogClose({dialog:$("workspace-dialog"), button:$("close-workspace")});
 
     $("workspace-dialog").addEventListener("close", () => {
       if ($("notification-detail").open) (sourceUI.notifications?.projectFocus() || $("notification-title")).focus();

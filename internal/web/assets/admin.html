@@ -65,14 +65,14 @@
     <button class="primary" id="done">完成</button>
   </div>
 </dialog>
-<dialog id="delete-dialog" aria-labelledby="delete-title">
-  <form id="delete-form" method="dialog">
-    <h2 id="delete-title">永久删除用户</h2>
+<dialog id="delete-dialog" class="confirmation-dialog dialog-surface" aria-labelledby="delete-title">
+  <header id="delete-header" class="dialog-header"><h2 id="delete-title">永久删除用户</h2></header>
+  <form id="delete-form" class="confirmation-body" method="dialog">
     <p>该账号的所有私有空间、会话、模型和平台凭据都将被清除，无法恢复。</p>
     <label for="delete-name">请输入账号名 <strong id="delete-target"></strong> 确认删除</label>
-    <input id="delete-name" class="field-control" required autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
+    <input id="delete-name" class="field-control" required autocomplete="off" autocapitalize="none" spellcheck="false">
     <div class="actions">
-      <button id="delete-cancel" class="text-button" type="button">取消</button>
+      <button id="delete-cancel" class="secondary-button" type="button" autofocus>取消</button>
       <button id="delete-submit" class="primary danger-button" type="submit" disabled>永久删除</button>
     </div>
   </form>

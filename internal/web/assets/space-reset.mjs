@@ -17,7 +17,7 @@ export function mountSpaceReset({preservationDetail = () => ""} = {}) {
   const detail=document.createElement("p");detail.textContent="将清空此空间的聊天记录、Agent 上下文、附件、通知与待办、定时任务、规则、模型配置、平台连接和默认工作目录。指定的已有目录文件、Computer、系统登录及其他空间保留。此操作无法撤销。归档空间将重新进入首次使用。";
   detail.textContent += preservationDetail(spaceCapabilities());
   const confirm=document.createElement("button");confirm.type="button";confirm.textContent="确认重置";confirm.className="danger";
-  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";
+  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";cancel.autofocus=true;
   dialog.append(header,detail,cancel,confirm);document.body.append(dialog);
   let current, pending, sending=false, active=true;
   const dismissal=addDialogClose({document,dialog,header,canClose:()=>!sending});

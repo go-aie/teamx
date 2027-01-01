@@ -1,3 +1,5 @@
+import { bindDialogClose } from "../dialogs.mjs";
+
 // A service-side browser. A selection only updates the caller's draft.
 export const directoryErrors = {
   directory_unavailable: "目录暂不可用，请检查服务账号权限或挂载后重试。",
@@ -103,7 +105,7 @@ export function createDirectoryPicker({ env, runtime }) {
       const v = view; if (!v || !current(v) || !v.data?.can_select || v.pathDirty) return;
       v.select(v.data.path, v.data.directory_source); close();
     });
-    $("directory-cancel").addEventListener("click", close);
+    bindDialogClose({dialog:$("directory-dialog"), button:$("directory-cancel"), onClose:close});
     $("directory-dialog").addEventListener("close", () => {
       // A native close event may arrive after the dialog has been reopened.
       if ($("directory-dialog").open) return;

@@ -76,7 +76,6 @@
 .directory-dialog[open] { display:flex; flex-direction:column; }
 .directory-dialog > .dialog-header { padding:14px 20px; gap:12px; }
 .directory-dialog > .dialog-header h2 { font-size:16px; }
-.directory-dialog > .dialog-header button { min-height:32px; padding:4px 8px; font-size:var(--font-small); }
 .directory-browser { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior-y:none; padding:0 20px; min-width:0; }
 .directory-help { flex:none; margin:12px 0 4px; font-size:var(--font-small); line-height:1.6; }
 .directory-configured { flex:none; margin:0 0 12px; font-size:var(--font-small); line-height:1.6; overflow-wrap:anywhere; }
