@@ -140,6 +140,14 @@ func (m *roomManager) prepareCapabilityToolChange(ctx context.Context, req *tool
 		m.mu.Unlock()
 		return err
 	}
+	if req.restoreGrants {
+		saved, err := f.restoreBinding(req.Binding, a.Generation, true)
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		req.Binding.ActionAuthorization = saved.ActionAuthorization
+	}
 	var old *tool.Binding
 	for _, b := range f.Bindings {
 		if b.AgentID == req.Binding.AgentID && b.MembershipID == req.Binding.MembershipID && b.Tool == req.Binding.Tool && b.PlatformID == req.Binding.PlatformID && b.PlatformGeneration == a.Generation {

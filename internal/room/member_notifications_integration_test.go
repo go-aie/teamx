@@ -146,6 +146,27 @@ func TestMemberNotificationGitLabMembersHTTPIndependentDeliveryAndRestart(t *tes
 			t.Fatal("A changed another scope", key)
 		}
 	}
+	// Enable the same tool on the stopped and running targets after they
+	// have both made progress. Compare all source state, including baselines,
+	// delivery receipts and cursors, and both private Inbox previews.
+	observe := func() ([]notification.State, []inboxPreviewPage) {
+		h.m.mu.Lock()
+		states := h.m.notifications.StatesLocked(h.room.RoomIdentity)
+		h.m.mu.Unlock()
+		var inboxes []inboxPreviewPage
+		for _, member := range snapshot.Members[:2] {
+			inboxes = append(inboxes, inboxRoutingPreview(t, svc, notificationMemberIdentity(h.room.RoomIdentity, member)))
+		}
+		return states, inboxes
+	}
+	states, inboxes := observe()
+	for _, member := range snapshot.Members[:2] {
+		bindCLITool(t, h.m, h.room.RoomIdentity, member, c, "gitlab", 0)
+		after, pages := observe()
+		if !reflect.DeepEqual(states, after) || !reflect.DeepEqual(inboxes, pages) {
+			t.Fatal("tool enable changed subscriptions or Inbox", member.AgentID)
+		}
+	}
 	// Both records remain separately addressable; no ambiguous convenience record.
 	q := notificationSettingsQuery(h.m, h.room.RoomIdentity, nil)
 	r := managerHTTP(h.m, "/v1/platform/notifications?"+q.Encode(), nil)
@@ -385,7 +406,7 @@ func TestMemberNotificationLarkMembersHTTPIndependentProgressAndSyncIdentity(t *
 		states = append(states, save(cfg, notification.Key{}, 0))
 	}
 	h.clock.add(3 * time.Second)
-	for _, s := range states {
+	for i, s := range states {
 		stepNotificationCollector(t, h.m, s.Metadata().Key, 12)
 		current := notificationSnapshotForTest(t, h.m, s.Metadata().Key)
 		if current.Metadata().Pending != 1 {
@@ -393,6 +414,9 @@ func TestMemberNotificationLarkMembersHTTPIndependentProgressAndSyncIdentity(t *
 		}
 		if err := h.m.notifications.Deliver(context.Background(), s.Metadata().Key, s.SubscriptionVersion); err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 && inboxRoutingPreview(t, h.svc, notificationMemberIdentity(h.room.RoomIdentity, h.members[1])).SnapshotSeq != 0 {
+			t.Fatal("first member's notification reached the second Inbox")
 		}
 	}
 	for _, member := range h.members[:2] {

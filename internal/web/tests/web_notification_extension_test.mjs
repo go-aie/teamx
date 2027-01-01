@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {launch,settle,openMemberInbox} from "./web_app_harness.mjs";
 import {fixture,target} from "./web_member_platform_fixture.mjs";
 
-function setup(provider="controlled") {
- const api=fixture({empty:true}),records=[];
+function setup(provider="controlled",group=false) {
+ const api=fixture({empty:true,group}),records=[];
  api.platforms=[{id:"account",provider,name:"Alice",version:2,supports_notifications:true,url:"https://accounts.invalid",validation:{status:"valid",username:"alice"}}];
  api.platformGuidance=[{provider,allowed:true,notification_settings:[{label:"账号更新",channel:"updates",min_interval:1,max_interval:3600,config:{schema:1,platform_id:"",target:{},enabled:false,interval_seconds:3}}]}];
  api.tools.catalog=[{name:provider+"-reader",provider}];
@@ -115,4 +115,17 @@ test("Gmail interval and pause edits preserve filters saved through the member C
  assert.deepEqual(records[0].config.label_filter,filter);assert.equal(records[0].config.backfill_start,config.backfill_start);
  const writes=api.calls.filter(c=>c.path.endsWith("notifications/configure"));assert.equal(writes.length,2);
  for(const write of writes){assert.equal(write.body.config.version,2);assert.deepEqual(write.body.config.label_filter,filter);}
+});
+
+test("assistant Room polling requires opt-in even when the provider defaults to enabled",async()=>{
+ const {api,records}=setup("controlled",true);
+ api.platformGuidance[0].notification_settings[0].config.enabled=true;
+ const ui=await launch(api);await open(ui);
+ const enabled=ui.el("notification-polling-enabled");
+ assert.equal(enabled.checked,false);assert.equal(ui.el("notification-polling-save").disabled,true);
+ await ui.el("notification-polling").emit("submit");await settle();
+ assert.equal(records.length,0);
+ enabled.checked=true;await enabled.emit("change");await ui.el("notification-polling").emit("submit");await settle();
+ assert.equal(records.length,1);assert.equal(records[0].config.enabled,true);
+ assert.deepEqual(records[0].config.target,target("a"));assert.equal(api.tools.bindings.length,0);
 });

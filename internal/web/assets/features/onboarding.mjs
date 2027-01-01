@@ -35,6 +35,11 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
 
   function onboardingCurrent(version, identity) { return version===connectionsUI.platforms.formVersion && identity.epoch===state.catalog?.service_epoch && identity.operator===state.operator; }
 
+  // Roster edits may be unavailable even though the Room type is known.
+  function targetRoom(identity) {
+    return state.catalog?.rooms.find(r=>r.room_id===identity?.room_id && r.room_instance===identity?.room_instance && r.status==="ready" && typeof r.assistant_group==="boolean");
+  }
+
   function onboardingRoom() { return state.catalog?.rooms.find(r=>r.room_instance===$("onboarding-room").value); }
 
   function onboardingMember() { return onboarding.members.find(m=>m.membership_id===$("onboarding-member").value); }
@@ -67,7 +72,7 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
     $("onboarding-backfill-start").max=settingsUI.systemTime.local(Date.now());
     const member=onboardingMember(), room=onboardingRoom();
     const content=sourceUI.supports(provider) ? sourceUI.defaultReceptionText : "全部人员私聊（群聊未开启）";
-    $("onboarding-summary").textContent=only ? "仅连接并核验账号；不创建通知或成员工具设置。" : `为「${memberName(room,member) || "所选成员"}」接入后，${repositoryUI.separateNotifications?.(provider) ? repositoryUI.onboardingHint : $("onboarding-notifications").checked ? `接收${content} → ${room?.name || "所选会话"} 的成员 Inbox；` : "通知关闭；"}${$("onboarding-tool").checked ? "启用对应平台工具。" : "工具关闭。"}已有设置保留，范围可在通知详情中调整。`;
+    $("onboarding-summary").textContent=only ? "仅连接并核验账号；不创建通知或成员工具设置。" : `为「${memberName(room,member) || "所选成员"}」接入后，${repositoryUI.separateNotifications?.(provider) ? repositoryUI.onboardingHint : $("onboarding-notifications").checked ? `接收${content} → ${room?.name || "所选会话"} 的成员 Inbox；` : room?.assistant_group ? "通知不变；" : "通知关闭；"}${$("onboarding-tool").checked ? "启用对应平台工具。" : room?.assistant_group ? "工具不变。" : "工具关闭。"}已有设置保留，范围可在通知详情中调整。`;
     if(active && fixed){$("connection-provider").disabled=true;$("connection-url").readOnly=true;}
     const op=onboarding.operation;
     const done=onboardingDone(op);
@@ -99,9 +104,18 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
 
   async function loadOnboardingMembers(preferred = "") {
     const version=connectionsUI.platforms.formVersion, identity=onboardingIdentity(), room=onboardingRoom();
+    $("onboarding-notifications").checked=room?.assistant_group===false;
+    onboarding.notices.clear();
     onboarding.members=[];setSelectOptions("onboarding-member",[new Option("正在读取成员…","")],"");
     notice("onboarding-target-error","");$("onboarding-target-retry").hidden=true;
-    if (!room) { setSelectOptions("onboarding-member",[new Option("先选择会话","")],"");renderOnboarding();return; }
+    if (!targetRoom(room)) {
+      setSelectOptions("onboarding-member",[new Option("先选择会话","")],"");
+      if(onboarding.fixed) {
+        notice("onboarding-target-error","请刷新会话并重新选择成员，或仅添加平台。");
+        $("onboarding-target-retry").hidden=false;
+      }
+      renderOnboarding();return;
+    }
     try {
       const q=new URLSearchParams({service_epoch:identity.epoch,caller_id:identity.operator,room_id:room.room_id,room_instance:room.room_instance});
       const data=await request(`/v1/platforms/onboarding/targets?${q}`);
@@ -131,28 +145,37 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
     if (fixed) await loadOnboardingMembers(fixed.membership_id || "");
   }
 
-  async function prepareOnboarding() {
-    if (!onboarding.active) return null;
-    if (onboarding.pending) {
-      if (onboarding.operation) {if(onboarding.operation.cancelled)throw Error("此接入已停止，请新建接入。");return onboarding.operation;}
-      if (!onboarding.pending.prepare) throw Error("请先读取接入进度。");
-    }
+  function onboardingSpec() {
     const only=$("onboarding-only").checked, member=onboardingMember(), room=onboardingRoom();
-    if (!only && (!member || !room || onboarding.fixed && (onboarding.fixed.membership_id && member.membership_id!==onboarding.fixed.membership_id || room.room_instance!==onboarding.fixed.room_instance))) {
+    if (!only && (!member || !targetRoom(room) || member.room_id!==room.room_id || member.room_instance!==room.room_instance ||
+        onboarding.fixed && (onboarding.fixed.membership_id && (member.membership_id!==onboarding.fixed.membership_id || member.agent_id!==onboarding.fixed.agent_id) || room.room_instance!==onboarding.fixed.room_instance))) {
       notice("onboarding-target-error","请选择有效的会话和使用成员，再连接并启用。");throw Error("请选择 Agent。");
     }
     let spec={provider:onboardingProvider(),origin:onboardingOrigin(),...(connectionsUI.platforms.selected ? {platform_id:connectionsUI.platforms.selected.id} : {}),...(only ? {only_platform:true} : {room_id:room.room_id,room_instance:room.room_instance,agent_id:member.agent_id,membership_id:member.membership_id})};
     if (!only) {
       spec.preserve_existing=true;
-      for (const name of ["notifications","tool"]) if (onboarding.notices.has(name) || !$("onboarding-"+name).checked) spec[name]=$("onboarding-"+name).checked;
-      if (onboarding.notices.has("backfill") && !repositoryUI.separateNotifications?.(spec.provider)) {
+      for (const name of ["notifications","tool"]) {
+        const checked=$("onboarding-"+name).checked;
+        if (room.assistant_group && !checked) spec["skip_"+name]=true;
+        else if (onboarding.notices.has(name) || !checked) spec[name]=checked;
+      }
+      if (!spec.skip_notifications && onboarding.notices.has("backfill") && !repositoryUI.separateNotifications?.(spec.provider)) {
         const mode=$("onboarding-backfill").value;
         const backfill={backfill_seconds:mode==="custom" ? 0 : Number(mode),...(mode==="custom" ? {backfill_start:settingsUI.readTimeInput("onboarding-backfill-start")} : {})};
         if (mode==="custom" && !backfill.backfill_start) throw Error("请选择有效的开始接收时间。");
         spec.backfill={seconds:backfill.backfill_seconds,...(backfill.backfill_start ? {start:backfill.backfill_start} : {})};
       }
     }
-    const pending=onboarding.pending || {operation_id:randomUUID().replaceAll("-",""),prepare:spec};
+    return spec;
+  }
+
+  async function prepareOnboarding() {
+    if (!onboarding.active) return null;
+    if (onboarding.pending) {
+      if (onboarding.operation) {if(onboarding.operation.cancelled)throw Error("此接入已停止，请新建接入。");return onboarding.operation;}
+      if (!onboarding.pending.prepare) throw Error("请先读取接入进度。");
+    }
+    const pending=onboarding.pending || {operation_id:randomUUID().replaceAll("-",""),prepare:onboardingSpec()};
     onboarding.owner=state.operator;onboarding.pending=pending;saveOnboarding();renderOnboarding();
     const version=connectionsUI.platforms.formVersion,identity=onboardingIdentity();
     let op;
@@ -197,11 +220,17 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   async function addPlatformForMember(fixed = null) {
     await settingsUI.openSettings("platforms");
     if (onboarding.pending && !onboardingDone()) {onboarding.error="请先继续上次接入，或停止其剩余步骤后重新添加。";renderOnboarding();return;}
-    clearOnboarding();await connectionsUI.editPlatform(null,{fromSource:true});await startOnboardingOptions(fixed);
+    clearOnboarding();await connectionsUI.editPlatform(null,{fromSource:true,fixed});await startOnboardingOptions(fixed);
   }
 
   function memberPlatformAddition(v,item) {
-    return {item,notifications:!!(sourceUI.supports(item)||profileUI.supports?.(item)||notificationsUI.pollingSettings?.(item)),tool:!!v?.cli?.catalog?.some(d=>d.provider===item.provider)};
+    const room=targetRoom(v?.identity);
+    if(!room || !v?.member || v.member.remote || v.member.runner?.device || !state.platformGuidance?.some(p=>p.provider===item.provider && p.allowed))return null;
+    const tool=!!v.cli?.catalog?.some(d=>d.provider===item.provider);
+    const separate=repositoryUI.separateNotifications?.(item.provider) && item.supports_notifications===true;
+    const canNotify=item.supports_notifications!==false && !!(sourceUI.supports(item)||profileUI.supports?.(item)||notificationsUI.pollingSettings?.(item)||separate);
+    if(!tool && !canNotify)return null;
+    return {item,canNotify,canUseTool:tool,group:room.assistant_group,notifications:canNotify && !separate && !room.assistant_group,tool};
   }
 
   function memberPlatformAdditionBusy(v,item) {
@@ -209,12 +238,15 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   }
 
   async function openMemberPlatformAddition(opener,item) {
-    if(notificationsUI.pollingSettings?.(item) || item.supports_notifications===false || repositoryUI.separateNotifications?.(item.provider) && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(membersUI.memberToolsView?.member));
     const ws=workspaceUI.workspaceView,v=membersUI.memberToolsView;if(memberPlatformAdditionBusy(v,item))return;
-    const a=v.addition=memberPlatformAddition(v,item),key=notificationsUI.notificationScopeKey(notificationsUI.memberNotificationTarget(v.member),item.id);
+    const a=memberPlatformAddition(v,item);
+    if(!a)return;
+    if(notificationsUI.pollingSettings?.(item) || !a.group && item.supports_notifications===false || repositoryUI.separateNotifications?.(item.provider) && item.supports_notifications===true)return membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(v.member));
+    v.addition=a;
+    const key=notificationsUI.notificationScopeKey(notificationsUI.memberNotificationTarget(v.member),item.id);
     $("member-platform-add-notifications").checked=a.notifications;$("member-platform-add-tool").checked=a.tool;
     ws.notificationAddition={key,v};
-    if(a.notifications)$(`${item.provider}-advanced-settings`).open=true;
+    if(a.canNotify)$(`${item.provider}-advanced-settings`).open=true;
     await membersUI.openMemberPlatform(opener,item,notificationsUI.memberNotificationTarget(v.member));
     if(ws!==workspaceUI.workspaceView || !membersUI.toolsCurrent(v) || a!==v.addition || ws.notificationAddition?.key!==key || !$("notification-detail").open)return;
     if(sourceUI.supports(item)){sourceUI.notifications?.prepareAddition(ws);}
@@ -232,7 +264,8 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
     sourceUI.notifications?.setAdditionMode(!!a);
     profileUI.notifications?.setAdditionMode(!!a);
     if(a){
-      const notifications=(sourceUI.supports(a.item)||profileUI.supports?.(a.item)),tool=!!v.cli?.catalog?.some(d=>d.provider===a.item.provider);
+      const {canNotify:notifications,canUseTool:tool}=a;
+      $("member-platform-add-submit").textContent=a.group ? a.notifications || !tool ? "保存设置" : "启用工具" : "添加并启用";
       $("notification-title").textContent=`添加 ${a.item.name}`;
       $("notification-enabled-state").hidden=true;
       if(!notifications)$("notification-notice").hidden=true;
@@ -241,12 +274,16 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
       $("member-platform-add-cancel").disabled=onboarding.busy;
       if(a.error)notice("notification-notice",a.error);
       if(!a.notifications){$("notification-panel-messages").hidden=true;sourceUI.notifications?.show(false);}
-      const invalid=a.notifications && (profileUI.supports?.(a.item) ? (!profileUI.notifications || profileUI.notifications.saveDisabled()) : !sourceUI.notifications || sourceUI.notifications.saveDisabled());
+      const invalid=a.group && !a.notifications && !a.tool || a.notifications && (profileUI.supports?.(a.item) ? (!profileUI.notifications || profileUI.notifications.saveDisabled()) : !sourceUI.notifications || sourceUI.notifications.saveDisabled());
       $("member-platform-add-submit").disabled=memberPlatformAdditionBusy(v,a.item) || !!invalid;
     }
     const status={applied:"已保存",preserved:"保留原设置",skipped:"本次不修改",pending:"等待应用",failed:"未完成",unknown:"保存结果待核对",not_applied:"尚未保存"};
+    if(own && op.tool.status==="preserved" && v.cliConnected) {
+      const bound=v.cli.bindings?.some(b=>b.membership_id===v.member.membership_id && b.agent_id===v.member.agent_id && b.platform_id===op.platform_id);
+      status.toolPreserved=bound ? "保留原设置（已启用）" : "保留原设置（未启用）";
+    }
     const failureMessage=onboardingErrors[op?.tool.error_code] || onboardingErrors[op?.notifications.error_code];
-    $("member-platform-add-result").textContent=own ? `通知：${status[op.notifications.status]}；工具：${status[op.tool.status]}。${onboarding.error || (failureMessage || ( op.tool.status==="unknown" ? "请核对当前成员工具设置；不会重放本次保存。" : op.notifications.status==="failed" || op.tool.status==="failed" ? "已成功部分保留，请读取进度后继续未完成步骤。" : ""))}` : onboarding.pending && !onboardingDone() ? `有未完成的接入，请读取进度后继续。${onboarding.error}` : onboarding.error;
+    $("member-platform-add-result").textContent=own ? `通知：${status[op.notifications.status]}；工具：${status.toolPreserved || status[op.tool.status]}。${onboarding.error || (failureMessage || ( op.tool.status==="unknown" ? "请核对当前成员工具设置；不会重放本次保存。" : op.notifications.status==="failed" || op.tool.status==="failed" ? "已成功部分保留，请读取进度后继续未完成步骤。" : ""))}` : onboarding.pending && !onboardingDone() ? `有未完成的接入，请读取进度后继续。${onboarding.error}` : onboarding.error;
     $("member-platform-add-resume").hidden=!onboarding.pending || onboardingDone();
     const canApply=own && !(op.tool.status==="unknown" && ["applied","preserved","skipped"].includes(op.notifications.status)) && (op.connection.status==="connected" || op.connection.status==="waiting" && membersUI.memberPlatformItems().some(p=>p.id===op.platform_id && p.validation?.status==="valid"));
     $("member-platform-add-retry").hidden=!onboarding.pending || onboardingDone() || !!op && !canApply;
@@ -289,14 +326,22 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   }
 
   async function addMemberPlatform(v,a) {
-    if(!a || memberPlatformAdditionBusy(v,a.item))return;
-    if((a.item.supports_notifications===false || notificationsUI.pollingSettings?.(a.item)) && a.tool && !a.notifications) {
-      await membersUI.changeMemberTool(v,a.item,true);
-      if(membersUI.toolsCurrent(v))notificationsUI.setNotificationPicker(false);
+    if(!a || memberPlatformAdditionBusy(v,a.item) || targetRoom(v.identity)?.assistant_group!==a.group)return;
+    if((a.group || a.item.supports_notifications===false || notificationsUI.pollingSettings?.(a.item)) && !a.notifications) {
+      if(!a.tool)return;
+      a.error="";
+      const enabled=await membersUI.changeMemberTool(v,a.item,true);
+      if(!membersUI.toolsCurrent(v))return;
+      if(enabled){
+        if(v.addition===a)$("notification-detail").close();
+        notificationsUI.setNotificationPicker(false);
+      }else if(v.cliResult?.error && v.addition===a){
+        a.error=v.cliResult.message;notificationsUI.renderNotifications();
+      }
       return;
     }
     const ws=workspaceUI.workspaceView,addition=ws.notificationAddition,custom=addition?.v===v;
-    const spec={...ws.room,agent_id:v.member.agent_id,membership_id:v.member.membership_id,platform_id:a.item.id,provider:a.item.provider,origin:a.item.url,preserve_existing:true,notifications:a.notifications,tool:a.tool};
+    const spec={...ws.room,agent_id:v.member.agent_id,membership_id:v.member.membership_id,platform_id:a.item.id,provider:a.item.provider,origin:a.item.url,preserve_existing:true,notifications:a.notifications,...(a.group && !a.tool ? {skip_tool:true} : {tool:a.tool})};
     if(a.config && a.notifications)spec[a.item.provider]=a.config;
     a.error="";
     await runMemberOnboarding(v,spec);
@@ -319,7 +364,13 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
 
     $("onboarding-room").addEventListener("change",()=>loadOnboardingMembers());
 
-    $("onboarding-target-retry").addEventListener("click",()=>loadOnboardingMembers(onboarding.fixed?.membership_id || ""));
+    $("onboarding-target-retry").addEventListener("click",async()=>{
+      const fixed=onboarding.fixed;
+      if(!targetRoom(onboardingRoom()) && fixed){
+        await refresh();
+        if(onboarding.fixed===fixed && !onboarding.pending)await startOnboardingOptions(fixed);
+      }else await loadOnboardingMembers(fixed?.membership_id || "");
+    });
 
     $("onboarding-member").addEventListener("change",renderOnboarding);
 
@@ -336,7 +387,7 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
       onboarding.active=true;onboarding.fixed=op.input;
       setSelectOptions("onboarding-room",[new Option(state.catalog?.rooms.find(r=>r.room_instance===op.input.room_instance)?.name || op.input.room_id || "仅添加平台",op.input.room_instance || "")],op.input.room_instance || "");
       onboarding.members=op.input.only_platform ? [] : [op.input];setSelectOptions("onboarding-member",[new Option(memberName(onboardingRoom(),op.input) || "",op.input.membership_id || "")],op.input.membership_id || "");
-      $("onboarding-only").checked=!!op.input.only_platform;$("onboarding-notifications").checked=op.input.notifications!==false;$("onboarding-tool").checked=op.input.tool!==false;
+      $("onboarding-only").checked=!!op.input.only_platform;$("onboarding-notifications").checked=!op.input.skip_notifications && op.input.notifications!==false;$("onboarding-tool").checked=!op.input.skip_tool && op.input.tool!==false;
       renderOnboarding();
       if(connectionsUI.connectionIsProfile())await profileUI.detectLarkPlatform();else if(connectionsUI.connectionIsRepository())await repositoryUI.detect();else await sourceUI.discover();
     });
@@ -395,6 +446,7 @@ export function createOnboarding({ env, runtime, connectionsUI, profileUI, setti
   return {
     mount,
     onboarding,
+    targetRoom,
     memberPlatformAdditionBusy,
     openMemberPlatformAddition,
     addMemberPlatform,

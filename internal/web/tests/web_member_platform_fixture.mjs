@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 export const target = (id="a") => ({mode:"inbox",agent_id:id,membership_id:`member-${id}`});
 export const key = (id,t) => JSON.stringify([id,t.membership_id]);
 const copy = structuredClone;
-export function fixture({empty=false}={}) {
+export function fixture({empty=false,group=false}={}) {
   const members=["a","b"].map(id=>({agent_id:id,membership_id:`member-${id}`,status:"paused",runner:{profile:"p"}}));
-  const room={room_id:"R",room_instance:"instance-R",name:"Review",status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:"runtime"}};
+  const room={assistant_group:group,room_id:"R",room_instance:"instance-R",name:"Review",status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:"runtime"}};
   const platforms=[{id:"gl",name:"公司 GitLab",provider:"gitlab",supports_notifications:true,url:"https://gitlab.invalid",validation:{status:"valid",user_id:101,username:"alice"}},{id:"gl2",name:"个人 GitLab",provider:"gitlab",supports_notifications:true,url:"https://gitlab.invalid",validation:{status:"valid",user_id:202,username:"bob"}},{id:"lark",name:"公司飞书",provider:"lark",supports_notifications:true,url:"https://open.feishu.cn",validation:{status:"valid",username:"Alice",account:{id:{value:"ou_a"}}}}].map(p=>({...p,version:1}));
   const records=new Map(),operations=new Map();
   const tools={revision:0,bindings:[],disabled:[],catalog:[{name:"gitlab",provider:"gitlab"},{name:"lark",provider:"lark"},{name:"scion",provider:"scion"},{name:"local"}]};
@@ -20,7 +20,10 @@ export function fixture({empty=false}={}) {
     const override=api.hook?.(path,body);if(override!==undefined)return override;
     if(path.startsWith("/v1/tools/bindings?"))return copy(tools);
     if(path==="/v1/tools/bind"){
-      assert.equal(body.revision,tools.revision);
+      const bindingKey=JSON.stringify([body.binding.agent_id,body.binding.membership_id,body.binding.tool,body.binding.platform_id || ""]);
+      tools.target_revisions??={};
+      assert.equal(body.expected_binding_revision,tools.target_revisions[bindingKey] ?? 0);
+      tools.target_revisions[bindingKey]=tools.revision+1;
       const matches=b=>b.agent_id===body.binding.agent_id && b.membership_id===body.binding.membership_id && b.tool===body.binding.tool && b.platform_id===body.binding.platform_id;
       tools.bindings=tools.bindings.filter(b=>!matches(b));tools.disabled=tools.disabled.filter(b=>!matches(b));
       tools[body.enabled ? "bindings" : "disabled"].push(copy(body.binding));tools.revision++;return copy(tools);

@@ -17,6 +17,7 @@ const errors=[],reports=[];
 let api;
 function accountsFixture(direct) {
  const api=fixture({empty:true});api.members.splice(1);
+ api.tools.catalog.push({name:"gmail",provider:"gmail"});
  api.platforms=[api.platforms[0],api.platforms[2],
   {id:"scion",provider:"scion",name:"Scion",version:1,url:"https://scion.invalid",validation:{status:"valid",username:"scion-user"}},
   {id:"gmail",provider:"gmail",name:"Gmail",version:1,url:"https://gmail.googleapis.com",validation:{status:"valid",username:"reader@example.test"}},
@@ -24,7 +25,7 @@ function accountsFixture(direct) {
  api.platformGuidance=[...platformGuidance,{provider:"gmail",label:"Gmail",allowed:true}];
  api.hook=(path,body)=>{
   if(path==="/v1/ui")return {managed:true,installation_id:"picker-browser",service_epoch:api.epoch,time_zone:"Asia/Shanghai",settings_version:1,platform_guidance:api.platformGuidance};
-  if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",time_zone:"Asia/Shanghai",settings_version:1,teams:[],rooms:[{room_id:"R",room_instance:"instance-R",name:"助理",is_direct:direct,status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:api.runtimeEpoch}}]};
+  if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",time_zone:"Asia/Shanghai",settings_version:1,teams:[],rooms:[{room_id:"R",room_instance:"instance-R",name:"助理",assistant_group:!direct,is_direct:direct,status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:api.runtimeEpoch}}]};
   if(path==="/v1/platforms/interactions/list")return {interactions:[]};
   if(path==="/v1/human-read/state")return {version:2,room_id:body.room_id,room_instance:body.room_instance,operator_id:"tester",revision:0,snapshot_seq:0,cleared_through:0,opened_through:0,mention_seen_seqs:[],unseen_mention_seqs:[],unread_count:0,mention_count:0,new_message_seqs:[]};
  };
@@ -82,12 +83,24 @@ try{
    await page.locator("#member-notification-add-search").fill("reader@example.test");
    assert.equal(await page.locator("#member-notification-add-options > div").count(),1);
    assert.equal(await gmail.count(),1);
-   reports.push({viewport,direct,accounts:4,...metrics,fourthAccountReachable:reachable});
+   assert.equal(api.calls.some(c=>c.body && !["/v1/read","/v1/member/list","/v1/member/activity","/v1/member/inbox/status","/v1/human-read/state","/v1/platforms/interactions/list","/v1/member/input-attention"].includes(c.path)),false,"opening/searching the picker must not write business settings");
+   await page.locator("#member-notification-add-search").fill("");
+   const lark=page.locator('#member-notification-add-options [data-provider="lark"]');
+   const enable=lark.getByRole("button",{name:direct ? /添加并启用/ : /启用工具/});
+   await lark.hover();await lark.getByRole("button",{name:/设置/}).click();
+   assert.equal(await page.locator("#member-platform-add-notifications").isChecked(),direct);
+   await page.locator("#member-platform-add-cancel").click();
+   assert.equal(api.records.size,0);assert.equal(api.operations.size,0);
+   await lark.hover();await enable.click();
+   await page.waitForFunction(()=>document.querySelector("#member-notification-platforms [data-platform-id=lark] .member-platform-tool input")?.checked);
+   assert.equal(api.records.size,direct ? 1 : 0);
+   assert.equal(api.calls.filter(c=>c.path==="/v1/tools/bind").length,direct ? 0 : 1);
+   assert.equal(api.operations.size,direct ? 1 : 0);
+   reports.push({viewport,direct,accounts:4,...metrics,fourthAccountReachable:reachable,subscriptions:api.records.size});
    await context.close();
   }
  }
  assert.deepEqual(errors,[]);
- assert.equal(api.calls.some(c=>c.body && !["/v1/read","/v1/member/list","/v1/member/activity","/v1/member/inbox/status","/v1/human-read/state","/v1/platforms/interactions/list","/v1/member/input-attention"].includes(c.path)),false,"opening/searching the picker must not write business settings");
  await writeFile(resolve(output,"report.json"),JSON.stringify({passed:true,backend:"controlled HTTP/SSE",reports},null,2));
  console.log(JSON.stringify({passed:true,reports}));
 }finally{await browser.close();server.closeAllConnections();await new Promise(done=>server.close(done));}

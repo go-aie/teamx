@@ -572,3 +572,89 @@ for(const [code,message] of [["cli_unavailable",/管理员检查服务程序/],[
  assert.match(ui.el("member-platform-add-result").textContent,/通知：已保存.*工具：未完成/);
  assert.match(ui.el("member-platform-add-result").textContent,message);
 });
+
+for(const id of ["gl","lark"])test(`assistant room enables ${id} without a subscription, including after reopening`,async()=>{
+ const api=fixture({empty:true,group:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-b");
+ await ui.el("member-notification-add-toggle").emit("click");
+ const stale=choice(ui,id,"add");
+ assert.equal(stale.textContent,"启用工具");
+ await openMemberInbox(ui,"member-a");
+ assert.equal(ui.el("member-notification-add-picker").hidden,true);
+ await stale.emit("click");
+ assert.equal(calls(api,"/v1/tools/bind").length,0);
+ await choose(ui,id);
+ assert.equal(ui.el("member-platform-add-notifications").checked,false);
+ assert.equal(ui.el("member-platform-add-tool").checked,true);
+ assert.equal(ui.el("member-platform-add-submit").textContent,"启用工具");
+ await ui.el("member-platform-add-cancel").emit("click");
+ assert.equal(api.operations.size,0);
+ if(id==="gl")await choice(ui,id,"add").emit("click");
+ else {await choose(ui,id);await ui.el("member-platform-add-submit").emit("click");}
+ assert.equal(ui.el("notification-detail").open,false);
+ assert.equal(toolToggle(ui,id).checked,true);
+ assert.equal(row(ui,id).children[1].children[1].checked,false);
+ assert.match(row(ui,id).children[2].textContent,/已启用.*通知未变/);
+ for(const enabled of [false,true]){
+  const toggle=toolToggle(ui,id);toggle.checked=enabled;await toggle.emit("change");
+  assert.equal(toolToggle(ui,id).checked,enabled);
+ }
+ const requests=calls(api,"/v1/tools/bind").map(c=>c.body);
+ assert.deepEqual(requests.map(r=>r.expected_binding_revision),[0,1,2]);
+ assert.ok(requests.every(r=>r.room_instance==="instance-R" && r.binding.membership_id==="member-a" && r.binding.platform_id===id));
+ assert.equal(api.records.size,0);assert.equal(api.operations.size,0);
+ assert.equal(api.calls.some(c=>c.path.endsWith("notifications/configure")),false);
+});
+
+test("assistant room tool failures read back the same member without retrying a lost receipt",async()=>{
+ const api=fixture({empty:true,group:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");
+ api.hook=(path,body)=>{
+  if(path!=="/v1/tools/bind")return;
+  if(calls(api,path).length===1)throw Object.assign(Error(),{code:"user_authorization_required"});
+  api.tools.bindings.push(body.binding);throw Error("lost");
+ };
+ await choice(ui,"lark","add").emit("click");
+ assert.match(ui.el("member-notification-list-error").textContent,/补全.*授权/);
+ await choice(ui,"lark","add").emit("click");
+ assert.equal(calls(api,"/v1/tools/bind").length,2);
+ assert.equal(toolToggle(ui,"lark").checked,true);
+ assert.match(row(ui,"lark").children[2].textContent,/未确认.*当前已启用.*通知未变/);
+ assert.equal(api.records.size,0);assert.equal(api.operations.size,0);
+});
+
+test("assistant room only offers supported actions and requires explicit notification choices",async()=>{
+ const api=fixture({empty:true,group:true});
+ api.tools.catalog=api.tools.catalog.filter(d=>d.provider!=="lark");
+ api.tools.catalog.push({name:"hidden",provider:"unselected"});
+ api.platforms.push({id:"none",provider:"unselected",name:"Unknown",supports_notifications:false,validation:{status:"valid"}},
+  {id:"tools",provider:"scion",name:"Scion",version:2,supports_notifications:false,validation:{status:"valid"}});
+ const ui=await launch(api);await openMemberInbox(ui,"member-a");
+ assert.equal(ui.el("member-notification-add-options").children.some(c=>c.dataset.platformId==="none"),false);
+ assert.equal(choice(ui,"tools","add").textContent,"启用工具");
+ assert.equal(choice(ui,"lark","add"),undefined);
+ assert.equal(choice(ui,"lark").textContent,"设置通知");
+ await choose(ui,"lark");
+ assert.equal(ui.el("member-platform-add-tool").disabled,true);
+ assert.equal(ui.el("member-platform-add-notifications").checked,false);
+ assert.equal(ui.el("member-platform-add-submit").disabled,true);
+ const toggle=ui.el("member-platform-add-notifications");
+ toggle.checked=true;await toggle.emit("change");
+ await ui.el("member-platform-add-submit").emit("click");
+ const spec=calls(api,"/v1/platforms/onboarding/prepare")[0].body;
+ assert.equal(spec.notifications,true);assert.equal(spec.skip_tool,true);assert.equal(spec.tool,undefined);
+ assert.equal(api.records.get(key("lark",target())).config.enabled,true);
+ assert.equal(api.tools.disabled.length,0);assert.equal(api.tools.bindings.length,0);
+});
+
+test("explicit combined setup reports an already disabled tool as preserved",async()=>{
+ const api=fixture({empty:true,group:true}),ui=await launch(api);
+ await openMemberInbox(ui,"member-a");await choose(ui,"gl");
+ const toggle=ui.el("member-platform-add-notifications");
+ toggle.checked=true;await toggle.emit("change");
+ api.tools.disabled.push({agent_id:"a",membership_id:"member-a",platform_id:"gl",tool:"gitlab"});
+ await ui.el("member-platform-add-submit").emit("click");
+ assert.equal(toolToggle(ui,"gl").checked,false);
+ assert.equal(api.records.get(key("gl",target())).config.enabled,true);
+ assert.match(ui.el("member-platform-add-result").textContent,/通知：已保存.*保留原设置（未启用）/);
+});

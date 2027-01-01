@@ -159,6 +159,10 @@ func TestLarkToolConfigurationExplicitActionsAndPreservedIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := configurationBindings(t, h)
+	change.ExpectedBindingRevision = new(uint64(1))
+	if w := managerHTTP(h.m, "/v1/tools/bind", change); w.Code != 409 || !sameJSON(before, configurationBindings(t, h)) {
+		t.Fatal("implicit restore must not grant default actions to a historical binding", w.Code, w.Body.String())
+	}
 	req := larkMemberToolRequest(t, h, 1)
 	req.Input.Actions = []string{"message.reply"}
 	op, err := h.m.configurePlatformMember(t.Context(), "tool", req)

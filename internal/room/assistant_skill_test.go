@@ -44,6 +44,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
+	want = append([]byte(roomIndexEntry{}.platformSetupGuidance()), want...)
 	if err := runPlatformConnectWithClient(context.Background(), []string{"skill"}, &out, &out, env, client); err != nil || !bytes.Equal(out.Bytes(), want) {
 		t.Fatal("embedded Skill unavailable to unbound assistant", err)
 	}
@@ -54,6 +55,7 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			want = append([]byte(roomIndexEntry{}.platformSetupGuidance()), want...)
 			out.Reset()
 			if err := runPlatformConnectWithClient(t.Context(), []string{"skill", "--topic", topic}, &out, &out, env, client); err != nil || !bytes.Equal(out.Bytes(), want) {
 				t.Fatal("topic unavailable through member CLI before binding", err, out.String())
@@ -116,11 +118,33 @@ func TestDefaultAssistantSkillWithoutPlatformBinding(t *testing.T) {
 	if err := runPlatformConnectWithClient(context.Background(), []string{"skill"}, &out, &out, cliToolEnv(endpoint, otherService, otherMember), client); err != nil || !bytes.Equal(out.Bytes(), want) {
 		t.Fatal("Skill incorrectly limited to default instance", err)
 	}
+	if !strings.Contains(out.String(), "both notifications and tools") {
+		t.Fatal("direct setup lost its defaults")
+	}
 	// Skill access confers no authority to reuse another conversation's source.
 	foreign := req
 	foreign.ServiceInfo = otherService.info
 	foreign.Caller = agentCaller(otherMember.AgentID, otherMember.MembershipID)
 	if w := managerHTTP(m, "/v1/platforms/connect/start", foreign); w.Code != 403 {
 		t.Fatal("other DM inherited human authority", w.Code, w.Body.String())
+	}
+}
+
+func TestAssistantRoomPlatformSetupScope(t *testing.T) {
+	m, group, svc, _, _ := groupFixture(t, nil)
+	_, snap := readManagedRoom(t, m, group)
+	bob := snap.Members[0]
+	caller := agentCaller(bob.AgentID, bob.MembershipID)
+	for _, tc := range []struct{ provider, topic string }{
+		{}, {"", "tools"}, {"lark", "configuration"}, {"gitlab", ""}, {"scion", "configuration"},
+	} {
+		w := managerHTTP(m, "/v1/platforms/skill", platformConnectRequest{ServiceInfo: svc.info, Caller: caller, Provider: tc.provider, Topic: tc.topic})
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "tools only for the named member") || strings.Contains(w.Body.String(), "enable both notifications and tools") {
+			t.Fatalf("%v: wrong setup scope: %d %.250s", tc, w.Code, w.Body.String())
+		}
+	}
+	w := managerHTTP(m, "/v1/skills/usage", usageSkillRequest{ServiceInfo: svc.info, Caller: caller})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Leave notifications unchanged") {
+		t.Fatal("usage omitted Room setup scope", w.Code)
 	}
 }

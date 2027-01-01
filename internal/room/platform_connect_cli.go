@@ -126,7 +126,7 @@ func runPlatformConnectClient(ctx context.Context, args []string, stdout, stderr
 			if f.Lookup("account-username") == nil {
 				f.StringVar(&input.AccountUsername, "account-username", "", "expected account username; mismatch is rejected")
 			}
-			f.Func("notifications", "enable member notifications (true or false); omit to use available defaults", func(v string) error {
+			f.Func("notifications", "native connection notifications (true or false); follow the current member scope in platforms skill", func(v string) error {
 				b, e := strconv.ParseBool(v)
 				if e == nil {
 					input.Notifications = &b

@@ -182,23 +182,40 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     if (enabled && v.member.remote && v.member.runner.member_sends && d.member_send) {
       binding.action_authorization={version:1,revision:1,grants:[{operation:"message.send",target_kind:"object",object_type:"chat"}]};
     }
+    const group=onboardingUI.targetRoom(v.identity)?.assistant_group;
     if(v.cliConflict?.tool===key)v.cliConflict=null;
     ws.memberToolBusy=true;v.cliPending={tool:key,enabled};v.cliResult=null;v.cliRead=(v.cliRead || 0)+1;renderMemberTools(v);
-    let message="";
+    let message="",failed=false;
     try {
       const next=await request("/v1/tools/bind",{...v.identity,...(v.member.remote && enabled ? {read_device:v.member.runner.device} : {}),expected_binding_revision:v.cli.target_revisions?.[bindingKey] ?? 0,binding,enabled,platform_version:enabled && typeof item!=="string" ? item.version : 0},undefined,enabled && profileUI.supports?.(d) ? 70000 : 10000);
       if(toolsCurrent(v))v.cli={...v.cli,...next};
       message=`${typeof item==="string" ? item : item.name} 工具${enabled ? "已启用" : "已停用"}。`;
       if(enabled && next.capabilities?.capabilities?.some(c=>c.configured && c.state!=="ready"))message+=" 部分动作暂不可用，请核对平台权限或本人投递核验状态。";
     } catch(error) {
-      if(error.code==="conflict" && !v.member.remote)v.cliConflict={tool:key,enabled};
+      failed=true;
+      if(error.code==="conflict" && !v.member.remote && !group)v.cliConflict={tool:key,enabled};
       message=error.code==="conflict" ? "该成员的工具设置已变化，本次未保存。请核对当前设置后重试。" : error.code==="user_authorization_required" ? "尚未保存，请先补全当前平台连接的用户授权。" : ["conflict","identity","request","capacity"].includes(error.code) ? "保存失败，请核对当前成员、平台与权限后重试。" : "保存结果未确认，请核对读回状态；不会自动重发。";
     } finally {
       ws.memberToolBusy=false;v.cliPending=null;
       // A read resolves unknown local writes; no bind request is replayed.
-      if(toolsCurrent(v)){await connectionsUI.refreshPlatformState();if(!v.cliConnected)message+=" 当前状态暂不可读，请刷新。";v.cliResult={tool:key,message,error:!v.cliConnected || /失败|未确认|尚未保存|未保存/.test(message)};renderMemberTools(v);}
+      if(toolsCurrent(v)){
+        await connectionsUI.refreshPlatformState();
+        if(!toolsCurrent(v))return;
+        if(!v.cliConnected)message+=" 当前状态暂不可读，请刷新。";
+        else if(!failed && !!toolBinding(v,item)!==enabled){
+          failed=true;
+          message=`${typeof item==="string" ? item : item.name} 工具当前${enabled ? "未启用" : "仍开启"}，请核对最新设置。`;
+        }
+        if(group && typeof item!=="string"){
+          if(failed && v.cliConnected)message+=toolBinding(v,item) ? " 工具当前已启用。" : " 工具当前未启用。";
+          message+=" 通知未变。";
+        }
+        v.cliResult={tool:key,message,error:!v.cliConnected || failed};
+        renderMemberTools(v);
+      }
       else if(memberToolsView?.cli && toolsCurrent(memberToolsView))await connectionsUI.refreshPlatformState();
     }
+    return toolsCurrent(v) && v.cliConnected && !!toolBinding(v,item)===enabled;
   }
 
   function renderMemberTools(v) {
@@ -365,7 +382,8 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       input.hidden=!hasNotifications;if(!notificationsUI.notificationConfigured(item,view) && onboardingUI.onboarding.busy)input.disabled=true;label.hidden=!hasNotifications;
       row.children[2].textContent=[notificationsUI.notificationConfigured(item,view) ? notificationsUI.notificationIssue(ws,item,view) : "",toolIssue(v,item)].filter(Boolean).join(" ");row.children[2].hidden=!row.children[2].textContent;row.children[2].dataset.kind=v?.cliResult?.tool===item.id && !v.cliResult.error ? "success" : "error";
       const info=row.children[0],issue=row.children[2],controls=document.createElement("div");controls.className="member-platform-controls";
-      controls.append(label,input,toolSwitch(v,item));
+      controls.append(label,input);
+      if(v?.cli?.catalog?.some(d=>d.provider===item.provider))controls.append(toolSwitch(v,item));
       const accountActions=document.createElement("div");accountActions.className="member-platform-account-actions";
       const selection=v?.cli?.selections?.find(s=>s.agent_id===target.agent_id && s.membership_id===target.membership_id && s.platform_id===item.id), gaps=selection?.availability?.capabilities?.filter(c=>c.configured!==false && c.state!=="ready") || [];
       const recovery = accountRecovery(item,view,selection,gaps.filter(c=>c.name!=="image.upload"),v?.cliResult);
@@ -407,7 +425,9 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     layoutMemberPlatforms();
     $("member-notification-source-count").textContent=String(configured.length);
     $("member-notification-empty").hidden=!!configured.length || !loaded && reading.pending || reading.failed || !$("member-notification-add-picker").hidden;
-    $("member-notification-empty").textContent=assistantRoom()
+    const room=onboardingUI.targetRoom(v?.identity);
+    $("notification-add-platform").hidden=!state.platformGuidance?.some(p=>p.allowed) || !!v?.member?.runner?.device;
+    $("member-notification-empty").textContent=room?.assistant_group
       ? "私信中的平台授权不会带入房间。点击「＋」为这位助理添加平台。"
       : "添加平台，接收通知或使用工具。";
     const issues=configured.filter(item=>{
@@ -420,19 +440,28 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
     }));
     $("member-notification-list-error").classList.toggle("form-error",!!reading.failed);
     $("member-notification-list-error").classList.toggle("quiet",!reading.failed);
-    notice("member-notification-list-error",reading.failed ? "部分设置暂不可读，请刷新。" : reading.slow ? "正在读取平台设置…" : "");$("member-notification-list-reload").hidden=!reading.failed;
+    const addError=v?.cliResult?.error && !configured.some(p=>p.id===v.cliResult.tool) ? v.cliResult.message : "";
+    notice("member-notification-list-error",addError || (reading.failed ? "部分设置暂不可读，请刷新。" : reading.slow ? "正在读取平台设置…" : ""));$("member-notification-list-reload").hidden=!reading.failed;
     $("member-notification-list-reload").disabled=reading.pending;
     const q=$("member-notification-add-search").value.trim().toLowerCase();
-    $("member-notification-add-options").replaceChildren(...items.filter(item=>!configured.includes(item) && [item.name,item.validation?.username,item.url].join(" ").toLowerCase().includes(q)).map(item=>{
+    $("member-platform-add-hint").textContent=room?.assistant_group ? "启用工具不会改变通知。需要接收通知时，请单独设置。" : room?.assistant_group===false ? "默认开启可用的通知和工具。" : "请刷新会话后再添加平台。";
+    const additions=items.filter(item=>!configured.includes(item) && [item.name,item.validation?.username,item.url].join(" ").toLowerCase().includes(q))
+      .map(item=>onboardingUI.memberPlatformAddition(v,item)).filter(Boolean);
+    $("member-notification-add-options").replaceChildren(...additions.map(addition=>{
+      const {item,group,tool}=addition;
       const row=document.createElement("div"),info=document.createElement("div"),title=document.createElement("strong"),account=document.createElement("small"),actions=document.createElement("div");
       row.className="notification-add-option member-platform-add-option";row.dataset.platformId=item.id;row.dataset.provider=item.provider;
       info.className="member-platform-add-info";title.textContent=item.name;account.textContent=item.validation?.username ? `@${item.validation.username}` : "账号待核验";info.append(title,account);
       actions.className="member-platform-add-buttons";
-      for(const [action,label] of [["settings","设置"],["add","添加并启用"]]){
-        const button=document.createElement("button");button.type="button";button.className=action==="add" ? "primary" : "text-button";button.textContent=label;button.dataset.action=action;
+      const choices=tool ? [["settings","设置"],["add",group ? "启用工具" : "添加并启用"]] : [["settings","设置通知"]];
+      for(const [action,label] of choices){
+        const button=document.createElement("button");button.type="button";button.className=action==="add" || !tool ? "primary" : "text-button";button.textContent=label;button.dataset.action=action;
         button.setAttribute("aria-label",`${label} ${item.name}${item.validation?.username ? ` @${item.validation.username}` : ""}`);
         button.disabled=onboardingUI.memberPlatformAdditionBusy(v,item);
-        button.addEventListener("click",()=>action==="settings" ? onboardingUI.openMemberPlatformAddition(button,item) : onboardingUI.addMemberPlatform(v,onboardingUI.memberPlatformAddition(v,item)));
+        button.addEventListener("click",()=>{
+          if(!toolsCurrent(v))return;
+          return action==="settings" ? onboardingUI.openMemberPlatformAddition(button,item) : onboardingUI.addMemberPlatform(v,addition);
+        });
         actions.append(button);
       }
       row.append(info,actions);return row;
@@ -524,6 +553,10 @@ export function createMembers({onMemberChange,repositoryUI = {},sourceUI = {}, e
       activityReturn = { view: captureReturnView(env, runtime, { opener, restoreScroll }), panel: layoutUI.captureMemberPanel(), fromConversation, automatic, returnTo,
         previous: previous ? { member: previous, page:activityPage, tab: agentTab, back: activityReturn, inbox: inboxUI.captureReadingView() } : null };
       activityPage = ++nextActivityPage;
+    }
+    if(activityMember?.membership_id!==current.membership_id){
+      $("member-notification-add-search").value="";
+      if(!$("member-notification-add-picker").hidden)notificationsUI.setNotificationPicker(false);
     }
     activityFocus = { element: opener, membership: current.membership_id };
     $("notification-detail").close();

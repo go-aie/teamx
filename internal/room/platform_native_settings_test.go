@@ -78,3 +78,31 @@ func TestNativeSettingsRejectsInvalidTargetBeforePosting(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantRoomNativeSetupKeepsNotificationsOffByDefault(t *testing.T) {
+	m, group, svc, _, _ := groupFixture(t, nil)
+	m.config.endpoint = "http://127.0.0.1:8088"
+	_, snap := readManagedRoom(t, m, group)
+	member := snap.Members[0]
+	id, _ := newOpaqueID()
+	req := platformConnectInteractionRequest{ServiceInfo: svc.info, Caller: humanCaller, OperationID: id, AgentID: member.AgentID, MembershipID: member.MembershipID, Input: &platformConnectInput{Provider: "gmail", Name: "Gmail"}}
+	for range 2 {
+		w := managerHTTP(m, "/v1/platforms/interactions/native-start", req)
+		if w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	m.mu.Lock()
+	op, err := m.readPlatformConnectLocked(id)
+	m.mu.Unlock()
+	if err != nil || op.Input.Notifications == nil || *op.Input.Notifications || !strings.Contains(op.Source.Text, "不开启通知") {
+		t.Fatal("unexpected native setup scope", op.Input, op.Source.Text, err)
+	}
+	// A conversation retry uses the same source and cannot widen that request.
+	retry := platformConnectRequest{ServiceInfo: svc.info, Caller: agentCaller(member.AgentID, member.MembershipID), OperationID: id, SourceSeq: op.Source.Seq, Input: req.Input}
+	connectHTTP(t, m, "start", retry)
+	retry.Input.Notifications = new(true)
+	if w := managerHTTP(m, "/v1/platforms/connect/start", retry); w.Code != http.StatusConflict {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

@@ -354,6 +354,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
    await page.locator('#agent-tab-platforms').click();
    await page.locator('#member-notification-empty').waitFor();
    assert.match(await page.locator('#member-notification-empty').innerText(),/私信中的平台授权不会带入房间/);
+   await page.locator('#member-notification-add-toggle').click();
+   assert.match(await page.locator('#member-platform-add-hint').innerText(),/启用工具不会改变通知/);
    await page.locator('#agent-tab-profile').click();
    assert.deepEqual(await avatar('#activity-avatar'),chosen);
    await page.getByRole('button',{name:'给 另一位助理 发私信'}).click();

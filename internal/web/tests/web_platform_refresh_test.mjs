@@ -9,8 +9,10 @@ const notification = (ui, id) => row(ui, id).children[1].children[1];
 const reads = (api, path) => api.calls.filter(c => c.path.startsWith(`${path}?`)).length;
 
 test("opening Add reconciles newly saved accounts through the shared platform reader", async () => {
- const api=fixture({empty:true}),ui=await launch(api);
- await openMemberInbox(ui,"member-a");
+ const api=fixture({empty:true});
+ api.platformGuidance=[{provider:"controlled",label:"Controlled",allowed:true}];
+ api.tools.catalog.push({name:"reader",provider:"controlled"});
+ const ui=await launch(api);await openMemberInbox(ui,"member-a");
  api.platforms.push({id:"new-account",provider:"controlled",name:"New account",version:1,url:"https://accounts.invalid",validation:{status:"valid"}});
  ui.el("member-notification-add-search").value="new";
  const before=reads(api,"/v1/platforms");

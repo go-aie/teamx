@@ -1,6 +1,9 @@
 ## Member tools
 
-Use this workflow for the current member's selected platform tool settings.
+“查一下这个项目” uses `tools list` and an existing binding. Explain missing
+access without configuring it. For “给 Bob 接入平台”, only Bob acts under the
+setup scope above. Use the original human sequence. Report the actual tool
+result and whether notifications changed.
 Tool bindings are independent of notifications, Workspace and business-write
 authority. This is configuration guidance; actual platform work uses the exact
 bound entry's `tools skill ENTRY` and declared commands.

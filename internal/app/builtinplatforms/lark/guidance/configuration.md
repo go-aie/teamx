@@ -3,7 +3,7 @@
 Reuse a verified connection with its ID/version/name, or start one:
 
 ```sh
-teamx platforms connect start --provider lark --name NAME --operation-id ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会继续配置通知和工具。" --notify inbox
+teamx platforms connect start --provider lark --name NAME --operation-id ID --source-seq SEQ --message "请在下方卡片完成账号连接，完成后我会按你的要求继续设置。" --notify inbox
 ```
 
 For reuse, add `--platform-id ID --platform-version V`. Follow the original
@@ -46,6 +46,10 @@ grants stay unchanged and their stale self proof needs their own explicit repair
 Completed partial configurations require new human repair intent.
 
 ## Feishu notification changes
+
+For “让 Bob 在这里监听产品群”, only Bob sets up reception in this Room's
+Inbox. Resolve the account and group first, using a picker only for a necessary
+choice. Do not add private chats or enable tools implicitly.
 
 For a source/range/filter request, recover original member steps and read member
 get. Use exact account/platform versions and the observed notification version;

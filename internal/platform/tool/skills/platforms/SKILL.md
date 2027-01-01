@@ -15,27 +15,27 @@ for unsupported operations.
 
 ## Choose the operation
 
-A plain request to connect, enable or use a platform means make it usable for this
-member: reuse/connect the account and enable both notifications and tools,
-including previously disabled switches. Explain the scope briefly and proceed
-without another enable question. Explicit limits such as “只连接账号”, “不要通知”
-or “仅工具” take precedence. Opening or refreshing a conversation/settings page
-is not a setup request. A requested selection card alone changes no settings.
+A request to look something up uses existing tools. If access is missing, name
+the missing permission and the shortest setup route. Never infer setup from a
+query, page visit or selection card. In a shared Room act only for yourself.
+Clarify an ambiguous member before any change.
 
-For combined onboarding:
+For explicit setup, follow this member's scope above. Explicit limits such as
+“只连接账号”, “不要通知” or “仅工具” take precedence. Skip unrequested steps.
 
 1. Reuse an unambiguous verified account; use the platform's connection/account
    flow only for missing access or a real choice. For new accounts,
    `platforms list` reports `providers[].account_setup`. Follow the provider
    configuration guide for `connect` (`platforms connect start`). Only
    `connected=true` indicates a usable account. A failed list is inconclusive.
-2. Enable notifications through the total switch, preserving saved ranges,
-   filters and start. First reception follows the selected provider's defaults
-   and prerequisites in its provider configuration guide. Explicit source requests use source/tool customization
-   with observed versions.
-3. Read `member get` for the tool binding. When `binding_revision=0` and tools
+2. When notifications are in scope, use the total switch for an entire
+   subscription, preserving saved ranges, filters and start. First reception
+   follows provider prerequisites. For a specific group or project use
+   source/tool customization with observed versions. Resolve ambiguous targets
+   first. Stop only the requested subscription in this conversation.
+3. For tools, use the short switch for a known saved binding. If unsure, read `member get`. When `binding_revision=0` and tools
    have never been enabled, use complete tool setup with `--binding-revision 0`.
-   Otherwise use the short tool switch, preserving saved grants.
+   Restore only saved grants. A replaced account or missing grants require separate authorization.
 4. Complete only the requested steps, then acknowledge any connection/selection
    result. Publish one concise outcome through `send`, naming your member,
    account and actual notification/tool outcomes, including partial success.

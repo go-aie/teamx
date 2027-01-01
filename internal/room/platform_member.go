@@ -131,7 +131,6 @@ func (m *roomManager) platformMemberViewLocked(ctx context.Context, req platform
 
 type platformMemberContextKey struct{}
 type platformMemberAdmission struct {
-	ToolBinding     *tool.Binding // server-observed intent for a short tool switch
 	AccountSnapshot registry.Account
 	SubscriptionID  string
 	Request         platformMemberRequest
@@ -304,7 +303,7 @@ func (m *roomManager) configurePlatformMember(ctx context.Context, kind string, 
 		m.mu.Unlock()
 		return op, versionConflict("expected_binding_revision", *req.Input.ExpectedBindingRevision, v.BindingRevision, "Read the exact binding and reconcile; no configuration was saved.")
 	}
-	admission := platformMemberAdmission{ToolBinding: savedBinding, Request: req, Account: v.Account, AccountSnapshot: v.account, SubscriptionID: v.SubscriptionID, Kind: kind, BindingRevision: v.BindingRevision}
+	admission := platformMemberAdmission{Request: req, Account: v.Account, AccountSnapshot: v.account, SubscriptionID: v.SubscriptionID, Kind: kind, BindingRevision: v.BindingRevision}
 	ctx = context.WithValue(ctx, platformMemberContextKey{}, admission)
 	if err = m.checkPlatformMemberContextLocked(ctx); err != nil {
 		m.mu.Unlock()
@@ -537,7 +536,7 @@ func (m *roomManager) applyPlatformMemberToolLocked(ctx context.Context, op plat
 	if !enabled {
 		version = 0
 	}
-	next, waits, err := m.changeToolBindingLocked(ctx, toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: op.RoomIdentity, Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: version, Binding: tool.Binding{AgentID: op.AgentID, MembershipID: op.MembershipID, PlatformID: op.Input.PlatformID, Tool: toolType}, Enabled: enabled, disabledIntent: admission.ToolBinding})
+	next, waits, err := m.changeToolBindingLocked(ctx, toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: op.RoomIdentity, Caller: Caller{Kind: "human", ID: op.Source.Author.ID}, ExpectedBindingRevision: &admission.BindingRevision, PlatformVersion: version, Binding: tool.Binding{AgentID: op.AgentID, MembershipID: op.MembershipID, PlatformID: op.Input.PlatformID, Tool: toolType}, Enabled: enabled})
 	if err == nil {
 		err = m.waitOnboardingToolLocked(ctx, waits)
 	}

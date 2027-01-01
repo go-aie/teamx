@@ -29,7 +29,7 @@ func (m *roomManager) publishRoomsCatalogLocked() {
 		view.assistant = &record
 	}
 	for _, entry := range m.index.Rooms {
-		summary := roomRuntimeSummary{selection: entry.Selection, roomSummary: entry.roomSummary, Avatar: entry.Selection.Avatar,
+		summary := roomRuntimeSummary{AssistantGroup: entry.assistantGroup(), selection: entry.Selection, roomSummary: entry.roomSummary, Avatar: entry.Selection.Avatar,
 			MemberMaterials: entry.Selection.MemberMaterials && m.memberMaterialsAvailable(), RemoteCodex: entry.Selection.hasRemoteMember(), RuntimeStatus: "closed", Busy: m.roomBusyLocked(entry.RoomIdentity)}
 		if entry.Status == "ready" && entry.GroupChange == nil && entry.assistantGroup() {
 			summary.RosterVersion = entry.RosterRevision + 1

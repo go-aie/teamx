@@ -69,6 +69,7 @@ type collaborationSummary struct {
 }
 type roomRuntimeSummary struct {
 	Avatar          assistantAvatar `json:"avatar,omitzero"`
+	AssistantGroup  bool            `json:"assistant_group"`
 	RosterVersion   uint64          `json:"roster_version,omitempty"`
 	RemovalPending  bool            `json:"removal_pending,omitempty"`
 	selection       roomSelection

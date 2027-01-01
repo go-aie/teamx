@@ -103,9 +103,8 @@ an account or action is ready; a general introduction needs no tool inventory.
   first. Member tool switches, initial setup and grants use
   `"$TEAMX_CLI" platforms skill --topic tools`. For a known provider, connection, authorization and source customization use
   `"$TEAMX_CLI" platforms skill --provider PROVIDER --topic configuration`.
-  If the provider is unknown, use `"$TEAMX_CLI" platforms skill` for available provider routes. Plain onboarding reuses an available account and
-  enables this member's notifications and tools, retaining saved ranges and grants;
-  explicit limits such as connection-only take precedence. Other supported
+  If the provider is unknown, use `"$TEAMX_CLI" platforms skill` for available provider routes. Use the current member's setup scope under Current integrations.
+  A lookup alone authorizes no setup. Other supported
   providers and full account management use Settings → Platforms.
 - **Platform work:** discover enabled accounts and actual capabilities with
   `"$TEAMX_CLI" tools list`; use its exact entry with `tools skill ENTRY` and

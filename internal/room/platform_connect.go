@@ -147,6 +147,13 @@ func (m *roomManager) startPlatformConnectLocked(ctx context.Context, req platfo
 		return op, ErrRequest
 	}
 	prior, err := m.readPlatformConnectLocked(req.OperationID)
+	// Native connection can itself start reception. Freeze the Room default
+	// on new requests, keeping older receipts with an omitted choice intact.
+	if (errors.Is(err, os.ErrNotExist) || err == nil && prior.Input.Notifications != nil) && m.nativeToolsOnlyLocked(req.RoomIdentity, *req.Input) {
+		input := *req.Input
+		input.Notifications = new(false)
+		req.Input = &input
+	}
 	if err == nil {
 		if prior.MemberIdentity != (MemberIdentity{RoomIdentity: req.RoomIdentity, AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID}) || prior.Caller != req.Caller {
 			return op, ErrIdentity
@@ -317,6 +324,18 @@ func (m *roomManager) servePlatformConnect(w http.ResponseWriter, r *http.Reques
 					err = &requestDiagnostic{cause: ErrRequest, Field: "topic", Message: "Unknown platform skill topic.", Hint: "Use --topic configuration, notifications, tools or selection; optionally filter by --provider. Omit --topic for complete guidance."}
 				}
 				writeAPIError(w, err)
+				return
+			}
+			entry, err := m.workspaceRoom(req.RoomIdentity)
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if len(m.platformCatalog.Definitions()) > 0 {
+				data = append([]byte(entry.platformSetupGuidance()), data...)
+			}
+			if len(data) > platforms.GuidanceLimit {
+				writeAPIError(w, invalidField("topic", "guidance exceeds output limit; select a provider and topic"))
 				return
 			}
 			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

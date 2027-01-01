@@ -7,7 +7,7 @@ export function larkSettingsFixture(){
   api.calls.push({path,body:structuredClone(body)});
   if(path==="/v1/platform/lark/chats")return {chats:structuredClone(api.chats.filter(c=>body.chat_id ? c.chat_id===body.chat_id : !body.query || c.name.includes(body.query))),has_more:false,page_token:""};
   if(path==="/v1/ui")return {platform_guidance:api.guidance,installation_id:api.installationID || "",service_epoch:api.epoch,managed:true};
-  if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",rooms:[{room_id:"A",room_instance:"instance-A",name:"A",status:"ready",runtime_status:"ready",service:{room_id:"A",room_instance:"instance-A",service_epoch:"active-A"}}],teams:[]};
+  if(path==="/v1/rooms")return {service_epoch:api.epoch,operator:"tester",rooms:[{assistant_group:false,room_id:"A",room_instance:"instance-A",name:"A",status:"ready",runtime_status:"ready",service:{room_id:"A",room_instance:"instance-A",service_epoch:"active-A"}}],teams:[]};
   if(path.startsWith("/v1/workspace?"))return {workspace:{root:"workspaces"},workspace_version:1,members:[],credential_status:"missing"};
   if(path.startsWith("/v1/platform/notifications?"))return {subscriptions:[structuredClone(api.data)]};
   if(path.startsWith("/v1/platforms?"))return {platforms:api.platforms};

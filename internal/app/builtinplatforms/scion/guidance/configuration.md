@@ -1,7 +1,8 @@
 ## Scion connections, tools and Issue notifications
 
-Plain onboarding enables tools and notifications under the original human seq,
-with independent receipts and partial outcomes. First reception requires a
+For tools alone, skip the repository card and notifications. When notifications
+are also requested, use independent receipts under the original human seq.
+First reception requires a
 human-confirmed repository. If missing, finish authorized tool setup and show a
 repository card. Once that card and its Inbox subscription are confirmed,
 acknowledge the reconciled account result before ending this turn. The repository

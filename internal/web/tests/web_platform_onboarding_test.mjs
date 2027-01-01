@@ -6,8 +6,8 @@ import {launch,settle,openNotification as openSource,openMemberInbox} from "./we
 const openNotification=(ui,provider,id="")=>openSource(ui,provider,id,true);
 function fixture(count=1) {
   const members=Array.from({length:count},(_,i)=>({agent_id:`agent-${i}`,membership_id:`member-${i}`,runner:{kind:"dsh",profile:"p"},status:"idle"}));
-  const room={room_id:"R",room_instance:"instance-R",name:"Review",status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:"runtime"}};
-  const api={calls:[],members,ops:new Map(),platforms:[],epoch:"manager",hook:null,
+  const room={assistant_group:false,room_id:"R",room_instance:"instance-R",name:"Review",status:"ready",service:{room_id:"R",room_instance:"instance-R",service_epoch:"runtime"}};
+  const api={calls:[],room,members,ops:new Map(),platforms:[],epoch:"manager",hook:null,
     prepared:{status:"ready",application_id:"app",client_id:"client-A",scopes:["api","write_repository"],affected:[],redirect_uri:"https://teamx.invalid/v1/platforms/gitlab/callback",applications_url:"https://gitlab.invalid/-/user_settings/applications"},
     auth:{status:"waiting"},async request(path,body) {
       api.calls.push({path,body:structuredClone(body)});
@@ -394,4 +394,29 @@ for (const [code,message] of [["cli_unavailable",/管理员检查服务程序/],
  assert.match(ui.el("onboarding-steps").children[1].children[1].textContent,/已保存/);
  assert.match(ui.el("onboarding-steps").children[2].children[1].textContent,message);
  assert.equal(ui.el("onboarding-apply").hidden,false);
+});
+
+test("connecting from an assistant room omits unselected reception and its draft start",async()=>{
+ const api=fixture(2);api.room.assistant_group=true;
+ const ui=await add(api),toggle=ui.el("onboarding-notifications");
+ assert.equal(toggle.checked,false);assert.match(ui.el("onboarding-summary").textContent,/通知不变/);
+ toggle.checked=true;await toggle.emit("change");
+ ui.el("onboarding-backfill").value="3600";await ui.el("onboarding-backfill").emit("change");
+ toggle.checked=false;await toggle.emit("change");
+ await ui.el("gitlab-login").emit("click");
+ const spec=calls(api,"/v1/platforms/onboarding/prepare")[0].body;
+ assert.equal(spec.membership_id,"member-0");assert.equal(spec.skip_notifications,true);
+ for(const field of ["notifications","backfill","gitlab","lark"])assert.equal(Object.hasOwn(spec,field),false);
+});
+
+test("an incomplete target cannot silently use direct conversation defaults",async()=>{
+ const api=fixture();delete api.room.assistant_group;
+ const ui=await add(api);
+ assert.equal(ui.el("onboarding-target-retry").hidden,false);
+ await ui.el("gitlab-login").emit("click");
+ assert.equal(api.ops.size,0);
+ api.room.assistant_group=true;
+ await ui.el("onboarding-target-retry").emit("click");await settle();
+ assert.equal(ui.el("onboarding-notifications").checked,false);
+ assert.equal(ui.el("onboarding-member").value,"member-0");
 });

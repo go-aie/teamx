@@ -206,6 +206,7 @@ func (m *roomManager) serveTools(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, invalidField("expected_binding_revision", "required exact binding observation; explicit 0 means never configured"))
 			return
 		}
+		req.restoreGrants = *req.ExpectedBindingRevision != 0 && req.Binding.ActionAuthorization == nil
 		if req.ReadDevice != "" {
 			if _, ok := m.workerManagementOrigin(r); !ok || !req.Enabled || req.Caller.ID != requestOperator(r) || !m.workerOwner(req.Caller.ID) || !validMemberActions(req.Binding.ActionAuthorization, true) || len(req.Binding.CapabilityEvidence) != 0 {
 				writeAPIError(w, ErrIdentity)

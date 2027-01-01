@@ -96,18 +96,8 @@ func (m *roomManager) currentPlatformMemberToolBindingLocked(req platformMemberR
 	if err != nil {
 		return nil, err
 	}
-	for _, bindings := range [][]tool.Binding{f.Bindings, f.Disabled} {
-		for _, b := range bindings {
-			if b.AgentID != req.Caller.ID || b.MembershipID != req.Caller.MembershipID || b.PlatformID != v.PlatformID || b.Tool != m.platformToolType(v.Account.Provider) {
-				continue
-			}
-			if b.PlatformGeneration != v.account.Generation || m.hasAccountCapabilities(v.Account.Provider) && b.ActionAuthorization == nil {
-				return nil, conflictReason("binding", "saved tool authorization cannot be restored for this account", "Use member get and the complete tool workflow to reconcile the exact account and grants; never infer default actions.")
-			}
-			return &b, nil
-		}
-	}
-	return nil, invalidField("binding", "no saved tool binding; use the complete tool workflow for initial setup")
+	target := tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, PlatformID: v.PlatformID, Tool: m.platformToolType(v.Account.Provider)}
+	return f.restoreBinding(target, v.account.Generation, m.hasAccountCapabilities(v.Account.Provider))
 }
 
 // Resolve the exact saved ID under the same lock as the view and reservation.

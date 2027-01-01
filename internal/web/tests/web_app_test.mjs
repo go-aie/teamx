@@ -196,7 +196,7 @@ const elementText = element => [element.textContent,...element.children.map(elem
 
 const identity = (room, epoch = `epoch-${room.room_id}`) => ({ room_id: room.room_id, room_instance: room.room_instance, service_epoch: epoch });
 const makeRoom = (name, id = name) => ({ room_id: id, room_instance: `instance-${id}`, name,
-  status: "ready", team_id: "sample", create_id: `create-${id}`, created_at: "2026-11-01T01:00:00Z", updated_at: "2026-11-01T01:00:00Z" });
+  status: "ready", assistant_group:false, team_id: "sample", create_id: `create-${id}`, created_at: "2026-11-01T01:00:00Z", updated_at: "2026-11-01T01:00:00Z" });
 const message = (seq, text) => ({ seq, text, author: { kind: "agent", id: "reviewer" }, created_at: "2026-11-01T01:00:00Z" });
 
 test("busy display reads preserve messages, draft and send availability until contention persists", async () => {

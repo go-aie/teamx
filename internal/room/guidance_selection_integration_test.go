@@ -63,6 +63,9 @@ func TestSelectedGuidanceThroughMemberResourcesAndOfflineHelp(t *testing.T) {
 				t.Fatal(tc.name, topic, err)
 			}
 			expected, err := m.platformCatalog.ReadPlatformSkill(topic, nil)
+			if len(tc.providers) > 0 {
+				expected = append([]byte(roomIndexEntry{}.platformSetupGuidance()), expected...)
+			}
 			if err != nil || !bytes.Equal(out.Bytes(), expected) {
 				t.Fatal("member resource differs from selected catalog", tc.name, topic, err)
 			}

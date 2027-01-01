@@ -242,7 +242,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     connectionFeedback();onboardingUI.renderOnboarding();
   }
 
-  function editPlatform(item = null, { fromSource = false, discover = true } = {}) {
+  function editPlatform(item = null, { fromSource = false, discover = true, fixed = null } = {}) {
     resetForms();
     clearProfileEditor();
     platforms.authorizationNotice=null;
@@ -256,7 +256,7 @@ export function createConnections({ env, settingsUI, runtime, repositoryUI, sour
     sourceUI.clearConfirmation();
     platforms.formVersion++; platforms.discovery = null; platforms.detecting = false; profileUI.clearLarkAuthView(); profileUI.resetLarkSetup(); profileUI.closeLarkControls(); platforms.profileDiscoveryError = null;
     clearPlatformErrors();
-    platforms.selected = item;onboardingUI.onboarding.active=false;onboardingUI.onboarding.fixed=null;sourceUI.resetApplicationSelection();
+    platforms.selected = item;onboardingUI.onboarding.active=false;onboardingUI.onboarding.fixed=fixed;sourceUI.resetApplicationSelection();
     onboardingUI.renderOnboarding();
     sourceUI.resetForm(item);
     $("connection-form").hidden = false; $("platforms-list-view").hidden = true;

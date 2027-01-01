@@ -24,6 +24,8 @@ const platformMemberHelp = `Usage:
   teamx platforms member tool --help
   teamx platforms member status --operation-id ID | --source-seq SEQ
 
+A lookup uses tools list and does not authorize setup. For plain setup, follow
+this member's scope in platforms skill. Tool commands never change notifications.
 Pure switches need no preliminary get/status, versions or client operation ID.
 Tools restore exact saved grants only; initial setup/expanded grants use tool --help.
 First enable follows the selected provider prerequisites and defaults in platforms skill.
@@ -72,6 +74,7 @@ Flags:
   teamx platforms member tool --platform-id ID --platform-version V --operation-id ID --source-seq SEQ --enabled true|false [--binding-revision N] [--action OP ...]
   teamx platforms member tool --platform-id ID --source-seq SEQ --enabled true|false
 
+A tool switch never subscribes this member. Use the original human sequence.
 Initial setup: member get with binding_revision=0 and no saved binding requires
 complete setup (first line). Do not try the short switch to discover this prerequisite.
 Existing saved binding: the short switch (second line) restores its grants only.

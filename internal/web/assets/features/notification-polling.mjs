@@ -1,7 +1,7 @@
 import {createSelectedPollingPresentation} from "../platform-contributions.mjs";
 // Fixed enabled/interval settings contributed by the selected source. Native
 // defaults and strict validation remain with that source, not this coordinator.
-export function createPollingNotifications({env,runtime,workspaceUI,notificationsUI,roomsUI,settingsUI}) {
+export function createPollingNotifications({env,runtime,workspaceUI,notificationsUI,roomsUI,settingsUI,onboardingUI}) {
  const {document,request}=env,{state,$}=runtime;
  let form=null,scope=null;
  const metadata=item=>{ const forms=state.platformGuidance?.find(p=>p.provider===item?.provider && p.allowed)?.notification_settings; return forms?.length===1 ? forms[0] : undefined; };
@@ -16,6 +16,7 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
   const meta=metadata(item),ws=workspaceUI.workspaceView;
   if(!meta || ws?.notificationChannel!=="polling" || !$("notification-detail").open){dispose();return;}
   const key=notificationsUI.notificationScopeKey(target,item.id);
+  const optIn=!view?.subscription_id && onboardingUI.targetRoom(ws.room)?.assistant_group;
   if(scope?.key!==key || scope.ws!==ws || scope.epoch!==state.catalog.service_epoch || scope.platformVersion!==item.version || scope.room!==JSON.stringify(ws.room)){
    dispose();scope={ws,key,readController:new AbortController(),epoch:state.catalog.service_epoch,platformVersion:item.version,room:JSON.stringify(ws.room),item:structuredClone(item),target:structuredClone(target),view,meta};const s=scope;
    form=document.createElement("form");form.id="notification-polling";form.className="notification-polling-form notification-settings";
@@ -24,8 +25,8 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
    enabled.type="checkbox";enabled.id="notification-polling-enabled";enabledLabel.className="workspace-check";enabledLabel.append(enabled);
    interval.className="field-control";interval.type="number";interval.min=meta.min_interval;interval.max=meta.max_interval;interval.id="notification-polling-interval";interval.required=true;intervalLabel.textContent="检查间隔（秒）";intervalLabel.htmlFor=interval.id;
    const intervalRow=document.createElement("div");intervalRow.append(intervalLabel,interval);
-   const cfg=view?.config || meta.config;enabled.checked=!!cfg.enabled;interval.value=String(cfg.interval_seconds);
-   channel.id="notification-polling-channel";channel.className="notification-channel";channel.open=!!cfg.enabled;heading.className="notification-settings-heading";disclosure.className="notification-channel-disclosure";title.id="notification-polling-title";title.className="notification-channel-title";body.className="notification-channel-body";body.setAttribute("aria-labelledby",title.id);attentionSlot.id="notification-polling-attention-slot";
+   const cfg=view?.config || meta.config;enabled.checked=!optIn && !!cfg.enabled;interval.value=String(cfg.interval_seconds);
+   channel.id="notification-polling-channel";channel.className="notification-channel";channel.open=enabled.checked;heading.className="notification-settings-heading";disclosure.className="notification-channel-disclosure";title.id="notification-polling-title";title.className="notification-channel-title";body.className="notification-channel-body";body.setAttribute("aria-labelledby",title.id);attentionSlot.id="notification-polling-attention-slot";
    save.className="primary";save.type="submit";save.id="notification-polling-save";save.textContent="保存设置";sync.className="text-button";sync.type="button";sync.id="notification-polling-sync";sync.textContent="立即同步";sync.disabled=!view?.subscription_id || !view.config.enabled;
    feedback.setAttribute("role","status");feedback.className="quiet";
    status.id="notification-polling-state";status.className="quiet";status.setAttribute("role","status");
@@ -45,10 +46,10 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
    if(s.presentation?.advanced)rows.append(s.presentation.advanced);rows.append(intervalRow);advanced.append(advancedLabel,rows);if(s.presentation?.help)advanced.append(s.presentation.help);
    diagnostics.id="notification-polling-diagnostics";diagnostics.className="gitlab-events-records";diagnosticsLabel.textContent="同步与诊断";diagnostics.append(diagnosticsLabel,sync);if(s.presentation?.diagnostics)diagnostics.append(s.presentation.diagnostics);
    form.append(channel);if(s.presentation?.attention)form.append(s.presentation.attention);form.append(attentionSlot,advanced,actions,diagnostics);$("notification-polling-settings").append(form);s.presentation?.mount?.();
-   form.addEventListener("submit",event=>{event.preventDefault();if(form.reportValidity?.()===false)return;try{void change(s,"configure",{...structuredClone(s.view?.config || s.meta.config),platform_id:item.id,target:structuredClone(target),enabled:enabled.checked,interval_seconds:Number(interval.value),...s.presentation?.config()},feedback);}catch(error){feedback.textContent=error.message || "请核对接收起点。";}});
+   form.addEventListener("submit",event=>{event.preventDefault();if(save.disabled || form.reportValidity?.()===false)return;try{void change(s,"configure",{...structuredClone(s.view?.config || s.meta.config),platform_id:item.id,target:structuredClone(target),enabled:enabled.checked,interval_seconds:Number(interval.value),...s.presentation?.config()},feedback);}catch(error){feedback.textContent=error.message || "请核对接收起点。";}});
    sync.addEventListener("click",()=>void change(s,"sync",null,feedback));
   }
-  if(scope && !scope.dirty){scope.view=view;const cfg=view?.config || meta.config;scope.controls.enabled.checked=!!cfg.enabled;scope.controls.interval.value=String(cfg.interval_seconds);}
+  if(scope && !scope.dirty){scope.view=view;const cfg=view?.config || meta.config;scope.controls.enabled.checked=!optIn && !!cfg.enabled;scope.controls.interval.value=String(cfg.interval_seconds);}
   scope.presentation?.update(view,{dirty:!!scope.dirty});
   scope.controls.status.textContent=[view?.status==="paused" ? "账号需要核验" : "",view?.pending ? `待投递 ${view.pending}` : "",view?.delivery_error_code ? "投递需要处理" : ""].filter(Boolean).join(" · ");
   scope.controls.status.hidden=!scope.controls.status.textContent;
@@ -57,7 +58,7 @@ export function createPollingNotifications({env,runtime,workspaceUI,notification
   const busy=conflict || notificationsUI.notificationWritePending(ws,key) || !ws.notificationsConnected || roomsUI.managementBusy();
   for(const control of form.querySelectorAll("input,button"))control.disabled=busy || control.dataset?.fixed==="true" || control.dataset?.unavailable==="true";
   scope.presentation?.setDisabled?.(busy);
-  scope.controls.save.disabled=busy || !!view?.subscription_id && !scope.dirty;
+  scope.controls.save.disabled=busy || optIn && !scope.controls.enabled.checked || !!view?.subscription_id && !scope.dirty;
   scope.controls.sync.disabled=busy || !view?.subscription_id || !view.config.enabled;
  }
  async function change(s,action,config,feedback){

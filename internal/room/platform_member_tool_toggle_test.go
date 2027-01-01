@@ -389,3 +389,31 @@ func TestPlatformMemberToolToggleMemberAccountAndSourceBoundaries(t *testing.T) 
 		t.Fatal("replacement membership inherited binding")
 	}
 }
+
+func TestMemberWebToolSwitchRestoresSavedActions(t *testing.T) {
+	m, _, req := savedMemberToolFixture(t, "lark")
+	platform := platformTestList(t, m)[0]
+	change := toolBindingChange{ServiceEpoch: m.epoch, RoomIdentity: req.RoomIdentity, Caller: humanCaller, Binding: tool.Binding{AgentID: req.Caller.ID, MembershipID: req.Caller.MembershipID, Tool: "lark", PlatformID: req.Input.PlatformID}}
+	for _, enabled := range []bool{false, true, true} {
+		m.mu.Lock()
+		f, err := m.readToolBindingsLocked(req.RoomIdentity)
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		change.ExpectedBindingRevision = new(f.TargetRevisions[toolBindingKey(change.Binding)])
+		change.Enabled = enabled
+		if enabled {
+			change.PlatformVersion = platform.Version
+		}
+		w := managerHTTP(m, "/v1/tools/bind", change)
+		f = toolBindingsFile{}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &f) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		b := f.savedBinding(change.Binding)
+		if b == nil || (len(f.Bindings) == 1) != enabled || b.PlatformGeneration == "" || b.ActionAuthorization == nil || len(b.ActionAuthorization.Grants) != 1 || b.ActionAuthorization.Grants[0].Operation != "message.reply" || !enabled && len(b.CapabilityEvidence) != 0 {
+			t.Fatal("web switch lost or expanded grants", b)
+		}
+	}
+}

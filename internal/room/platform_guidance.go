@@ -21,6 +21,15 @@ func (m *roomManager) disabledPlatformGuidanceLocked() map[string]string {
 	return disabled
 }
 
+// Scope comes from the admitted member's Room, including after a source DM
+// disappears. A roster revision only describes whether the roster is editable.
+func (e roomIndexEntry) platformSetupGuidance() string {
+	if e.assistantGroup() {
+		return "In this Room, plain platform setup means tools only for the named member. Leave notifications unchanged. Use notification commands or source pickers only for an explicit request. Verify the requested sources and this member's Inbox before starting or stopping reception.\n\n"
+	}
+	return "For this member, plain platform setup includes both notifications and tools where supported, including previously disabled switches. Preserve saved ranges, reception start and grants. Explicit limits take precedence.\n\n"
+}
+
 func (m *roomManager) platformGuidanceLocked() []platforms.GuidanceView {
 	return m.platformCatalog.GuidanceViews(m.disabledPlatformGuidanceLocked())
 }

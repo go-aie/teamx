@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {launch,settle} from "./web_app_harness.mjs";
+import {launch,settle,openMemberInbox} from "./web_app_harness.mjs";
 import {fixture} from "./web_member_platform_fixture.mjs";
 import {createGmailCards} from "../assets/features/interaction-cards/gmail.mjs";
 
@@ -93,7 +93,7 @@ test("Gmail settings use the shared picker, mount the original card and show sav
  assert.equal(ui.el("connection-provider").options.some(o=>o.value==="gmail"),true);
  const form=ui.el("connection-fields").children.find(el=>el.className?.includes("gmail-settings"));
  assert.equal(form.hidden,false);assert.equal(ui.el("connection-url-row").hidden,true);assert.equal(ui.el("connection-url").required,false);
- const start=form.children[1].children[2];assert.equal(start.disabled,false);
+ const start=form.children[1].children[2];assert.equal(start.disabled,false);assert.equal(form.children[1].children[1].children[0].checked,true);
  assert.equal(api.calls.some(c=>c.path.endsWith("/native-start")),false,"opening settings must only read progress");
  failReads=true;await ui.reads.interactions();await start.emit("click");await settle();assert.equal(api.calls.some(c=>c.path.endsWith("/native-start")),false,"a failed observation must not create another operation");
  failReads=false;await start.emit("click");await settle();await start.emit("click");await settle();
@@ -106,4 +106,25 @@ test("Gmail settings use the shared picker, mount the original card and show sav
  const row=ui.el("platforms-list").children.find(el=>el.dataset.platformId==="gmail-account");assert.ok(row);assert.match(row.children[0].children[1].textContent,/person@example.com/);
  await ui.el("connection-back").emit("click");await settle();assert.equal(form.hidden,true);
  await row.emit("click");await settle();assert.equal(form.hidden,false);assert.equal(host.children[0],card);
+});
+
+test("Gmail setup from an assistant Room keeps the chosen member across a lost response",async()=>{
+ const api=fixture({group:true});
+ api.platformGuidance=[{provider:"gmail",label:"Gmail",allowed:true,authorization:true}];
+ api.hook=path=>{
+  if(path.endsWith("/interactions/list"))return {interactions:[]};
+  if(path.endsWith("/native-start"))throw Error("offline");
+ };
+ const ui=await launch(api);await openMemberInbox(ui,"member-b");
+ await ui.el("notification-add-platform").emit("click");await settle();
+ const form=ui.el("connection-fields").children.find(el=>el.className?.includes("gmail-settings"));
+ const [member,only,start]=form.children[1].children;
+ assert.equal(member.children[0].value,"member-b");assert.equal(member.children[0].disabled,true);
+ assert.equal(only.children[0].checked,false);
+ await start.emit("click");await settle();await start.emit("click");await settle();
+ const calls=api.calls.filter(c=>c.path.endsWith("/native-start"));
+ assert.equal(calls.length,2);assert.deepEqual(calls[1].body,calls[0].body);
+ assert.equal(calls[0].body.membership_id,"member-b");
+ assert.equal(calls[0].body.input.only_platform,false);
+ assert.notEqual(calls[0].body.input.notifications,true);
 });

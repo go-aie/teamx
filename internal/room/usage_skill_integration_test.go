@@ -24,7 +24,7 @@ func TestUsageSkillStandaloneCLIWithoutPlatformBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := platformCapabilitySummary(m.platformGuidanceSnapshot())
+	facts := roomIndexEntry{}.platformSetupGuidance() + platformCapabilitySummary(m.platformGuidanceSnapshot())
 	want = append(want, []byte("\n## Current integrations\n\n"+facts)...)
 	var out bytes.Buffer
 	if err := runCLI(context.Background(), []string{"skill", "usage"}, &out, &out, env); err != nil || !bytes.Equal(out.Bytes(), want) {

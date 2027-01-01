@@ -2,7 +2,7 @@ import { transientReadFailure } from "../read-state.mjs";
 import {randomUUID} from "../random-id.mjs";
 import {scionWorkspaceHelp,scionWorkspaceStatus,canRetryScionWorkspace} from "./scion-workspace.mjs";
 // Scion's first delivery exposes only open Issue creation, using the shared editor.
-export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roomsUI,render,scopeKey,sameTarget,beginWrite}) {
+export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roomsUI,onboardingUI,render,scopeKey,sameTarget,beginWrite}) {
   const {state,$,notice}=runtime, {request,document,setTimeout:delay,clearTimeout:clearDelay}=env;
   const active=()=>workspaceUI.workspaceView;
   const configKey=c=>JSON.stringify(c);
@@ -19,7 +19,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     const old=ws.repositoryDrafts?.get(key);
     if(old){ws.repositorySource=old;accept(ws);return;}
     const binding=ws.data?.workspace?.binding;
-    const config=saved?.config || {enabled:true,platform_id:id,target:structuredClone(target),repository:binding?.provider==="scion" && binding.platform_id===id ? binding.project : "",object_types:["issue"],interval_seconds:10,backfill_seconds:0};
+    const config=saved?.config || {enabled:!onboardingUI.targetRoom(ws.room)?.assistant_group,platform_id:id,target:structuredClone(target),repository:binding?.provider==="scion" && binding.platform_id===id ? binding.project : "",object_types:["issue"],interval_seconds:10,backfill_seconds:0};
     ws.repositorySource={key,view:saved || {subscription_id:"",subscription_version:0,config,status:"disabled"},draft:structuredClone(config),dirty:false,error:"",feedback:""};
     (ws.repositoryDrafts ||= new Map()).set(key,ws.repositorySource);
   }
@@ -124,7 +124,7 @@ export function createScionNotifications({env,runtime,workspaceUI,settingsUI,roo
     $("scion-backfill").hidden=locked;
     $("scion-backfill-locked").hidden=!locked;$("scion-backfill-value").textContent=locked ? s.view.baseline ? settingsUI.formatDate(s.view.baseline) : "首次启用时确定" : "";
     $("scion-verify").disabled=busy || !s.draft.repository;$("scion-verify").hidden=locked;
-    $("scion-save").disabled=busy || !valid(s.draft) || (locked && !s.dirty);
+    $("scion-save").disabled=busy || !valid(s.draft) || (locked ? !s.dirty : !s.draft.enabled && onboardingUI.targetRoom(ws.room)?.assistant_group);
     $("scion-reload").disabled=busy;
     $("scion-sync").disabled=busy || !locked || s.dirty || !s.view.config.enabled;
     $("scion-unsaved").textContent=s.dirty ? "有未保存的更改" : "";

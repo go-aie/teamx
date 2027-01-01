@@ -89,7 +89,16 @@ func (m *roomManager) serveUsageSkill(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	text := platformCapabilitySummary(m.platformGuidanceLocked())
+	entry, err := m.workspaceRoom(req.RoomIdentity)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	views := m.platformGuidanceLocked()
+	text := platformCapabilitySummary(views)
+	if len(views) > 0 {
+		text = entry.platformSetupGuidance() + text
+	}
 	data = append(data, []byte("\n## Current integrations\n\n"+text)...)
 	if len(data) > 64<<10 {
 		writeAPIError(w, fmt.Errorf("guidance exceeds output limit"))
