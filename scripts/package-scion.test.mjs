@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import p from 'node:path';
+import { readProfileLock } from './package-profiles.mjs';
 import { assemblePlatformDependencies } from './package-platform.mjs';
 import { downloadDependency } from './package-dependencies.mjs';
 import { hash, run, writeJSON } from './package-lib.mjs';
@@ -31,9 +32,9 @@ test('Scion assembly selects each target, preserves upstream materials and refus
     run('tar', ['-czf', archive, '-C', source, 'scn-release']);
     const entry = { archive: p.basename(archive), sha256: hash(fs.readFileSync(archive)), binary_sha256: hash(data) };
     const contract = 'scn.lock.json';
-    const lock = { profiles: { standard: { required_dependencies: ['scn'] }, core: { required_dependencies: [] } },
-      dependencies: { scn: { contract, license: { sha256: hash(license) } } } };
-    const options = { root, target, profile: 'standard', lock };
+    const lock = readProfileLock();
+    lock.dependencies.scn = { contract, license: { sha256: hash(license) } };
+    const options = { root, target, profile: 'standard', lock, composition: { schema_version: 1, platforms: ['scion'] } };
     const assemble = async (name, entryOverride = {}, licenseOverride = license) => {
       writeJSON(p.join(root, contract), { platforms: { [target.replace('-', '_')]: { ...entry, ...entryOverride } } });
       lock.dependencies.scn.license.sha256 = hash(licenseOverride);

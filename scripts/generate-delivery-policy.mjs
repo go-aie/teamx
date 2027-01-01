@@ -3,17 +3,31 @@ import * as p from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDeliveryPolicy, readProfileLock } from './package-profiles.mjs';
 
-// Runtime consumers embed only the static projection, never build machinery or
-// download locks. Keep ownership and supply rules at their existing sources.
-export function generatedDeliveryPolicy() {
-  return JSON.stringify({ ...readDeliveryPolicy(), profiles: Object.fromEntries(
-    Object.entries(readProfileLock().profiles).map(([name, entry]) => [name, entry.required_dependencies])) }, null, 2) + '\n';
+// The independent Go builder cannot embed files outside build/. Both modules
+// need only the locked dependency names, never versions or download sources.
+const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
+function projections() {
+  const lock = readProfileLock();
+  const policy = readDeliveryPolicy(root, lock);
+  const supply = {
+    profiles: Object.fromEntries(Object.entries(lock.profiles).map(([name, entry]) => [name, entry.required_dependencies])),
+    targets: Object.keys(lock.targets).sort()
+  };
+  return {
+    'build/recipe/supply.json': supply,
+    'internal/delivery/policy.json': { ...policy, ...supply }
+  };
 }
-const file = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '../internal/delivery/policy.json');
+const encode = value => JSON.stringify(value, null, 2) + '\n';
+export function generatedDeliveryPolicy() {
+  return encode(projections()['internal/delivery/policy.json']);
+}
 export function checkGeneratedDeliveryPolicy() {
-  if (fs.readFileSync(file, 'utf8') !== generatedDeliveryPolicy()) throw Error('Delivery policy drift: run node scripts/generate-delivery-policy.mjs');
+  for (const [path, value] of Object.entries(projections()))
+    if (fs.readFileSync(p.join(root, path), 'utf8') !== encode(value))
+      throw Error('Delivery policy drift in ' + path + ': run node scripts/generate-delivery-policy.mjs');
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--check')) checkGeneratedDeliveryPolicy();
-  else fs.writeFileSync(file, generatedDeliveryPolicy());
+  else for (const [path, value] of Object.entries(projections())) fs.writeFileSync(p.join(root, path), encode(value));
 }

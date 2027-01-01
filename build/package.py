@@ -121,7 +121,8 @@ def main():
     assert not list((out / 'forbidden').glob('*.tar.gz'))
 
     # Build outside the packager, then prove it accepts those exact bytes.
-    selection = json.loads((root / 'build/recipe/platform-delivery.json').read_text())['product_defaults']['standard']
+    selection = json.loads(run('standard-selection', ['node', '--input-type=module', '-e',
+        "import {productSelection} from './scripts/package-profiles.mjs'; console.log(JSON.stringify(productSelection('standard')))"]))
     product = out / 'standard.json'
     save(product, {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': 'standard', **selection})
     default = json.loads(run('default-build', [builder, '-recipe', product,

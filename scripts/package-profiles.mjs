@@ -3,52 +3,76 @@ import { fileURLToPath } from 'node:url';
 import { hash, json, must } from './package-lib.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
-export const serviceProfiles = ['standard', 'opencsg'];
-export const profileNames = ['core', 'standard', 'opencsg', 'full'];
-const autoRouting = 'opencsg-auto';
+const platformPrefix = 'github.com/go-aie/teamx/builtin/platforms/';
 const routingPrefix = 'github.com/go-aie/teamx/builtin/modelrouting/';
-const autoEntry = routingPrefix + 'opencsg';
-export const readProfileLock = () => json(p.join(root, 'packaging/dependencies.lock.json'));
+const validName = name => typeof name === 'string' && /^[a-z][a-z0-9-]*$/.test(name);
+const unique = values => Array.isArray(values) && new Set(values).size === values.length;
+const normalized = values => unique(values) && values.every((v, i) => typeof v === 'string' && (!i || v > values[i-1]));
+export const readProfileLock = (sourceRoot = root) => json(p.join(sourceRoot, 'packaging/dependencies.lock.json'));
 export const deliveryPolicyPath = 'build/recipe/platform-delivery.json';
-export function readDeliveryPolicy(sourceRoot = root) {
- return validateDeliveryPolicy(json(p.join(sourceRoot, deliveryPolicyPath)));
-}
-export function validateDeliveryPolicy(policy) {
- must([1,2].includes(policy.schema_version), 'Unknown platform delivery schema');
- const defaults = policy.schema_version === 1 ? Object.keys(policy.platforms).sort() : policy.default_platforms;
- must(Array.isArray(defaults) && new Set(defaults).size === defaults.length &&
-  JSON.stringify(defaults) === JSON.stringify([...defaults].sort()) && defaults.every(name=>Object.hasOwn(policy.platforms,name)), 'Invalid default platforms');
- if (Object.hasOwn(policy, 'product_defaults')) {
-  must(policy.schema_version === 2 && policy.product_defaults && typeof policy.product_defaults === 'object' &&
-   !Array.isArray(policy.product_defaults) && JSON.stringify(Object.keys(policy.product_defaults).sort()) === JSON.stringify([...profileNames].sort()), 'Invalid product defaults');
-  for (const entry of Object.values(policy.product_defaults)) {
-   must(entry && Object.keys(entry).every(key => ['platforms', 'resource_variant', 'model_routing'].includes(key)) &&
-    (!Object.hasOwn(entry, 'model_routing') || ['', autoRouting].includes(entry.model_routing)) &&
-    Array.isArray(entry.platforms) && new Set(entry.platforms).size === entry.platforms.length &&
-    JSON.stringify(entry.platforms) === JSON.stringify([...entry.platforms].sort()) &&
-    entry.platforms.every(name => Object.hasOwn(policy.platforms, name)) &&
-    ['legacy-full/v1', 'selected/v1'].includes(entry.resource_variant), 'Invalid product default selection');
-  }
- }
- return {...policy, default_platforms: defaults};
+export function readDeliveryPolicy(sourceRoot = root, lock = readProfileLock(sourceRoot)) {
+  return validateDeliveryPolicy(json(p.join(sourceRoot, deliveryPolicyPath)), lock);
 }
 
-// Static ownership is shared with the Go helper plan. The dependency lock owns
-// profile supply, versions and sources; composition owns the selected platforms.
-export function deliveryPlan(profile, composition, lock = readProfileLock()) {
-  const policy = readDeliveryPolicy();
-  must([1,2].includes(policy.schema_version), 'Unknown platform delivery schema');
-  const names = Object.keys(policy.platforms).sort();
+export function validateDeliveryPolicy(policy, lock = readProfileLock()) {
+  const version = policy.schema_version;
+  must([1, 2, 3].includes(version), 'Unknown platform delivery schema');
+  const defaults = version === 1 ? Object.keys(policy.platforms).sort() : policy.default_platforms;
+  const validPlatforms = list => normalized(list) && list.every(name => Object.hasOwn(policy.platforms, name));
+  must(validPlatforms(defaults), 'Invalid default platforms');
+  // Older snapshots fixed the routing implementation in code. Only the entry
+  // mapping is shared with them. Selections always come from the snapshot.
+  const routes = version < 3 ? json(p.join(root, deliveryPolicyPath)).model_routing_entries : policy.model_routing_entries;
+  must(routes && typeof routes === 'object' && !Array.isArray(routes) && unique(Object.values(routes)) &&
+    Object.entries(routes).every(([id, path]) => validName(id) && !Object.hasOwn(policy.platforms, id) &&
+      typeof path === 'string' && path.startsWith(routingPrefix) && validName(path.slice(routingPrefix.length))), 'Invalid model routing entries');
+  const products = policy.product_defaults;
+  const legacy = version < 3 && !Object.hasOwn(policy, 'product_defaults');
+  must(legacy || (version !== 1 && products && typeof products === 'object' &&
+    !Array.isArray(products) && Object.keys(products).length > 0), 'Invalid product defaults');
+  const entries = legacy ? Object.keys(lock.profiles).map(name => [name, { platforms: defaults, resource_variant: 'legacy-full/v1' }])
+    : Object.entries(products);
+  const fields = ['platforms', 'resource_variant', 'model_routing'];
+  if (version === 3) fields.push('supply', 'service_targets');
+  const resolved = {};
+  for (const [name, entry] of entries) {
+    must(validName(name) && entry && Object.keys(entry).every(key => fields.includes(key)) &&
+      (!Object.hasOwn(entry, 'model_routing') || entry.model_routing === '' ||
+        typeof entry.model_routing === 'string' && Object.hasOwn(routes, entry.model_routing)) &&
+      validPlatforms(entry.platforms) && ['legacy-full/v1', 'selected/v1'].includes(entry.resource_variant),
+    'Invalid product default selection: ' + name);
+    const supply = version < 3 ? name : entry.supply;
+    const targets = version < 3 ? (['standard', 'opencsg'].includes(name) ? Object.keys(lock.targets) : []) : entry.service_targets;
+    must(validName(supply) && Object.hasOwn(lock.profiles, supply), 'Unknown product supply: ' + name);
+    const deps = lock.profiles[supply].required_dependencies;
+    must(unique(deps) && deps.includes('node') && deps.includes('dsh') &&
+      deps.every(dep => typeof dep === 'string' && Object.hasOwn(lock.dependencies, dep)), 'Invalid product dependencies: ' + name);
+    must(unique(targets) && targets.every(target => typeof target === 'string' && Object.hasOwn(lock.targets, target)),
+      'Invalid product service targets: ' + name);
+    resolved[name] = { ...entry, supply, service_targets: targets };
+  }
+  return { ...policy, default_platforms: defaults, model_routing_entries: routes, product_defaults: resolved };
+}
+
+export function serviceTarget(profile, target, policy = readDeliveryPolicy()) {
+  return validName(profile) && Object.hasOwn(policy.product_defaults, profile) && policy.product_defaults[profile].service_targets.includes(target);
+}
+
+export function serviceArchive(manifest, policy = readDeliveryPolicy()) {
+  return serviceTarget(manifest.profile, manifest.target, policy) &&
+    (manifest.composition != null || manifest.profile === 'standard' && !Object.hasOwn(manifest, 'composition'));
+}
+
+// Supply and selection are independent. Helpers always follow the platforms.
+export function deliveryPlan(profile, composition, lock = readProfileLock(), policy = readDeliveryPolicy(root, lock)) {
   const selected = composition === undefined ? policy.default_platforms : composition.platforms;
   must(composition === undefined || composition.schema_version === 1, 'Unknown composition schema');
-  must(Array.isArray(selected) && new Set(selected).size === selected.length &&
-    selected.every(name => names.includes(name)), 'Invalid delivery platforms');
+  must(unique(selected) && selected.every(name => Object.hasOwn(policy.platforms, name)), 'Invalid delivery platforms');
   const platforms = [...selected].sort();
   const all = Object.values(policy.platforms).map(entry => entry.dependency).filter(Boolean);
   const required = platforms.map(name => policy.platforms[name].dependency).filter(Boolean);
-  const supplied = profileDependencies(profile, lock);
+  const supplied = profileDependencies(profile, lock, policy);
   const bundled = supplied.filter(name => !all.includes(name) || required.includes(name));
-  must(bundled.every(name => lock.dependencies[name]), 'Unknown delivery dependency');
   return {
     schema_version: 1, profile, platforms,
     bundled_dependencies: bundled,
@@ -57,97 +81,97 @@ export function deliveryPlan(profile, composition, lock = readProfileLock()) {
   };
 }
 
-export function profileDependencies(profile, lock = readProfileLock()) {
-  must(profileNames.includes(profile) && lock.profiles?.[profile], `Unknown profile: ${profile}`);
-  return lock.profiles[profile].required_dependencies;
+export function profileDependencies(profile, lock = readProfileLock(), policy = readDeliveryPolicy(root, lock)) {
+  must(validName(profile) && Object.hasOwn(policy.product_defaults, profile), `Unknown profile: ${profile}`);
+  const { supply } = policy.product_defaults[profile];
+  must(Object.hasOwn(lock.profiles, supply), 'Unknown product supply: ' + profile);
+  return lock.profiles[supply].required_dependencies;
 }
 
-export function hasDependency(profile, dependency, lock, composition) {
-  return deliveryPlan(profile, composition, lock).bundled_dependencies.includes(dependency);
+export function hasDependency(profile, dependency, lock, composition, policy) {
+  return deliveryPlan(profile, composition, lock, policy).bundled_dependencies.includes(dependency);
 }
 
-export function checkManifestProfile(manifest, lock = readProfileLock()) {
-  if (Object.hasOwn(manifest, 'composition')) validateComposition(manifest.composition);
-  else must(!manifest.delivery && !manifest.build, 'Build/delivery requires composition');
-  const plan = deliveryPlan(manifest.profile, manifest.composition, lock);
+export function checkManifestProfile(manifest, lock = readProfileLock(), policy = readDeliveryPolicy(root, lock)) {
+  if (Object.hasOwn(manifest, 'composition')) validateComposition(manifest.composition, policy);
+  else {
+    must(!Object.hasOwn(manifest, 'delivery') && !Object.hasOwn(manifest, 'build'), 'Build/delivery requires composition');
+    must(['core', 'standard', 'full'].includes(manifest.profile), 'Missing product composition');
+  }
+  const plan = deliveryPlan(manifest.profile, manifest.composition, lock, policy);
   const expected = [...plan.bundled_dependencies].sort();
   must(JSON.stringify(Object.keys(manifest.dependencies || {}).sort()) === JSON.stringify(expected),
     'Manifest dependencies differ from profile');
   if (manifest.build?.packaging_contract === 'delivery/v1') must(manifest.delivery, 'Missing delivery projection');
-  if (manifest.delivery) must(JSON.stringify(manifest.delivery) === JSON.stringify(plan), 'Manifest delivery projection mismatch');
+  if (Object.hasOwn(manifest, 'delivery')) must(JSON.stringify(manifest.delivery) === JSON.stringify(plan), 'Manifest delivery projection mismatch');
 }
 
-export function releaseProfiles(lock) {
+export function releaseProfiles(lock, policy = readDeliveryPolicy(root, lock)) {
   const profiles = lock.release?.profiles;
-  must(Array.isArray(profiles) && new Set(profiles).size === profiles.length &&
-    ['core', 'standard'].every(name => profiles.includes(name)) &&
-    profiles.every(name => profileNames.includes(name) && lock.profiles[name]), 'Incomplete or unknown release profiles');
+  must(unique(profiles) && ['core', 'standard'].every(name => profiles.includes(name)) &&
+    profiles.every(name => validName(name) && Object.hasOwn(policy.product_defaults, name)), 'Incomplete or unknown release profiles');
   must(profiles.includes(lock.release.recommended_profile), 'Recommended profile is outside release scope');
   return profiles;
 }
 
 // Identity is the recipe's version-independent upgrade boundary. Keep the wire
 // field order aligned with build/recipe.Composition's identity struct.
-export function validateComposition(c) {
+export function validateComposition(c, policy = readDeliveryPolicy()) {
   must(c?.schema_version === 1 && c.fixed_base === 'file-dsh/v1' && ['legacy-full/v1', 'selected/v1'].includes(c.resource_variant), 'Unknown composition description');
-  deliveryPlan('core', c);
-  for (const values of [c.platforms, c.entries]) must(Array.isArray(values) &&
-    values.every(value => typeof value === 'string') && new Set(values).size === values.length &&
-    JSON.stringify([...values].sort()) === JSON.stringify(values), 'Composition must be normalized');
-  const prefix = 'github.com/go-aie/teamx/builtin/platforms/';
-  must(c.platforms.every(name => c.entries.includes(prefix + name)) &&
-    c.entries.every(entry => entry && !/[\\\s]/.test(entry) && (!entry.startsWith(prefix) || c.platforms.includes(entry.slice(prefix.length)))), 'Composition entry/platform mismatch');
-  must(c.entries.every(entry => !entry.startsWith(routingPrefix) || entry === autoEntry), 'Unknown model routing entry');
+  must(normalized(c.platforms) && normalized(c.entries), 'Composition must be normalized');
+  must(c.platforms.every(name => Object.hasOwn(policy.platforms, name) && c.entries.includes(platformPrefix + name)) &&
+    c.entries.every(entry => entry && !/[\\\s]/.test(entry) && (!entry.startsWith(platformPrefix) || c.platforms.includes(entry.slice(platformPrefix.length)))), 'Composition entry/platform mismatch');
+  const routed = c.entries.filter(entry => entry.startsWith(routingPrefix));
+  must(routed.length <= 1 && routed.every(entry => Object.values(policy.model_routing_entries).includes(entry)), 'Unknown model routing entry');
   must(c.id === hash(JSON.stringify({ schema_version: c.schema_version, entries: c.entries, fixed_base: c.fixed_base, resource_variant: c.resource_variant })), 'Composition identity mismatch');
-  const names = readDeliveryPolicy().default_platforms;
+  const names = policy.default_platforms;
   must(c.default === (JSON.stringify(c.platforms) === JSON.stringify(names) && c.entries.length === names.length), 'Composition default mismatch');
 }
 
-// Only implicit product builds use these defaults. Old manifests and explicit
-// recipes without platforms retain default_platforms and legacy resources.
+// Only recipe fields cross the independent builder boundary.
 export function productSelection(profile, policy = readDeliveryPolicy()) {
-  must(profileNames.includes(profile), 'Invalid product profile');
-  return structuredClone(policy.product_defaults?.[profile] ??
-    { platforms: policy.default_platforms, resource_variant: 'legacy-full/v1' });
+  must(validName(profile) && Object.hasOwn(policy.product_defaults, profile), 'Invalid product profile');
+  const { platforms, resource_variant, model_routing } = policy.product_defaults[profile];
+  return { platforms: [...platforms], resource_variant, ...(model_routing ? { model_routing } : {}) };
 }
-export function historicalComposition() {
-  return productComposition('standard', { ...readDeliveryPolicy(), product_defaults: undefined });
+export function historicalComposition(policy = readDeliveryPolicy()) {
+  return compositionFor({ platforms: [...policy.default_platforms], resource_variant: 'legacy-full/v1' }, policy);
 }
 export function productComposition(profile, policy = readDeliveryPolicy()) {
-  const selected = productSelection(profile, policy);
-  const entries = selected.platforms.map(name => 'github.com/go-aie/teamx/builtin/platforms/' + name);
+  return compositionFor(productSelection(profile, policy), policy);
+}
+function compositionFor(selected, policy) {
+  const entries = selected.platforms.map(name => platformPrefix + name);
   if (selected.model_routing) {
-    must(selected.model_routing === autoRouting, 'Unknown model routing selection');
-    entries.push(autoEntry);
+    entries.push(policy.model_routing_entries[selected.model_routing]);
     entries.sort();
   }
   const identity = { schema_version: 1, entries, fixed_base: 'file-dsh/v1', resource_variant: selected.resource_variant };
   return { ...identity, platforms: selected.platforms,
     default: entries.length === selected.platforms.length && JSON.stringify(selected.platforms) === JSON.stringify(policy.default_platforms), id: hash(JSON.stringify(identity)) };
 }
-// Check the normalized recipe as well as the actual declarations. An external
-// tool with the same name cannot stand in for the built-in routing package.
-export function extensionNames(recipe) {
+// An external tool with the same name cannot stand in for a built-in route.
+export function extensionNames(recipe, policy = readDeliveryPolicy()) {
   const { composition, model_routing: routing = '', tools = [] } = recipe;
-  must(['', autoRouting].includes(routing) && composition.entries.includes(autoEntry) === Boolean(routing),
-    'Build model routing differs from composition');
+  const entries = composition.entries.filter(entry => entry.startsWith(routingPrefix));
+  must(routing === '' ? !entries.length : typeof routing === 'string' && Object.hasOwn(policy.model_routing_entries, routing) &&
+    entries.length === 1 && entries[0] === policy.model_routing_entries[routing], 'Build model routing differs from composition');
   const names = [...composition.platforms, ...tools.map(tool => tool.name)];
   if (routing) names.push(routing);
   must(new Set(names).size === names.length, 'Duplicate extension name');
   return names.sort();
 }
 
-export function isProductDefault(profile, composition) {
-  validateComposition(composition);
-  return composition.id === productComposition(profile).id;
+export function isProductDefault(profile, composition, policy = readDeliveryPolicy()) {
+  validateComposition(composition, policy);
+  return composition.id === productComposition(profile, policy).id;
 }
 
-// Default assets keep the established channel names. Custom deliveries share
-// the service release identity, including the full stable composition digest.
-export function packageName(version, target, profile, composition) {
-  if (composition !== undefined) validateComposition(composition);
+export function packageName(version, target, profile, composition, policy = readDeliveryPolicy()) {
   must(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/.test(version), 'Invalid package version');
   must(/^(darwin|linux)-(amd64|arm64)$/.test(target), 'Invalid package target');
-  must(profileNames.includes(profile), 'Invalid package profile');
-  return `teamx-${version}-${target}-${profile}${composition && !isProductDefault(profile, composition) ? '-' + composition.id : ''}`;
+  must(validName(profile) && Object.hasOwn(policy.product_defaults, profile), 'Invalid package profile');
+  if (composition !== undefined && !isProductDefault(profile, composition, policy))
+    return `teamx-${version}-${target}-${profile}-${composition.id}`;
+  return `teamx-${version}-${target}-${profile}`;
 }

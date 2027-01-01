@@ -137,12 +137,26 @@ func (m Manifest) CheckDependencies(p Plan) error {
 }
 
 func ServiceProfile(profile string) bool {
-	return profile == "standard" || profile == "opencsg"
+	return len(policy.ProductDefaults[profile].ServiceTargets) != 0
+}
+
+func ServiceTarget(profile, target string) bool {
+	return slices.Contains(policy.ProductDefaults[profile].ServiceTargets, target)
+}
+
+// Distribution channels and migrations require separate approval. A product
+// may ship an installable archive without participating in either.
+func (m Manifest) OnlineUpgrade() bool {
+	return (m.Profile == "standard" || m.Profile == "opencsg") && m.ServiceArchive() && IsProductDefault(m.Profile, m.Identity())
+}
+
+func HistoricalMigrationTarget(profile string) bool {
+	return (profile == "standard" || profile == "opencsg") && ServiceProfile(profile)
 }
 
 // Only standard predates the composition and build records.
 func (m Manifest) ServiceArchive() bool {
-	return ServiceProfile(m.Profile) && (m.Profile == "standard" || m.Composition != nil)
+	return ServiceTarget(m.Profile, m.Target) && (m.Profile == "standard" || m.Composition != nil)
 }
 
 func (m Manifest) Identity() Composition {

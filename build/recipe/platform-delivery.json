@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "default_platforms": [
     "gitlab",
     "lark",
@@ -33,17 +33,29 @@
       "programs": []
     }
   },
+  "model_routing_entries": {
+    "opencsg-auto": "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
+  },
   "product_defaults": {
     "core": {
       "platforms": [],
-      "resource_variant": "selected/v1"
+      "resource_variant": "selected/v1",
+      "supply": "core",
+      "service_targets": []
     },
     "standard": {
       "platforms": [
         "gitlab",
         "lark"
       ],
-      "resource_variant": "selected/v1"
+      "resource_variant": "selected/v1",
+      "supply": "standard",
+      "service_targets": [
+        "darwin-amd64",
+        "darwin-arm64",
+        "linux-amd64",
+        "linux-arm64"
+      ]
     },
     "opencsg": {
       "platforms": [
@@ -52,7 +64,14 @@
         "scion"
       ],
       "resource_variant": "selected/v1",
-      "model_routing": "opencsg-auto"
+      "model_routing": "opencsg-auto",
+      "supply": "opencsg",
+      "service_targets": [
+        "darwin-amd64",
+        "darwin-arm64",
+        "linux-amd64",
+        "linux-arm64"
+      ]
     },
     "full": {
       "platforms": [
@@ -62,7 +81,9 @@
         "scion"
       ],
       "resource_variant": "selected/v1",
-      "model_routing": "opencsg-auto"
+      "model_routing": "opencsg-auto",
+      "supply": "full",
+      "service_targets": []
     }
   }
 }

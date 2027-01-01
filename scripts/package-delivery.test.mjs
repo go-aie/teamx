@@ -218,8 +218,8 @@ test('implicit products keep old defaults separate and names bind the whole comp
     const changed = makeComposition(platforms, routing ? [] : [auto], 'selected/v1');
     assert.ok(packageName('v1.2.3', 'darwin-arm64', profile, changed).endsWith('-' + changed.id));
     assert.throws(() => extensionNames({ ...recipe, composition: changed }), /model routing/);
-    const oldPolicy = readDeliveryPolicy(); delete oldPolicy.product_defaults;
-    assert.deepEqual(productComposition(profile, oldPolicy), legacy);
+    const oldPolicy = readDeliveryPolicy(); oldPolicy.schema_version = 2; delete oldPolicy.product_defaults;
+    assert.deepEqual(productComposition(profile, validateDeliveryPolicy(oldPolicy)), legacy);
   }
   const unknown = makeComposition([], ['github.com/go-aie/teamx/builtin/modelrouting/unknown'], 'selected/v1');
   assert.throws(() => isProductDefault('core', unknown), /Unknown model routing/);
@@ -239,10 +239,19 @@ test('product description rejects malformed additions without changing old polic
   for (const value of [null, [], {}, {core: {platforms:[],resource_variant:'selected/v1'}}]) {
     assert.throws(() => validateDeliveryPolicy({...readDeliveryPolicy(),product_defaults:value}), /product/);
   }
-  for (const change of [{platforms:null},{platforms:['unknown']},{platforms:['lark','gitlab']},{platforms:['lark','lark']},{resource_variant:'unknown'},{model_routing:'unknown'},{model_routing:null},{extra:true}]) {
+  for (const change of [{platforms:null},{platforms:['unknown']},{platforms:['lark','gitlab']},{platforms:['lark','lark']},{resource_variant:'unknown'},{model_routing:'unknown'},{model_routing:null},{extra:true},
+    {supply:'unknown'},{supply:'constructor'},{service_targets:['linux-amd64','linux-amd64']},
+    {service_targets:null},{service_targets:['windows-amd64']}]) {
     const policy=readDeliveryPolicy(); Object.assign(policy.product_defaults.core,change);
     assert.throws(()=>validateDeliveryPolicy(policy),/product/);
   }
+  for (const name of ['../other', 'A', 'space name', '-invalid', '']) {
+    const policy = readDeliveryPolicy();
+    policy.product_defaults[name] = policy.product_defaults.core;
+    assert.throws(() => validateDeliveryPolicy(policy), /product/);
+  }
   const legacy=readDeliveryPolicy();delete legacy.product_defaults;
+  assert.throws(() => validateDeliveryPolicy(legacy), /product/);
+  legacy.schema_version = 2;
   validateDeliveryPolicy(legacy);
 });

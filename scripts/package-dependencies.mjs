@@ -4,7 +4,7 @@ import { hash, json, writeJSON, run, must, files, extract } from './package-lib.
 import { assemblePlatformDependencies } from './package-platform.mjs';
 import { assembleSRT, includesSRT } from './package-srt.mjs';
 import { preparedDependencies } from './package-cache.mjs';
-import { deliveryPlan, deliveryPolicyPath } from './package-profiles.mjs';
+import { deliveryPlan, deliveryPolicyPath, readDeliveryPolicy } from './package-profiles.mjs';
 import { checkDependencySupply } from './package-delivery.mjs';
 
 export function platformDependencyInputs(lock, plan) {
@@ -29,9 +29,9 @@ export function dependencyInputs(root, lock, plan, srt = true) {
   ].map(path => ({ path, sha256: hash(fs.readFileSync(p.join(root, path))) }));
 }
 
-export function dependencyCacheIdentity({ root, lock, target, profile, composition, libc = process.report?.getReport().header.glibcVersionRuntime || null }) {
-  const plan = deliveryPlan(profile, composition, lock);
-  const srt = includesSRT(target, profile);
+export function dependencyCacheIdentity({ root, lock, target, profile, composition, policy = readDeliveryPolicy(root, lock), libc = process.report?.getReport().header.glibcVersionRuntime || null }) {
+  const plan = deliveryPlan(profile, composition, lock, policy);
+  const srt = includesSRT(target, profile, policy);
   // Host-only platform differences and helper binaries are outside this cache.
   // Equal supplied closures can share an entry even across compositions.
   return { version: 2, target, libc, dependencies: [...plan.bundled_dependencies].sort(), srt, ...(srt ? { profile } : {}),

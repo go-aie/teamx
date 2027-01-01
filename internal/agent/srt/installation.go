@@ -64,7 +64,7 @@ func installedConfigWithDigest(release string, roots, endpoints []string, checkH
 		return c, err
 	}
 	record := manifest.ExecutionRuntimes.SRT
-	if manifest.SchemaVersion != 1 || manifest.Target != "linux-amd64" || !delivery.ServiceProfile(manifest.Profile) || record == nil || record.DefaultExecution != "native" || record.Contract != "share/teamx/srt-runtime.json" || record.Version != Version || record.LockSHA256 != digest(dependencyLock) {
+	if manifest.SchemaVersion != 1 || manifest.Target != "linux-amd64" || !delivery.ServiceTarget(manifest.Profile, manifest.Target) || record == nil || record.DefaultExecution != "native" || record.Contract != "share/teamx/srt-runtime.json" || record.Version != Version || record.LockSHA256 != digest(dependencyLock) {
 		return c, errors.New("installed release lacks matching SRT runtime metadata")
 	}
 	var contract installedContract

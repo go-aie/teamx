@@ -502,6 +502,11 @@ test('custom installed composition rejects online bootstrap before download and 
   assert.match(online.stderr, /自定义组合升级请使用 --archive/);
   assert.equal(fs.existsSync(f.env.INSTALL_TEST_DOWNLOADS), false);
   assert.equal(f.calls().length, 1);
+  fs.writeFileSync(registration, JSON.stringify({ ...record, profile: 'custom', online_profile: 'custom' }));
+  const unknown = f.runDefault(['--upgrade', '--version', 'v1.2.3', '--server-root', f.root, '--bin-dir', f.bin]);
+  assert.notEqual(unknown.status, 0);
+  assert.equal(fs.existsSync(f.env.INSTALL_TEST_DOWNLOADS), false);
+  fs.writeFileSync(registration, JSON.stringify(record));
   const offline = f.runDefault(['--upgrade', '--archive', f.archive, '--server-root', f.root, '--bin-dir', f.bin]);
   assert.equal(offline.status, 0, offline.stderr);
   assert.equal(f.calls().length, 2); // Go owns archive identity/compatibility validation.

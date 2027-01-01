@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { hash, json, run, writeJSON } from './package-lib.mjs';
 import { assertNative, inspectSnapshot, snapshotPlan, verifySnapshot } from './package-ci.mjs';
 import { dependencyCacheIdentity } from './package-dependencies.mjs';
-import { profileDependencies, releaseProfiles, productComposition } from './package-profiles.mjs';
+import { profileDependencies, releaseProfiles, productComposition, productSelection, readDeliveryPolicy, serviceTarget, packageName, checkManifestProfile } from './package-profiles.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 const commit = 'a'.repeat(40);
@@ -220,4 +220,37 @@ test('snapshot CLI rechecks the receipt after isolated smoke before writing succ
   const clean = verify('0');
   assert.equal(clean.status, 0, clean.stderr);
   assert.deepEqual(json(output), { ...receipt, status: 'passed', download_smoke: json(f.reportPath) });
+});
+
+test('snapshot product uses its own defaults, supply and service targets without joining releases', t => {
+  const f = fixture(t);
+  const lock = json(p.join(f.source, 'packaging/dependencies.lock.json'));
+  const path = p.join(f.source, 'build/recipe/platform-delivery.json'), raw = json(path);
+  const selection = { platforms: ['gitlab', 'scion'], resource_variant: 'selected/v1' };
+  raw.product_defaults.custom = { ...selection, supply: 'standard', service_targets: [] };
+  writeJSON(path, raw);
+  const policy = readDeliveryPolicy(f.source), c = productComposition('custom', policy);
+  assert.deepEqual(productSelection('custom', policy), selection);
+  assert.equal(packageName('v1', target, 'custom', c, policy), 'teamx-v1-' + target + '-custom');
+  assert.equal(serviceTarget('custom', 'linux-amd64', policy), false);
+  assert.ok(!releaseProfiles(lock, policy).includes('custom'));
+  const identity = () => dependencyCacheIdentity({ root: f.source, lock, target: 'linux-amd64', profile: 'custom', composition: c });
+  assert.deepEqual(identity().dependencies, ['dsh', 'glab', 'node', 'scn']);
+  assert.equal(identity().srt, false);
+  assert.ok(snapshotPlan(f.source, 'custom').matrix.include.every(row => row.profile === 'custom'));
+  assert.throws(() => snapshotPlan(f.source, 'custom', {...c, id: 'wrong'}), /identity/);
+  raw.product_defaults.custom.service_targets.push('linux-amd64');
+  raw.product_defaults.custom.supply = 'core';
+  writeJSON(path, raw);
+  assert.equal(identity().srt, true);
+  assert.deepEqual(identity().dependencies, ['dsh', 'node']);
+  assert.throws(() => checkManifestProfile({profile:'custom', dependencies:{node:{},dsh:{}}}, lock, readDeliveryPolicy(f.source)), /composition/);
+
+  // A snapshot can also bind an existing product name to a different supply.
+  raw.product_defaults.core.supply = 'standard';
+  writeJSON(path, raw);
+  assert.throws(f.inspect, /dependencies differ/);
+  f.manifest.dependencies = Object.fromEntries(lock.profiles.standard.required_dependencies.map(name => [name, {}]));
+  f.archive();
+  assert.equal(f.inspect().manifest.profile, 'core');
 });

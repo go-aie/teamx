@@ -106,7 +106,7 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 	}
 	if action == "upgrade" {
 		flags.Func("profile", "离线归档的目标包型 standard 或 opencsg；从旧 standard 迁移时必填", func(value string) error {
-			if profile != "" || !delivery.ServiceProfile(value) {
+			if profile != "" || !delivery.HistoricalMigrationTarget(value) {
 				return errors.New("请仅指定一次 standard 或 opencsg")
 			}
 			profile = value
@@ -434,7 +434,7 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		// The bootstrap installer must not infer today's products from the
 		// historical composition.default flag.
 		online := ""
-		if m, err := serviceCurrentManifest(r.Root); err == nil && m.Profile == recordedServiceProfile(r.Profile) && delivery.IsProductDefault(m.Profile, m.Identity()) && checkManagedComposition(r.Root, m) == nil {
+		if m, err := serviceCurrentManifest(r.Root); err == nil && m.Profile == recordedServiceProfile(r.Profile) && m.OnlineUpgrade() && checkManagedComposition(r.Root, m) == nil {
 			online = m.Profile
 		}
 		return writeJSON(stdout, struct {

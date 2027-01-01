@@ -44,7 +44,7 @@ func loadServiceMigration(r serviceRegistration) (serviceMigration, error) {
 	}
 	if m.Before.Root != r.Root || m.Before.InstallationID != r.InstallationID || m.Before.Home != r.Home ||
 		!historicalStandard(delivery.Manifest{Profile: recordedServiceProfile(m.Before.Profile), Composition: m.Before.Composition}) ||
-		!m.Target.valid() || m.Target.Composition == nil || !delivery.IsProductDefault(m.Target.Profile, *m.Target.Composition) ||
+		!delivery.HistoricalMigrationTarget(m.Target.Profile) || !m.Target.valid() || m.Target.Composition == nil || !delivery.IsProductDefault(m.Target.Profile, *m.Target.Composition) ||
 		!serviceProgramRelease.MatchString(m.Source) || !serviceProgramDigest.MatchString(m.MetadataSHA256) {
 		return m, errors.New("invalid profile migration record")
 	}

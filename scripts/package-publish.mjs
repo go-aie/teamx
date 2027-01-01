@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { hash, json, must, run, writeJSON } from './package-lib.mjs';
 import { checkVerification, releasePlan, withInspectedCandidate } from './package-release.mjs';
-import { hasDependency } from './package-profiles.mjs';
+import { hasDependency, readDeliveryPolicy } from './package-profiles.mjs';
 import { stageWorker, workerArchive, workerInstaller, workerTargets } from './package-worker-release.mjs';
 import { releaseBatch } from './package-release-source.mjs';
 
@@ -95,7 +95,8 @@ export function assembleRelease(candidates, verifications, context, output, sour
     job.run_attempt >= context.run_attempt, 'Assembly does not belong to this release batch');
   const notes = releaseNotes(sourceRoot, context.version);
   const lock = json(p.join(sourceRoot, 'packaging/dependencies.lock.json'));
-  must(matrix.every(row => !hasDependency(row.profile, 'git', lock) || !lock.targets[row.target].blockers.includes('git_tls_runtime')),
+  const policy = readDeliveryPolicy(sourceRoot, lock);
+  must(matrix.every(row => !hasDependency(row.profile, 'git', lock, undefined, policy) || !lock.targets[row.target].blockers.includes('git_tls_runtime')),
     'Linux full Git TLS runtime remains blocked');
   const expectedCandidates = matrix.map(row => candidateName(context.version, row, context.run_attempt)).sort();
   const expectedVerifications = matrix.map(row => verificationName(context.version, row, context.run_attempt)).sort();

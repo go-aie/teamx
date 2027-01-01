@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { hash, json, writeJSON, must, run, extract, inventory } from './package-lib.mjs';
+import { checkManifestProfile } from './package-profiles.mjs';
 import { checkBinaries } from './package-platform.mjs';
 import { acceptanceInputs, checkSmoke, checkRealDSH, resultForScope } from './package-acceptance-lib.mjs';
 import { acceptBrowser } from './package-browser.mjs';
@@ -73,7 +74,8 @@ try {
   const unchanged = () => must(JSON.stringify(inventory(bundle).filter(f => f.path !== 'checksums.txt')) === JSON.stringify(expected),
     'Archive immutable contents changed');
   unchanged();
-  checkBinaries(bundle, manifest.target, manifest.profile);
+  checkManifestProfile(manifest);
+  checkBinaries(bundle, manifest.target, manifest.profile, manifest.composition);
   report.target = manifest.target;
   report.profile = manifest.profile;
   report.manifest_sha256 = hash(fs.readFileSync(p.join(bundle, 'manifest.json')));

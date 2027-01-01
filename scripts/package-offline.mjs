@@ -3,9 +3,8 @@ import * as p from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { must, run } from './package-lib.mjs';
-import { packageName, serviceProfiles } from './package-profiles.mjs';
+import { packageName, serviceArchive, historicalComposition, checkManifestProfile } from './package-profiles.mjs';
 
-const targets = ['darwin-arm64', 'darwin-amd64', 'linux-arm64', 'linux-amd64'];
 function fileDigest(file) {
   const descriptor = fs.openSync(file, 'r'), digest = createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
   try {
@@ -40,10 +39,12 @@ export function packageOffline(archive, { output, sha256 } = {}) {
   for (const file of ['manifest.json', 'install.sh', 'bin/teamx'])
     must(entries.includes(`${stem}/${file}`), `Archive is missing ${file}`);
   const manifest = JSON.parse(run('tar', ['-xOzf', archive, `${stem}/manifest.json`]));
-  must(manifest.schema_version === 1 && serviceProfiles.includes(manifest.profile) && (manifest.profile === 'standard' || manifest.composition), 'Offline installation requires a standard or opencsg archive');
-  must(targets.includes(manifest.target) && typeof manifest.version === 'string' &&
-    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(manifest.version) &&
-    stem === packageName(manifest.version, manifest.target, manifest.profile, manifest.composition), 'Archive name and manifest identity differ');
+  must(manifest.schema_version === 1 && serviceArchive(manifest), 'Offline installation requires a standard or opencsg archive');
+  const legacy = manifest.profile === 'standard' && manifest.composition?.id === historicalComposition().id;
+  const expected = packageName(manifest.version, manifest.target, manifest.profile, manifest.composition);
+  must(stem === expected || legacy && stem === packageName(manifest.version, manifest.target, manifest.profile),
+    'Archive name and manifest identity differ');
+  checkManifestProfile(manifest);
   const installer = run('tar', ['-xOzf', archive, `${stem}/install.sh`]);
   must(installer.startsWith('#!') && !installer.includes('\0'), 'Archive installer must be a nonempty shell script');
 

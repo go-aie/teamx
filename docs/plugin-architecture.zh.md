@@ -7,7 +7,9 @@
 下图以常规多 Room 服务为例。Go 入口选择平台、外部扩展和路由。「固定依赖」表示即使入口选择为空，公共启动路径仍会编入这些实现。服务根据运行参数决定何时创建实例。
 
 ```text
-产品默认组合或显式 Recipe → Gordis Build 生成 main
+产品声明 → 默认选择或显式 Recipe → Gordis Build 生成 main
+    ├─ supply + 依赖锁 + 已选平台 → 随包依赖、宿主依赖、辅助程序与清单
+    └─ service_targets → 生成交付策略 → 服务安装和升级核验
 源码 cmd/teamx → builtin/platforms.Extensions()
     ↓ 两种入口都调用
 extension.Compose（可选平台、外部扩展、Auto）
@@ -36,7 +38,7 @@ boot.Run（固定提供 Computer、本地密码校验、OpenCSG 登录与个人�
 
 ## 产品、配方与历史安装
 
-[产品声明](../build/recipe/platform-delivery.json)给出默认平台、路由和辅助程序归属，[依赖锁](../packaging/dependencies.lock.json)约束供应及版本。下表只列出 Node、DSH 以外的随包依赖。四种当前产品都使用 `selected/v1`。
+[产品声明](../build/recipe/platform-delivery.json)给出各产品的默认平台、路由、资源变体、供应集合和服务目标。`model_routing_entries` 将受信路由 ID 映射到 Go 入口。`supply` 引用[依赖锁](../packaging/dependencies.lock.json)的 `profiles`，其中记录可供应的依赖。下表只列出 Node、DSH 以外的随包依赖。四种当前产品都使用 `selected/v1`。
 
 | 入口 | 平台 | OpenCSG Auto | 额外随包依赖 |
 | --- | --- | --- | --- |
@@ -46,7 +48,11 @@ boot.Run（固定提供 Computer、本地密码校验、OpenCSG 登录与个人�
 | full | GitLab、飞书、Scion、Gmail | 有 | glab、lark-cli、scn、Git |
 | 历史默认 standard | GitLab、飞书、Scion | 无 | glab、lark-cli、scn |
 
-安装器的 `--profile` 选择发行产品，服务读取 `config.toml` 中的 `[profile]` 或旧 `[deployment]`。[常驻服务归档](../internal/delivery/manifest.go)支持 standard 和 opencsg。**OpenCSG 登录、Hub 取个人 Key、Auto 路由和 Scion 是四项独立能力。** 满足多用户运行条件时，standard 可用 OpenCSG 登录，opencsg 也可用本地账号。
+[交付计划](../scripts/package-profiles.mjs)保留供应集合中的基础依赖，按所选平台筛选 CLI。未随包供应的所选 CLI 由宿主提供，Go 辅助程序始终按平台归属构建。例如将 standard 的平台改为 GitLab 和 Scion 后，会带 glab、scn 及两个辅助程序。若使用 core 供应，则只带这两个辅助程序，宿主提供两个 CLI。[资源清单](../internal/web/resources.json)和[随包文件](../packaging/bundle-files.json)分别决定 Web 资源和团队模板。
+
+[生成脚本](../scripts/generate-delivery-policy.mjs)给独立构建模块提供[供应名称与目标](../build/recipe/supply.json)，给运行时提供[静态交付策略](../internal/delivery/policy.json)。[归档核验](../internal/delivery/manifest.go)从内置策略和组合重新计算计划，对照清单和实际文件。设置 `service_targets` 只允许列表内目标安装，空列表关闭服务安装。standard 和 opencsg 沿用四个原生打包目标，只有 Linux amd64 附带 SRT，模型交付验收标记仍限 Linux amd64 和 macOS arm64。适用目标与实际验收范围分开记录。
+
+安装器的 `--profile` 选择发行产品，服务读取 `config.toml` 中的 `[profile]` 或旧 `[deployment]`。新增产品不会自动获得[正式发布](../scripts/package-release.mjs)、[在线升级](../internal/room/service_release.go)或[旧版本迁移](../internal/room/service_composition.go)资格。正式发布仅含 core 和 standard，联网新装默认 standard。已有 standard、opencsg 默认组合可按原产品查询升级，发行缺包时使用精确离线归档。**OpenCSG 登录、Hub 取个人 Key、Auto 路由和 Scion 是四项独立能力。** 满足多用户运行条件时，standard 可用 OpenCSG 登录，opencsg 也可用本地账号。
 
 - 打包未传配方时使用产品默认值。显式[旧配方](../build/recipes/default.json)省略 `platforms` 时仍选历史三平台，省略 `resource_variant` 时沿用 `legacy-full/v1`。[空平台配方](../build/recipes/minimal.json)的 `"platforms": []` 保持为空。要同时裁剪嵌入资源，应显式选择 `selected/v1`，见[构建与打包约定](../build/README.zh.md)。
 - 组合 ID 取决于版本化的组合结构、排序后的入口、固定基础和资源变体。[旧清单缺少组合](../internal/delivery/products_test.go)时仍按历史默认组合解释。`composition.default` 标记历史约定，判断当前产品默认值用 `IsProductDefault`。
@@ -134,7 +140,7 @@ model_id = "deepseek-v4.1-flash-1017"
 
 | 能力与契约 | 实现与选择入口 | 状态和生命周期归属 |
 | --- | --- | --- |
-| 构建与交付 · [Recipe](../build/recipe/recipe.go) | 产品默认值或显式的 `platforms`、`tools`、`model_routing`、资源变体 | 构建器记录组合和编译输入，打包器生成清单，[服务管理](../internal/room/service_manager.go)核对登记、切换和恢复 release |
+| 构建与交付 · [Recipe](../build/recipe/recipe.go) | 产品默认值或显式的 `platforms`、`tools`、`model_routing`、资源变体 | 构建器记录组合和编译输入，打包器按 `supply` 和平台归属生成清单，[交付模块](../internal/delivery/delivery.go)按投影核对供应及服务目标，[服务管理](../internal/room/service_manager.go)核对登记、切换和恢复 release |
 | 静态扩展 · [Extension → Composition](../internal/app/extensions/compose.go) | 平台工厂、外部声明、至多一个路由插件，均由入口传入 | 组合只保存已校验的声明，不读取凭据或启动进程。入口持有组合，业务模块管理运行资源 |
 | 平台、工具与通知 · [Catalog](../internal/app/platforms/catalog.go) | [内置平台](../builtin/platforms/)及[外部扩展](extensions.zh.md)。部署级 GitLab 应用另看 `profile.gitlab.enabled` | [部署应用目录](../internal/room/application_catalogs.go)按 Owner 和 Space 提供应用来源。[Registry](../internal/platform/registry/)管理连接和授权，Room 管理[成员绑定](../internal/room/tools.go)，管理器负责[连接](../internal/room/platform_connection_runtime.go)与通知的启动和关闭 |
 | 应用 Profile · [配置展开](../internal/room/application_profile.go) | 版本 1 的 Bundle、用户、登录和可选网关实例，共用部署策略 | 启动快照持有选择，服务登记持有执行授权，每个物理 release 保留独立描述。配置展开不读凭据或启用平台 |

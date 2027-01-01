@@ -79,7 +79,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
   const source = p.join(job, 'source'), dist = p.join(job, 'dist');
   try {
     timing.step('checkout committed source', () => checkoutDeploymentSource(source, p.join(job, 'source.bundle'), commit));
-    const { serviceProfiles, historicalComposition, productComposition, packageName, validateComposition } =
+    const { serviceTarget, serviceArchive, checkManifestProfile, historicalComposition, productComposition, packageName, validateComposition } =
       await import(pathToFileURL(p.join(source, 'scripts/package-profiles.mjs')));
     const installed = () => {
       const file = p.join(c.server_root, 'service.json');
@@ -87,7 +87,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
       const record = json(file), current = fs.realpathSync(p.join(c.server_root, 'current'));
       check(p.dirname(current) === p.join(c.server_root, 'releases'), 'Invalid installed release path');
       const manifest = json(p.join(current, 'manifest.json'));
-      check(manifest.target === 'linux-amd64' && serviceProfiles.includes(manifest.profile) &&
+      check(manifest.target === 'linux-amd64' && serviceArchive(manifest) &&
         manifest.profile === (record.profile ?? 'standard') && manifest.composition?.id === record.composition?.id,
         'Installed registration and release differ');
       if (record.composition) validateComposition(record.composition);
@@ -96,7 +96,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
     };
     const previous = installed();
     const profile = request.profile === undefined ? previous?.profile ?? 'standard' : request.profile;
-    check(serviceProfiles.includes(profile), 'Expected --profile standard or opencsg');
+    check(serviceTarget(profile, 'linux-amd64'), 'Profile does not support linux-amd64 service installation');
     const composition = productComposition(profile);
     receipt.profile = profile;
     receipt.composition_id = composition.id;
@@ -105,7 +105,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
     if (!matches && !(request.build_only && request.profile !== undefined)) {
       if ((historical || !previous.composition) && request.profile === undefined)
         throw Error('Historical standard requires explicit migration. Select --profile standard or --profile opencsg. The service was not changed.');
-      check(historical, 'Installed profile or composition differs. Use an exact offline archive for this installation.');
+      check(historical && ['standard', 'opencsg'].includes(profile), 'Installed profile or composition differs. Use an exact offline archive for this installation.');
     }
     const smoke = deploymentSmoke(source, matches ? previous?.source?.commit : undefined, request.full_smoke);
     receipt.requested_smoke=smoke;save();
@@ -184,6 +184,7 @@ export async function deployRemote(request, runtime = { platform: process.platfo
         manifest.target === identity.target && manifest.profile === profile && manifest.version === 'dev-' + commit.slice(0, 12) &&
         manifest.composition?.id === composition.id, 'Packaged source identity mismatch');
       validateComposition(manifest.composition);
+      checkManifestProfile(manifest);
       fs.writeFileSync(installer, expectedInstaller, { mode: 0o700 });
       return value;
     });

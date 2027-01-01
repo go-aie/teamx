@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -18,12 +20,13 @@ import (
 //go:embed policy.json
 var policyJSON []byte
 
-const (
-	autoRouting = "opencsg-auto"
-	autoEntry   = "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
-)
+const routingPrefix = "github.com/go-aie/teamx/builtin/modelrouting/"
+
+var deliveryName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 type productDefault struct {
+	Supply          string   `json:"supply"`
+	ServiceTargets  []string `json:"service_targets"`
 	ModelRouting    string   `json:"model_routing,omitempty"`
 	Platforms       []string `json:"platforms"`
 	ResourceVariant string   `json:"resource_variant"`
@@ -41,19 +44,21 @@ type Program struct {
 	Destination string `json:"destination"`
 }
 type Policy struct {
-	SchemaVersion    int                       `json:"schema_version"`
-	ProductDefaults  map[string]productDefault `json:"product_defaults,omitempty"`
-	DefaultPlatforms []string                  `json:"default_platforms"`
-	Platforms        map[string]struct {
+	ModelRoutingEntries map[string]string         `json:"model_routing_entries"`
+	SchemaVersion       int                       `json:"schema_version"`
+	ProductDefaults     map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms    []string                  `json:"default_platforms"`
+	Platforms           map[string]struct {
 		Dependency string    `json:"dependency"`
 		Programs   []Program `json:"programs"`
 	} `json:"platforms"`
+	Targets  []string            `json:"targets"`
 	Profiles map[string][]string `json:"profiles"`
 }
 
 func parsePolicy(raw []byte) Policy {
 	var p Policy
-	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) {
+	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion < 1 || p.SchemaVersion > 3) {
 		panic("invalid generated delivery policy")
 	}
 	if p.SchemaVersion == 1 {
@@ -71,22 +76,36 @@ func parsePolicy(raw []byte) Policy {
 		}
 	}
 
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if _, exists := fields["product_defaults"]; exists {
-		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 4 {
-			panic("invalid product defaults")
+	if p.SchemaVersion == 3 && (p.ModelRoutingEntries == nil || len(p.ProductDefaults) == 0) {
+		panic("missing product defaults or routing entries")
+	}
+	routes := make(map[string]bool)
+	for id, path := range p.ModelRoutingEntries {
+		_, platform := p.Platforms[id]
+		if !deliveryName.MatchString(id) || platform || routes[path] || !strings.HasPrefix(path, routingPrefix) || !deliveryName.MatchString(strings.TrimPrefix(path, routingPrefix)) {
+			panic("invalid model routing entry")
 		}
-		for _, profile := range []string{"core", "standard", "opencsg", "full"} {
-			entry, ok := p.ProductDefaults[profile]
-			if !ok || (entry.ModelRouting != "" && entry.ModelRouting != autoRouting) || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
-				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
-				panic("invalid product default")
+		routes[path] = true
+	}
+	for profile, entry := range p.ProductDefaults {
+		if p.SchemaVersion < 3 {
+			entry.Supply = profile
+			p.ProductDefaults[profile] = entry
+		}
+		if !deliveryName.MatchString(profile) || p.Profiles[entry.Supply] == nil ||
+			(p.SchemaVersion == 3 && (entry.ServiceTargets == nil || entry.ModelRouting != "" && p.ModelRoutingEntries[entry.ModelRouting] == "")) ||
+			entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+			(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
+			panic("invalid product default: " + profile)
+		}
+		for i, target := range entry.ServiceTargets {
+			if !slices.Contains(p.Targets, target) || slices.Contains(entry.ServiceTargets[:i], target) {
+				panic("invalid service target: " + profile)
 			}
-			for i, name := range entry.Platforms {
-				if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
-					panic("invalid product platform")
-				}
+		}
+		for i, name := range entry.Platforms {
+			if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
+				panic("invalid product platform: " + profile)
 			}
 		}
 	}
@@ -129,19 +148,19 @@ func DefaultComposition() Composition {
 // ProductComposition is only for new implicit product builds. DefaultComposition
 // remains the interpretation of historical manifests without composition.
 func ProductComposition(profile string) (Composition, error) {
-	if _, ok := policy.Profiles[profile]; !ok {
-		return Composition{}, fmt.Errorf("unknown delivery profile %q", profile)
+	if _, ok := policy.Profiles[profile]; policy.ProductDefaults == nil && ok {
+		return DefaultComposition(), nil
 	}
 	entry, ok := policy.ProductDefaults[profile]
 	if !ok {
-		return DefaultComposition(), nil
+		return Composition{}, fmt.Errorf("unknown delivery profile %q", profile)
 	}
 	c := Composition{SchemaVersion: 1, Platforms: slices.Clone(entry.Platforms), Entries: []string{}, FixedBase: "file-dsh/v1", ResourceVariant: entry.ResourceVariant}
 	for _, name := range c.Platforms {
 		c.Entries = append(c.Entries, "github.com/go-aie/teamx/builtin/platforms/"+name)
 	}
-	if entry.ModelRouting == autoRouting {
-		c.Entries = append(c.Entries, autoEntry)
+	if entry.ModelRouting != "" {
+		c.Entries = append(c.Entries, policy.ModelRoutingEntries[entry.ModelRouting])
 		slices.Sort(c.Entries)
 	}
 	c.Default = slices.Equal(c.Platforms, policy.DefaultPlatforms) && len(c.Entries) == len(c.Platforms)
@@ -172,12 +191,16 @@ func (c Composition) Validate() error {
 		}
 	}
 	const prefix = "github.com/go-aie/teamx/builtin/platforms/"
+	routed := false
 	for i, entry := range c.Entries {
 		if entry == "" || strings.ContainsAny(entry, " \\\n\r\t") || i > 0 && c.Entries[i-1] == entry {
 			return errors.New("invalid composition entries")
 		}
-		if strings.HasPrefix(entry, "github.com/go-aie/teamx/builtin/modelrouting/") && entry != autoEntry {
-			return errors.New("unknown model routing entry")
+		if strings.HasPrefix(entry, routingPrefix) {
+			if routed || !slices.Contains(slices.Collect(maps.Values(policy.ModelRoutingEntries)), entry) {
+				return errors.New("unknown or duplicate model routing entry")
+			}
+			routed = true
 		}
 		if strings.HasPrefix(entry, prefix) && !slices.Contains(c.Platforms, strings.TrimPrefix(entry, prefix)) {
 			return errors.New("composition entry/platform mismatch")
@@ -211,7 +234,11 @@ func Resolve(profile string, c *Composition) (Plan, error) {
 	} else if err := c.Validate(); err != nil {
 		return Plan{}, err
 	}
-	supplied, ok := policy.Profiles[profile]
+	supply := profile
+	if policy.ProductDefaults != nil {
+		supply = policy.ProductDefaults[profile].Supply
+	}
+	supplied, ok := policy.Profiles[supply]
 	if !ok {
 		return Plan{}, fmt.Errorf("unknown delivery profile %q", profile)
 	}

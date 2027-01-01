@@ -90,7 +90,8 @@ def main():
         run('checkout-' + destination.name, ['git', 'checkout', '--detach', 'HEAD'], destination)
         tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
         new = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '-z'], cwd=ROOT).decode().split('\0')
-        files = [p for p in tracked if p] + [p for p in new if p and Path(p).suffix in ('.go', '.mjs', '.py', '.tmpl')]
+        files = [p for p in tracked if p] + [p for p in new if p and (
+            Path(p).suffix in ('.go', '.mjs', '.py', '.tmpl') or p == 'build/recipe/supply.json')]
         manifest = {}
         new_team_files = []
         for relative in files:
@@ -196,24 +197,33 @@ def main():
                 gate.m2c_lark_probe(symbol_cell, cli_symbols, env, packages, selected)
                 gate.m2d_gmail_probe(symbol_cell, cli_symbols, env, packages, selected)
                 gate.m2b_migrated_families_probe(symbol_cell, selected, packages)
+                cli_symbols.unlink()
+        if profile == 'custom':
+            assert set(manifest['dependencies']) == {'node', 'dsh', 'glab', 'scn'}
+            assert not manifest['delivery']['host_dependencies']
+            assert {p['destination'] for p in manifest['delivery']['programs']} == {'bin/teamx-gitlab', 'bin/teamx-scion'}
+            assert 'server_deployment' not in manifest and 'execution_runtimes' not in manifest
+            assert all(stem + '/bin/' + name in tar_names for name in ('teamx-gitlab', 'teamx-scion', 'glab', 'scn'))
+            assert not any(path.startswith((stem + '/bin/lark-cli', stem + '/runtime/lark/')) for path in tar_names)
+        if profile in ('core', 'custom'):
+            cli = cell / (profile + '-cli')
+            cli.write_bytes(binary)
+            cli.chmod(0o700)
+            if profile == 'custom' or not selected:
                 runtime_receipt = cell / 'archive-runtime.json'
                 if runtime_receipt.exists():
-                    assert json.loads(runtime_receipt.read_text())['binary_sha256'] == matrix.sha(cli_symbols)
+                    assert json.loads(runtime_receipt.read_text())['binary_sha256'] == matrix.sha(cli)
                 else:
                     assert not (cell / 'archive-runtime').exists(), 'preserve incomplete runtime probe before retry'
                     (cell / 'archive-runtime').mkdir()
-                    runtime = gate.smoke(cell / 'archive-runtime', cli_symbols, env, selected, guidance=True)
-                    gate.save(runtime_receipt, {'status': 'passed', 'binary_sha256': matrix.sha(cli_symbols), 'runtime': runtime})
-                cli_symbols.unlink()
-            cli = cell / 'core-cli'
-            cli.write_bytes(binary)
-            cli.chmod(0o700)
+                    runtime = gate.smoke(cell / 'archive-runtime', cli, env, selected, guidance=True)
+                    gate.save(runtime_receipt, {'status': 'passed', 'binary_sha256': matrix.sha(cli), 'runtime': runtime})
             rejected_home, rejected_root = cell / 'rejected-home', cell / 'rejected-service'
             rejected = gate.command([str(cli), 'service', 'install', '--archive', str(archive),
                                      '--sha256', matrix.sha(archive), '--server-root', str(rejected_root),
                                      '--home', str(rejected_home)], cell,
                                     dict(env, HOME=str(cell / 'account')), 180)
-            gate.save(cell / 'core-service-refusal.json', rejected)
+            gate.save(cell / (profile + '-service-refusal.json'), rejected)
             assert rejected['exit'] != 0 and 'standard archive' in rejected['stderr'], rejected
             assert not rejected_home.exists() and not (rejected_root / 'current').exists()
             assert not (rejected_root / 'service.json').exists()
@@ -258,6 +268,18 @@ def main():
             summary.update(status='passed', scope='bounded collaboration archives; no installation')
             return
         if args.products:
+            # Keep the extra product completely outside the production catalog.
+            custom = out / 'custom-source'
+            if not custom.exists():
+                freeze(custom)
+                path = custom / 'build/recipe/platform-delivery.json'
+                policy = json.loads(path.read_text())
+                assert 'custom' not in policy['product_defaults']
+                policy['product_defaults']['custom'] = dict(platforms=['gitlab', 'scion'],
+                    resource_variant='selected/v1', supply='standard', service_targets=[])
+                gate.save(path, policy)
+                run('custom-projection', ['node', 'scripts/generate-delivery-policy.mjs'], custom)
+            package(custom, 'product-custom', ['gitlab', 'scion'], 'custom', implicit=True)
             products = [('product-standard', ['gitlab', 'lark'], 'standard', 'selected/v1', True),
                         ('custom-gmail', ['gmail'], 'standard', 'selected/v1', False),
                         ('product-opencsg', ['gitlab', 'lark', 'scion'], 'opencsg', 'selected/v1', True),

@@ -11,7 +11,7 @@ import {
   inventoryFile
 } from './package-lib.mjs';
 import { checkBinaries } from './package-platform.mjs';
-import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName, productSelection, serviceProfiles } from './package-profiles.mjs';
+import { hasDependency, checkManifestProfile, deliveryPolicyPath, packageName, productSelection, serviceTarget, releaseProfiles } from './package-profiles.mjs';
 import { checkDependencySupply, deliveryAssets, dependencyRecords } from './package-delivery.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { signingPolicy, signBundle, notarizeBundle } from './package-signing.mjs';
@@ -56,7 +56,7 @@ try {
       opts[arg.slice(2)] = args.shift();
     } else if (arg === '--help') {
       console.log(
-        'package.sh [--channel dev|release] [--smoke quick|full] [--profile core|standard|opencsg|full] [--target OS-ARCH] [--offline] [--cache-dir DIR] [--output-dir DIR] [--version vX.Y.Z] [--macos-signing unsigned|developer-id] [--recipe FILE] [--binary FILE --build-record DIR] [--accept-only --accept-report FILE]'
+        'package.sh [--channel dev|release] [--smoke quick|full] [--profile NAME] [--target OS-ARCH] [--offline] [--cache-dir DIR] [--output-dir DIR] [--version vX.Y.Z] [--macos-signing unsigned|developer-id] [--recipe FILE] [--binary FILE --build-record DIR] [--accept-only --accept-report FILE]'
       );
       process.exit(0);
     } else throw Error(`Unknown argument: ${arg}`);
@@ -66,7 +66,7 @@ try {
   const optionalInputs = new Set([...assets.files.map(asset => asset.source), ...platformDependencyInputs(lock)]);
   const preflightInputs = [...new Set([
     ...optionalInputs,
-    'go.mod', 'go.sum', 'packaging/dependencies.lock.json', deliveryPolicyPath,
+    'go.mod', 'go.sum', 'packaging/dependencies.lock.json', deliveryPolicyPath, 'build/recipe/supply.json',
     modelDeliveryPath,
     'packaging/bundle-files.json',
     'packaging/dsh/package.json', 'packaging/dsh/package-lock.json',
@@ -85,7 +85,7 @@ try {
   must(opts.channel !== 'release' || opts.smoke === 'full', 'Official releases require full smoke');
   must(!opts['macos-signing'] || opts.channel === 'release', '--macos-signing requires --channel release');
   signingPolicy(opts.target, opts['macos-signing']);
-  must(Object.hasOwn(lock.profiles, opts.profile), 'Unknown profile');
+  if (opts.channel === 'release') must(releaseProfiles(lock).includes(opts.profile), 'Profile outside official release scope');
   must(
     lock.targets[opts.target]?.delivery === 'included',
     'Unknown/excluded target'
@@ -104,10 +104,10 @@ try {
   ]);
   if (hasDependency(opts.profile, 'git', lock)) {
     must(!lock.targets[opts.target].blockers.includes('git_tls_runtime'),
-      `full blocked for ${opts.target}: git_tls_runtime; ${lock.blockers.git_tls_runtime}`);
+      `${opts.profile} blocked for ${opts.target}: git_tls_runtime; ${lock.blockers.git_tls_runtime}`);
     must(
       lock.dependencies.git.redistribution.sources?.length >= 2,
-      'full blocked: pinned Git corresponding source/build materials missing'
+      `${opts.profile} blocked: pinned Git corresponding source/build materials missing`
     );
   }
   const git = (...args) => run('git', args, { cwd: root }).trim();
@@ -273,7 +273,7 @@ try {
       teams: selectedAssets.filter(asset => asset.destination.endsWith('/team.json')).map(asset => p.basename(p.dirname(asset.destination))).sort(),
       system_requirements: lock.system_requirements,
       qualification_baseline: lock.targets[opts.target].qualification_baseline,
-      ...(serviceProfiles.includes(opts.profile) && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {
+      ...(serviceTarget(opts.profile, opts.target) && ['linux-amd64', 'darwin-arm64'].includes(opts.target) ? {
         server_deployment: { contract: 1,
           model_delivery_sha256: packagingInputs.find(input => input.path === modelDeliveryPath).sha256,
         }

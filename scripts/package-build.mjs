@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, json, must, run } from './package-lib.mjs';
 import { binaryTarget } from './package-platform.mjs';
-import { deliveryPlan, extensionNames, validateComposition } from './package-profiles.mjs';
+import { deliveryPlan, extensionNames, validateComposition, readDeliveryPolicy, readProfileLock } from './package-profiles.mjs';
 import { checkAcceptedDelivery } from './package-delivery.mjs';
 
 export function buildTool(root, directory, env) {
@@ -80,9 +80,10 @@ export function compilePrograms({ accepted, root, bundle, env }) {
 // checkout only through the recorded, independently verified derivation.
 export function checkResourceInputs(accepted) {
   const resources = accepted.recipe.resources;
-  const selected = accepted.recipe.composition?.resource_variant === 'selected/v1';
-  if (!resources) { must(!selected, 'Selected resources require derived input evidence'); return; }
-  must(selected && resources.generator === 'teamx.resources/v2', 'Unsupported resource derivation for packaging');
+  const variant = accepted.recipe.composition?.resource_variant;
+  if (!resources) { must(variant !== 'selected/v1', 'Selected resources require derived input evidence'); return; }
+  must(['selected/v1', 'legacy-full/v1'].includes(variant) && resources.generator === 'teamx.resources/v2',
+    'Unsupported resource derivation for packaging');
   must(accepted.build_inputs?.length > 0 && accepted.build_inputs.every(input =>
     resources.derived_inputs[input.path] === input.sha256), 'SDK inputs differ from derived resource evidence');
 }
@@ -130,11 +131,11 @@ export function packageBuildRecord(accepted, directory, bundle, programs) {
 // Validate the immutable link inside an extracted package without original
 // absolute source paths. Legacy manifests have no Build record and keep their
 // existing interpretation. Archive production remains gated until resource acceptance.
-export function checkPackagedBuild(bundle, manifest) {
+export function checkPackagedBuild(bundle, manifest, lock = readProfileLock(), policy = readDeliveryPolicy(undefined, lock)) {
   if (!manifest.build && !manifest.composition) return;
   const build = manifest.build;
   must(build?.schema_version === 1 && manifest.composition?.schema_version === 1, 'Unknown packaged Build schema');
-  validateComposition(manifest.composition);
+  validateComposition(manifest.composition, policy);
   must(build.packaging_contract === 'delivery/v1' || build.packaging_contract === 'legacy-full/v1' && manifest.composition.default === true, 'Unknown packaging contract');
   must(build.record_directory === 'share/teamx/build', 'Unexpected Build record directory');
   const directory = p.join(bundle, build.record_directory);
@@ -152,8 +153,8 @@ export function checkPackagedBuild(bundle, manifest) {
   const sdk = json(p.join(directory, 'record.json'));
   const recipe = json(p.join(directory, 'recipe.json'));
   must(JSON.stringify(recipe.composition) === JSON.stringify(manifest.composition), 'Packaged recipe composition mismatch');
-  extensionNames(recipe);
-  if (manifest.composition.resource_variant === 'selected/v1') {
+  extensionNames(recipe, policy);
+  if (manifest.composition.resource_variant === 'selected/v1' || recipe.resources) {
     const resources = recipe.resources;
     must(resources?.generator === 'teamx.resources/v2', 'Missing selected resource evidence');
     const inputs = sdk.inputs?.filter(input => input.module === 'github.com/go-aie/teamx');
@@ -166,7 +167,7 @@ export function checkPackagedBuild(bundle, manifest) {
     must(!p.isAbsolute(name) && !name.split('/').includes('..'), 'Unsafe generated Build path');
     must(hash(fs.readFileSync(p.join(directory, 'project', name))) === sum, `Packaged generated digest mismatch: ${name}`);
   }
-  must(JSON.stringify(build.programs.map(program => program.destination).sort()) === JSON.stringify(['bin/teamx', ...deliveryPlan(manifest.profile, manifest.composition).programs.map(program => program.destination)].sort()),
+  must(JSON.stringify(build.programs.map(program => program.destination).sort()) === JSON.stringify(['bin/teamx', ...deliveryPlan(manifest.profile, manifest.composition, lock, policy).programs.map(program => program.destination)].sort()),
     'Packaged Build programs mismatch');
   for (const program of build.programs)
     must(hash(fs.readFileSync(p.join(bundle, program.destination))) === program.packaged_sha256,

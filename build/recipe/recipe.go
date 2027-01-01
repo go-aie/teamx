@@ -144,7 +144,8 @@ func Normalize(r Recipe) (Normalized, error) {
 	if r.Profile == "" {
 		r.Profile = "standard"
 	}
-	if _, ok := deliveryDescription.ProductDefaults[r.Profile]; !ok {
+	product, ok := deliveryDescription.ProductDefaults[r.Profile]
+	if !ok {
 		return Normalized{}, fmt.Errorf("unknown profile %q", r.Profile)
 	}
 	if r.Channel == "" {
@@ -174,11 +175,12 @@ func Normalize(r Recipe) (Normalized, error) {
 		names[p] = true
 	}
 	if r.ModelRouting != "" {
-		if r.ModelRouting != autoRouting {
+		entry, ok := deliveryDescription.ModelRoutingEntries[r.ModelRouting]
+		if !ok {
 			return Normalized{}, fmt.Errorf("unknown model_routing %q", r.ModelRouting)
 		}
 		names[r.ModelRouting] = true
-		entries = append(entries, autoEntry)
+		entries = append(entries, entry)
 	}
 	for i, tool := range tools {
 		if module.Check(tool.Module, tool.Version) != nil || module.CanonicalVersion(tool.Version) != tool.Version || tool.Version == "" || tool.Module == TeamXModule || strings.HasPrefix(tool.Module, TeamXModule+"/") {
@@ -220,13 +222,9 @@ func Normalize(r Recipe) (Normalized, error) {
 	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant}
 	c.ID = digestJSON(identity)
 	c.Default = slices.Equal(selected, defaultPlatforms) && len(entries) == len(selected)
-	supply := "bundled"
-	if r.Profile == "core" {
-		supply = "host"
-	}
 	return Normalized{
 		SchemaVersion: 1, TeamXVersion: r.TeamXVersion, Composition: c, Tools: tools, ModelRouting: r.ModelRouting,
-		Profile: r.Profile, PlatformProgramSupply: supply, Channel: r.Channel, Version: r.Version,
+		Profile: r.Profile, PlatformProgramSupply: platformProgramSupply(product.Supply), Channel: r.Channel, Version: r.Version,
 		SDKVersion: SDKVersion, GeneratorVersion: GeneratorVersion,
 	}, nil
 }

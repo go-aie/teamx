@@ -240,7 +240,7 @@ func readServiceRegistration(root string) (serviceRegistration, error) {
 	if r.Version != 1 || r.Root != root || r.Platform != runtime.GOOS || r.Home != installation.Home || r.InstallationID != installation.InstanceID || r.UID <= 0 {
 		return r, errors.New("service registration does not match the installation")
 	}
-	if !delivery.ServiceProfile(recordedServiceProfile(r.Profile)) {
+	if !delivery.ServiceTarget(recordedServiceProfile(r.Profile), runtime.GOOS+"-"+runtime.GOARCH) {
 		return r, errors.New("invalid installed service profile")
 	}
 	if _, err := recordedServiceComposition(r.Composition); err != nil {

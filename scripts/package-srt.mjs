@@ -1,11 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { serviceProfiles } from './package-profiles.mjs';
+import { serviceTarget } from './package-profiles.mjs';
 import * as fs from 'node:fs';
 import * as p from 'node:path';
 import { hash, inventory, inventorySubset, json, must, run, writeJSON } from './package-lib.mjs';
 
-export const includesSRT = (target, profile) => target === 'linux-amd64' && serviceProfiles.includes(profile);
+export const includesSRT = (target, profile, policy) => target === 'linux-amd64' && serviceTarget(profile, target, policy);
 
 export function checkSRTHosts(lock) {
   const seen = new Set();

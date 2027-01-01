@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { hash, run, writeJSON } from './package-lib.mjs';
 import { packageOffline } from './package-offline.mjs';
 import { composition } from './fixtures/composition.mjs';
-import { packageName, productComposition } from './package-profiles.mjs';
+import { packageName, productComposition, deliveryPlan } from './package-profiles.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +20,9 @@ function fixture(t, profile = 'standard', selected) {
   const manifest = { schema_version: 1, version: 'v1.2.3', channel: 'release', target: 'linux-amd64', profile,
     distribution: { schema_version: 2, kind: 'release_archive', build: { run_id: 101, run_attempt: 2 },
       signing: { mode: 'not_applicable', status: 'not_applicable' } } };
-  if (selected) manifest.composition = selected;
+  const plan = deliveryPlan(profile, selected);
+  manifest.dependencies = Object.fromEntries(plan.bundled_dependencies.map(name => [name, {}]));
+  if (selected) Object.assign(manifest, { composition: selected, delivery: plan });
   writeJSON(p.join(bundle, 'manifest.json'), manifest);
   // Record wrapper forwarding without running a real deployment or networking.
   const installer = '#!/bin/bash\nset -eu\nprintf "%s\\n" "$@" > "$OFFLINE_TEST_RECORD"\n';
@@ -67,6 +69,19 @@ test('opencsg offline installation keeps the product archive name and profile', 
   const f = fixture(t, 'opencsg', productComposition('opencsg'));
   assert.ok(f.name.endsWith('-opencsg'));
   assert.equal(f.build().profile, 'opencsg');
+});
+
+test('historical standard accepts its original short name but still checks the delivery projection', t => {
+  const f = fixture(t);
+  f.manifest.composition = composition();
+  f.manifest.delivery = deliveryPlan('standard', f.manifest.composition);
+  writeJSON(p.join(f.bundle, 'manifest.json'), f.manifest);
+  f.repack();
+  assert.equal(f.build().profile, 'standard');
+  f.manifest.delivery.programs.pop();
+  writeJSON(p.join(f.bundle, 'manifest.json'), f.manifest);
+  f.repack();
+  assert.throws(f.build, /projection mismatch/);
 });
 
 test('custom offline deliveries retain the exact composition name and reject a different manifest identity', t => {

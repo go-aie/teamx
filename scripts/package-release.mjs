@@ -6,7 +6,7 @@ import { extract, hash, inventorySubset, json, must, writeJSON } from './package
 import { assertNative, downloadSmoke, smokeInputs, snapshotPlan } from './package-ci.mjs';
 import { assertReleaseSource, releaseBatch } from './package-release-source.mjs';
 import { machOFiles } from './package-signing.mjs';
-import { checkManifestProfile, profileNames, releaseProfiles, packageName } from './package-profiles.mjs';
+import { checkManifestProfile, readDeliveryPolicy, releaseProfiles, packageName } from './package-profiles.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,7 +20,7 @@ const digest = file => hash(fs.readFileSync(file));
 export function releasePlan(sourceRoot, version) {
   const commit = assertReleaseSource(sourceRoot, version);
   const lock = json(p.join(sourceRoot, 'packaging/dependencies.lock.json'));
-  const profiles = releaseProfiles(lock);
+  const profiles = releaseProfiles(lock, readDeliveryPolicy(sourceRoot, lock));
   must(same([...profiles].sort(), ['core', 'standard']), 'Official release requires core/standard only');
   const plans = profiles.map(profile => snapshotPlan(sourceRoot, profile));
   const targets = ['darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64'];
@@ -51,7 +51,8 @@ export function inspectCandidate(directory, target, profile, commit, version, so
 export function withInspectedCandidate(directory, target, profile, commit, version, sourceRoot, read) {
   must(/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version), 'Invalid candidate version');
   must(/^[a-f0-9]{40}$/.test(commit), 'Expected a full candidate source commit');
-  must(/^(darwin|linux)-(arm64|amd64)$/.test(target) && profileNames.includes(profile), 'Invalid candidate target/profile');
+  const lock = json(p.join(sourceRoot, 'packaging/dependencies.lock.json')), policy = readDeliveryPolicy(sourceRoot, lock);
+  must(/^(darwin|linux)-(arm64|amd64)$/.test(target) && releaseProfiles(lock, policy).includes(profile), 'Invalid candidate target/profile');
   const name = `teamx-${version}-${target}-${profile}`;
   const required = [name + '.tar.gz', name + '.tar.gz.sha256', name + '-report.json', name + '-security.json'];
   const names = fs.readdirSync(directory).sort();
@@ -70,9 +71,9 @@ export function withInspectedCandidate(directory, target, profile, commit, versi
     must(manifest.channel === 'release' && manifest.version === version && manifest.target === target &&
       manifest.profile === profile && manifest.source.commit === commit && manifest.source.dirty === false,
       'Candidate source/tag/target/profile/channel mismatch');
-    checkManifestProfile(manifest, json(p.join(sourceRoot, 'packaging/dependencies.lock.json')));
-    checkPackagedBuild(bundle, manifest);
-    must(name === packageName(version, target, profile, manifest.composition), 'Candidate composition/name mismatch');
+    checkManifestProfile(manifest, lock, policy);
+    checkPackagedBuild(bundle, manifest, lock, policy);
+    must(name === packageName(version, target, profile, manifest.composition, policy), 'Candidate composition/name mismatch');
     must(manifest.distribution?.schema_version === 2 && manifest.distribution.kind === 'release_archive' &&
       Object.keys(manifest.distribution).every(key => ['schema_version', 'kind', 'signing', 'build'].includes(key)),
       'Archive is not a release archive');

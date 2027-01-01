@@ -102,7 +102,7 @@ def main():
             'build/gmail_delivery.py', 'build/matrix.py', 'testdata/platform-matrix/acceptance.py',
             'internal/room/platform_gmail_delivery_e2e_test.go')}
         policy = json.loads((source / 'build/recipe/platform-delivery.json').read_text())
-        assert policy['schema_version'] == 2 and policy['default_platforms'] == list(PROVIDERS[:3])
+        assert policy['schema_version'] == 3 and policy['default_platforms'] == list(PROVIDERS[:3])
         inventory = json.loads((source / 'internal/web/resources.json').read_text())
         builder = out / 'teamx-build'
         run('builder', ['go', 'build', '-mod=readonly', '-o', builder, './cmd/teamx-build'], source / 'build')

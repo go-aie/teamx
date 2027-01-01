@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync, lstatSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryPlan, hasDependency, profileNames, readDeliveryPolicy, releaseProfiles } from './package-profiles.mjs';
+import { deliveryPlan, hasDependency, profileDependencies, readDeliveryPolicy, releaseProfiles } from './package-profiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 checkSRTLock(root);
@@ -44,21 +44,20 @@ try {
   }
   const lock = json('packaging/dependencies.lock.json');
   const assets = json('packaging/bundle-files.json');
-  same(Object.keys(lock.profiles), profileNames, 'Unknown/missing profile');
-  // Supply includes historical and explicit recipes. Only selected platforms ship.
-  const bundled = ['node', 'dsh', 'glab', 'lark-cli', 'scn'];
-  for (const [name, required] of Object.entries({ core: ['node', 'dsh'], standard: bundled, opencsg: bundled, full: [...bundled, 'git'] })) {
-    same(lock.profiles[name].required_dependencies, required, `Profile dependency drift: ${name}`);
-    same(lock.profiles[name].requires_host_git_for_workspace, !required.includes('git'), `Profile Git requirement drift: ${name}`);
-    same(lock.profiles[name].native_platform_clis, required.filter(d => ['glab', 'lark-cli', 'scn'].includes(d)), `Profile CLI drift: ${name}`);
-    same(lock.profiles[name].scion, required.includes('scn') ? 'included' : 'deferred', `Profile Scion drift: ${name}`);
+  const policy = readDeliveryPolicy(root, lock);
+  const clis = Object.values(policy.platforms).map(entry => entry.dependency).filter(Boolean);
+  for (const [name, entry] of Object.entries(lock.profiles)) {
+    const required = entry.required_dependencies;
+    same(entry.requires_host_git_for_workspace, !required.includes('git'), `Profile Git requirement drift: ${name}`);
+    same(entry.native_platform_clis, required.filter(d => clis.includes(d)), `Profile CLI drift: ${name}`);
+    same(entry.scion, required.includes('scn') ? 'included' : 'deferred', `Profile Scion drift: ${name}`);
   }
   releaseProfiles(lock);
   const glab = json('tools/gitlab/glab.lock.json');
   const scn = json('tools/scion/scn.lock.json');
   same(lock.schema_version, 1);
   same(assets.schema_version, 1);
-  check(Object.hasOwn(lock.profiles, profile), `Unknown profile: ${profile}`);
+  profileDependencies(profile, lock, policy);
   const targets = Object.keys(lock.targets);
   same([...targets].sort(), ['darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64']);
   if (target) check(Object.hasOwn(lock.targets, target), `Unknown target: ${target}`);
@@ -74,7 +73,7 @@ try {
   check(read('internal/platform/larkauth/contract.go').toString().includes(`const CLIVersion = "${dependencies['lark-cli'].version}"`), 'lark CLI runtime contract drift');
   same(dependencies.scn.version, scn.version, 'scn wrapper contract drift');
   same(dependencies.scn.status, 'included');
-  same(dependencies.scn.included_profiles, ['standard', 'opencsg', 'full']);
+  same(dependencies.scn.included_profiles, Object.keys(lock.profiles).filter(name => lock.profiles[name].required_dependencies.includes('scn')));
   same(dependencies.scn.expected_version, `scn ${scn.version}`);
   check(read('internal/platform/scionauth/contract.go').toString().includes(`const CLIVersion = "${scn.version}"`), 'scn runtime contract drift');
   same(dependencies.dsh.version, '0.4.0-rc.2');
@@ -161,7 +160,7 @@ try {
     for (const blocker of lock.targets[t].blockers) check(Object.hasOwn(lock.blockers, blocker), `Unknown target blocker: ${blocker}`);
   }
 
-  const { platforms } = readDeliveryPolicy();
+  const { platforms } = policy;
   const destinations = new Set();
   const sources = new Set();
   for (const file of assets.files) {
@@ -199,7 +198,7 @@ try {
   // Enforce actual runtime closure, independently of historical acceptance.
   if (hasDependency(profile, 'git', lock)) {
     for (const t of target ? [target] : targets)
-      check(!lock.targets[t].blockers.includes('git_tls_runtime'), `full blocked for ${t}: git_tls_runtime; ${lock.blockers.git_tls_runtime}`);
+      check(!lock.targets[t].blockers.includes('git_tls_runtime'), `${profile} blocked for ${t}: git_tls_runtime; ${lock.blockers.git_tls_runtime}`);
   }
   console.log(`P0 inventory valid: ${targets.length} targets, ${assets.teams.length} teams, ${deployment.package_count} locked npm packages.`);
 } catch (error) {

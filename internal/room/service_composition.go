@@ -108,14 +108,14 @@ func checkServiceUpgradeTarget(root, next, profile string) error {
 		return err
 	}
 	if profile != "" {
-		if !registered || !delivery.ServiceProfile(profile) || target.Profile != profile || !delivery.IsProductDefault(profile, target.Identity()) {
+		if !registered || !delivery.HistoricalMigrationTarget(profile) || target.Profile != profile || !delivery.IsProductDefault(profile, target.Identity()) {
 			return errors.New("--profile requires a registered installation and the exact selected product archive")
 		}
 		if historicalStandard(saved) && historicalStandard(current) {
 			return nil
 		}
 	}
-	if historicalStandard(current) && delivery.IsProductDefault(target.Profile, target.Identity()) {
+	if historicalStandard(current) && delivery.HistoricalMigrationTarget(target.Profile) && delivery.IsProductDefault(target.Profile, target.Identity()) {
 		return errors.New("cross-composition replacement requires explicit migration: use the target install.sh --upgrade --archive FILE --profile standard or opencsg")
 	}
 	return requireSameServiceDelivery(current, target)

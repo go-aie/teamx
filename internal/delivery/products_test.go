@@ -15,20 +15,31 @@ func TestProductDefaultsKeepHistoricalComposition(t *testing.T) {
 		t.Fatal("historical identity changed", legacy)
 	}
 	for _, tc := range []struct {
-		name                         string
+		name, id                     string
 		platforms, bundled, programs []string
 		routing                      bool
 	}{
-		{"core", []string{}, []string{"node", "dsh"}, nil, false},
-		{"standard", []string{"gitlab", "lark"}, []string{"node", "dsh", "glab", "lark-cli"}, []string{"bin/teamx-gitlab"}, false},
-		{"opencsg", []string{"gitlab", "lark", "scion"}, []string{"node", "dsh", "glab", "lark-cli", "scn"}, []string{"bin/teamx-gitlab", "bin/teamx-scion"}, true},
-		{"full", []string{"gitlab", "gmail", "lark", "scion"}, []string{"node", "dsh", "glab", "lark-cli", "scn", "git"}, []string{"bin/teamx-gitlab", "bin/teamx-scion"}, true},
+		{"core", "1e328d1ea02e844427da05ac3870c6086d167372fb291b5c170043232c9e06ca", []string{}, []string{"node", "dsh"}, nil, false},
+		{"standard", "9a9d8d55433aa86fad96c63d77e59f2919b12b6b94bec1560687881dfbd267e5", []string{"gitlab", "lark"}, []string{"node", "dsh", "glab", "lark-cli"}, []string{"bin/teamx-gitlab"}, false},
+		{"opencsg", "b724e9adb87634d1f77ee6fa41329eee40bb5048e213bfdfd7ba7f696e20ddb1", []string{"gitlab", "lark", "scion"}, []string{"node", "dsh", "glab", "lark-cli", "scn"}, []string{"bin/teamx-gitlab", "bin/teamx-scion"}, true},
+		{"full", "ff0119a607cb3c16bd1df86d3a4c724c2781fbb01986092b770e54c0ae1b314b", []string{"gitlab", "gmail", "lark", "scion"}, []string{"node", "dsh", "glab", "lark-cli", "scn", "git"}, []string{"bin/teamx-gitlab", "bin/teamx-scion"}, true},
 	} {
 		profile := tc.name
 		c, err := ProductComposition(profile)
-		if err != nil || !IsProductDefault(profile, c) || c.Default || c.ResourceVariant != "selected/v1" || IsProductDefault(profile, legacy) ||
-			!slices.Equal(c.Platforms, tc.platforms) || slices.Contains(c.Entries, autoEntry) != tc.routing {
+		if err != nil || c.ID != tc.id || !IsProductDefault(profile, c) || c.Default || c.ResourceVariant != "selected/v1" || IsProductDefault(profile, legacy) ||
+			!slices.Equal(c.Platforms, tc.platforms) || slices.Contains(c.Entries, "github.com/go-aie/teamx/builtin/modelrouting/opencsg") != tc.routing {
 			t.Fatal(profile, c, err)
+		}
+		for _, target := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
+			archive := Manifest{Profile: profile, Target: target, Composition: &c}
+			service := profile == "standard" || profile == "opencsg"
+			if archive.ServiceArchive() != service || archive.OnlineUpgrade() != service {
+				t.Fatal("service target changed", profile, target)
+			}
+			archive.Composition = nil
+			if archive.ServiceArchive() != (profile == "standard") || archive.OnlineUpgrade() {
+				t.Fatal("historical archive eligibility changed", profile, target)
+			}
 		}
 		plan, err := Resolve(profile, &c)
 		if err != nil || len(plan.HostDependencies) != 0 || !slices.Equal(plan.BundledDependencies, tc.bundled) ||
@@ -95,6 +106,8 @@ func TestProductPolicyValidation(t *testing.T) {
 	for _, change := range []map[string]any{
 		{"platforms": nil}, {"platforms": []string{"unknown"}}, {"platforms": []string{"lark", "gitlab"}},
 		{"platforms": []string{"lark", "lark"}}, {"resource_variant": "unknown"}, {"model_routing": "unknown"}, {"extra": true},
+		{"supply": "unknown"}, {"service_targets": nil}, {"service_targets": []string{"windows-arm64"}},
+		{"service_targets": []string{"linux-amd64", "linux-amd64"}},
 	} {
 		t.Run("invalid-selection", func(t *testing.T) {
 			var raw map[string]any
@@ -111,5 +124,40 @@ func TestProductPolicyValidation(t *testing.T) {
 			}()
 			parsePolicy(data)
 		})
+	}
+}
+
+func TestProductSupplyDoesNotGrantServiceOrChannelAccess(t *testing.T) {
+	saved := policy
+	t.Cleanup(func() { policy = saved })
+	policy = parsePolicy(policyJSON)
+	// An independent name may even have the same composition as standard.
+	product := policy.ProductDefaults["standard"]
+	product.ServiceTargets = []string{}
+	policy.ProductDefaults["custom"] = product
+	c, err := ProductComposition("custom")
+	if err != nil || !IsProductDefault("standard", c) {
+		t.Fatal(c, err)
+	}
+	plan, err := Resolve("custom", &c)
+	if err != nil || plan.Profile != "custom" || !slices.Equal(plan.BundledDependencies, []string{"node", "dsh", "glab", "lark-cli"}) {
+		t.Fatal(plan, err)
+	}
+	archive := Manifest{Profile: "custom", Target: "linux-amd64", Composition: &c}
+	if ServiceProfile(archive.Profile) || archive.ServiceArchive() {
+		t.Fatal("service inherited from supply")
+	}
+	product.ServiceTargets = []string{archive.Target}
+	policy.ProductDefaults["custom"] = product
+	if !archive.ServiceArchive() || archive.OnlineUpgrade() || HistoricalMigrationTarget(archive.Profile) {
+		t.Fatal("service access changed download or migration scope")
+	}
+	archive.Target = "darwin-arm64"
+	if archive.ServiceArchive() {
+		t.Fatal("unlisted service target")
+	}
+	archive.Target, archive.Composition = "linux-amd64", nil
+	if archive.ServiceArchive() {
+		t.Fatal("missing composition for new product")
 	}
 }

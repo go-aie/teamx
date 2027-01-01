@@ -18,8 +18,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/go-aie/teamx/internal/delivery"
 )
 
 var serviceStableVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -175,7 +173,7 @@ func prepareServiceOnlineUpgrade(ctx context.Context, r serviceRegistration, ver
 	if manifest.Version == "" || !manifest.ServiceArchive() || manifest.Target != runtime.GOOS+"-"+runtime.GOARCH {
 		return "", errors.New("当前版本清单与本机安装不符")
 	}
-	if !delivery.IsProductDefault(manifest.Profile, manifest.Identity()) {
+	if !manifest.OnlineUpgrade() {
 		return "", errors.New("historical or custom compositions require an exact offline archive; use service upgrade --archive FILE")
 	}
 	if err := checkManagedComposition(r.Root, manifest); err != nil {

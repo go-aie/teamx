@@ -1,0 +1,36 @@
+{
+  "profiles": {
+    "core": [
+      "node",
+      "dsh"
+    ],
+    "standard": [
+      "node",
+      "dsh",
+      "glab",
+      "lark-cli",
+      "scn"
+    ],
+    "opencsg": [
+      "node",
+      "dsh",
+      "glab",
+      "lark-cli",
+      "scn"
+    ],
+    "full": [
+      "node",
+      "dsh",
+      "glab",
+      "lark-cli",
+      "scn",
+      "git"
+    ]
+  },
+  "targets": [
+    "darwin-amd64",
+    "darwin-arm64",
+    "linux-amd64",
+    "linux-arm64"
+  ]
+}

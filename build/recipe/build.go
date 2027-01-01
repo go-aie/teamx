@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,7 +96,10 @@ func build(ctx context.Context, n Normalized, sourceDir, outputDir string, isola
 		return builder.Result{}, err
 	}
 	recipe := BuildRecipe{Normalized: fixed, Source: source, Metadata: meta, Target: target}
-	if isolated || n.Composition.ResourceVariant == SelectedResources || hasOptionalPlatforms(n.Composition.Platforms) {
+	// The checked-in Web assets follow the development entry. Even an
+	// omitted legacy selection needs its own view when those sets diverge.
+	if isolated || n.Composition.ResourceVariant == SelectedResources ||
+		!slices.Equal(developmentPlatforms, defaultPlatforms) || hasOptionalPlatforms(n.Composition.Platforms) {
 		recipe.Resources, err = createResourceView(ctx, recipe, outputDir+".resources")
 		if err != nil {
 			return builder.Result{}, err

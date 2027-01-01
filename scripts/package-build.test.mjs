@@ -45,7 +45,7 @@ test('legacy resource preflight cannot masquerade as selected resource evidence'
     records: temp, target: binaryTarget(process.execPath), env: process.env }), /Unsupported resource derivation/);
 });
 
-test('selected compiler inputs retain original and derived provenance during packaging', t => {
+test('derived compiler inputs retain original and derived provenance for both resource variants', t => {
   const root=fs.mkdtempSync(p.join(os.tmpdir(),'teamx-derived-package-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const derived=p.join(root,'derived');fs.mkdirSync(derived);
@@ -57,8 +57,13 @@ test('selected compiler inputs retain original and derived provenance during pac
   const {inputs}=compilePrograms({accepted,root,bundle:root,env:process.env});
   assert.deepEqual(inputs,[{path:'embed.go',sha256:original,derived_sha256:selected}]);
   checkSourceInputs(accepted,root,inputs);
-  accepted.build_inputs[0].sha256=original;assert.throws(()=>checkResourceInputs(accepted),/SDK inputs differ/);
-  accepted.build_inputs[0].sha256=selected;
+  for (const variant of ['legacy-full/v1', 'selected/v1']) {
+    accepted.recipe.composition.resource_variant = variant;
+    checkResourceInputs(accepted);
+    accepted.build_inputs[0].sha256 = original;
+    assert.throws(() => checkResourceInputs(accepted), /SDK inputs differ/);
+    accepted.build_inputs[0].sha256 = selected;
+  }
   fs.writeFileSync(p.join(derived,'embed.go'),'changed');assert.throws(()=>checkSourceInputs(accepted,root,inputs),/Derived source changed/);
   fs.writeFileSync(p.join(derived,'embed.go'),'selected');fs.writeFileSync(p.join(root,'embed.go'),'changed');
   assert.throws(()=>checkSourceInputs(accepted,root,inputs),/Source changed/);

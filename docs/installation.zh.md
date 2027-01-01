@@ -125,7 +125,7 @@ bash ./install-offline.sh
 | `core` | 默认只提供无平台的基础协作、Node／DSH 和模板；不带平台业务、专属资源、helper 或平台 CLI，不用于常驻安装脚本 |
 | `full` | 默认在 opencsg 基础上增加完整 Git 和 Gmail（仅个人部署）；当前不在默认正式发行范围，Linux full 仍受 Git TLS 依赖缺项阻断 |
 
-表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，常规升级须保持包型和组合 ID。旧 standard 含 Scion。首次迁移须使用目标版本的 `install.sh --upgrade --archive FILE --profile standard` 或将目标改为 `opencsg`。有 Scion 连接、授权或历史输入依赖时选 opencsg。请先阅读[迁移预检和回退条件](linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
+表中列出默认组合。自定义构建可通过配方选择平台，实际组合以包内 `manifest.json` 为准。历史 core 包含原三平台能力；需要原有能力或访问旧数据时，保留旧包或使用匹配的兼容构建。新旧 core 的能力组合不同，不自动裁剪数据或跨组合替换；core 的常驻安装限制保持，常规升级须保持包型和组合 ID。旧 standard 含 Scion。首次迁移须使用目标版本的 `install.sh --upgrade --archive FILE --profile standard` 或将目标改为 `opencsg`。有 Scion 连接、授权或历史输入依赖时选 opencsg。请先阅读[迁移预检和回退条件](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
 
 模型服务、API Key、平台账号和开发任务自己的工具链由使用者准备。opencsg／full 包含固定 scn 0.1.33，无需在服务机器另装 Scion CLI。DSH 固定为 `0.4.0-rc.2` 预发布版本，包内 Node 为 `26.13.1`，精确依赖见包内 `manifest.json`。
 
@@ -231,7 +231,7 @@ allowed_subjects = ["已验证的 OIDC sub"]
 | 多用户 | `[profile]` 下写 `version = 1` 和 `bundles = ["managed"]`，再选一种登录 | `[deployment]` 下写 `mode = "multi-user"`，再选一种登录 |
 | 本地账号 | `[[profile.instances]]` 下写 `id = "login"` 和 `plugin = "teamx/auth/local"` | `[deployment.authentication]` 下写 `provider = "local"` |
 | OpenCSG | 同上，插件改为 `teamx/auth/opencsg`，协议和准入参数写在紧随其后的 `[profile.instances.config]` | `[deployment.authentication]` 下写 `provider = "opencsg"` 及同名参数 |
-| 可选 Hub 取 Key | 单独追加[网关实例](opencsg-login.zh.md#可选的-hub-自动获取) | 在 `[deployment.authentication]` 追加 `hub_origin` |
+| 可选 Hub 取 Key | 单独追加[网关实例](https://github.com/go-aie/teamx/blob/main/docs/opencsg-login.zh.md#可选的-hub-自动获取) | 在 `[deployment.authentication]` 追加 `hub_origin` |
 | 策略 | `profile` 下的 `conversation_sharing`、`model`、`network`、`resources` 和 `gitlab` | `deployment` 下的同名设置 |
 
 独立启动默认使用 native。显式选择 SRT 时在 `[profile.execution]` 写 `kind = "srt"` 和 `manifest` 的绝对路径。安装服务用 `--execution` 和 `--srt-endpoint`，首次安装文件不接受执行节，受管服务也不接受 `[profile.execution]` 覆盖安装登记。原有 `[deployment.execution]` 仍由安装器维护。

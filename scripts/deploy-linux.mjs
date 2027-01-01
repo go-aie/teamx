@@ -4,7 +4,6 @@ import p from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { serviceProfiles } from './package-profiles.mjs';
 import { progress } from './package-progress.mjs';
 
 const root = p.resolve(p.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,7 +70,7 @@ function child(command, args, options = {}) {
 export async function deployLocal(repo, config, { host, port, profile, dryRun = false, buildOnly = false, offline = false, fullSmoke = false } = {}) {
   check(typeof host === 'string' && /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*|\[[0-9a-fA-F:]+\])$/.test(host), 'Specify --host [user@]host (an SSH config alias is also accepted)');
   if (port !== undefined) check(Number.isInteger(port) && port > 0 && port < 65536, 'Invalid SSH --port; expected 1..65535');
-  check(profile === undefined || serviceProfiles.includes(profile), 'Expected --profile standard or opencsg');
+  check(profile === undefined || ['standard', 'opencsg'].includes(profile), 'Expected --profile standard or opencsg');
   const c = deploymentConfig(config), commit = sourceCommit(repo);
   const id = `${commit.slice(0,12)}-${new Date().toISOString().replace(/\D/g,'')}-${randomBytes(3).toString('hex')}`;
   const job = p.posix.join(c.work_dir, 'jobs', id);

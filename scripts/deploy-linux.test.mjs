@@ -89,13 +89,14 @@ import fs from 'node:fs';import p from 'node:path';import {execFileSync} from 'n
 const arg=name=>process.argv[process.argv.indexOf(name)+1];
 fs.appendFileSync(${JSON.stringify(p.join(root,'build-count'))},'build\\n');
 const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-import {productComposition} from './package-profiles.mjs';
+import {productComposition,deliveryPlan} from './package-profiles.mjs';
 const profile=arg('--profile'),composition=productComposition(profile),version='dev-'+commit.slice(0,12);
 const out=arg('--output-dir'),name='teamx-'+version+'-linux-amd64-'+profile;
 const stage=p.join(p.dirname(out),'fixture-payload'),bundle=p.join(stage,name);fs.mkdirSync(bundle,{recursive:true});fs.mkdirSync(out);
 const installer=fs.readFileSync('packaging/install.sh','utf8');
 fs.writeFileSync(p.join(bundle,'install.sh'),${options.badInstaller ? "installer.replace('#!/bin/bash', '#!/bin/sh')" : 'installer'});
-fs.writeFileSync(p.join(bundle,'manifest.json'),JSON.stringify({channel:'dev',target:'linux-amd64',profile,version,composition,source:{commit,dirty:false}}));
+const delivery=deliveryPlan(profile,composition),dependencies=Object.fromEntries(delivery.bundled_dependencies.map(name=>[name,{}]));
+fs.writeFileSync(p.join(bundle,'manifest.json'),JSON.stringify({channel:'dev',target:'linux-amd64',profile,version,composition,delivery,dependencies,source:{commit,dirty:false}}));
 const archive=p.join(out,name+'.tar.gz');execFileSync('tar',['-czf',archive,'-C',stage,...(${JSON.stringify(!!options.manifestFirst)}?[name+'/manifest.json',name+'/install.sh']:[name])],{env:{...process.env,COPYFILE_DISABLE:'1'}});
 const digest=createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
 fs.writeFileSync(archive+'.sha256',digest+'  '+name+'.tar.gz\\n');

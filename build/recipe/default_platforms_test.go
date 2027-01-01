@@ -54,7 +54,10 @@ func TestProductPolicyDoesNotChangeExplicitRecipes(t *testing.T) {
 			t.Fatal(explicit)
 		}
 	}
-	for _, selection := range []string{`null`, `{}`, `{"core":{"platforms":[],"resource_variant":"selected/v1"}}`} {
+	for _, selection := range []string{`null`, `{}`, `{"core":{"platforms":[],"resource_variant":"selected/v1"}}`,
+		`{"custom":{"platforms":[],"resource_variant":"selected/v1","supply":"missing","service_targets":[]}}`,
+		`{"../custom":{"platforms":[],"resource_variant":"selected/v1","supply":"core","service_targets":[]}}`,
+		`{"custom":{"platforms":[],"resource_variant":"selected/v1","supply":"core","service_targets":["bogus"]}}`} {
 		t.Run(selection, func(t *testing.T) {
 			var raw map[string]json.RawMessage
 			_ = json.Unmarshal(platformDeliveryJSON, &raw)
@@ -67,5 +70,19 @@ func TestProductPolicyDoesNotChangeExplicitRecipes(t *testing.T) {
 			}()
 			parseDeliveryPolicy(data)
 		})
+	}
+}
+
+func TestProductHostSupplyKeepsSelectedHelpers(t *testing.T) {
+	saved := deliveryDescription
+	t.Cleanup(func() { deliveryDescription = saved })
+	deliveryDescription = parseDeliveryPolicy(platformDeliveryJSON)
+	product := deliveryDescription.ProductDefaults["standard"]
+	product.Supply = "core"
+	deliveryDescription.ProductDefaults["custom"] = product
+	n := parse(t, `{"schema_version":1,"teamx_version":"v0.0.0","profile":"custom","platforms":["gitlab","lark"],"resource_variant":"selected/v1"}`)
+	if n.PlatformProgramSupply != "host" || n.binaryName("linux-amd64", "dev") != "teamx-dev-linux-amd64-custom" ||
+		!reflect.DeepEqual(Programs(n), []Program{{Package: "./tools/gitlab", Destination: "bin/teamx-gitlab"}}) {
+		t.Fatal(n)
 	}
 }

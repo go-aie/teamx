@@ -21,7 +21,7 @@ import { checkDependencySupply } from './package-delivery.mjs';
 import { checkBinaries } from './package-platform.mjs';
 import { checkPackagedBuild } from './package-build.mjs';
 import {seedOfflineModels} from './fixtures/models.mjs';
-import { checkManifestProfile, deliveryPlan, extensionNames, packageName } from './package-profiles.mjs';
+import { checkManifestProfile, deliveryPlan, extensionNames, packageName, readDeliveryPolicy } from './package-profiles.mjs';
 // Exercise the extracted executable, not cmd/teamx or a test-process helper.
 // No platform credentials, network or sandbox configuration are required.
 function checkCommandEntrypoints(bundle, temp) {
@@ -367,7 +367,7 @@ try {
   must(service.info.status === 'setup_required', 'Fresh direct start must offer web setup');
   const setup = await request(service, '/v1/setup');
   must(setup.writable, 'Fresh web setup unavailable');
-  const routed = manifest.composition?.entries.includes('github.com/go-aie/teamx/builtin/modelrouting/opencsg') ?? false;
+  const routed = manifest.composition?.entries.includes(readDeliveryPolicy().model_routing_entries['opencsg-auto']) ?? false;
   must(routed === !!setup.model_routing && (!routed || setup.model_routing.model_id === 'auto'),
     'First-use model routing differs from packaged composition');
   let locked = false;

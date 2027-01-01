@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P5b.3a: real default/difference resource views through the existing SDK.
+"""Compare implicit and explicitly isolated legacy resource builds through the SDK.
 
 The difference is an unreferenced fixture asset under the known legacy embed
 glob. It is not a platform exclusion, package, installation or release claim.
@@ -88,6 +88,14 @@ var files embed.FS
         source_commit = run(case + '-head', ['git', 'rev-parse', 'HEAD'], source).strip()
         original_status = run(case + '-status-before', ['git', 'status', '--porcelain'], source)
         run(case + '-modules-before', ['go', 'mod', 'verify'], source)
+        embedded = json.loads(run(case + '-source-embed', ['go', 'list', '-json', './internal/web'], source))['EmbedFiles']
+        assert (probe.removeprefix('internal/web/') in embedded) == (case == 'difference')
+        inventory = json.loads((source / 'internal/web/resources.json').read_text())
+        omitted = {'internal/web/' + name for provider, paths in inventory['platforms'].items()
+                   if provider not in ('gitlab', 'lark', 'scion') for name in paths}
+        assert omitted and all(path.removeprefix('internal/web/') in embedded for path in omitted)
+        if case == 'difference':
+            omitted.add(probe)
         results = {}
         for mode in ('ordinary', 'isolated'):
             argv = [builder, '-recipe', recipe, '-source', source, '-output-dir', out / (case + '-' + mode)]
@@ -117,11 +125,15 @@ var files embed.FS
             for filename, digest in inputs['files'].items():
                 assert sha(Path(inputs['directory']) / filename) == digest
             has_marker = marker in binary.read_bytes()
-            assert has_marker == (case == 'difference' and mode == 'ordinary')
+            assert not has_marker
+            view = normalized['resources']
+            assert view['generator'] == 'teamx.resources/v2'
+            assert view['directory'] == str(out / (case + '-' + mode + '.resources'))
+            assert not omitted.intersection(inputs['files'])
+            if mode == 'ordinary':
+                automatic = view
             if mode == 'isolated':
-                view = normalized['resources']
-                assert view['generator'] == 'teamx.resources/v1'
-                assert view['directory'] == str(out / (case + '-' + mode + '.resources'))
+                assert view == {**automatic, 'directory': view['directory']}
                 assert sdk['replacements'][0]['source']['directory'] == view['directory']
                 assert sdk['replacements'][0]['used'] is True
                 assert probe not in inputs['files']
@@ -129,22 +141,10 @@ var files embed.FS
                 assert not (Path(view['directory']) / 'docs').exists()
                 assert all(view['derived_inputs'][name] == value for name, value in inputs['files'].items())
                 assert all(sha(source / name) == value for name, value in view['original_inputs'].items())
-                if case == 'default':
-                    assert view['transforms'] == []
-                    assert sha(source / 'internal/web/embed.go') == sha(Path(view['directory']) / 'internal/web/embed.go')
-                else:
-                    assert {t['path'] for t in view['transforms']} == {'internal/web/embed.go', probe}
-                    assert probe in view['original_inputs'] and probe not in view['derived_inputs']
-                # Repeated generation uses precisely the same inputs and rules;
-                # only the explicit local view path changes.
-                repeated = json.loads(run(case + '-repeat-build', [builder, '-recipe', recipe, '-source', source,
-                    '-output-dir', out / (case + '-repeat'), '-isolate-resources']))
-                repeated_recipe = json.loads((Path(repeated['RecordPath']) / 'recipe.json').read_text())
-                repeated_view = repeated_recipe['resources']
-                repeated_view['directory'] = view['directory']
-                assert view == repeated_view
-                Path(repeated['BinaryPath']).unlink()
-                shutil.rmtree(out / (case + '-repeat.resources'))
+                assert set(view['original_inputs']) - set(view['derived_inputs']) == omitted
+                assert {t['path'] for t in view['transforms']} == omitted | {
+                    'internal/web/embed.go', 'internal/web/assets/style.css',
+                    'internal/web/assets/platform-contributions.mjs'}
                 # Changed derived input and unexpected extra files must fail
                 # verification independently of Git status and recipe hashes.
                 changed = Path(view['directory']) / 'internal/web/assets/brand-mark.svg'
@@ -166,21 +166,18 @@ var files embed.FS
             binary.unlink()
         ordinary = results['ordinary']['sdk_input_files']
         isolated = results['isolated']['sdk_input_files']
-        if case == 'default':
-            assert ordinary == isolated, 'default compiler inputs changed'
-        else:
-            assert set(ordinary) - set(isolated) == {probe}
-            assert {n for n in isolated if ordinary[n] != isolated[n]} == {'internal/web/embed.go'}
+        assert ordinary == isolated, 'automatic and explicit isolation produced different compiler inputs'
         assert run(case + '-status-after', ['git', 'status', '--porcelain'], source) == original_status == ''
         run(case + '-modules-after', ['go', 'mod', 'verify'], source)
         summary['cases'][case] = dict(source_commit=source_commit, checks='passed', **results)
         shutil.rmtree(source)
+        shutil.rmtree(out / (case + '-ordinary.resources'))
         shutil.rmtree(out / (case + '-isolated.resources'))
     assert run('worktree-after', ['git', 'status', '--porcelain', '--untracked-files=all']) == before
     assert run('diff-after', ['git', 'diff', '--binary', 'HEAD']) == diff
     run('builder-modules', ['go', 'mod', 'verify'], repo / 'build')
     builder.unlink()
-    summary['scope'] = 'P5b.3a resource mechanism only; no platform exclusion or package/install claim'
+    summary['scope'] = 'Legacy Web resource derivation only; no package or installation claim'
     save(out / 'summary.json', summary)
     print(out / 'summary.json')
 

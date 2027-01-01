@@ -52,6 +52,8 @@ func TestRecipeIdentityAndOutputBoundary(t *testing.T) {
 }
 
 func TestModelRoutingIsIndependentOfPlatformsAndSupply(t *testing.T) {
+	const autoRouting = "opencsg-auto"
+	const autoEntry = "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
 	for _, selected := range [][]string{{}, defaultPlatforms} {
 		r := Recipe{SchemaVersion: 1, TeamXVersion: "v0.0.0", Profile: "opencsg", Platforms: &selected, ResourceVariant: SelectedResources}
 		plain, err := Normalize(r)

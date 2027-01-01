@@ -4,7 +4,9 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // This static ownership description is shared with the packaging projections.
@@ -13,12 +15,29 @@ import (
 //go:embed platform-delivery.json
 var platformDeliveryJSON []byte
 
-const (
-	autoRouting = "opencsg-auto"
-	autoEntry   = "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
-)
+//go:embed supply.json
+var supplyJSON []byte
+
+type supplyPolicy struct {
+	Profiles map[string][]string `json:"profiles"`
+	Targets  []string            `json:"targets"`
+}
+
+var supplies = func() supplyPolicy {
+	var s supplyPolicy
+	if err := json.Unmarshal(supplyJSON, &s); err != nil {
+		panic(err)
+	}
+	return s
+}()
+
+const routingPrefix = "github.com/go-aie/teamx/builtin/modelrouting/"
+
+var deliveryName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 type productDefault struct {
+	Supply          string   `json:"supply"`
+	ServiceTargets  []string `json:"service_targets"`
 	ModelRouting    string   `json:"model_routing,omitempty"`
 	Platforms       []string `json:"platforms"`
 	ResourceVariant string   `json:"resource_variant"`
@@ -36,15 +55,16 @@ type deliveryEntry struct {
 	Programs   []Program `json:"programs"`
 }
 type deliveryPolicy struct {
-	SchemaVersion    int                       `json:"schema_version"`
-	ProductDefaults  map[string]productDefault `json:"product_defaults,omitempty"`
-	DefaultPlatforms []string                  `json:"default_platforms"`
-	Platforms        map[string]deliveryEntry  `json:"platforms"`
+	ModelRoutingEntries map[string]string         `json:"model_routing_entries"`
+	SchemaVersion       int                       `json:"schema_version"`
+	ProductDefaults     map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms    []string                  `json:"default_platforms"`
+	Platforms           map[string]deliveryEntry  `json:"platforms"`
 }
 
 func parseDeliveryPolicy(raw []byte) deliveryPolicy {
 	var p deliveryPolicy
-	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion != 1 && p.SchemaVersion != 2) || len(p.Platforms) == 0 {
+	if err := json.Unmarshal(raw, &p); err != nil || (p.SchemaVersion < 1 || p.SchemaVersion > 3) || len(p.Platforms) == 0 {
 		panic("invalid platform delivery description")
 	}
 	if p.SchemaVersion == 1 {
@@ -63,22 +83,36 @@ func parseDeliveryPolicy(raw []byte) deliveryPolicy {
 		}
 	}
 
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if _, exists := fields["product_defaults"]; exists {
-		if p.SchemaVersion != 2 || len(p.ProductDefaults) != 4 {
-			panic("invalid product defaults")
+	if p.SchemaVersion == 3 && (p.ModelRoutingEntries == nil || len(p.ProductDefaults) == 0) {
+		panic("missing product defaults or routing entries")
+	}
+	routes := make(map[string]bool)
+	for id, path := range p.ModelRoutingEntries {
+		_, platform := p.Platforms[id]
+		if !deliveryName.MatchString(id) || platform || routes[path] || !strings.HasPrefix(path, routingPrefix) || !deliveryName.MatchString(strings.TrimPrefix(path, routingPrefix)) {
+			panic("invalid model routing entry")
 		}
-		for _, profile := range []string{"core", "standard", "opencsg", "full"} {
-			entry, ok := p.ProductDefaults[profile]
-			if !ok || (entry.ModelRouting != "" && entry.ModelRouting != autoRouting) || entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
-				(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
-				panic("invalid product default")
+		routes[path] = true
+	}
+	for profile, entry := range p.ProductDefaults {
+		if p.SchemaVersion < 3 {
+			entry.Supply = profile
+			p.ProductDefaults[profile] = entry
+		}
+		if !deliveryName.MatchString(profile) || supplies.Profiles[entry.Supply] == nil ||
+			(p.SchemaVersion == 3 && (entry.ServiceTargets == nil || entry.ModelRouting != "" && p.ModelRoutingEntries[entry.ModelRouting] == "")) ||
+			entry.Platforms == nil || !slices.IsSorted(entry.Platforms) ||
+			(entry.ResourceVariant != "legacy-full/v1" && entry.ResourceVariant != "selected/v1") {
+			panic("invalid product default: " + profile)
+		}
+		for i, target := range entry.ServiceTargets {
+			if !slices.Contains(supplies.Targets, target) || slices.Contains(entry.ServiceTargets[:i], target) {
+				panic("invalid service target: " + profile)
 			}
-			for i, name := range entry.Platforms {
-				if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
-					panic("invalid product platform")
-				}
+		}
+		for i, name := range entry.Platforms {
+			if _, ok := p.Platforms[name]; !ok || i > 0 && entry.Platforms[i-1] == name {
+				panic("invalid product platform: " + profile)
 			}
 		}
 	}
@@ -114,4 +148,15 @@ func Programs(n Normalized) []Program {
 		result = append(result, platformDelivery[platform].Programs...)
 	}
 	return result
+}
+
+// The legacy recipe field describes the supply set even for an empty recipe.
+// Exact per-platform dependencies are recorded separately in the delivery plan.
+func platformProgramSupply(supply string) string {
+	for _, platform := range platformDelivery {
+		if platform.Dependency != "" && slices.Contains(supplies.Profiles[supply], platform.Dependency) {
+			return "bundled"
+		}
+	}
+	return "host"
 }
