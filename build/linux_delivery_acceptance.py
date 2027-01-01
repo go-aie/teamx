@@ -7,6 +7,7 @@ The caller owns container creation/removal; no host service command is issued.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,20 @@ def main():
     def service(name, *argv, ok=True):
         return run(name, [cli, 'service', *argv], ok)
 
+    def login_local(credential):
+        # Use the named password path so this exercises the selected verifier.
+        conn = http.client.HTTPConnection('127.0.0.1', 18088, timeout=15)
+        try:
+            conn.request('POST', '/v1/access/login',
+                         json.dumps({'name': credential['name'], 'password': credential['token']}),
+                         {'Content-Type': 'application/json', 'Host': 'delivery.invalid',
+                          'Origin': 'https://delivery.invalid', 'X-Forwarded-Proto': 'https'})
+            response = conn.getresponse()
+            assert response.status == 200 and response.getheader('Set-Cookie')
+            assert json.load(response)['user_id'] == credential['id']
+        finally:
+            conn.close()
+
     def state(name):
         value = json.loads(service(name, 'status').stdout)
         assert value['installation_id'] == report['installation_id'], value
@@ -131,7 +146,19 @@ def main():
         report['source_commit'] = manifest['source']['commit']
         report['composition'] = manifest['composition']
         config = "[server]\nlisten = '127.0.0.1:18088'\n"
-        if args.srt:
+        local = args.srt and manifest['composition'].get('application_plugins') == ['teamx/auth/local']
+        if local:
+            config += """access_mode = 'proxy'
+public_base_url = 'https://delivery.invalid'
+trusted_proxies = ['127.0.0.1']
+[profile]
+version = 1
+bundles = ['managed']
+[[profile.instances]]
+id = 'login'
+plugin = 'teamx/auth/local'
+"""
+        elif args.srt:
             config += """access_mode = 'proxy'
 public_base_url = 'https://delivery.invalid'
 trusted_proxies = ['127.0.0.1']
@@ -168,6 +195,12 @@ allowed_subjects = ['offline-delivery-only']
         assert read(release / 'manifest.json') == manifest
         report['installed_binary'] = str(cli.resolve())
         state('initial-status')
+        if local:
+            # Do not write the one-time credential to the evidence directory.
+            credential = json.loads(subprocess.check_output(
+                ['runuser', '-u', 'teamx', '--', cli, 'access', 'users', 'create', '--name', 'alice'], timeout=30))
+            login_local(credential)
+            report['checks'].append('local account creation and named password login')
         properties = run('systemd-properties', ['systemctl', 'show', 'teamx.service',
                          '-p', 'User', '-p', 'MainPID', '-p', 'ActiveState', '-p', 'NoNewPrivileges',
                          '-p', 'CapabilityBoundingSet', '-p', 'AmbientCapabilities']).stdout
@@ -297,6 +330,9 @@ allowed_subjects = ['offline-delivery-only']
             report['next_commit'] = selected['source']['commit']
             service('restart-upgraded', 'restart')
             state('restarted-status')
+            if local:
+                login_local(credential)
+                report['checks'].append('local password and owner preserved across upgrade and restart')
             probe_execution('srt-upgraded', selected)
         if args.migrate_profile:
             assert all(digest(path) == value for path, value in saved.items())
@@ -330,6 +366,9 @@ allowed_subjects = ['offline-delivery-only']
             assert (root / 'current').resolve() == release
             assert (home / 'auth/admin-token').read_bytes() == token
             state('restored-status')
+            if local:
+                login_local(credential)
+                report['checks'].append('local password and owner preserved across restore')
             report['checks'].append('consistent backup and original-path restore preserve identity/token/program')
         service('stop', 'stop')
         time.sleep(1.5)

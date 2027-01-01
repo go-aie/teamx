@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/go-aie/teamx/internal/app/deployment"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/modelrouting"
 	internalplatform "github.com/go-aie/teamx/internal/platform"
@@ -24,13 +25,15 @@ type Extension struct {
 	Notifications []notification.Provider
 	platforms     []platforms.Factory
 	routing       *modelrouting.Plugin
+	application   *deployment.Catalog
 }
 
 // Composition is an immutable checked selection. It owns no runtime resources.
 type Composition struct {
-	catalog *platforms.Catalog
-	names   []string
-	routing modelrouting.Plugin
+	catalog    *platforms.Catalog
+	names      []string
+	routing    modelrouting.Plugin
+	deployment deployment.Catalog
 }
 
 // Platform is used by built-in adapters without exposing their internal
@@ -57,9 +60,13 @@ func Compose(extensions ...Extension) (*Composition, error) {
 	var tools []platforms.Tool
 	var selected []string
 	var routing modelrouting.Plugin
+	var app deployment.Catalog
 	for _, e := range extensions {
 		if !tool.ValidName(e.Name) || names[e.Name] {
 			return nil, fmt.Errorf("invalid or duplicate extension: %q", e.Name)
+		}
+		if err := e.contributeApplication(&app); err != nil {
+			return nil, err
 		}
 		if e.routing != nil {
 			if routing.ID != "" {
@@ -98,11 +105,14 @@ func Compose(extensions ...Extension) (*Composition, error) {
 			}})
 		}
 	}
+	if app.Gateway.Provider != "" && app.Gateway.Provider != app.External.Provider {
+		return nil, fmt.Errorf("personal gateway requires a matching login provider")
+	}
 	catalog, err := platforms.NewCatalogWithTools(tools, factories...)
 	if err != nil {
 		return nil, err
 	}
-	return &Composition{catalog: catalog, names: selected, routing: routing}, nil
+	return &Composition{catalog: catalog, names: selected, routing: routing, deployment: app}, nil
 }
 
 func Names(c *Composition) []string { return append([]string{}, c.names...) }

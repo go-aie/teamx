@@ -33,8 +33,9 @@ export function dependencyCacheIdentity({ root, lock, target, profile, compositi
   const plan = deliveryPlan(profile, composition, lock, policy);
   const srt = includesSRT(target, profile, policy);
   // Host-only platform differences and helper binaries are outside this cache.
-  // Equal supplied closures can share an entry even across compositions.
-  return { version: 2, target, libc, dependencies: [...plan.bundled_dependencies].sort(), srt, ...(srt ? { profile } : {}),
+  // Explicit application variants have a separate cache identity from legacy builds.
+  return { version: 2, target, libc, ...(composition?.schema_version === 2 ? { composition_id: composition.id } : {}),
+    dependencies: [...plan.bundled_dependencies].sort(), srt, ...(srt ? { profile } : {}),
     inputs: dependencyInputs(root, lock, plan, srt) };
 }
 

@@ -278,3 +278,45 @@ func TestExternalToolCompositionAndModuleContract(t *testing.T) {
 		t.Fatal(req)
 	}
 }
+
+func TestApplicationPluginIdentityAndCompilerInputs(t *testing.T) {
+	const base = `{"schema_version":1,"teamx_version":"v0.0.0","platforms":["gitlab","lark"],"resource_variant":"selected/v1"`
+	legacy := parse(t, base+"}")
+	for _, tc := range []struct{ list, id string }{
+		{`[]`, "a29554559e5d7f5f961ff7eab14e2efcdbce2f4743c82776d0895227cdd85694"},
+		{`["teamx/auth/local"]`, "2af0746dd7b3651dc446407df30660ac1916d76f2d2c32dda2d5bf267e652bb7"},
+		{`["teamx/model-gateway/opencsg","teamx/auth/opencsg","teamx/auth/local"]`, "7d1c7b416c792d7915a6345c528da7cf1992d0c532085e05c8a5cac9e63a948a"},
+	} {
+		n := parse(t, base+`,"application_plugins":`+tc.list+"}")
+		if n.Composition.ID != tc.id || n.Composition.SchemaVersion != 2 || n.GeneratorVersion != "teamx.main/v2" ||
+			n.Composition.Default || !strings.HasSuffix(n.binaryName("linux-amd64", "dev"), tc.id) || !reflect.DeepEqual(Programs(n), Programs(legacy)) {
+			t.Fatal(n)
+		}
+		var decoded Normalized
+		if err := json.Unmarshal(jsonFile(n), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decoded.checked(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, list := range []string{`null`, `["auth-local"]`, `["teamx/auth/other"]`, `["teamx/auth/local","teamx/auth/local"]`, `["teamx/auth/local","teamx/model-gateway/opencsg"]`,
+		`[],"tools":[{"package":"example.com/tool","module":"example.com/tool","version":"v1.2.3","name":"auth-local"}]`} {
+		if _, err := Decode(strings.NewReader(base + `,"application_plugins":` + list + "}")); err == nil {
+			t.Fatal("accepted", list)
+		}
+	}
+	c := parse(t, base+`,"application_plugins":["teamx/auth/local"]}`).Composition
+	files := map[string]string{"boot/selected/run.go": "", "builtin/application/auth/local/extension.go": ""}
+	inputs := []builder.InputRecord{{Module: TeamXModule, Files: files}}
+	if err := c.checkApplicationInputs(inputs); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"boot/run.go", "internal/authn/opencsg/oidc.go", "internal/authn/opencsg/gateway/oauth_gateway.go"} {
+		files[file] = ""
+		if c.checkApplicationInputs(inputs) == nil {
+			t.Fatal("accepted", file)
+		}
+		delete(files, file)
+	}
+}

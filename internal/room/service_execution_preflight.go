@@ -276,8 +276,12 @@ func checkUpgradeExecution(ctx context.Context, r serviceRegistration, next stri
 
 // An older binary may understand execution inventory but not application
 // profiles. Ask the target itself before publishing a Home or stopping service.
-func checkTargetProfile(ctx context.Context, release, path, execution string) error {
-	cmd := exec.CommandContext(ctx, filepath.Join(release, "bin/teamx"), "service", "__check-profile", path, execution)
+func checkTargetProfile(ctx context.Context, release, path, execution string, profile bool) error {
+	action := "__check-profile"
+	if !profile {
+		action = "__check-deployment"
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(release, "bin/teamx"), "service", action, path, execution)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("target profile preflight failed: %w: %s", err, out)

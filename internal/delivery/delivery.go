@@ -24,12 +24,40 @@ const routingPrefix = "github.com/go-aie/teamx/builtin/modelrouting/"
 
 var deliveryName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// The module path follows the trusted type ID. Short extension names are
+// checked separately and never accepted as plugin IDs.
+const applicationPrefix = "github.com/go-aie/teamx/builtin/application/"
+
+func applicationPath(id string) string { return applicationPrefix + strings.TrimPrefix(id, "teamx/") }
+
+type applicationPlugins []string
+
+func (ids *applicationPlugins) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return fmt.Errorf("application_plugins cannot be null")
+	}
+	return json.Unmarshal(raw, (*[]string)(ids))
+}
+
+func (ids applicationPlugins) validate(entries map[string]string) error {
+	for i, id := range ids {
+		if entries[id] == "" || i > 0 && ids[i-1] >= id {
+			return fmt.Errorf("unknown, duplicate or unsorted application plugin %q", id)
+		}
+		if provider, ok := strings.CutPrefix(id, "teamx/model-gateway/"); ok && !slices.Contains(ids, "teamx/auth/"+provider) {
+			return fmt.Errorf("%s requires a matching login provider", id)
+		}
+	}
+	return nil
+}
+
 type productDefault struct {
-	Supply          string   `json:"supply"`
-	ServiceTargets  []string `json:"service_targets"`
-	ModelRouting    string   `json:"model_routing,omitempty"`
-	Platforms       []string `json:"platforms"`
-	ResourceVariant string   `json:"resource_variant"`
+	ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	Supply             string             `json:"supply"`
+	ServiceTargets     []string           `json:"service_targets"`
+	ModelRouting       string             `json:"model_routing,omitempty"`
+	Platforms          []string           `json:"platforms"`
+	ResourceVariant    string             `json:"resource_variant"`
 }
 
 func (p *productDefault) UnmarshalJSON(raw []byte) error {
@@ -44,11 +72,12 @@ type Program struct {
 	Destination string `json:"destination"`
 }
 type Policy struct {
-	ModelRoutingEntries map[string]string         `json:"model_routing_entries"`
-	SchemaVersion       int                       `json:"schema_version"`
-	ProductDefaults     map[string]productDefault `json:"product_defaults,omitempty"`
-	DefaultPlatforms    []string                  `json:"default_platforms"`
-	Platforms           map[string]struct {
+	ApplicationPluginEntries map[string]string         `json:"application_plugin_entries"`
+	ModelRoutingEntries      map[string]string         `json:"model_routing_entries"`
+	SchemaVersion            int                       `json:"schema_version"`
+	ProductDefaults          map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms         []string                  `json:"default_platforms"`
+	Platforms                map[string]struct {
 		Dependency string    `json:"dependency"`
 		Programs   []Program `json:"programs"`
 	} `json:"platforms"`
@@ -87,7 +116,22 @@ func parsePolicy(raw []byte) Policy {
 		}
 		routes[path] = true
 	}
+	for id, name := range p.ApplicationPluginEntries {
+		kind, provider, ok := strings.Cut(strings.TrimPrefix(id, "teamx/"), "/")
+		if !ok || !strings.HasPrefix(id, "teamx/") || (kind != "auth" && kind != "model-gateway") || !deliveryName.MatchString(provider) || name != kind+"-"+provider || p.ModelRoutingEntries[name] != "" {
+			panic("invalid application plugin entry")
+		}
+		if _, ok := p.Platforms[name]; ok {
+			panic("conflicting application plugin entry")
+		}
+	}
 	for profile, entry := range p.ProductDefaults {
+		if entry.ApplicationPlugins != nil {
+			slices.Sort(entry.ApplicationPlugins)
+			if err := entry.ApplicationPlugins.validate(p.ApplicationPluginEntries); err != nil {
+				panic(err)
+			}
+		}
 		if p.SchemaVersion < 3 {
 			entry.Supply = profile
 			p.ProductDefaults[profile] = entry
@@ -115,22 +159,24 @@ func parsePolicy(raw []byte) Policy {
 var policy = parsePolicy(policyJSON)
 
 type Composition struct {
-	SchemaVersion   int      `json:"schema_version"`
-	ID              string   `json:"id"`
-	Default         bool     `json:"default"`
-	Platforms       []string `json:"platforms"`
-	Entries         []string `json:"entries"`
-	FixedBase       string   `json:"fixed_base"`
-	ResourceVariant string   `json:"resource_variant"`
+	ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	SchemaVersion      int                `json:"schema_version"`
+	ID                 string             `json:"id"`
+	Default            bool               `json:"default"`
+	Platforms          []string           `json:"platforms"`
+	Entries            []string           `json:"entries"`
+	FixedBase          string             `json:"fixed_base"`
+	ResourceVariant    string             `json:"resource_variant"`
 }
 
 func (c Composition) digest() string {
 	raw, _ := json.Marshal(struct {
-		SchemaVersion   int      `json:"schema_version"`
-		Entries         []string `json:"entries"`
-		FixedBase       string   `json:"fixed_base"`
-		ResourceVariant string   `json:"resource_variant"`
-	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant})
+		SchemaVersion      int                `json:"schema_version"`
+		Entries            []string           `json:"entries"`
+		FixedBase          string             `json:"fixed_base"`
+		ResourceVariant    string             `json:"resource_variant"`
+		ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant, c.ApplicationPlugins})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -163,7 +209,14 @@ func ProductComposition(profile string) (Composition, error) {
 		c.Entries = append(c.Entries, policy.ModelRoutingEntries[entry.ModelRouting])
 		slices.Sort(c.Entries)
 	}
-	c.Default = slices.Equal(c.Platforms, policy.DefaultPlatforms) && len(c.Entries) == len(c.Platforms)
+	if entry.ApplicationPlugins != nil {
+		c.SchemaVersion, c.ApplicationPlugins = 2, slices.Clone(entry.ApplicationPlugins)
+		for _, id := range c.ApplicationPlugins {
+			c.Entries = append(c.Entries, applicationPath(id))
+		}
+		slices.Sort(c.Entries)
+	}
+	c.Default = c.SchemaVersion == 1 && slices.Equal(c.Platforms, policy.DefaultPlatforms) && len(c.Entries) == len(c.Platforms)
 	c.ID = c.digest()
 	return c, nil
 }
@@ -179,7 +232,7 @@ func IsProductDefault(profile string, c Composition) bool {
 }
 
 func (c Composition) Validate() error {
-	if c.SchemaVersion != 1 || c.FixedBase != "file-dsh/v1" || (c.ResourceVariant != "legacy-full/v1" && c.ResourceVariant != "selected/v1") || c.Platforms == nil || c.Entries == nil || c.ID != c.digest() {
+	if (c.SchemaVersion != 1 && c.SchemaVersion != 2) || (c.SchemaVersion == 2) != (c.ApplicationPlugins != nil) || c.FixedBase != "file-dsh/v1" || (c.ResourceVariant != "legacy-full/v1" && c.ResourceVariant != "selected/v1") || c.Platforms == nil || c.Entries == nil || c.ID != c.digest() {
 		return errors.New("unknown or invalid composition identity")
 	}
 	if !slices.IsSorted(c.Platforms) || !slices.IsSorted(c.Entries) {
@@ -190,11 +243,22 @@ func (c Composition) Validate() error {
 			return errors.New("invalid composition platforms")
 		}
 	}
+	if err := c.ApplicationPlugins.validate(policy.ApplicationPluginEntries); err != nil {
+		return err
+	}
+	for _, id := range c.ApplicationPlugins {
+		if !slices.Contains(c.Entries, applicationPath(id)) {
+			return errors.New("missing application plugin entry")
+		}
+	}
 	const prefix = "github.com/go-aie/teamx/builtin/platforms/"
 	routed := false
 	for i, entry := range c.Entries {
 		if entry == "" || strings.ContainsAny(entry, " \\\n\r\t") || i > 0 && c.Entries[i-1] == entry {
 			return errors.New("invalid composition entries")
+		}
+		if suffix, ok := strings.CutPrefix(entry, applicationPrefix); ok && !slices.Contains(c.ApplicationPlugins, "teamx/"+suffix) {
+			return errors.New("unexpected application plugin entry")
 		}
 		if strings.HasPrefix(entry, routingPrefix) {
 			if routed || !slices.Contains(slices.Collect(maps.Values(policy.ModelRoutingEntries)), entry) {
@@ -212,7 +276,7 @@ func (c Composition) Validate() error {
 		}
 	}
 	d := DefaultComposition()
-	if c.Default != (slices.Equal(c.Platforms, d.Platforms) && slices.Equal(c.Entries, d.Entries)) {
+	if c.Default != (c.SchemaVersion == 1 && slices.Equal(c.Platforms, d.Platforms) && slices.Equal(c.Entries, d.Entries)) {
 		return errors.New("composition default mismatch")
 	}
 	return nil

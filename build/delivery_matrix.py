@@ -53,12 +53,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--cache', type=Path, default=ROOT / '.packaging/cache')
+    parser.add_argument('--applications', action='store_true', help='Compare standard and local-only standard, then upgrade local and restore')
     parser.add_argument('--products', action='store_true', help='Implicit products, old explicit core and a custom selected archive')
     parser.add_argument('--resume', action='store_true', help='recheck retained archives in an existing evidence directory')
     parser.add_argument('--jobs', type=int, choices=(1, 2), default=1, help='independent archive builds and isolated installations')
     parser.add_argument('--archives-only', action='store_true', help='native archive gate only; Linux systemd installation uses linux_delivery_matrix.py')
     parser.add_argument('--collaboration', action='store_true', help='Bounded collaboration delivery: empty core, Scion standard, Scion core host-dependency contract; archives only.')
     args = parser.parse_args()
+    assert not args.applications or not (args.products or args.collaboration)
     if args.collaboration:
         assert args.archives_only and not args.products, '--collaboration requires --archives-only and excludes --products'
     out = args.output.resolve()
@@ -110,7 +112,7 @@ def main():
             run('team-files-' + destination.name, ['git', 'add', '--intent-to-add', '--', *new_team_files], destination)
         gate.save(out / ('source-' + destination.name + '.json'), manifest)
 
-    def package(source, name, selected, profile, variant="selected/v1", implicit=False):
+    def package(source, name, selected, profile, variant="selected/v1", implicit=False, applications=None):
         cell = out / name
         cell.mkdir(exist_ok=args.resume)
         recipe = cell / 'input.json'
@@ -123,6 +125,7 @@ def main():
         if not implicit:
             value = {'schema_version': 1, 'teamx_version': 'v0.0.0', 'profile': profile}
             if name != 'legacy-core': value.update(platforms=selected, resource_variant=variant)
+            if applications is not None: value["application_plugins"] = applications
             gate.save(recipe, value)
         if not args.resume or not list(cell.glob('*.tar.gz')):
             run(name + '-package', ['node', source / 'scripts/package.mjs', '--offline', '--smoke', 'full',
@@ -140,6 +143,8 @@ def main():
             build_recipe = json.loads(read('share/teamx/build/recipe.json'))
             composition = manifest['composition']
             assert composition['platforms'] == selected
+            assert composition.get('application_plugins') == applications
+            assert composition['schema_version'] == (1 if applications is None else 2)
             assert manifest['build']['packaging_contract'] == 'delivery/v1'
             assert composition['resource_variant'] == variant
             expected_name = run(name + '-name', ['node', '--input-type=module', '-e',
@@ -155,6 +160,7 @@ def main():
                 for path in (source / 'internal/app/builtinplatforms' / provider / 'guidance').glob('*.md'):
                     assert (path.read_bytes() in binary) == (provider in selected), str(path)
             embedded = next(i['files'] for i in record['inputs'] if i['module'] == 'github.com/go-aie/teamx')
+            matrix.check_application_packages({str(Path(path).parent) for path in embedded if path.endswith('.go')}, applications)
             check_product_selection(source, manifest, build_recipe, embedded, read('share/teamx/build/project/main.go'),
                                     binary, {path.removeprefix(stem + '/') for path in tar_names},
                                     implicit and profile in ('opencsg', 'full'))
@@ -232,7 +238,7 @@ def main():
         report = json.loads((cell / (stem + '-report.json')).read_text())
         assert report['status'] == 'passed' and report['smoke_level'] == 'full'
         assert report['archive_sha256'] == matrix.sha(archive)
-        if args.products:
+        if args.products or args.applications:
             transport = cell / 'transport'
             transport.mkdir(exist_ok=args.resume)
             for suffix in ('.tar.gz', '.tar.gz.sha256', '-report.json', '-timing.json'):
@@ -267,7 +273,13 @@ def main():
                 package(source, name, selected, profile)
             summary.update(status='passed', scope='bounded collaboration archives; no installation')
             return
-        if args.products:
+        if args.applications:
+            local = ['teamx/auth/local']
+            standard = [package(source, 'local', ['gitlab', 'lark'], 'standard', applications=local),
+                        package(source, 'product-standard', ['gitlab', 'lark'], 'standard', implicit=True)]
+            assert standard[0]['composition']['id'] != standard[1]['composition']['id']
+            assert standard[0]['delivery'] == standard[1]['delivery']
+        elif args.products:
             # Keep the extra product completely outside the production catalog.
             custom = out / 'custom-source'
             if not custom.exists():
@@ -304,21 +316,29 @@ def main():
             freeze(next_source)
             run('next-version', ['git', '-c', 'user.name=TeamX acceptance', '-c', 'user.email=acceptance@example.invalid',
                                  '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Isolated P5b.4 upgrade version'], next_source)
-        next_row = (package(next_source, 'standard-next', ['gitlab', 'lark'], 'standard', 'selected/v1', True)
-                    if args.products else package(next_source, 'none-next', [], 'standard'))
+        if args.applications:
+            next_row = package(next_source, 'local-next', ['gitlab', 'lark'], 'standard', applications=local)
+        elif args.products:
+            next_row = package(next_source, 'standard-next', ['gitlab', 'lark'], 'standard', implicit=True)
+        else:
+            next_row = package(next_source, 'none-next', [], 'standard')
         if args.archives_only:
             summary.update(status='passed', scope='archives only; no service installation')
             return
         def install(row):
             name = row['name']
             installed = out / ('installed-' + name)
-            other = (standard[1] if row == standard[0] else standard[0]) if args.products else (standard[1] if row['composition']['platforms'] else standard[0])
+            upgrade = row['composition'] == next_row['composition']
+            if args.products or args.applications:
+                other = standard[1] if upgrade else standard[0]
+            else:
+                other = standard[1] if row['composition']['platforms'] else standard[0]
             runtime_env = dict(env, TEAMX_TEST_SERVICE_ARCHIVE=row['archive'],
                                TEAMX_TEST_SERVICE_OUTPUT=str(installed), TEAMX_TEST_SERVICE_OTHER_ARCHIVE=other['archive'])
-            if row['composition']['platforms'] and not row['composition']['default'] and row['name'] != 'product-standard':
-                runtime_env['TEAMX_TEST_SERVICE_SMOKE_ONLY'] = '1'
-            if not row['composition']['platforms'] or args.products and row == standard[0]:
+            if upgrade:
                 runtime_env['TEAMX_TEST_SERVICE_NEXT_ARCHIVE'] = next_row['archive']
+            elif not row['composition']['default']:
+                runtime_env['TEAMX_TEST_SERVICE_SMOKE_ONLY'] = '1'
             if not args.resume or not (installed / 'report.json').exists():
                 assert not installed.exists(), 'inspect incomplete native installation before retrying'
                 run(name + '-native-install', ['go', 'test', '-tags', 'integration', './internal/room',
@@ -337,7 +357,8 @@ def main():
                 assert not guidance.exists(), 'inspect incomplete guidance acceptance before retrying'
                 guidance.mkdir()
                 report['installed_guidance'] = gate.smoke(guidance, Path(report['installed_binary']), env,
-                                                          row['composition']['platforms'], guidance=True)
+                                                          row['composition']['platforms'], guidance=True,
+                                                          application_plugins=row['composition'].get('application_plugins'))
                 gate.save(installed / 'report.json', report)
             with summary_lock:
                 summary['installations'].append(report)

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "teamx_version": "v0.0.0",
+  "profile": "standard",
+  "platforms": ["gitlab", "lark"],
+  "resource_variant": "selected/v1",
+  "application_plugins": ["teamx/auth/local"]
+}

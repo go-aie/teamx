@@ -106,7 +106,7 @@ func resourceRead(root, name string) ([]byte, error) {
 // resourceFiles asks Go for the native selected closure, with the same flags
 // policy as the SDK. Tests, ignored files and unrelated checkout data stay out.
 func resourceFiles(ctx context.Context, r BuildRecipe) (map[string][]byte, error) {
-	args := []string{"list", "-mod=readonly", "-deps", "-json", TeamXModule + "/boot", TeamXModule + "/extension"}
+	args := []string{"list", "-mod=readonly", "-deps", "-json", r.Composition.bootPath(), TeamXModule + "/extension"}
 	for _, entry := range r.Composition.Entries {
 		if strings.HasPrefix(entry, TeamXModule+"/") {
 			args = append(args, entry)

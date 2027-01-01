@@ -251,7 +251,7 @@ func TestServiceDeliveryRejectsWrongContractAndSupply(t *testing.T) {
 			case "delivery-schema":
 				m["delivery"].(map[string]any)["schema_version"] = 2
 			case "composition-schema":
-				m["composition"].(map[string]any)["schema_version"] = 2
+				m["composition"].(map[string]any)["schema_version"] = 3
 			case "composition-id":
 				m["composition"].(map[string]any)["id"] = strings.Repeat("0", 64)
 			case "default":
@@ -363,7 +363,7 @@ func TestServiceDeliveryRestoreAndOnlineRejectBeforeMutation(t *testing.T) {
 		t.Fatal("restore preflight mutated data")
 	}
 	// Unknown versions are rejected before reading/replacing business state.
-	b.Registration.Composition.SchemaVersion = 2
+	b.Registration.Composition.SchemaVersion = 3
 	if err = writeServiceJSON(filepath.Join(source, "backup.json"), b); err != nil {
 		t.Fatal(err)
 	}

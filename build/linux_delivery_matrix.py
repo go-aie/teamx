@@ -144,6 +144,9 @@ def main():
                     (source / 'testdata/linux-delivery/scion.json').read_bytes()).hexdigest()
         else:
             assert next_smoke['profile'] == default['profile'] and next_smoke['composition'] == default['composition']
+        if default['composition'].get('application_plugins') == ['teamx/auth/local']:
+            assert args.other_archive and not args.migrate_profile, 'local-only acceptance requires the original standard archive'
+            summary['scope'] = 'local password login, SRT, replacement refusal, upgrade and recovery'
         cells = [(default, True)]
         summary['srt_probe_sha256'] = hashlib.sha256(args.srt_probe.read_bytes()).hexdigest()
     if args.only:
@@ -161,7 +164,7 @@ def main():
             if args.resume and (cell / 'report.json').exists():
                 prior = json.loads((cell / 'report.json').read_text())
                 same_driver = prior.get('verifier_sha256') == summary['verifier_sha256']
-                if args.migrate_profile and args.other_archive:
+                if args.deployment_only and args.other_archive:
                     same_driver = same_driver and prior.get('other_archive_sha256') == hashlib.sha256(args.other_archive.read_bytes()).hexdigest()
                 if prior['status'] == 'passed' and same_driver:
                     assert prior['archive_sha256'] == row['sha256'] and prior['composition'] == row['composition']

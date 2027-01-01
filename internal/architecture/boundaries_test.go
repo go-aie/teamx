@@ -12,7 +12,7 @@ import (
 // use the frozen comparison fixtures. Existing platform and workspace tests
 // enforce their more detailed capability boundaries separately.
 func TestProductionImportBoundaries(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "-json", "./cmd/...", "./internal/...", "./tools/...", "./boot", "./extension", "./platform/...", "./builtin/platforms/...", "./builtin/modelrouting/...")
+	cmd := exec.Command("go", "list", "-deps", "-json", "./cmd/...", "./internal/...", "./tools/...", "./boot/...", "./builtin/application/...", "./extension", "./platform/...", "./builtin/platforms/...", "./builtin/modelrouting/...")
 	cmd.Dir = "../.."
 	out, err := cmd.Output()
 	if err != nil {
@@ -85,13 +85,23 @@ func TestProductionImportBoundaries(t *testing.T) {
 				forbidden = forbidden || within(dep, root+"app/collaboration") &&
 					dep != root+"app/collaboration/taskapi" && dep != root+"app/collaboration/codeapi"
 			}
-			// Only boot supplies the fixed login and gateway adapters. Sharing
-			// the Auto target must not pull either client into the routing plugin.
-			if within(pkg.ImportPath, root+"room") || within(pkg.ImportPath, root+"app/deployment") || within(pkg.ImportPath, root+"app/extensions") || within(pkg.ImportPath, root+"modelrouting") {
-				forbidden = forbidden || within(dep, root+"authn/opencsg") || within(dep, root+"app/opencsg") || within(dep, root+"opencsg")
+			// The selected entry and local verifier have no implicit provider.
+			const app = "github.com/go-aie/teamx/builtin/application/"
+			const selected = "github.com/go-aie/teamx/boot/selected"
+			if within(pkg.ImportPath, root+"room") || within(pkg.ImportPath, root+"app/deployment") ||
+				within(pkg.ImportPath, root+"app/extensions") || within(pkg.ImportPath, root+"modelrouting") ||
+				pkg.ImportPath == selected || pkg.ImportPath == app+"auth/local" {
+				forbidden = forbidden || within(dep, root+"opencsg") || strings.HasPrefix(dep, app) || within(dep, root+"authn/opencsg")
 			}
+			// Auto may share the pure target constant.
 			if within(pkg.ImportPath, "github.com/go-aie/teamx/builtin/modelrouting") {
-				forbidden = forbidden || within(dep, root+"authn/opencsg") || within(dep, root+"app/opencsg")
+				forbidden = forbidden || within(dep, root+"authn/opencsg") || strings.HasPrefix(dep, app)
+			}
+			if pkg.ImportPath == app+"auth/opencsg" {
+				forbidden = forbidden || within(dep, root+"authn/opencsg/gateway") || within(dep, app+"model-gateway")
+			}
+			if pkg.ImportPath == app+"model-gateway/opencsg" {
+				forbidden = forbidden || dep == root+"authn/opencsg" || within(dep, app+"auth")
 			}
 			// The default CLI and core must be usable without any optional routing provider.
 			if pkg.ImportPath == "github.com/go-aie/teamx/cmd/teamx" || pkg.ImportPath == "github.com/go-aie/teamx/boot" ||
@@ -161,7 +171,7 @@ func TestProductionImportBoundaries(t *testing.T) {
 	if !checked[root+"execution/command"] {
 		t.Error("production graph missing command execution")
 	}
-	for _, name := range []string{"cmd/teamx", "internal/room", "internal/app/deployment", "builtin/modelrouting/opencsg", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/app/collaboration/taskapi", "internal/app/collaboration/codeapi", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
+	for _, name := range []string{"cmd/teamx", "boot/selected", "builtin/application/auth/local", "builtin/application/auth/opencsg", "builtin/application/model-gateway/opencsg", "internal/room", "internal/app/deployment", "builtin/modelrouting/opencsg", "internal/identity", "internal/persistence", "internal/app/agents", "internal/app/platforms", "internal/app/platformtools", "internal/app/collaboration/taskapi", "internal/app/collaboration/codeapi", "internal/inputstream", "internal/agent/dsh", "internal/platform", "internal/platform/gitlab/types", "internal/platform/lark/types", "internal/platform/scion/types", "internal/workspace/scion/config", "internal/workspace", "internal/calendar"} {
 		if !checked["github.com/go-aie/teamx/"+name] {
 			t.Errorf("production graph missing %s", name)
 		}

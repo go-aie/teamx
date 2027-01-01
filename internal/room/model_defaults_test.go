@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-aie/teamx/internal/agent/dsh"
+	"github.com/go-aie/teamx/internal/app/deployment"
 )
 
 const hostedDefaultModel = "deepseek-v4.1-flash-1017"
@@ -134,6 +135,19 @@ func TestHostedDefaultModelsUseEachOwnersQuotaAndOrdinaryCatalog(t *testing.T) {
 		changed.BaseURL = "https://other.example/v1"
 		if _, err := runtime.manager.modelControl.submit(modelChangeInput{Kind: "save", RequestID: "change-gateway", Entry: changed, ExpectedVersion: runtime.manager.config.models.catalog().Version}, owner.ID); !errors.Is(err, ErrRequest) {
 			t.Fatal("editing a provisioned model reused its key on another gateway", err)
+		}
+		// A login-only entry can open the existing Space. The stored owner
+		// key cannot seed a new model or follow the model to another address.
+		access := &serverAccess{config: restored.access.config, users: restored.access.users, space: SpaceContext{OwnerUserID: owner.ID}}
+		access.config.login.Gateway = deployment.Gateway{}
+		access.config.Deployment.Model = gatewayDefaultsForTest()
+		if _, saved, watch := access.defaultModelSource(); saved != "" || watch != nil {
+			t.Fatal("login without gateway reused a stored owner key")
+		}
+		models := runtime.manager.config.models
+		control := modelController{manager: &roomManager{config: serviceConfig{access: access, models: models}}}
+		if _, e := control.submit(modelChangeInput{Kind: "save", RequestID: "change-without-gateway", Entry: changed, ExpectedVersion: models.catalogVersion()}, owner.ID); !errors.Is(e, ErrRequest) || !strings.Contains(e.Error(), "api_key") {
+			t.Fatal("missing gateway allowed address change without a replacement key", e)
 		}
 		if err != nil || key.Value != "gk_quota-for-"+owner.Identity.Subject {
 			t.Fatal("restart changed credential ownership", err)

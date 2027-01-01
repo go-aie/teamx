@@ -38,13 +38,16 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		return err
 	}
 	action := args[0]
-	if action == "__check-profile" && len(args) == 3 {
+	if (action == "__check-profile" || action == "__check-deployment") && len(args) == 3 {
 		c, err := app.readDeployment(args[1], true, false)
 		if err != nil {
 			return err
 		}
-		if !c.profile || c.profileExecution {
+		if action == "__check-profile" && (!c.profile || c.profileExecution) {
 			return errors.New("expected [profile] without profile.execution")
+		}
+		if action == "__check-deployment" && c.profile {
+			return errors.New("expected legacy deployment settings")
 		}
 		if c.Deployment.Mode == "multi-user" && (args[2] != "srt" || runtime.GOOS != "linux" || !multiUserDevelopmentBuild(distributionVersion)) {
 			return errors.New("managed users require a Linux development build and SRT execution")
@@ -303,20 +306,22 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		if err != nil {
 			return err
 		}
-		if current.profile {
-			if err := checkTargetProfile(ctx, release, configPath, r.Execution); err != nil {
-				return err
-			}
-		} else if initialConfig != nil && initialConfig.section == "profile" {
-			if err := checkTargetProfile(ctx, release, *initialConfigPath, r.Execution); err != nil {
-				return err
-			}
-		}
 		manifest, err := delivery.Read(release)
 		if err != nil {
 			return err
 		}
 		composition := manifest.Identity()
+		// The installer may have more providers than the target. Older packages
+		// have fixed supply and only support the profile form of this check.
+		if current.file != nil && (current.profile || composition.SchemaVersion == 2) {
+			if err := checkTargetProfile(ctx, release, configPath, r.Execution, current.profile); err != nil {
+				return err
+			}
+		} else if initialConfig != nil && (initialConfig.section == "profile" || composition.SchemaVersion == 2) {
+			if err := checkTargetProfile(ctx, release, *initialConfigPath, r.Execution, initialConfig.section == "profile"); err != nil {
+				return err
+			}
+		}
 		r.Profile, r.Composition = manifest.Profile, &composition
 		if err := selectServiceRelease(*root, release); err != nil {
 			return err
@@ -520,8 +525,8 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 			if err := checkDeploymentRootForUID(c, uint32(r.UID)); err != nil {
 				return err
 			}
-			if c.profile {
-				if err := checkTargetProfile(ctx, next, c.path, r.Execution); err != nil {
+			if c.profile || r.Composition != nil && r.Composition.SchemaVersion == 2 {
+				if err := checkTargetProfile(ctx, next, c.path, r.Execution, c.profile); err != nil {
 					return err
 				}
 			}

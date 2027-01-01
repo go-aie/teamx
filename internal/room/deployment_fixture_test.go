@@ -3,14 +3,15 @@ package room
 import (
 	"io"
 
+	"github.com/go-aie/teamx/builtin/application/auth/opencsg"
+	gateway "github.com/go-aie/teamx/builtin/application/model-gateway/opencsg"
 	"github.com/go-aie/teamx/internal/app/deployment"
-	"github.com/go-aie/teamx/internal/app/opencsg"
 	"github.com/go-aie/teamx/internal/app/platforms"
 	"github.com/go-aie/teamx/internal/authn"
 )
 
 func testApplication() Application {
-	return Application{Deployment: deployment.Catalog{Local: VerifyLocalPassword, External: opencsg.Login(), Gateway: opencsg.Gateway()}}
+	return Application{Deployment: deployment.Catalog{Local: VerifyLocalPassword, External: opencsg.Login(), Gateway: gateway.Gateway()}}
 }
 
 func hostedTestApplication() Application {

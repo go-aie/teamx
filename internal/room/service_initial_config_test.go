@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/deployment"
+	"github.com/go-aie/teamx/internal/authn"
 )
 
 const hostedServiceSeed = `[server]
@@ -63,7 +64,9 @@ func TestServiceInitialConfigAcceptsDirectOpenCSGWithoutEmbeddingSecret(t *testi
 	seed := strings.Replace(hostedServiceSeed, `provider = "opencsg"`, `provider = "opencsg"`+"\nclient_secret_file = '"+filepath.ToSlash(secret)+"'", 1)
 	path := filepath.Join(home, "seed.toml")
 	serviceTestFile(t, path, seed, 0600)
-	document, err := readServiceInitialConfig(path)
+	app := testApplication()
+	app.Deployment.Gateway = deployment.Gateway{}
+	document, err := app.readServiceInitialConfig(path)
 	if err != nil {
 		t.Fatal("OpenCSG installation seed rejected", err)
 	}
@@ -75,9 +78,16 @@ func TestServiceInitialConfigAcceptsDirectOpenCSGWithoutEmbeddingSecret(t *testi
 	if err != nil || strings.Contains(string(data), "private-client-secret") {
 		t.Fatal("installation copied raw client credentials into TOML", err)
 	}
-	c, err := loadStartupConfig(filepath.Join(r.Home, "config.toml"), true)
+	c, err := app.readDeployment(filepath.Join(r.Home, "config.toml"), true, true)
 	if err != nil || c.Deployment.Authentication.Provider != "opencsg" || c.Deployment.Authentication.ClientSecretFile != secret {
 		t.Fatal("installation did not preserve OpenCSG settings", err)
+	}
+	var factories spaceFactories
+	if err := c.bindLogin(&factories); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := factories.provider.(authn.RenewableProvider); !ok || factories.gateway != nil {
+		t.Fatal("direct login requires session renewal without a Hub client")
 	}
 }
 
@@ -95,8 +105,9 @@ func TestDeploymentLoginRequiresExplicitImplementations(t *testing.T) {
 	}{
 		{"local", empty, local + "provider='local'\n", "authentication.provider"},
 		{"external", empty, hostedServiceSeed, "authentication.provider"},
-		{"profile local", empty, managedProfile + localLoginInstance, "profile.instances"},
-		{"profile gateway", noGateway, managedProfile + externalLoginInstance + "allow_all_authenticated=true\n" + gatewayInstance, "profile.instances"},
+		{"profile local", empty, managedProfile + localLoginInstance, "profile.instances (login).plugin"},
+		{"profile external", empty, managedProfile + externalLoginInstance + "allow_all_authenticated=true\n", "profile.instances (login).plugin"},
+		{"profile gateway", noGateway, managedProfile + externalLoginInstance + "allow_all_authenticated=true\n" + gatewayInstance, "profile.instances (gateway).config.hub_origin"},
 		{"gateway", noGateway, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
 		{"source", wrongSource, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
 	} {
@@ -104,7 +115,12 @@ func TestDeploymentLoginRequiresExplicitImplementations(t *testing.T) {
 			home := t.TempDir()
 			path := filepath.Join(home, "config.toml")
 			serviceTestFile(t, path, tc.seed, 0600)
+			action := "__check-deployment"
+			if strings.Contains(tc.seed, "[profile]") {
+				action = "__check-profile"
+			}
 			for _, args := range [][]string{
+				{"service", action, path, "srt"},
 				{"service", "install", "--archive", "unused.tar.gz", "--deployment-config", path},
 				{"access", "init", "--config", path},
 				{"serve", "--home", home},

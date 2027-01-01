@@ -141,6 +141,9 @@ func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string
 			return out, err
 		}
 	}
+	if err := n.Composition.checkApplicationInputs(record.Inputs); err != nil {
+		return out, err
+	}
 	if len(record.Inputs) == 0 {
 		return out, fmt.Errorf("missing SDK inputs")
 	}
@@ -173,4 +176,37 @@ func Verify(ctx context.Context, n Normalized, sourceDir, binary, records string
 	slices.SortFunc(out.BuildInputs, func(a, b FileInput) int { return strings.Compare(a.Path, b.Path) })
 	out.Link, out.Recipe, out.Programs = link, r, Programs(n)
 	return out, nil
+}
+
+// Compare compiler inputs with the requested plugins. A shared target constant
+// is fine for Auto, but importing either protocol or the legacy boot is not.
+func (c Composition) checkApplicationInputs(inputs []builder.InputRecord) error {
+	if c.SchemaVersion != 2 {
+		return nil
+	}
+	dirs := map[string]bool{}
+	for _, input := range inputs {
+		if input.Module != TeamXModule {
+			continue
+		}
+		for file := range input.Files {
+			if strings.HasSuffix(file, ".go") {
+				dirs[filepath.ToSlash(filepath.Dir(file))] = true
+			}
+		}
+	}
+	if !dirs["boot/selected"] || dirs["boot"] {
+		return fmt.Errorf("wrong application boot package")
+	}
+	for id := range deliveryDescription.ApplicationPluginEntries {
+		dir := strings.TrimPrefix(applicationPath(id), TeamXModule+"/")
+		if dirs[dir] != slices.Contains(c.ApplicationPlugins, id) {
+			return fmt.Errorf("application compiler inputs differ for %s", id)
+		}
+	}
+	if dirs["internal/authn/opencsg"] != slices.Contains(c.ApplicationPlugins, "teamx/auth/opencsg") ||
+		dirs["internal/authn/opencsg/gateway"] != slices.Contains(c.ApplicationPlugins, "teamx/model-gateway/opencsg") {
+		return fmt.Errorf("OpenCSG protocol inputs differ from application selection")
+	}
+	return nil
 }

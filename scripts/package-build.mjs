@@ -18,6 +18,13 @@ export function buildCandidate({ builder, root, recipe, output, env }) {
     { env, timeout: 330000 }));
 }
 
+export function checkDeclarations(recipe, declarations, policy = readDeliveryPolicy()) {
+  const names = extensionNames(recipe, policy);
+  must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Build CLI composition mismatch');
+  const apps = recipe.composition.application_plugins ?? Object.keys(policy.application_plugin_entries).sort();
+  must(JSON.stringify(declarations.application_plugins) === JSON.stringify(apps), 'Build CLI application plugins mismatch');
+}
+
 export function acceptCandidate({ builder, root, recipe, binary, records, target, profile, channel, version, commit, dirty, sourceSnapshot, env }) {
   must(binaryTarget(binary) === target, 'Build binary target mismatch');
   const accepted = JSON.parse(run(builder, ['-recipe', recipe, '-source', root,
@@ -37,8 +44,7 @@ export function acceptCandidate({ builder, root, recipe, binary, records, target
     must(run(binary, ['--version'], { env: candidateEnv, timeout: 15000 }) ===
       `teamx ${version} commit=${commit} dirty=${dirty}\n`, 'Build CLI metadata mismatch');
     const declarations = JSON.parse(run(binary, ['extensions', 'check'], { env: candidateEnv, timeout: 15000 }));
-    const names = extensionNames(accepted.recipe);
-    must(JSON.stringify(declarations.extensions.slice().sort()) === JSON.stringify(names), 'Build CLI composition mismatch');
+    checkDeclarations(accepted.recipe, declarations);
     must(fs.readdirSync(temp).length === 0, 'Static candidate check acquired resources');
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   return { ...accepted, delivery: checkAcceptedDelivery(accepted) };
@@ -134,7 +140,7 @@ export function packageBuildRecord(accepted, directory, bundle, programs) {
 export function checkPackagedBuild(bundle, manifest, lock = readProfileLock(), policy = readDeliveryPolicy(undefined, lock)) {
   if (!manifest.build && !manifest.composition) return;
   const build = manifest.build;
-  must(build?.schema_version === 1 && manifest.composition?.schema_version === 1, 'Unknown packaged Build schema');
+  must(build?.schema_version === 1 && [1, 2].includes(manifest.composition?.schema_version), 'Unknown packaged Build schema');
   validateComposition(manifest.composition, policy);
   must(build.packaging_contract === 'delivery/v1' || build.packaging_contract === 'legacy-full/v1' && manifest.composition.default === true, 'Unknown packaging contract');
   must(build.record_directory === 'share/teamx/build', 'Unexpected Build record directory');
@@ -154,6 +160,18 @@ export function checkPackagedBuild(bundle, manifest, lock = readProfileLock(), p
   const recipe = json(p.join(directory, 'recipe.json'));
   must(JSON.stringify(recipe.composition) === JSON.stringify(manifest.composition), 'Packaged recipe composition mismatch');
   extensionNames(recipe, policy);
+  if (recipe.composition.schema_version === 2) {
+    must(recipe.generator_version === 'teamx.main/v2' && sdk.generatedSHA256['main.go'], 'Missing application entry evidence');
+    const files = sdk.inputs.filter(input => input.module === 'github.com/go-aie/teamx').flatMap(input => Object.keys(input.files));
+    const dirs = new Set(files.filter(path => path.endsWith('.go')).map(path => p.posix.dirname(path)));
+    const apps = recipe.composition.application_plugins;
+    must(dirs.has('boot/selected') && !dirs.has('boot') &&
+      dirs.has('internal/authn/opencsg') === apps.includes('teamx/auth/opencsg') &&
+      dirs.has('internal/authn/opencsg/gateway') === apps.includes('teamx/model-gateway/opencsg') &&
+      Object.keys(policy.application_plugin_entries).every(id =>
+        dirs.has('builtin/application/' + id.slice('teamx/'.length)) === apps.includes(id)),
+    'Packaged application compiler inputs mismatch');
+  }
   if (manifest.composition.resource_variant === 'selected/v1' || recipe.resources) {
     const resources = recipe.resources;
     must(resources?.generator === 'teamx.resources/v2', 'Missing selected resource evidence');

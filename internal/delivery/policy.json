@@ -33,6 +33,11 @@
       "programs": []
     }
   },
+  "application_plugin_entries": {
+    "teamx/auth/local": "auth-local",
+    "teamx/auth/opencsg": "auth-opencsg",
+    "teamx/model-gateway/opencsg": "model-gateway-opencsg"
+  },
   "model_routing_entries": {
     "opencsg-auto": "github.com/go-aie/teamx/builtin/modelrouting/opencsg"
   },

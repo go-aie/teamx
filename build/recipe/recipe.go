@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,11 +18,12 @@ import (
 )
 
 const (
-	TeamXModule       = "github.com/go-aie/teamx"
-	SDKVersion        = "v0.0.0-20261202100700-2752aefedf05"
-	GeneratorVersion  = "teamx.main/v1"
-	ResourceVariant   = "legacy-full/v1"
-	SelectedResources = "selected/v1"
+	TeamXModule            = "github.com/go-aie/teamx"
+	SDKVersion             = "v0.0.0-20261202100700-2752aefedf05"
+	GeneratorVersion       = "teamx.main/v2"
+	legacyGeneratorVersion = "teamx.main/v1"
+	ResourceVariant        = "legacy-full/v1"
+	SelectedResources      = "selected/v1"
 )
 
 var platforms = platformNames()
@@ -38,25 +40,27 @@ type Tool struct {
 // Recipe selects built-in platforms, optional model routing and external tools.
 // Omitted platforms select the historical default. [] explicitly selects none.
 type Recipe struct {
-	ModelRouting    string    `json:"model_routing,omitempty"`
-	ResourceVariant string    `json:"resource_variant,omitempty"`
-	Tools           []Tool    `json:"tools,omitempty"`
-	SchemaVersion   int       `json:"schema_version"`
-	TeamXVersion    string    `json:"teamx_version"`
-	Platforms       *[]string `json:"platforms,omitempty"`
-	Profile         string    `json:"profile,omitempty"`
-	Channel         string    `json:"channel,omitempty"`
-	Version         string    `json:"version,omitempty"`
+	ApplicationPlugins []string  `json:"application_plugins,omitzero"`
+	ModelRouting       string    `json:"model_routing,omitempty"`
+	ResourceVariant    string    `json:"resource_variant,omitempty"`
+	Tools              []Tool    `json:"tools,omitempty"`
+	SchemaVersion      int       `json:"schema_version"`
+	TeamXVersion       string    `json:"teamx_version"`
+	Platforms          *[]string `json:"platforms,omitempty"`
+	Profile            string    `json:"profile,omitempty"`
+	Channel            string    `json:"channel,omitempty"`
+	Version            string    `json:"version,omitempty"`
 }
 
 type Composition struct {
-	SchemaVersion   int      `json:"schema_version"`
-	ID              string   `json:"id"`
-	Default         bool     `json:"default"`
-	Platforms       []string `json:"platforms"`
-	Entries         []string `json:"entries"`
-	FixedBase       string   `json:"fixed_base"`
-	ResourceVariant string   `json:"resource_variant"`
+	ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	SchemaVersion      int                `json:"schema_version"`
+	ID                 string             `json:"id"`
+	Default            bool               `json:"default"`
+	Platforms          []string           `json:"platforms"`
+	Entries            []string           `json:"entries"`
+	FixedBase          string             `json:"fixed_base"`
+	ResourceVariant    string             `json:"resource_variant"`
 }
 
 // Normalized is a detached value. Supply does not confer runtime authorization.
@@ -88,7 +92,7 @@ func Decode(r io.Reader) (Normalized, error) {
 		}
 		name := key.(string)
 		switch name {
-		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools", "resource_variant", "model_routing":
+		case "schema_version", "teamx_version", "platforms", "profile", "channel", "version", "tools", "resource_variant", "model_routing", "application_plugins":
 		default:
 			return Normalized{}, fmt.Errorf("unknown recipe field %q", name)
 		}
@@ -182,6 +186,17 @@ func Normalize(r Recipe) (Normalized, error) {
 		names[r.ModelRouting] = true
 		entries = append(entries, entry)
 	}
+	apps := applicationPlugins(slices.Clone(r.ApplicationPlugins))
+	slices.Sort(apps)
+	if err := apps.validate(deliveryDescription.ApplicationPluginEntries); err != nil {
+		return Normalized{}, err
+	}
+	for _, id := range apps {
+		entries = append(entries, applicationPath(id))
+	}
+	for _, name := range deliveryDescription.ApplicationPluginEntries {
+		names[name] = true
+	}
 	for i, tool := range tools {
 		if module.Check(tool.Module, tool.Version) != nil || module.CanonicalVersion(tool.Version) != tool.Version || tool.Version == "" || tool.Module == TeamXModule || strings.HasPrefix(tool.Module, TeamXModule+"/") {
 			return Normalized{}, fmt.Errorf("external tool requires an independent module and fixed version")
@@ -213,19 +228,24 @@ func Normalize(r Recipe) (Normalized, error) {
 		return Normalized{}, fmt.Errorf("unknown resource_variant %q", r.ResourceVariant)
 	}
 	c := Composition{SchemaVersion: 1, Platforms: selected, Entries: entries, FixedBase: "file-dsh/v1", ResourceVariant: r.ResourceVariant}
+	generator := legacyGeneratorVersion
+	if apps != nil {
+		c.SchemaVersion, c.ApplicationPlugins, generator = 2, apps, GeneratorVersion
+	}
 	// Version updates, supply, paths and metadata do not define an upgrade boundary.
 	identity := struct {
-		SchemaVersion   int      `json:"schema_version"`
-		Entries         []string `json:"entries"`
-		FixedBase       string   `json:"fixed_base"`
-		ResourceVariant string   `json:"resource_variant"`
-	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant}
+		SchemaVersion      int                `json:"schema_version"`
+		Entries            []string           `json:"entries"`
+		FixedBase          string             `json:"fixed_base"`
+		ResourceVariant    string             `json:"resource_variant"`
+		ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	}{c.SchemaVersion, c.Entries, c.FixedBase, c.ResourceVariant, c.ApplicationPlugins}
 	c.ID = digestJSON(identity)
-	c.Default = slices.Equal(selected, defaultPlatforms) && len(entries) == len(selected)
+	c.Default = apps == nil && slices.Equal(selected, defaultPlatforms) && len(entries) == len(selected)
 	return Normalized{
 		SchemaVersion: 1, TeamXVersion: r.TeamXVersion, Composition: c, Tools: tools, ModelRouting: r.ModelRouting,
 		Profile: r.Profile, PlatformProgramSupply: platformProgramSupply(product.Supply), Channel: r.Channel, Version: r.Version,
-		SDKVersion: SDKVersion, GeneratorVersion: GeneratorVersion,
+		SDKVersion: SDKVersion, GeneratorVersion: generator,
 	}, nil
 }
 
@@ -240,7 +260,7 @@ func (n Normalized) binaryName(target, version string) string {
 	name := "teamx-" + version + "-" + target + "-" + n.Profile
 	product, ok := deliveryDescription.ProductDefaults[n.Profile]
 	if !ok || !slices.Equal(product.Platforms, n.Composition.Platforms) ||
-		product.ResourceVariant != n.Composition.ResourceVariant || product.ModelRouting != n.ModelRouting || len(n.Tools) != 0 {
+		!reflect.DeepEqual(product.ApplicationPlugins, n.Composition.ApplicationPlugins) || product.ResourceVariant != n.Composition.ResourceVariant || product.ModelRouting != n.ModelRouting || len(n.Tools) != 0 {
 		name += "-" + n.Composition.ID
 	}
 	if strings.HasPrefix(target, "windows-") {

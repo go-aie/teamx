@@ -10,8 +10,15 @@ import (
 	builder "github.com/RussellLuo/gordis/build"
 )
 
+func (c Composition) bootPath() string {
+	if c.SchemaVersion == 2 {
+		return TeamXModule + "/boot/selected"
+	}
+	return TeamXModule + "/boot"
+}
+
 func generate(r BuildRecipe, plan builder.Plan) (builder.Project, error) {
-	expected := []string{TeamXModule + "/boot", TeamXModule + "/extension"}
+	expected := []string{r.Composition.bootPath(), TeamXModule + "/extension"}
 	expected = append(expected, r.Composition.Entries...)
 	slices.Sort(expected)
 	actual := make([]string, 0, len(plan.Packages))
@@ -41,9 +48,13 @@ import (
  "os"
  "reflect"
  "sort"
- "github.com/go-aie/teamx/boot"
- "github.com/go-aie/teamx/extension"
 `)
+	if r.Composition.SchemaVersion == 2 {
+		fmt.Fprintf(&code, " boot %q\n", r.Composition.bootPath())
+	} else {
+		fmt.Fprintf(&code, " %q\n", r.Composition.bootPath())
+	}
+	fmt.Fprintf(&code, " %q\n", TeamXModule+"/extension")
 	values := make([]string, 0, len(r.Composition.Entries))
 	for i, entry := range r.Composition.Entries {
 		fmt.Fprintf(&code, " p%d %q\n", i, entry)
@@ -54,17 +65,23 @@ import (
 	// The ordinary static check also verifies original linked metadata before
 	// delivery. No runtime setter or alternate source of version truth is added.
 	expectedVersion := fmt.Sprintf("teamx %s commit=%s dirty=%t\n", r.Metadata.Version, r.Metadata.Commit, r.Metadata.Dirty)
+	fields := "Extensions []string `json:\"extensions\"`"
+	check := ""
+	if r.Composition.SchemaVersion == 2 {
+		fields += "; ApplicationPlugins []string `json:\"application_plugins\"`"
+		check = fmt.Sprintf("if !reflect.DeepEqual(actual.ApplicationPlugins, []string{%s}) {return fmt.Errorf(\"compiled application plugins differ from recipe\")}\n", quoted(r.Composition.ApplicationPlugins))
+	}
 	fmt.Fprintf(&code, ` if len(os.Args)==3 && os.Args[1]=="extensions" && os.Args[2]=="check" {
   var version, declarations bytes.Buffer
   if err := boot.Run(selected, []string{"--version"}, &version, os.Stderr); err != nil { return err }
   if version.String()!=%q { return fmt.Errorf("linked TeamX metadata mismatch: %%s", version.String()) }
   if err := boot.Run(selected, os.Args[1:], &declarations, os.Stderr); err != nil { return err }
-  var actual struct { Extensions []string %s }
+  var actual struct { %s }
   if err := json.Unmarshal(declarations.Bytes(), &actual); err != nil { return err }
   sort.Strings(actual.Extensions)
   expected := []string{%s}
   if !reflect.DeepEqual(actual.Extensions, expected) { return fmt.Errorf("compiled extensions differ from recipe") }
-  _, err := os.Stdout.Write(declarations.Bytes())
+  %s_, err := os.Stdout.Write(declarations.Bytes())
   return err
  }
  return boot.Run(selected, os.Args[1:], os.Stdout, os.Stderr)
@@ -77,7 +94,7 @@ func main() {
   os.Exit(1)
  }
 }
-`, expectedVersion, "`json:\"extensions\"`", quoted(extensionNames(r.Normalized)))
+`, expectedVersion, fields, quoted(extensionNames(r.Normalized)), check)
 	raw, err := format.Source([]byte(code.String()))
 	if err != nil {
 		return builder.Project{}, err
@@ -97,6 +114,9 @@ func extensionNames(n Normalized) []string {
 	names := append([]string{}, n.Composition.Platforms...)
 	if n.ModelRouting != "" {
 		names = append(names, n.ModelRouting)
+	}
+	for _, id := range n.Composition.ApplicationPlugins {
+		names = append(names, deliveryDescription.ApplicationPluginEntries[id])
 	}
 	for _, tool := range n.Tools {
 		names = append(names, tool.Name)

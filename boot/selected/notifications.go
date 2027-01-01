@@ -1,4 +1,4 @@
-package boot
+package selected
 
 import "github.com/go-aie/teamx/internal/app/platforms"
 

@@ -54,7 +54,7 @@ func BuildIsolated(ctx context.Context, n Normalized, sourceDir, outputDir strin
 func (n Normalized) checked() (Normalized, error) {
 	fixed, err := Normalize(Recipe{
 		SchemaVersion: n.SchemaVersion, TeamXVersion: n.TeamXVersion, Platforms: &n.Composition.Platforms,
-		ResourceVariant: n.Composition.ResourceVariant, Tools: n.Tools, ModelRouting: n.ModelRouting,
+		ApplicationPlugins: n.Composition.ApplicationPlugins, ResourceVariant: n.Composition.ResourceVariant, Tools: n.Tools, ModelRouting: n.ModelRouting,
 		Profile: n.Profile, Channel: n.Channel, Version: n.Version,
 	})
 	if err != nil {
@@ -131,7 +131,7 @@ func checkSDK() error {
 
 func prepare(ctx context.Context, r BuildRecipe, outputDir string) (builder.Request, builder.Adapter) {
 	q := builder.Query{Value: r.TeamXVersion, Explicit: true}
-	packages := []builder.Package{{Path: TeamXModule + "/boot", Query: q}, {Path: TeamXModule + "/extension", Query: q}}
+	packages := []builder.Package{{Path: r.Composition.bootPath(), Query: q}, {Path: TeamXModule + "/extension", Query: q}}
 	for _, entry := range r.Composition.Entries {
 		if !strings.HasPrefix(entry, TeamXModule+"/") {
 			continue
@@ -169,6 +169,9 @@ func prepare(ctx context.Context, r BuildRecipe, outputDir string) (builder.Requ
 		Generate: func(plan builder.Plan) (builder.Project, error) { return generate(r, plan) },
 		Validate: builder.Validation{Args: []string{"extensions", "check"}, Timeout: 15 * time.Second},
 		Record: func(f builder.Facts) (map[string][]byte, error) {
+			if err := r.Composition.checkApplicationInputs(f.Inputs); err != nil {
+				return nil, err
+			}
 			var current Source
 			var err error
 			if r.Source.ModuleVersion != "" {

@@ -1,4 +1,4 @@
-package opencsg
+package gateway
 
 import (
 	"context"

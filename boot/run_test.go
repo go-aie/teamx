@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-aie/teamx/boot"
+	"github.com/go-aie/teamx/boot/selected"
+	"github.com/go-aie/teamx/builtin/application/auth/local"
+	"github.com/go-aie/teamx/builtin/application/auth/opencsg"
+	gateway "github.com/go-aie/teamx/builtin/application/model-gateway/opencsg"
 	builtinplatforms "github.com/go-aie/teamx/builtin/platforms"
 	"github.com/go-aie/teamx/extension"
 	"github.com/go-aie/teamx/platform"
@@ -99,5 +104,56 @@ func TestRootHelpUsesSelectedComposition(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("help created runtime files", entries, err)
+	}
+}
+
+func TestApplicationSelectionAndLegacyBoot(t *testing.T) {
+	all := []string{"teamx/auth/local", "teamx/auth/opencsg", "teamx/model-gateway/opencsg"}
+	check := func(c *extension.Composition, legacy bool, want []string) {
+		t.Helper()
+		run := selected.Run
+		if legacy {
+			run = boot.Run
+		}
+		var out bytes.Buffer
+		if err := run(c, []string{"extensions", "check"}, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			IDs []string `json:"application_plugins"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.IDs == nil || !slices.Equal(got.IDs, want) {
+			t.Fatal(out.String(), err)
+		}
+	}
+	empty, err := extension.Compose()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(empty, true, all)
+	check(empty, false, []string{})
+	for _, tc := range []struct {
+		plugins []extension.Extension
+		ids     []string
+	}{
+		{[]extension.Extension{local.Extension()}, all[:1]},
+		{[]extension.Extension{opencsg.Extension()}, all[1:2]},
+		{[]extension.Extension{gateway.Extension(), opencsg.Extension(), local.Extension()}, all},
+	} {
+		c, err := extension.Compose(tc.plugins...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(c, false, tc.ids)
+	}
+	renamed := local.Extension()
+	renamed.Name = "auth-opencsg"
+	for _, bad := range [][]extension.Extension{
+		{renamed}, {{Name: "auth-local"}}, {gateway.Extension()}, {local.Extension(), gateway.Extension()},
+		{opencsg.Extension(), opencsg.Extension()},
+	} {
+		if _, err := extension.Compose(bad...); err == nil {
+			t.Fatal("invalid application contribution accepted")
+		}
 	}
 }

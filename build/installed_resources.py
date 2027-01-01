@@ -75,7 +75,8 @@ def main():
         return {'status': 'passed', 'assets': len(expected), 'bytes': 'match installed SDK inputs', 'omitted': '404'}
 
     result = matrix.gate.smoke(guidance, binary, env, selected, guidance=True, inspect_ui=inspect,
-                               model_routing=recipe.get('model_routing'))
+                               model_routing=recipe.get('model_routing'),
+                               application_plugins=manifest['composition'].get('application_plugins'))
     matrix.gate.save(output / 'installed-resources.json', result)
     print(json.dumps({'status': 'passed', 'selected': selected}))
 

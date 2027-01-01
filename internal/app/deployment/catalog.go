@@ -91,3 +91,19 @@ func (c Catalog) Resolve(provider, issuer, clientID, hubOrigin string) (Selectio
 func (s Selection) SupportsGateway() bool {
 	return s.Open != nil && s.Provider == s.Gateway.Provider && s.Gateway.ValidKey != nil && s.Gateway.BaseURL != ""
 }
+
+// PluginIDs describes the actual factories, independent of extension names,
+// deployment parameters and whether a particular Home enables them.
+func (c Catalog) PluginIDs() []string {
+	ids := []string{}
+	if c.Local != nil {
+		ids = append(ids, "teamx/auth/local")
+	}
+	if c.External.Resolve != nil {
+		ids = append(ids, "teamx/auth/"+c.External.Provider)
+	}
+	if c.Gateway.Open != nil {
+		ids = append(ids, "teamx/model-gateway/"+c.Gateway.Provider)
+	}
+	return ids
+}

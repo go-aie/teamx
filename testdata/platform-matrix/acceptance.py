@@ -271,7 +271,7 @@ def m2b_migrated_families_probe(cell, selected, packages=None):
     return report
 
 
-def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None, model_routing=None):
+def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_ui=None, model_routing=None, application_plugins=None):
     home = cell / 'home'
     home.mkdir(mode=0o700)
     native = cell / 'native'
@@ -294,6 +294,9 @@ def smoke(cell, binary, env, selected, external=False, guidance=False, inspect_u
     catalog = json.loads(checked['stdout'])
     save(cell / 'extensions.json', catalog)
     expected = selected + (['local-example'] if external else [])
+    if application_plugins is not None:
+        assert catalog['application_plugins'] == sorted(application_plugins), catalog
+        expected.extend(plugin.removeprefix('teamx/').replace('/', '-') for plugin in application_plugins)
     if model_routing:
         expected.append(model_routing)
     assert sorted(catalog['extensions']) == sorted(expected), catalog

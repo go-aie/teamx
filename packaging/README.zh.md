@@ -104,7 +104,7 @@ Chrome 扩展默认使用本地加载。商店发布后，将 [StoreID](../inter
 
 **旧 standard 首次迁移必须显式指定目标。** 对登记与清单都具备完整历史组合的安装，使用目标包的 `install.sh --upgrade --archive FILE --profile standard` 或 `--profile opencsg`。清单缺少 `composition` 时仍按原三平台读取，不能凭缺省值授权迁移。常规升级保持包型和组合 ID。发布前在隔离环境核对两条迁移路径、拒绝和回退，保留归档、对应摘要、原程序及迁移前备份。操作见[Linux 部署手册](../docs/linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
 
-默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；旧资源配方仅允许原三平台且无附加扩展的历史组合归档，其他组合仅限接纳检查。
+默认构建通过独立 `build/` module 的固定 Gordis Build SDK 生成公开入口，再由原打包链核验、组包。构建期模块需要自己的固定 Go 模块缓存；`--offline` 缺缓存即拒绝。归档保存组合、原 SDK 记录、生成源码以及编译／签名后摘要，完整说明见[构建配方与接纳](../build/README.zh.md)。需要裁剪登录或个人网关时，见[仅本地登录配方和验收](../build/README.zh.md#选择登录和个人网关)。显式 `application_plugins` 使用独立的组合 v2，即使列全原有能力也不能覆盖默认包。自定义组合使用显式 `resource_variant: "selected/v1"` 配方，辅助程序、CLI、许可证与嵌入资源按同一平台集合交付；旧资源配方仅允许原三平台且无附加扩展的历史组合归档，其他组合仅限接纳检查。
 
 成功后生成 `teamx-dev-<commit>[-dirty]-<target>-<profile>.tar.gz`、同名 `.sha256` 和 `-report.json`。自定义组合在 profile 后追加完整组合摘要，输出锁和报告使用相同名称；只有与当前产品组合完全一致的构建使用简洁包名。归档通过检查后才进入成功产物目录；参数、依赖或检查失败均以非零状态退出。
 
@@ -172,7 +172,7 @@ bash ./install-offline.sh
 
 ## 选择性依赖供应的当前边界
 
-配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 和 opencsg 随包供应所选 CLI，full 额外供应 Git。standard 锁中保留 scn，供旧清单与明确选入 Scion 的配方使用。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；相同供应可以共享已校验缓存。Linux amd64 的 SRT 合同写入实际包型，两个包型即使选择相同的 CLI 也分别缓存。
+配方的平台集合与原档位规则共同决定 Go 辅助程序、随包 CLI、许可证和 manifest 的 `delivery`／`dependencies`。core 将所选平台 CLI 列为宿主依赖，standard 和 opencsg 随包供应所选 CLI，full 额外供应 Git。standard 锁中保留 scn，供旧清单与明确选入 Scion 的配方使用。prepared 缓存及 CI 指纹覆盖实际供应集合和对应输入，不能仅用同一个 profile 复用不同供应内容；组合 v2 还按组合 ID 隔离已装配依赖的缓存。Linux amd64 的 SRT 合同写入实际包型，两个包型即使选择相同的 CLI 也分别缓存。
 
 自定义 selected/v1 配方现可沿原流水线制作归档。standard 和 opencsg 使用支持新组合合同的包内安装器或 CLI，core 仍只验包、init／启动和宿主依赖，不增加常驻安装范围。同组合离线升级保留，平台或资源变体变化均按跨组合拒绝。自定义组合不进入默认在线渠道。
 

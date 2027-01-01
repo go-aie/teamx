@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,12 +36,40 @@ const routingPrefix = "github.com/go-aie/teamx/builtin/modelrouting/"
 
 var deliveryName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// The module path follows the trusted type ID. Short extension names are
+// checked separately and never accepted as plugin IDs.
+const applicationPrefix = "github.com/go-aie/teamx/builtin/application/"
+
+func applicationPath(id string) string { return applicationPrefix + strings.TrimPrefix(id, "teamx/") }
+
+type applicationPlugins []string
+
+func (ids *applicationPlugins) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return fmt.Errorf("application_plugins cannot be null")
+	}
+	return json.Unmarshal(raw, (*[]string)(ids))
+}
+
+func (ids applicationPlugins) validate(entries map[string]string) error {
+	for i, id := range ids {
+		if entries[id] == "" || i > 0 && ids[i-1] >= id {
+			return fmt.Errorf("unknown, duplicate or unsorted application plugin %q", id)
+		}
+		if provider, ok := strings.CutPrefix(id, "teamx/model-gateway/"); ok && !slices.Contains(ids, "teamx/auth/"+provider) {
+			return fmt.Errorf("%s requires a matching login provider", id)
+		}
+	}
+	return nil
+}
+
 type productDefault struct {
-	Supply          string   `json:"supply"`
-	ServiceTargets  []string `json:"service_targets"`
-	ModelRouting    string   `json:"model_routing,omitempty"`
-	Platforms       []string `json:"platforms"`
-	ResourceVariant string   `json:"resource_variant"`
+	ApplicationPlugins applicationPlugins `json:"application_plugins,omitzero"`
+	Supply             string             `json:"supply"`
+	ServiceTargets     []string           `json:"service_targets"`
+	ModelRouting       string             `json:"model_routing,omitempty"`
+	Platforms          []string           `json:"platforms"`
+	ResourceVariant    string             `json:"resource_variant"`
 }
 
 func (p *productDefault) UnmarshalJSON(raw []byte) error {
@@ -55,11 +84,12 @@ type deliveryEntry struct {
 	Programs   []Program `json:"programs"`
 }
 type deliveryPolicy struct {
-	ModelRoutingEntries map[string]string         `json:"model_routing_entries"`
-	SchemaVersion       int                       `json:"schema_version"`
-	ProductDefaults     map[string]productDefault `json:"product_defaults,omitempty"`
-	DefaultPlatforms    []string                  `json:"default_platforms"`
-	Platforms           map[string]deliveryEntry  `json:"platforms"`
+	ApplicationPluginEntries map[string]string         `json:"application_plugin_entries"`
+	ModelRoutingEntries      map[string]string         `json:"model_routing_entries"`
+	SchemaVersion            int                       `json:"schema_version"`
+	ProductDefaults          map[string]productDefault `json:"product_defaults,omitempty"`
+	DefaultPlatforms         []string                  `json:"default_platforms"`
+	Platforms                map[string]deliveryEntry  `json:"platforms"`
 }
 
 func parseDeliveryPolicy(raw []byte) deliveryPolicy {
@@ -94,7 +124,22 @@ func parseDeliveryPolicy(raw []byte) deliveryPolicy {
 		}
 		routes[path] = true
 	}
+	for id, name := range p.ApplicationPluginEntries {
+		kind, provider, ok := strings.Cut(strings.TrimPrefix(id, "teamx/"), "/")
+		if !ok || !strings.HasPrefix(id, "teamx/") || (kind != "auth" && kind != "model-gateway") || !deliveryName.MatchString(provider) || name != kind+"-"+provider || p.ModelRoutingEntries[name] != "" {
+			panic("invalid application plugin entry")
+		}
+		if _, ok := p.Platforms[name]; ok {
+			panic("conflicting application plugin entry")
+		}
+	}
 	for profile, entry := range p.ProductDefaults {
+		if entry.ApplicationPlugins != nil {
+			slices.Sort(entry.ApplicationPlugins)
+			if err := entry.ApplicationPlugins.validate(p.ApplicationPluginEntries); err != nil {
+				panic(err)
+			}
+		}
 		if p.SchemaVersion < 3 {
 			entry.Supply = profile
 			p.ProductDefaults[profile] = entry

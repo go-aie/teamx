@@ -29,11 +29,25 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
 
 开发元数据沿原打包规则生成 `dev-${commit前12位}[-dirty]`。发行取值要求 `channel: "release"`、`version` 与 `teamx_version` 同为 `vX.Y.Z`，源码干净，且准确 `refs/tags/${version}^{commit}` 等于 HEAD；分支同名不能代替标签。这里也保留明确的 TeamX 源映射事实：干净标签候选可验证发行元数据，但正式发行／包接纳还须经过原流水线门槛，不接受临时 SDK 或依赖 replace。提交、状态、锁和工具链在交付记录前复核，来源改变拒绝。
 
-生成入口只经公开 `extension.Compose`／`boot.Run`，保留 `boot.ExitError` 退出码。SDK 执行普通 `extensions check` 验证：生成入口在该只读检查中同时通过原 `boot.Run --version` 核对链接结果，再核对真实扩展集合。三项链接值仍写入原 `internal/room.distributionVersion`／`distributionCommit`／`distributionDirty`，没有运行期 setter；业务部署准入继续由 Room 判断。
+生成入口通过 `extension.Compose` 组合声明，保留原退出码。SDK 执行只读的 `extensions check`，核对链接版本与实际扩展集合。链接值仍写入原 `internal/room.distributionVersion`、`distributionCommit`、`distributionDirty`，部署准入继续由 Room 判断。
+
+## 选择登录和个人网关
+
+[仅本地登录配方](recipes/local.json)在 standard 的 GitLab、飞书和 `selected/v1` 上指定 `"application_plugins": ["teamx/auth/local"]`。从仓库根目录执行以下命令。多用户运行条件和匹配配置见[本地账号示例](../docs/plugin-architecture.zh.md#多用户本地账号)。
+
+```sh
+./scripts/package.sh --offline --smoke full --profile standard --recipe build/recipes/local.json
+python3 build/matrix.py --applications --output .local/acceptance/application-entries
+python3 build/delivery_matrix.py --applications --output .local/acceptance/application-archives
+```
+
+- 产品默认值和显式配方均可使用 `application_plugins`。省略沿用 `boot.Run`、`teamx.main/v1` 和组合 v1。现有四个产品的默认组合和名称不变。显式列表使用 `boot/selected.Run`、`teamx.main/v2` 和组合 v2，配方版本仍为 1。`[]` 保持个人访问可用，平台与路由另选。
+- [受信映射](recipe/platform-delivery.json)关联类型 ID 与扩展短名。允许单选 `teamx/auth/opencsg`，选择 `teamx/model-gateway/opencsg` 还要选择该登录。拒绝未知项、重复项和 `null`。实际启用哪种登录、issuer、凭据引用、准入和 Hub 都留在部署配置。
+- 入口矩阵用五个样本核对 Go 依赖、SDK 输入、实际声明和两种 TOML，另检查错误构建记录。交付矩阵在 macOS 比较默认和仅本地两个 standard 开发包，验证跨组合拒绝、同组合更新和恢复。在原生 Linux amd64 加 `--archives-only` 制作三份归档，再运行下文的 Linux 服务验收。每次使用新输出目录。
 
 ## 组合与证据合同
 
-组合身份使用以下 JSON 的紧凑编码 SHA-256（字段顺序按结构声明，入口排序），`composition.id` 为完整小写十六进制摘要：
+组合身份使用紧凑 JSON 的 SHA-256，`composition.id` 为完整小写十六进制摘要。下面是 v1 的字段顺序和空入口示例。
 
 ```json
 {
@@ -43,6 +57,8 @@ python3 build/gmail_delivery.py --output .local/acceptance/gmail-g4-new
   "resource_variant": "legacy-full/v1"
 }
 ```
+
+v2 将 `schema_version` 改为 2，`entries` 包括选中的应用入口，最后在 `resource_variant` 后追加 `application_plugins`。入口和类型 ID 分别排序，空数组编码为 `[]`。显式列全原有能力也无法沿用 v1 升级身份。
 
 平台版本、TeamX commit、工具链、时间、路径、包档位和元数据不进入组合身份，避免同组合更新被视为跨组合。它们通过规范化配方和实际 Build 记录进入构建证据；资源变体或固定基础变化会改变组合身份。`profile` 选择[已声明的产品](recipe/platform-delivery.json)，`platform_program_supply` 只投影 host／bundled，不代表部署授权或实际程序已供应。打包器从所选平台推导 Go 辅助程序；依赖、资源、缓存与安装合同按同一解析结果投影。
 
@@ -126,7 +142,7 @@ python3 build/package.py --offline --output .local/acceptance/teamx-build-packag
 
 ## 依赖供应与缓存
 
-`build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 和 opencsg 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。
+`build/recipe/platform-delivery.json` 是 Go 辅助程序和 JS 打包侧共用的静态平台归属描述，版本和下载来源仍由原依赖锁负责。确切候选接纳报告新增 `delivery`：所选平台、辅助程序、随包依赖及平台宿主 CLI；打包器核对 Go 计划与该投影。core 依赖所选宿主 CLI，standard 和 opencsg 只供应所选 CLI，full 保留固定 Git 和原门槛。实际供应集合、相关输入与共享 SRT 决定 prepared 缓存身份，CI 复用相同推导。显式应用选择还把组合 ID 纳入 prepared 缓存和 CI 指纹。
 
 所选平台同时决定供应与资源，自定义 `selected/v1` 配方可通过原入口制作归档。归档与安装的联合验证见下文。
 
@@ -228,6 +244,8 @@ sudo python3 build/linux_delivery_matrix.py \
   --image EXISTING_SYSTEMD_IMAGE
 ```
 
+仅本地变体使用 `local`、`local-next` 的归档作为上面两个输入，另传 `--other-archive /PRIVATE/product-standard/ORIGINAL-standard.tar.gz`。该模式使用 managed Profile，在隔离环境创建本地账号，核对密码登录、跨组合拒绝、升级重启和恢复后再次登录。
+
 使用独立的 systemd 容器、受保护的源码快照和普通服务账号，不挂载日常 Home，不操作宿主的 `teamx.service`。Linux 重点检查实际部署组合及必要的拒绝场景。探针在容器内用回环模拟网关对普通模型执行两轮。opencsg 产品另验 Auto 插件的私有文件、依赖加载、档位和跨轮标识。探针使用同一源码和安装包内的 DSH，未调用真实模型。容器镜像须包含 `libatomic1`，用于运行包内 Node 26。
 
 
@@ -274,7 +292,7 @@ node scripts/package-ci.mjs plan custom
 }
 ```
 
-省略 `model_routing` 或填写空字符串会排除插件。未知值、与所选外部工具重名均被拒绝。路由工厂与平台和工具的入口一起排序并参与组合 ID 计算。`composition.default` 仅标记历史三平台且无其他扩展的集合，产品匹配还要核对资源变体。当前产品默认组合使用简洁包名，其他组合追加完整 ID。旧 standard 与新 standard、opencsg 的组合 ID 均不同，常规升级不能跨组合。
+省略 `model_routing` 或填写空字符串会排除插件。未知值、与所选外部工具重名均被拒绝。路由工厂与平台和工具的入口一起排序并参与组合 ID 计算。`composition.default` 仅标记 v1 历史三平台且无其他扩展的集合，产品匹配还要核对资源变体和应用选择。当前产品默认组合使用简洁包名，其他组合追加完整 ID。旧 standard 与新 standard、opencsg 的组合 ID 均不同，常规升级不能跨组合。
 
 验证产品归档可运行以下命令。去掉 `--archives-only` 会在支持的 macOS 环境中额外运行隔离安装测试。
 

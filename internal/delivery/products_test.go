@@ -106,6 +106,7 @@ func TestProductPolicyValidation(t *testing.T) {
 	for _, change := range []map[string]any{
 		{"platforms": nil}, {"platforms": []string{"unknown"}}, {"platforms": []string{"lark", "gitlab"}},
 		{"platforms": []string{"lark", "lark"}}, {"resource_variant": "unknown"}, {"model_routing": "unknown"}, {"extra": true},
+		{"application_plugins": nil}, {"application_plugins": []string{"unknown"}}, {"application_plugins": []string{"teamx/model-gateway/opencsg"}},
 		{"supply": "unknown"}, {"service_targets": nil}, {"service_targets": []string{"windows-arm64"}},
 		{"service_targets": []string{"linux-amd64", "linux-amd64"}},
 	} {
@@ -159,5 +160,37 @@ func TestProductSupplyDoesNotGrantServiceOrChannelAccess(t *testing.T) {
 	archive.Target, archive.Composition = "linux-amd64", nil
 	if archive.ServiceArchive() {
 		t.Fatal("missing composition for new product")
+	}
+}
+
+func TestApplicationProductAndManifestIdentity(t *testing.T) {
+	saved := policy
+	t.Cleanup(func() { policy = saved })
+	policy = parsePolicy(policyJSON)
+	standard, _ := ProductComposition("standard")
+	product := policy.ProductDefaults["standard"]
+	product.ApplicationPlugins = applicationPlugins{"teamx/auth/local"}
+	policy.ProductDefaults["custom"] = product
+	local, err := ProductComposition("custom")
+	if err != nil || local.ID != "2af0746dd7b3651dc446407df30660ac1916d76f2d2c32dda2d5bf267e652bb7" ||
+		!IsProductDefault("custom", local) || IsProductDefault("standard", local) {
+		t.Fatal(local, err)
+	}
+	product.ApplicationPlugins = applicationPlugins{}
+	policy.ProductDefaults["custom"] = product
+	empty, err := ProductComposition("custom")
+	if err != nil || !slices.Equal(empty.Entries, standard.Entries) || empty.ID == standard.ID || empty.Validate() != nil {
+		t.Fatal(empty, err)
+	}
+	for _, c := range []Composition{standard, empty, local} {
+		if c.ID == local.ID {
+			c.Entries = standard.Entries
+		} else {
+			c.ApplicationPlugins = local.ApplicationPlugins
+		}
+		c.ID = c.digest()
+		if c.Validate() == nil {
+			t.Fatal("accepted unbound plugin list", c)
+		}
 	}
 }

@@ -5,7 +5,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as p from 'node:path';
 import { hash, writeJSON } from './package-lib.mjs';
-import { acceptCandidate, checkPackagedBuild, packageBuildRecord, checkResourceInputs, checkSourceInputs, compilePrograms } from './package-build.mjs';
+import { readDeliveryPolicy, productComposition } from './package-profiles.mjs';
+import { checkDeclarations, acceptCandidate, checkPackagedBuild, packageBuildRecord, checkResourceInputs, checkSourceInputs, compilePrograms } from './package-build.mjs';
 import { binaryTarget } from './package-platform.mjs';
 
 function fixture(t) {
@@ -101,4 +102,15 @@ test('package verifier rejects different identities, schemas, missing helpers an
     }
     assert.throws(f.check, undefined, change);
   }
+});
+
+test('static application declarations must match trusted plugin IDs independently of short names', () => {
+  const policy = readDeliveryPolicy();
+  policy.product_defaults.core.application_plugins = ['teamx/auth/local'];
+  const recipe = { composition: productComposition('core', policy) };
+  const actual = { extensions: ['auth-local'], application_plugins: ['teamx/auth/local'] };
+  checkDeclarations(recipe, actual);
+  for (const apps of [undefined, [], ['teamx/auth/opencsg'], ['auth-local']])
+    assert.throws(() => checkDeclarations(recipe, { ...actual, application_plugins: apps }), /application plugins/);
+  assert.throws(() => checkDeclarations({ ...recipe, tools: [{ name: 'auth-local' }] }, actual), /Reserved/);
 });

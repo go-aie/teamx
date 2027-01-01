@@ -79,7 +79,9 @@ def main():
         assert sdk['localDevelopment'] is True
         assert len(sdk['replacements']) == 1
         assert sdk['replacements'][0]['module'] == 'github.com/go-aie/teamx'
-        assert sdk['replacements'][0]['source']['directory'] == str(source)
+        assert normalized['source']['directory'] == str(source)
+        compiler = normalized.get('resources', {}).get('directory', str(source))
+        assert sdk['replacements'][0]['source']['directory'] == compiler
         assert sdk['replacements'][0]['used'] is True
         meta = normalized['metadata']
         home = out / (channel + '-home')
@@ -89,7 +91,10 @@ def main():
         assert version == f"teamx {meta['version']} commit={meta['commit']} dirty={str(meta['dirty']).lower()}\n"
         declarations = json.loads(run(channel + '-extensions', [binary, 'extensions', 'check'], extra=static_env))
         assert list(home.iterdir()) == [], 'static candidate validation acquired private files'
-        assert declarations == {'extensions': [], 'tools': [], 'notifications': []}, declarations
+        expected = {'extensions': [], 'tools': [], 'notifications': []}
+        if (source / 'boot/selected/run.go').exists():
+            expected['application_plugins'] = ['teamx/auth/local', 'teamx/auth/opencsg', 'teamx/model-gateway/opencsg']
+        assert declarations == expected, declarations
         if channel == 'release':
             assert meta == {'version': 'v0.0.0', 'commit': fixture_commit, 'dirty': False}
         else:

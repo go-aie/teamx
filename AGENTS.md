@@ -19,6 +19,8 @@
 - 核心模块之间通过职责明确的小接口或数据契约协作。将具体实现的选择留在装配处，保持 Agent Backend 等已有替换点。只在确有独立变化或替换需求的边界引入扩展机制。
 - 每类业务事实由一个模块负责更新、持久化和恢复。其他模块通过其公开操作或只读视图使用这些事实。避免在入口、适配器或公共包里复制业务判断、维护第二份可变状态。
 
+涉及模块边界、插件选择、配置或生命周期时，先查阅[插件架构](docs/plugin-architecture.zh.md)，在同一变更中同步更新受影响的装配图、职责表和示例。
+
 按需查阅 [Room 架构](docs/room-architecture.zh.md)、[平台架构](docs/platform-architecture.zh.md)、[工具与通知扩展](docs/extensions.zh.md)、[协作架构与流程](docs/collaboration-architecture.zh.md) 和 [架构边界测试](internal/architecture/)。
 
 ## 让运行时 Agent 专注于任务

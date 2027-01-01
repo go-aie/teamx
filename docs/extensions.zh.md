@@ -1,6 +1,6 @@
 # 工具与通知扩展
 
-TeamX 支持在自定义 Go 入口中显式选择本地工具与通知来源。作者使用 `platform`、`platform/notification`、`guidance`、`extension` 和 `boot`；Agent 后端、Gordis 生命周期和选择构建交付另行实施。
+TeamX 支持在自定义 Go 入口中显式选择本地工具与通知来源。本文介绍如何声明、组合和验证扩展。要追踪产品配方如何生成入口、Space 如何使用所选能力，或判断新差异该放在哪个模块，见[插件架构](plugin-architecture.zh.md)。
 
 ## 本地工具
 
@@ -41,9 +41,9 @@ return boot.Run(selected, os.Args[1:], os.Stdout, os.Stderr)
 
 调用者负责进程退出；可以用 `errors.As(err, &exit)` 取得 `*boot.ExitError` 的 `Code`，保留工具退出码。完整外部入口见[独立 module fixture](../testdata/external-tool/cmd/teamx/main.go)。普通 `cmd/teamx` 也使用 Compose 与 boot.Run。
 
-需要保留标准平台时，显式使用 `builtin/platforms.Extensions()`，再追加本地工具；也可从各 Provider 子包选择 `Extension()`。`extension.Compose()` 表示空选择，boot 不会自动补回完整集合。四平台的 16 种静态选择均需检查生产依赖和指引。资源物理排除使用 `selected/v1` 配方，`legacy-full/v1` 保留原含义。复验见[平台组合测试](testing.zh.md#平台组合验证)。
+需要保留标准平台时，显式使用 `builtin/platforms.Extensions()`，再追加本地工具；也可从各 Provider 子包选择 `Extension()`。`extension.Compose()` 保持平台和工具为空。兼容入口 `boot.Run` 仍提供原有登录及个人网关。需要精确选择应用能力时，用 [boot/selected.Run](../boot/selected/run.go) 和[内置应用入口](../builtin/application/)，空组合也不会补入登录或网关。四平台的 16 种静态选择均需检查生产依赖和指引。资源物理排除使用 `selected/v1` 配方，`legacy-full/v1` 保留原含义。复验见[平台组合测试](testing.zh.md#平台组合验证)。
 
-运行 `teamx extensions check` 可检查选择并查看静态工具、通知来源 schema 和可选 input codec。该命令不加载服务配置、不读取凭据、不解析 executable 路径、不打开数据或启动日历／Actor／连接；它也不证明程序已经安装、成员已经绑定或远端权限可用。
+运行 `teamx extensions check` 可检查选择并查看静态工具、通知来源 schema 和可选 input codec。`application_plugins` 单独列出部署目录实际提供的类型 ID。该命令不加载服务配置、不读取凭据、不解析 executable 路径、不打开数据或启动日历／Actor／连接；它也不证明程序已经安装、成员已经绑定或远端权限可用。
 
 启动服务后，工具在现有工具配置目录中可见，成员仍须显式绑定。实际执行继续经过原成员身份与准入、Calls、撤权／取消和进程结清：
 

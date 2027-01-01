@@ -173,6 +173,15 @@ test('prepared cache shares identical REST Gmail supply without mixing CLI closu
   fs.cpSync(p.join(cache, 'prepared-dependencies', emptyKey), p.join(cache, 'prepared-dependencies', scionKey), { recursive: true });
   await assert.rejects(prepare(combinations[4], 'cross-cache'), /cache mismatch/);
   assert.equal(builds, 2);
+  // A different application selection can have identical CLI contents.
+  const original = productComposition('standard'), policy = readDeliveryPolicy();
+  policy.product_defaults.standard.application_plugins = ['teamx/auth/local'];
+  const local = productComposition('standard', policy);
+  const entry = c => p.join(cache, 'prepared-dependencies', hash(JSON.stringify(identity('standard', c))));
+  await prepare(original, 'original');
+  fs.cpSync(entry(original), entry(local), { recursive: true });
+  await assert.rejects(prepare(local, 'application-cross-cache'), /cache mismatch/);
+  assert.equal(builds, 3);
   const wrong = p.join(directory, 'wrong-supply'); supply(wrong, deliveryPlan('standard', combinations[7]));
   assert.throws(() => checkDependencySupply(wrong, deliveryPlan('standard', combinations[0])), /supply mismatch/);
   // Actual input changes, including assembly code, invalidate both local and CI keys.
@@ -254,4 +263,38 @@ test('product description rejects malformed additions without changing old polic
   assert.throws(() => validateDeliveryPolicy(legacy), /product/);
   legacy.schema_version = 2;
   validateDeliveryPolicy(legacy);
+});
+
+test('application variants bind the product, prepared cache and archive to the complete selection', () => {
+  const policy = readDeliveryPolicy();
+  const original = productComposition('standard');
+  const product = policy.product_defaults.standard;
+  const ids = Object.keys(policy.application_plugin_entries);
+  const variants = [];
+  for (const [apps, id] of [
+    [[], 'a29554559e5d7f5f961ff7eab14e2efcdbce2f4743c82776d0895227cdd85694'],
+    [['teamx/auth/local'], '2af0746dd7b3651dc446407df30660ac1916d76f2d2c32dda2d5bf267e652bb7'],
+    [[...ids].reverse(), '7d1c7b416c792d7915a6345c528da7cf1992d0c532085e05c8a5cac9e63a948a']
+  ]) {
+    product.application_plugins = apps;
+    const selected = validateDeliveryPolicy(policy);
+    const c = productComposition('standard', selected);
+    assert.equal(c.schema_version, 2);
+    assert.equal(c.id, id);
+    assert.deepEqual(c.application_plugins, [...apps].sort());
+    assert.deepEqual(deliveryPlan('standard', c), deliveryPlan('standard', original));
+    assert.equal(isProductDefault('standard', c, selected), true);
+    assert.ok(packageName('v1.0.0', 'linux-amd64', 'standard', c).endsWith('-' + id));
+    assert.throws(() => isProductDefault('standard', { ...c, schema_version: 1 }));
+    assert.throws(() => isProductDefault('standard', { ...c, application_plugins: null }));
+    variants.push(c);
+  }
+  const keys = [original, ...variants].map(c => snapshotPlan(root, 'standard', c).dependency_key);
+  assert.equal(new Set(keys).size, keys.length);
+  const forged = { ...variants[1], application_plugins: [] };
+  assert.throws(() => isProductDefault('standard', forged), /plugin entry/);
+  for (const apps of [null, ['teamx/auth/missing'], [ids[0], ids[0]], ['teamx/model-gateway/opencsg']]) {
+    product.application_plugins = apps;
+    assert.throws(() => validateDeliveryPolicy(policy), /application|gateway/);
+  }
 });

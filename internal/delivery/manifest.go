@@ -290,6 +290,19 @@ func (m Manifest) CheckFiles(root string) error {
 	if json.Unmarshal(raw, &sdk) != nil || sdk.BinarySHA256 != m.Build.BinarySHA256 || sdk.GeneratedSHA256 == nil {
 		return errors.New("packaged SDK digest mismatch")
 	}
+	if m.Composition.SchemaVersion == 2 {
+		var recipe struct {
+			Composition Composition `json:"composition"`
+			Generator   string      `json:"generator_version"`
+		}
+		raw, err := os.ReadFile(filepath.Join(root, m.Build.RecordDirectory, "recipe.json"))
+		if err != nil {
+			return err
+		}
+		if json.Unmarshal(raw, &recipe) != nil || !reflect.DeepEqual(recipe.Composition, *m.Composition) || recipe.Generator != "teamx.main/v2" || sdk.GeneratedSHA256["main.go"] == "" {
+			return errors.New("packaged application recipe mismatch")
+		}
+	}
 	for path, sum := range sdk.GeneratedSHA256 {
 		if filepath.IsAbs(path) || strings.ContainsAny(path, "\\") || slices.Contains(strings.Split(path, "/"), "..") {
 			return errors.New("unsafe generated Build path")
