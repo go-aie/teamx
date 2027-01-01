@@ -1,6 +1,6 @@
 # OpenCSG 登录
 
-选择 OpenCSG 的多用户部署使用 IAM 的 OAuth／OIDC 授权码登录，配置名称为 `provider = "opencsg"`，登录按钮显示「使用 OpenCSG 登录」。TeamX 使用独立应用直接接入 IAM。个人版继续使用原登录方式。无需 IAM 的新部署可选择[内置账号与本机管理](linux-deployment.zh.md#内置账号与本机管理)。
+选择 OpenCSG 的多用户部署使用 IAM 的 OAuth／OIDC 授权码登录，选择 `teamx/auth/opencsg`（旧格式为 `provider = "opencsg"`），登录按钮显示「使用 OpenCSG 登录」。TeamX 使用独立应用直接接入 IAM。个人版继续使用原登录方式。无需 IAM 的新部署可选择[内置账号与本机管理](linux-deployment.zh.md#内置账号与本机管理)。
 
 ## 应用与部署配置
 
@@ -15,11 +15,14 @@ access_mode = "proxy"
 public_base_url = "https://assistant.example.com"
 trusted_proxies = ["127.0.0.1"]
 
-[deployment]
-mode = "multi-user"
+[profile]
+version = 1
+bundles = ["managed"]
 
-[deployment.authentication]
-provider = "opencsg"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/opencsg"
+[profile.instances.config]
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-example/home/home/auth/opencsg-client-secret"
@@ -41,7 +44,7 @@ https://assistant.example.com/v1/access/sso/callback
 
 ## 现有身份和模型
 
-部署配置和持久化身份统一使用 `opencsg`。既有部署继续沿用原 Home，日常发布使用 `service upgrade` 并保留一致备份；配置、UserID、OIDC sub、SpaceID、停用状态、模型凭据和平台授权继续使用原目录。Secret 文件按配置中的实际路径读取，无需因示例文件名不同而移动。
+持久化认证来源仍为 `opencsg`，实例名不参与身份或会话绑定。旧格式沿用 `[deployment.authentication]` 和 `[deployment.model]`，请勿混入 Profile。参见[新旧字段对照](installation.zh.md#应用配置与旧格式对照)。既有部署继续沿用原 Home，日常发布使用 `service upgrade` 并保留一致备份；配置、UserID、OIDC sub、SpaceID、停用状态、模型凭据和平台授权继续使用原目录。Secret 文件按配置中的实际路径读取，无需因示例文件名不同而移动。
 
 启动要求身份目录中的 provider／authority 与配置的 `opencsg`／IAM issuer 一致；不再自动改写旧 provider 名称或身份快照，不按邮箱或昵称合并账号。未完成改名的旧配置或身份目录应先使用包含迁移能力的版本完成升级；恢复旧备份时使用对应版本。
 
@@ -52,7 +55,7 @@ OpenCSG broker 登录已移除，不接受 `login_origin` 或 `jwt_token`／`jwt
 登录只需完成 IAM 认证并通过本地准入检查。首次准入会预留默认空间 ID。从首页登录后，页面会继续进入个人空间。仅登录、续期或重启不会创建空间或验证模型。登录方式不决定预填的网关和模型。要沿用原 OpenCSG 预设，请在部署配置中显式添加以下内容，其他网关见[多用户模型预填](linux-deployment.zh.md#多用户模型预填)。
 
 ```toml
-[deployment.model]
+[profile.model]
 base_url = "https://ai.space.opencsg.com/v1"
 model_id = "deepseek-v4.1-flash-1017"
 api_key_url = "https://opencsg.com/settings/api-keys"
@@ -62,7 +65,17 @@ api_key_url = "https://opencsg.com/settings/api-keys"
 
 ### 可选的 Hub 自动获取
 
-仅在确认 Hub 接受该 IAM 应用的 access token 后，才在 `[deployment.authentication]` 下设置 `hub_origin = "https://hub.opencsg.com"`。登录时 TeamX 核对 IAM userinfo 与已验证 ID token 的 `sub`、本地准入和停用状态。Hub 无法访问或缺少模型 Key 均不影响登录。
+仅在确认 Hub 接受该 IAM 应用的 access token 后，才追加以下实例。旧格式只在 `[deployment.authentication]` 中增加同名的 `hub_origin`。如果只要公开预填，省略整个网关实例。
+
+```toml
+[[profile.instances]]
+id = "gateway"
+plugin = "teamx/model-gateway/opencsg"
+[profile.instances.config]
+hub_origin = "https://hub.opencsg.com"
+```
+
+登录时 TeamX 核对 IAM userinfo 与已验证 ID token 的 `sub`、本地准入和停用状态。Hub 无法访问或缺少模型 Key 均不影响登录。
 
 启用后，仅当部署预填上述网关、用户进入本人空间的首次设置、没有可用的本人 Key 且没有既有验证操作时，页面才发起 `POST /v1/setup/gateway`。宿主使用当前登录会话的有效授权，获取本人 namespace 下启用的 `aigateway` 内置 Key。并发请求共用一次获取，不重复交换授权码。获取或保存失败时可手动填写 Key，或重新登录后再进入设置。验证失败后按页面提示重试，刷新页面不会重复提交验证。
 

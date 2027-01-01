@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestLocalAccountsCLIAndIndependentModels(t *testing.T) {
@@ -62,7 +64,13 @@ func TestLocalAccountsCLIAndIndependentModels(t *testing.T) {
 		t.Fatal("unable to reconcile account without exposing token", err)
 	}
 	stop()
-	s, path, _ = startConfiguredHostedServer(t, home, auth)
+	// Re-express this installation with a profile while retaining users,
+	// sessions, Space identities and each owner's credentials.
+	var doc map[string]any
+	if err := toml.Unmarshal([]byte(managedProfile+localLoginInstance), &doc); err != nil {
+		t.Fatal(err)
+	}
+	s, path, _ = startHostedWithConfig(t, home, doc)
 	for i, o := range owners {
 		if w := hostedRequest(s, "/v1/access/session", nil, o.cookie, ""); w.Code != 200 {
 			t.Fatal("lost session after restart")

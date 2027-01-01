@@ -107,9 +107,10 @@ func (app Application) runBundle(command string, args []string, stdout, stderr i
 			_ = unlockDirectory(lock)
 		}
 	}()
+	var layout serverLayout
 	managedBinary := ""
 	if *serverRoot != "" {
-		layout, err := resolveServerLayout(*serverRoot, *home)
+		layout, err = resolveServerLayout(*serverRoot, *home)
 		if err != nil {
 			return err
 		}
@@ -118,8 +119,17 @@ func (app Application) runBundle(command string, args []string, stdout, stderr i
 		}
 		managedBinary = filepath.Join(layout.Root, "current", "bin", "dsh")
 	}
-	if err := app.checkBundleIdentity(*home); err != nil {
+	startup, err := app.readDeployment(*config, false, false)
+	if err != nil {
 		return err
+	}
+	if err := checkDeploymentRoot(startup); err != nil {
+		return err
+	}
+	if startup.profile && layout.Root != "" {
+		if err := checkManagedExecution(&startup, layout); err != nil {
+			return err
+		}
 	}
 	pending, err := homeHasPendingReset(*home)
 	if err != nil {
@@ -138,9 +148,11 @@ func (app Application) runBundle(command string, args []string, stdout, stderr i
 			return err
 		}
 	}
-	startup, err := app.readDeployment(*config, true, false)
-	if err != nil {
-		return err
+	if startup.file == nil {
+		startup, err = app.readDeployment(*config, true, false)
+		if err != nil {
+			return err
+		}
 	}
 	if err = prepareFirstAccess(startup); err != nil {
 		return err

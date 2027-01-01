@@ -13,7 +13,13 @@ import (
 func (app Application) readDeployment(path string, required, validateRuntime bool) (startupConfig, error) {
 	c, err := readStartupConfig(path, required, validateRuntime)
 	if err == nil {
-		err = c.resolveLogin(app.Deployment)
+		err = c.applicationError(c.resolveLogin(app.Deployment))
+	}
+	if err == nil && c.Deployment.Mode == "multi-user" {
+		if c.Access.LoginEnabled != nil && !*c.Access.LoginEnabled {
+			return startupConfig{}, errors.New("multi-user authentication requires enabled login")
+		}
+		err = validateRemoteAccess(c, true)
 	}
 	return c, err
 }

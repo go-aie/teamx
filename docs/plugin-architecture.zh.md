@@ -17,9 +17,10 @@ boot.Run（固定提供 Computer、本地密码校验、OpenCSG 登录与个人�
     └─ room.Application.Run（平台、路由、部署能力目录）
         ├─ service、init/doctor、access → 按部署配置核对选择
         └─ serve → runServerOnce
-            ├─ config.toml → resolveLogin → 身份源、登录操作、网关策略
+            ├─ config.toml → [profile] 展开或 [deployment] 解码 → 统一部署配置
+            ├─ resolveLogin → 身份源、准入、登录操作、网关策略
             ├─ bindLogin → 部署级登录客户端和可选 Hub 客户端
-            ├─ 安装登记、执行描述 → native 或 SRT（固定依赖）
+            ├─ 安装登记 + 物理 release → 核对执行描述 → native 或 SRT
             └─ serverAccess → spaceServer
                 └─ SpaceRuntime（按 Owner 和 Space 绑定）
                     └─ roomManager
@@ -45,13 +46,17 @@ boot.Run（固定提供 Computer、本地密码校验、OpenCSG 登录与个人�
 | full | GitLab、飞书、Scion、Gmail | 有 | glab、lark-cli、scn、Git |
 | 历史默认 standard | GitLab、飞书、Scion | 无 | glab、lark-cli、scn |
 
-安装器的 `--profile` 选择发行产品，服务读取 `config.toml` 中的 `[deployment]`。[常驻服务归档](../internal/delivery/manifest.go)支持 standard 和 opencsg。**OpenCSG 登录、Hub 取个人 Key、Auto 路由和 Scion 是四项独立能力。** 满足多用户运行条件时，standard 可用 OpenCSG 登录，opencsg 也可用本地账号。
+安装器的 `--profile` 选择发行产品，服务读取 `config.toml` 中的 `[profile]` 或旧 `[deployment]`。[常驻服务归档](../internal/delivery/manifest.go)支持 standard 和 opencsg。**OpenCSG 登录、Hub 取个人 Key、Auto 路由和 Scion 是四项独立能力。** 满足多用户运行条件时，standard 可用 OpenCSG 登录，opencsg 也可用本地账号。
 
 - 打包未传配方时使用产品默认值。显式[旧配方](../build/recipes/default.json)省略 `platforms` 时仍选历史三平台，省略 `resource_variant` 时沿用 `legacy-full/v1`。[空平台配方](../build/recipes/minimal.json)的 `"platforms": []` 保持为空。要同时裁剪嵌入资源，应显式选择 `selected/v1`，见[构建与打包约定](../build/README.zh.md)。
 - 组合 ID 取决于版本化的组合结构、排序后的入口、固定基础和资源变体。[旧清单缺少组合](../internal/delivery/products_test.go)时仍按历史默认组合解释。`composition.default` 标记历史约定，判断当前产品默认值用 `IsProductDefault`。
 - [普通升级](../internal/room/service_composition.go)要求同产品、同组合。定向迁移要求安装登记和当前清单都明确记录历史 standard 组合。目标程序用自己的目录[只读检查已有 Space](../internal/room/service_platform_preflight.go)，包括暂停和归档的 Space。旧连接或成员授权仍需 Scion 时，迁往新 standard 会被拒绝。操作与[恢复](../internal/room/service_backup.go)见[旧 standard 的定向迁移与回退](linux-deployment.zh.md#旧-standard-的定向迁移与回退)。
 
 ## 从现有 TOML 跟到登录和执行
+
+[严格解码](../internal/room/config.go)按节是否出现区分输入。两节同时存在即拒绝，旧配置直接进入原部署类型。新配置先按声明顺序[展开 Bundle](../internal/room/application_profile.go)，再追加显式实例。`personal` 和 `managed` 各贡献一个 `id = "users"` 的 `teamx/users/personal` 或 `teamx/users/managed`，也可直接写等价的 `[[profile.instances]]`。空列表不补默认值。部署内 ID 唯一，每项能力至多选一次，必须有用户体系。托管用户必须选一种登录，个人用户不接受托管登录或网关。实例 ID 只用于配置。
+
+两种输入共享策略校验、[登录选择](../internal/room/deployment_login.go)和身份源检查。服务在 Home 锁内核对已有身份后才刷新资源、登记身份和恢复会话。配置不能改变编入的平台、路由或业务授权。完整对照见[安装指南](installation.zh.md#应用配置与旧格式对照)。
 
 以下是三个独立新业务根的首次安装配置片段。使用 `--deployment-config` 时，文件需为私有的 0600 普通文件。个人示例可独立使用。两个多用户示例各自在文件开头加上下面的 HTTPS 代理设置，实际部署要替换域名、身份和凭据引用。完整步骤见 [Linux 部署](linux-deployment.zh.md#4-首次配置与安装)。
 
@@ -66,20 +71,23 @@ trusted_proxies = ["127.0.0.1"]
 ### 个人使用
 
 ```toml
-[deployment]
-mode = "personal"
+[profile]
+version = 1
+bundles = ["personal"]
 ```
 
-常规启动未指定部署模式时走个人路径。显式传入[首次安装文件](../internal/room/service_initial_config.go)则必须写明模式。使用新 Home 时，[prepareFirstAccess](../internal/room/first_access.go) 先记录操作者，再准备访问凭据，中断后沿用同一身份。[newServerAccess](../internal/room/server_access.go) 调用 [registerPersonalSpace](../internal/room/space_identity.go) 登记或恢复用户和默认 Space。个人执行默认使用 native，也可在满足条件时选 SRT。访问方式见[首次使用与访问](installation.zh.md#首次使用与访问)。
+常规启动未指定部署模式时走个人路径。显式传入[首次安装文件](../internal/room/service_initial_config.go)则必须选择用户体系。使用新 Home 时，[prepareFirstAccess](../internal/room/first_access.go) 先记录操作者，再准备访问凭据，中断后沿用同一身份。[newServerAccess](../internal/room/server_access.go) 调用 [registerPersonalSpace](../internal/room/space_identity.go) 登记或恢复用户和默认 Space。个人执行默认使用 native，也可在满足条件时选 SRT。访问方式见[首次使用与访问](installation.zh.md#首次使用与访问)。
 
 ### 多用户，本地账号
 
 ```toml
-[deployment]
-mode = "multi-user"
+[profile]
+version = 1
+bundles = ["managed"]
 
-[deployment.authentication]
-provider = "local"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/local"
 ```
 
 [准入检查](../internal/room/hosted_users.go)拒绝外部认证参数。[部署选择](../internal/app/deployment/catalog.go)只为本地账号选中密码校验操作，开放本地账号管理和 Web 管理员入口。管理员通过[管理 CLI](../internal/room/user_management_cli.go) 或独立的 [Web 管理员](../internal/room/web_admin.go)预建账号。[loginLocal](../internal/room/local_accounts.go) 按本地账号状态检查令牌或调用 `VerifyLocalPassword` 校验密码，签发固定期限的浏览器会话。账号来源绑定安装 ID，Web 管理会话没有业务 Space 访问权。详见[内置账号与本机管理](linux-deployment.zh.md#内置账号与本机管理)。
@@ -87,11 +95,14 @@ provider = "local"
 ### 多用户，OpenCSG 登录
 
 ```toml
-[deployment]
-mode = "multi-user"
+[profile]
+version = 1
+bundles = ["managed"]
 
-[deployment.authentication]
-provider = "opencsg"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/opencsg"
+[profile.instances.config]
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_CLIENT_ID"
 client_secret_file = "/srv/teamx/client-secret"
@@ -103,17 +114,21 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT"]
 - [首次安装预检](../internal/room/service_initial_config.go)和启动调用 `bindLogin`，按需检查私有文件，调用所选工厂。启动时每项客户端只创建一次，首次访问后重读配置仍复用已经核对的选择。[openHostedLogin](../internal/room/space_server.go) 复用客户端恢复会话。
 - [init 和 doctor](../internal/room/bundle.go)、[访问管理](../internal/room/user_management_cli.go)、[升级检查](../internal/room/service_cli.go)和 [SRT 恢复预检](../internal/room/service_execution_preflight.go)可以静态核对选择和已登记的身份源，无需打开 IAM Secret。缺少所选登录实现或 Hub 不兼容时，拒绝该配置。普通 Space 读取自身模型配置不会重新装配部署。
 
-上例可直接用于登录。要启用个人 Key 获取，在同一 `[deployment.authentication]` 节末尾补充 `hub_origin`，再按需配置公开模型提示。只预填时省略 `hub_origin`。启用前先核对 [IAM 与 Hub 兼容条件](opencsg-login.zh.md)。
+上例可直接用于登录。要启用个人 Key 获取，追加网关实例，按需配置公开模型提示。只预填时仅保留下面的 `[profile.model]`。启用前先核对 [IAM 与 Hub 兼容条件](opencsg-login.zh.md)。
 
 ```toml
+[[profile.instances]]
+id = "gateway"
+plugin = "teamx/model-gateway/opencsg"
+[profile.instances.config]
 hub_origin = "https://hub.opencsg.com"
 
-[deployment.model]
+[profile.model]
 base_url = "https://ai.space.opencsg.com/v1"
 model_id = "deepseek-v4.1-flash-1017"
 ```
 
-两种多用户配置都要求 **Linux、开发构建、通过检查的 SRT 和登录验证**。安装 SRT 服务还要求 amd64 和普通服务账号。种子文件不接收 `[deployment.execution]`。[安装器](../internal/room/service_execution.go)依据 `--execution`、`--srt-endpoint` 和物理 release 生成描述文件，写入执行类型和路径。启动时 [checkManagedExecution](../internal/room/server_layout.go) 核对安装绑定，[selectAgentExecution](../internal/room/agent_execution.go) 检查业务根、隔离环境和回调端点。多用户缺少 SRT 会停止启动。个人和多用户的业务根不能通过修改模式互换。
+两种多用户配置都要求 **Linux、开发构建、通过检查的 SRT 和登录验证**。安装 SRT 服务还要求 amd64 和普通服务账号。种子文件不接收执行节。[安装器](../internal/room/service_execution.go)依据 `--execution`、`--srt-endpoint` 和物理 release 生成私有描述文件。只有旧格式回写 `deployment.execution`。使用 Profile 的服务由注册和物理 release 绑定，禁止手填 `profile.execution`。独立启动可显式指定该节。[升级](../internal/room/service_cli.go)在停服前和切换前调用目标程序核对 Profile，[恢复预检](../internal/room/service_execution_preflight.go)按备份记录的版本读取暂存 Home 的描述。启动时 [checkManagedExecution](../internal/room/server_layout.go) 核对安装绑定，[selectAgentExecution](../internal/room/agent_execution.go) 检查业务根、隔离环境和回调端点。多用户缺少 SRT 会停止启动。个人和多用户的业务根不能通过修改模式互换。
 
 ## 核心模块与插件的职责
 
@@ -121,18 +136,19 @@ model_id = "deepseek-v4.1-flash-1017"
 | --- | --- | --- |
 | 构建与交付 · [Recipe](../build/recipe/recipe.go) | 产品默认值或显式的 `platforms`、`tools`、`model_routing`、资源变体 | 构建器记录组合和编译输入，打包器生成清单，[服务管理](../internal/room/service_manager.go)核对登记、切换和恢复 release |
 | 静态扩展 · [Extension → Composition](../internal/app/extensions/compose.go) | 平台工厂、外部声明、至多一个路由插件，均由入口传入 | 组合只保存已校验的声明，不读取凭据或启动进程。入口持有组合，业务模块管理运行资源 |
-| 平台、工具与通知 · [Catalog](../internal/app/platforms/catalog.go) | [内置平台](../builtin/platforms/)及[外部扩展](extensions.zh.md)。部署级 GitLab 应用另看 `deployment.gitlab.enabled` | [部署应用目录](../internal/room/application_catalogs.go)按 Owner 和 Space 提供应用来源。[Registry](../internal/platform/registry/)管理连接和授权，Room 管理[成员绑定](../internal/room/tools.go)，管理器负责[连接](../internal/room/platform_connection_runtime.go)与通知的启动和关闭 |
+| 平台、工具与通知 · [Catalog](../internal/app/platforms/catalog.go) | [内置平台](../builtin/platforms/)及[外部扩展](extensions.zh.md)。部署级 GitLab 应用另看 `profile.gitlab.enabled` | [部署应用目录](../internal/room/application_catalogs.go)按 Owner 和 Space 提供应用来源。[Registry](../internal/platform/registry/)管理连接和授权，Room 管理[成员绑定](../internal/room/tools.go)，管理器负责[连接](../internal/room/platform_connection_runtime.go)与通知的启动和关闭 |
+| 应用 Profile · [配置展开](../internal/room/application_profile.go) | 版本 1 的 Bundle、用户、登录和可选网关实例，共用部署策略 | 启动快照持有选择，服务登记持有执行授权，每个物理 release 保留独立描述。配置展开不读凭据或启用平台 |
 | 部署与 Space · [spaceFactories](../internal/room/deployment.go) | [启动配置](../internal/room/config.go)给出模式、访问和资源策略。个人从默认 Space 启动，多用户从已发布的目录启动 | `serverAccess` 管访问身份，`spaceServer` 管目录、路由和运行实例，[SpaceRuntime](../internal/room/space_runtime.go)管理单个业务根，[Room](room-architecture.zh.md)保存消息、成员和执行事实 |
-| 个人与本地登录 · [serverAccess](../internal/room/server_access.go) | 个人访问设置或多用户 `provider = "local"`，本地账号直接校验凭据 | 个人登记由 `registerPersonalSpace` 恢复。本地账号由 `hostedUsers` 管理，[浏览器会话](../internal/room/access_sessions.go)由宿主保存和撤销 |
+| 个人与本地登录 · [serverAccess](../internal/room/server_access.go) | 个人访问设置或多用户 `teamx/auth/local`，本地账号直接校验凭据 | 个人登记由 `registerPersonalSpace` 恢复。本地账号由 `hostedUsers` 管理，[浏览器会话](../internal/room/access_sessions.go)由宿主保存和撤销 |
 | 外部登录 · [Provider、RenewableProvider](../internal/authn/authn.go) | [Login](../internal/app/opencsg/deployment.go) 提供身份源、显示名和 [OIDC 工厂](../internal/authn/opencsg/oidc.go)。协议实现负责身份验证与令牌刷新 | 宿主管理登录尝试、准入、账号、会话和撤销。持续登录所需的授权材料由[会话续期模块](../internal/room/access_session_renewal.go)持久化和恢复 |
-| 模型预填与个人 Key · [GatewaySource](../internal/app/deployment/catalog.go) | 多用户 `[deployment.model]` 提供公开提示。[Gateway](../internal/app/opencsg/deployment.go) 提供可信目标、模型兼容参数和 Key 格式检查。匹配的登录另配 `hub_origin` 时，适配器构造 [Hub 客户端](../internal/authn/opencsg/oauth_gateway.go) | `hostedUsers` 按用户保存网关 Key。[modelService](../internal/room/model_service.go) 管理 Space 模型目录、凭据引用和验证回执，[modelController](../internal/room/model_management.go) 恢复未完成的变更 |
+| 模型预填与个人 Key · [GatewaySource](../internal/app/deployment/catalog.go) | 多用户 `[profile.model]` 提供公开提示。[Gateway](../internal/app/opencsg/deployment.go) 提供可信目标、模型兼容参数和 Key 格式检查。匹配的登录另配 `hub_origin` 时，适配器构造 [Hub 客户端](../internal/authn/opencsg/oauth_gateway.go) | `hostedUsers` 按用户保存网关 Key。[modelService](../internal/room/model_service.go) 管理 Space 模型目录、凭据引用和验证回执，[modelController](../internal/room/model_management.go) 恢复未完成的变更 |
 | 模型路由 · [modelrouting.Plugin](../internal/modelrouting/plugin.go) | 配方选 [opencsg-auto](../builtin/modelrouting/opencsg/extension.go)，模型条目选择 `auto_profile` | [DSH](../internal/agent/dsh/routing.go) 校验目标、档位和执行凭据。Space 保存模型选择和验证结果，路由插件不发放 Key |
 | Agent 与执行环境 · [agent.Factory](../internal/room/agent_assembly.go)、[agent.ExecutionFactory](../internal/room/agent_execution.go) | Room 固定依赖 DSH 和 Codex 工厂，成员按运行配置绑定后端。部署选 native 或 SRT，Space 不能覆盖隔离要求 | 宿主管理成员、调度和恢复，后端负责原生 Session 操作。离线维护按成员代际选择工厂，详见 [Agent 运行时](agent-runtime.zh.md) |
 | Computer · [ManagedProvider](../builtin/computer/register.go) | boot 固定导入并注册 AIO，初始化只登记工厂。实际使用受 [Computer 配置](../internal/room/computer_config.go)和[部署策略](../internal/room/host_tools.go)限制 | Space 创建[连接控制器](../internal/room/computer_connection.go)，凭据独立存放，随所属服务关闭。多用户禁用 Computer |
 
 ### 从 GitLab 声明追到成员工具
 
-[gitlab.Extension](../builtin/platforms/gitlab/extension.go) 提供[平台定义](../internal/app/builtinplatforms/gitlab/definition.go)，其中包含 OAuth 应用管理能力。多用户启动时，`openApplicationCatalogs` 只遍历已选定义。启用 `deployment.gitlab.enabled` 后，宿主才为[应用管理实现](../internal/app/builtinplatforms/gitlab/application_control.go)提供读写 `gitlab-applications.json` 的操作。未编入 GitLab 时，单改这个字段无法添加平台。
+[gitlab.Extension](../builtin/platforms/gitlab/extension.go) 提供[平台定义](../internal/app/builtinplatforms/gitlab/definition.go)，其中包含 OAuth 应用管理能力。多用户启动时，`openApplicationCatalogs` 只遍历已选定义。启用 `profile.gitlab.enabled` 后，宿主才为[应用管理实现](../internal/app/builtinplatforms/gitlab/application_control.go)提供读写 `gitlab-applications.json` 的操作。未编入 GitLab 时，单改这个字段无法添加平台。
 
 `spaceServer.assemble` 用 `ForSpace(OwnerUserID, SpaceID)` 限定应用来源。用户完成账号连接后，[changeToolBindingLocked](../internal/room/tools.go) 还会核对成员身份、平台类型和连接版本，保存绑定时记录连接代际。通知订阅有自己的配置，详见[平台架构](platform-architecture.zh.md)。
 

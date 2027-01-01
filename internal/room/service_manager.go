@@ -305,7 +305,7 @@ func serviceEnvironment(r serviceRegistration) []string {
 	return []string{"HOME=" + r.UserHome, "USER=" + r.User, "LOGNAME=" + r.User, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8"}
 }
 
-func initializeServiceHome(ctx context.Context, r serviceRegistration, release string, initial ...map[string]any) error {
+func initializeServiceHome(ctx context.Context, r serviceRegistration, release string, initial *serviceInitialConfig, applyExecution func() error) error {
 	if err := os.MkdirAll(r.Home, 0700); err != nil {
 		return err
 	}
@@ -327,9 +327,33 @@ func initializeServiceHome(ctx context.Context, r serviceRegistration, release s
 	if err := os.Chmod(r.Home, 0700); err != nil {
 		return err
 	}
-	if len(initial) > 0 && initial[0] != nil {
-		if err := initializeServiceConfig(r, release, initial[0]); err != nil {
+	if initial != nil {
+		if err := initializeServiceConfig(r, release, initial); err != nil {
 			return err
+		}
+	}
+	// A profile already exists before init. Publish its descriptor first so
+	// init can check the same physical binding as serve, including on retry.
+	if applyExecution != nil && r.Execution == "srt" {
+		c, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), false, false)
+		if err != nil {
+			return err
+		}
+		if c.profile {
+			// init creates the Home lock as the service user. Reuse it on
+			// retry, without creating a root-owned lock on first installation.
+			if _, err := os.Lstat(filepath.Join(r.Home, ".bundle.lock")); !errors.Is(err, os.ErrNotExist) {
+				lock, err := lockBundleHome(r.Home)
+				if err != nil {
+					return err
+				}
+				if err := errors.Join(applyExecution(), unlockDirectory(lock)); err != nil {
+					return err
+				}
+			} else if err := applyExecution(); err != nil {
+				return err
+			}
+			applyExecution = nil
 		}
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(release, "bin/teamx"), "init", "--bundle-root", release, "--home", r.Home, "--server-root", r.Root)
@@ -341,8 +365,9 @@ func initializeServiceHome(ctx context.Context, r serviceRegistration, release s
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("service account initialization: %w: %s", err, bytes.TrimSpace(out))
 	}
-	// init has the portable default. Only a brand new managed home's runtime
-	// is adjusted by the caller before init; existing config is never rewritten.
+	if applyExecution != nil {
+		return applyExecution()
+	}
 	return nil
 }
 

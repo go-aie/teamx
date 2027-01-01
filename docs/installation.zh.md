@@ -192,7 +192,7 @@ bash install.sh --archive /absolute/teamx-archive.tar.gz --execution srt \
 
 目前这条链路用于交付准备。多用户开放仍受执行、平台及真实认证验收门槛控制；包含 SRT 资源不代表已完成 systemd／HTTPS 实机部署或多用户发布验收。
 
-管理员需要在首次初始化前选定 HTTPS／认证组合时，可提供 `--deployment-config /private/initial.toml`。文件须为 `0600`，仅接受 `[server]` 的监听、访问模式、公开地址、可信代理和时区，以及 `[deployment]` 的模式、认证、资源、网络、模型预填与 GitLab 选择。工作目录、执行程序、环境变量、空间模型和凭据仍由各自配置入口管理。
+管理员需要在首次初始化前选定 HTTPS／认证组合时，可提供 `--deployment-config /private/initial.toml`。文件须为 `0600`，仅接受 `[server]` 的监听、访问模式、公开地址、可信代理和时区，以及一个应用配置节。新部署使用 `[profile]` 声明用户体系、登录、资源、网络、模型预填与 GitLab 选择。旧 `[deployment]` 可继续使用，两节即使为空也不能并存。工作目录、执行程序、环境变量、空间模型和凭据仍由各自配置入口管理。
 
 ```toml
 [server]
@@ -201,22 +201,42 @@ access_mode = "proxy"
 public_base_url = "https://assistant.example.com"
 trusted_proxies = ["127.0.0.1"]
 
-[deployment]
-mode = "multi-user"
+[profile]
+version = 1
+bundles = ["managed"]
 
-[deployment.authentication]
-provider = "opencsg"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/opencsg"
+[profile.instances.config]
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-opencsg/client-secret"
 allowed_subjects = ["已验证的 OIDC sub"]
 ```
 
-新建 Linux 多用户部署也可将整个认证节替换为仅含 `provider = "local"` 的 `[deployment.authentication]`，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。部署者可在本机初始化独立的 [Web 管理员](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#web-用户管理)，通过 `/admin` 管理用户。用户使用账号名和初始密码登录，自行配置模型，在「设置 → 安全」修改密码。
+新建 Linux 多用户部署也可将登录实例的 `plugin` 改为 `"teamx/auth/local"`，删除整个 `[profile.instances.config]` 节，使用[内置账号与本机管理](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#内置账号与本机管理)。部署者可在本机初始化独立的 [Web 管理员](https://github.com/go-aie/teamx/blob/main/docs/linux-deployment.zh.md#web-用户管理)，通过 `/admin` 管理用户。用户使用账号名和初始密码登录，自行配置模型，在「设置 → 安全」修改密码。
 
-若要向所有已认证的 OpenCSG 账号开放，可在此节增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
+若要向所有已认证的 OpenCSG 账号开放，可在 OpenCSG 登录实例的 `[profile.instances.config]` 中增加 `allow_all_authenticated = true`；启用后，`allowed_subjects` 不再限制其他已认证账号。默认不开放；这一部署配置只改变认证后的准入，各账号仍有独立用户与空间，本地停用和权限边界继续生效。
 
 配合 `--execution srt` 及上述监听端口的 `--srt-endpoint` 使用。正式版本在多用户生产门槛关闭前仍拒绝启动；`dev`／`dev-*` 开发版本允许在全新业务根开展人工验收，仍须通过 Linux、SRT、明确账号准入及完整执行检查，不代表发布支持。首次配置先于个人身份登记写入；中断保留已选组合，重复输入只能与已有设置一致，不能将已有个人 home 改绑为多用户。常规重装／修复可省略该参数，升级始终沿用原配置。OpenCSG IAM 应用须登记该公开域名下准确的 `/v1/access/sso/callback`，并原样返回动态 `state`；认证服务拒绝回调时，TeamX 不会取得登录身份。应用、私有 Secret 和既有部署的配置要求，见 [OpenCSG 登录](https://github.com/go-aie/teamx/blob/main/docs/opencsg-login.zh.md)。
+
+### 应用配置与旧格式对照
+
+安装器的 `--profile` 选择发行包。应用 Profile 写在同一份 `config.toml` 中，首次安装可通过 `--deployment-config` 提供。个人使用仍可省略整个配置文件。显式提供首次安装文件时，必须选择用户体系。以下各行中的新旧写法等价，每份文件只选一种格式。
+
+| 用途 | 新格式 | 旧格式 |
+| --- | --- | --- |
+| 个人 | `[profile]` 下写 `version = 1` 和 `bundles = ["personal"]` | `[deployment]` 下写 `mode = "personal"` |
+| 多用户 | `[profile]` 下写 `version = 1` 和 `bundles = ["managed"]`，再选一种登录 | `[deployment]` 下写 `mode = "multi-user"`，再选一种登录 |
+| 本地账号 | `[[profile.instances]]` 下写 `id = "login"` 和 `plugin = "teamx/auth/local"` | `[deployment.authentication]` 下写 `provider = "local"` |
+| OpenCSG | 同上，插件改为 `teamx/auth/opencsg`，协议和准入参数写在紧随其后的 `[profile.instances.config]` | `[deployment.authentication]` 下写 `provider = "opencsg"` 及同名参数 |
+| 可选 Hub 取 Key | 单独追加[网关实例](opencsg-login.zh.md#可选的-hub-自动获取) | 在 `[deployment.authentication]` 追加 `hub_origin` |
+| 策略 | `profile` 下的 `conversation_sharing`、`model`、`network`、`resources` 和 `gitlab` | `deployment` 下的同名设置 |
+
+独立启动默认使用 native。显式选择 SRT 时在 `[profile.execution]` 写 `kind = "srt"` 和 `manifest` 的绝对路径。安装服务用 `--execution` 和 `--srt-endpoint`，首次安装文件不接受执行节，受管服务也不接受 `[profile.execution]` 覆盖安装登记。原有 `[deployment.execution]` 仍由安装器维护。
+
+升级保留原格式。若主动换用新写法，先停服并保留私有配置和一致备份，另行保护外部 Secret 文件。保持用户体系、登录来源、issuer、客户端及已有策略不变。旧版无法解析 `[profile]`，回退时一并恢复匹配的配置、业务数据、程序和执行描述。不要只切换可执行文件。
 
 ## 首次使用与访问
 

@@ -4,7 +4,7 @@
 
 ## 登记托管应用
 
-1. 在包含 GitLab 的多用户部署中，按[配置示例](../../.teamx/config.example.toml)设置 `[deployment.gitlab]` 下的 `enabled = true`，正常重启服务。个人版使用空间自己的应用。
+1. 在包含 GitLab 的多用户部署中，按[配置示例](../../.teamx/config.example.toml)设置 `[profile.gitlab]`（旧格式为 `[deployment.gitlab]`）下的 `enabled = true`，正常重启服务。个人版使用空间自己的应用。
 2. 在目标 GitLab 登记 confidential OAuth 应用，允许 `api`，回调设为 TeamX 公开 HTTPS 地址加 `/v1/platforms/gitlab/callback`。回调不带 Space 前缀。授权开始时服务绑定用户、空间、应用版本和浏览器会话，重启后未完成的授权须重新发起。
 3. 以部署服务账号在仓库外准备私有目录（`0700`）和输入文件（`0600`）。用 GitLab 应用所有者的原生用户 ID、Application ID 和 Secret 替换下列示例值。凭据不得出现在命令行、公开配置或验收报告中。
 

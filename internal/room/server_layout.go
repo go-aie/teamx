@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-aie/teamx/internal/agent/srt"
 	"github.com/go-aie/teamx/internal/delivery"
 )
 
@@ -21,53 +22,100 @@ type serverLayout struct {
 	Root, Release, Home string
 }
 
-// Installation selection is independent of mutable business settings. A
-// selected SRT service cannot silently start with a native or stale descriptor.
-func checkManagedExecution(c startupConfig, layout serverLayout) error {
+func executionManifest(home, release string) string {
+	return filepath.Join(home, "execution", filepath.Base(release)+".json")
+}
+
+// Profiles never store the service-owned execution selection. Resolve it
+// against the pinned release. Standalone execution remains explicit.
+func (c *startupConfig) bindServiceExecution(kind, home, release string) error {
+	if !c.profile {
+		return nil
+	}
+	if c.profileExecution {
+		return errors.New("profile.execution cannot override installed execution")
+	}
+	if kind == "" {
+		kind = "native"
+	}
+	switch kind {
+	case "native":
+		if c.Deployment.Mode == "multi-user" {
+			return errors.New("managed users require an SRT installation")
+		}
+		c.Deployment.Execution = executionConfig{Kind: "native"}
+	case "srt":
+		if c.externalOnly() {
+			return errors.New("external-only setup requires personal native execution")
+		}
+		c.Deployment.Execution = executionConfig{Kind: "srt", Manifest: executionManifest(home, release)}
+	default:
+		return errors.New("invalid registered execution kind")
+	}
+	return nil
+}
+
+func checkManagedExecution(c *startupConfig, layout serverLayout) error {
 	if layout.Root == "" {
 		return nil
 	}
 	data, err := os.ReadFile(filepath.Join(layout.Root, "service.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	} // diagnostic managed roots
+	if errors.Is(err, os.ErrNotExist) && !c.profile {
+		return nil // legacy diagnostic managed roots
+	}
 	if err != nil {
 		return err
 	}
 	var registration struct {
-		Execution string   `json:"execution"`
-		Endpoints []string `json:"srt_endpoints"`
+		Execution    string   `json:"execution"`
+		Endpoints    []string `json:"srt_endpoints"`
+		Home         string   `json:"home"`
+		Root         string   `json:"server_root"`
+		Installation string   `json:"installation_id"`
 	}
 	if err := json.Unmarshal(data, &registration); err != nil {
 		return err
 	}
+	if c.profile {
+		saved, err := readServerInstallation(layout.Root)
+		if err != nil || saved.InstanceID != registration.Installation || registration.Root != layout.Root || registration.Home != layout.Home || saved.Home != layout.Home {
+			return errors.New("profile requires matching installation and service registrations")
+		}
+		if err := c.bindServiceExecution(registration.Execution, layout.Home, layout.Release); err != nil {
+			return err
+		}
+	}
 	if registration.Execution == "" || registration.Execution == "native" {
-		if c.Deployment.Execution.Kind == "" || c.Deployment.Execution.Kind == "native" {
+		if (c.Deployment.Execution.Kind == "" || c.Deployment.Execution.Kind == "native") && c.Deployment.Execution.Manifest == "" && len(registration.Endpoints) == 0 {
 			return nil
 		}
 		return errors.New("execution configuration differs from native service installation")
 	}
 	if registration.Execution != "srt" || c.Deployment.Execution.Kind != "srt" ||
-		c.Deployment.Execution.Manifest != filepath.Join(layout.Home, "execution", filepath.Base(layout.Release)+".json") {
+		c.Deployment.Execution.Manifest != executionManifest(layout.Home, layout.Release) {
 		return errors.New("execution configuration differs from SRT service installation")
 	}
-	data, err = os.ReadFile(c.Deployment.Execution.Manifest)
+	return checkServiceDescriptor(c.Deployment.Execution.Manifest, layout, registration.Endpoints)
+}
+
+// For a backup the descriptor file is staged, but all recorded paths must
+// still refer to the original Home and physical release.
+func checkServiceDescriptor(path string, layout serverLayout, endpoints []string) error {
+	dir, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 {
+		return errors.New("SRT descriptor requires a private physical directory")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return errors.New("SRT descriptor missing or not a private regular file")
+	}
+	manifest, err := srt.ReadConfig(path)
 	if err != nil {
 		return err
 	}
-	var manifest struct {
-		Node struct {
-			Path string `json:"path"`
-		} `json:"node"`
-		Runtime struct {
-			Path string `json:"path"`
-		} `json:"runtime"`
-		Endpoints    []string `json:"endpoints"`
-		PrivateRoots []string `json:"private_roots"`
-	}
-	if json.Unmarshal(data, &manifest) != nil || manifest.Node.Path != filepath.Join(layout.Release, "runtime/node/bin/node") ||
-		manifest.Runtime.Path != filepath.Join(layout.Release, "runtime/srt") || !slices.Equal(manifest.Endpoints, registration.Endpoints) ||
-		!slices.Contains(manifest.PrivateRoots, layout.Home) {
+	if manifest.Node.Path != filepath.Join(layout.Release, "runtime/node/bin/node") ||
+		manifest.Runtime.Path != filepath.Join(layout.Release, "runtime/srt") || !slices.Equal(manifest.Endpoints, endpoints) ||
+		!slices.Equal(manifest.PrivateRoots, []string{layout.Home}) {
 		return errors.New("SRT descriptor differs from selected release or authority")
 	}
 	return nil

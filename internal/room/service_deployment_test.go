@@ -349,13 +349,18 @@ func TestServiceArchivePublicationAndValidation(t *testing.T) {
 
 func serviceTestRegistration(t *testing.T) serviceRegistration {
 	t.Helper()
+	return serviceTestRegistrationForRelease(t, serviceTestRelease(t, "dev-old"))
+}
+
+func serviceTestRegistrationForRelease(t *testing.T, source string) serviceRegistration {
+	t.Helper()
 	base := t.TempDir()
 	base, _ = filepath.EvalSymlinks(base)
 	r := serviceRegistration{Version: 1, Root: filepath.Join(base, "server"), Home: filepath.Join(base, "home"), UID: os.Getuid(), GID: os.Getgid(), InstallationID: "test-instance", Platform: runtime.GOOS}
 	if err := os.MkdirAll(r.Root, 0755); err != nil {
 		t.Fatal(err)
 	}
-	a, hash := serviceTestArchive(t, serviceTestRelease(t, "dev-old"))
+	a, hash := serviceTestArchive(t, source)
 	release, err := publishServiceArchive(r.Root, a, hash)
 	if err != nil {
 		t.Fatal(err)

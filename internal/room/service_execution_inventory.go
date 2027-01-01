@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-aie/teamx/agent"
 	"github.com/go-aie/teamx/internal/agent/srt"
-	"github.com/pelletier/go-toml/v2"
 )
 
 // Executable dependencies differ from program-retention references: historical
@@ -138,12 +137,12 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 		if err := servicePhysicalDirectory(h.path); err != nil {
 			return inventory, err
 		}
-		var c startupConfig
 		data, err := os.ReadFile(filepath.Join(h.path, "config.toml"))
 		if err != nil {
 			return inventory, err
 		}
-		if err = toml.Unmarshal(data, &c); err != nil {
+		c, err := decodeStartupConfig(filepath.Join(h.path, "config.toml"), data)
+		if err != nil {
 			return inventory, err
 		}
 		if c.Runtime != nil && c.Runtime.DSH.BinaryPath != "" {
@@ -152,6 +151,18 @@ func serviceExecutionDependenciesAt(r serviceRegistration, homePath, currentRele
 				return inventory, err
 			}
 			if err = descriptor(release); err != nil {
+				return inventory, err
+			}
+		}
+		if h.path == r.Home && c.profile {
+			release := currentRelease
+			if r.Home == originalHome {
+				release, err = serviceCurrentName(r.Root)
+				if err != nil {
+					return inventory, err
+				}
+			}
+			if err := descriptor(release); err != nil {
 				return inventory, err
 			}
 		}

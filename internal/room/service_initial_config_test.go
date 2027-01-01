@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/go-aie/teamx/internal/app/deployment"
-	"github.com/pelletier/go-toml/v2"
 )
 
 const hostedServiceSeed = `[server]
@@ -96,6 +95,8 @@ func TestDeploymentLoginRequiresExplicitImplementations(t *testing.T) {
 	}{
 		{"local", empty, local + "provider='local'\n", "authentication.provider"},
 		{"external", empty, hostedServiceSeed, "authentication.provider"},
+		{"profile local", empty, managedProfile + localLoginInstance, "profile.instances"},
+		{"profile gateway", noGateway, managedProfile + externalLoginInstance + "allow_all_authenticated=true\n" + gatewayInstance, "profile.instances"},
 		{"gateway", noGateway, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
 		{"source", wrongSource, hostedServiceSeed + "hub_origin='https://hub.example'\n", "authentication.hub_origin"},
 	} {
@@ -218,8 +219,8 @@ api_key_url = "https://console.example/keys"
 	if err != nil {
 		t.Fatal(err)
 	}
-	var c startupConfig
-	if err := toml.Unmarshal(before, &c); err != nil {
+	c, err := decodeStartupConfig(path, before)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Deployment.Mode != "multi-user" || c.Runtime == nil || c.Runtime.DSH.BinaryPath != filepath.Join(r.Root, "current/bin/dsh") || c.Access.LoginEnabled == nil || !*c.Access.LoginEnabled || c.Server.PublicBaseURL != "https://assistant.example.com" {
@@ -239,7 +240,7 @@ api_key_url = "https://console.example/keys"
 	if err := initializeServiceConfig(r, "/published/release", seed); err != nil {
 		t.Fatal("interrupted installation could not resume", err)
 	}
-	seed["deployment"].(map[string]any)["mode"] = "personal"
+	seed.document["deployment"].(map[string]any)["mode"] = "personal"
 	if err := initializeServiceConfig(r, "/published/release", seed); err == nil {
 		t.Fatal("existing composition rebound")
 	}
@@ -267,6 +268,9 @@ api_key_url = "https://console.example/keys"
 
 func TestServiceInitialConfigRejectsHostOverridesAndDamagedHomes(t *testing.T) {
 	for name, data := range map[string]string{
+		"profile-execution": personalProfile + "[profile.execution]\nkind='native'\n",
+		"missing-users":     "[profile]\nversion=1\n",
+		"mixed":             personalProfile + "[deployment]\n",
 		"retired-provider":  strings.Replace(hostedServiceSeed, `provider = "opencsg"`, `provider = "casdoor"`, 1),
 		"broker-config":     strings.Replace(hostedServiceSeed, "issuer = \"https://iam.example\"\nclient_id = \"teamx-client\"\n", "", 1),
 		"broker-origin":     hostedServiceSeed + "login_origin = 'https://opencsg.com'\n",
@@ -378,6 +382,10 @@ func TestConversationSharingInstallDefaults(t *testing.T) {
 		{"explicitly disabled", multi + "conversation_sharing = 'off'\n" + local, "off", false},
 		{"personal", "[deployment]\nmode = 'personal'\n", "", false},
 		{"existing without policy", multi + local, "", true},
+		{"managed profile", managedProfile + localLoginInstance, "authenticated", false},
+		{"disabled profile", managedProfile + "conversation_sharing='off'\n" + localLoginInstance, "off", false},
+		{"existing profile", managedProfile + localLoginInstance, "", true},
+		{"personal profile", personalProfile, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := serviceRegistration{Platform: "linux", Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid(), Execution: "srt"}
@@ -394,7 +402,10 @@ func TestConversationSharingInstallDefaults(t *testing.T) {
 			if err := initializeServiceConfig(r, "/release", seed); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := readStartupConfig(path, true, false)
+			if err := initializeServiceConfig(r, "/release", seed); err != nil {
+				t.Fatal("interrupted install", err)
+			}
+			cfg, err := testApplication().readDeployment(path, true, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -75,7 +75,7 @@ func TestServiceNativeLaunchAgentArchive(t *testing.T) {
 	if err := writeServiceJSON(filepath.Join(r.Root, "service.json"), r); err != nil {
 		t.Fatal(err)
 	}
-	if err := initializeServiceHome(ctx, r, release); err != nil {
+	if err := initializeServiceHome(ctx, r, release, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	config, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), true, false)

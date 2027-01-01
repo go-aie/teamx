@@ -25,7 +25,7 @@ func restoreServiceBackup(ctx context.Context, r serviceRegistration, source str
 	return testApplication().restoreServiceRecovery(ctx, r, source, false)
 }
 
-func readServiceInitialConfig(path string) (map[string]any, error) {
+func readServiceInitialConfig(path string) (*serviceInitialConfig, error) {
 	return testApplication().readServiceInitialConfig(path)
 }
 

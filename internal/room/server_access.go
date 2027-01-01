@@ -941,6 +941,9 @@ func (app Application) runAccessInit(args []string, stdout, stderr io.Writer) er
 		_, err := fmt.Fprintf(stdout, "Deployment access initialized. Private token file: %s\n", adminTokenPath(startup))
 		return err
 	}
+	if err := checkDeploymentRoot(startup); err != nil {
+		return err
+	}
 	data, _, err := readSettingsFile(abs)
 	if err != nil {
 		return err

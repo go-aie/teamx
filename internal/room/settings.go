@@ -159,7 +159,7 @@ func (s *systemSettings) save(name string, expected uint64) (settingsView, error
 // Patch just the string token, retaining every other byte, including comments.
 // Handle ordinary tables, dotted/quoted keys and inline server tables.
 func patchTimeZone(data []byte, name string) ([]byte, error) {
-	var parsed startupConfig
+	var parsed startupDocument
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&parsed); err != nil && len(data) != 0 {
 		return nil, errors.New("startup config is no longer valid TOML")
 	}
@@ -240,7 +240,7 @@ func patchTimeZone(data []byte, name string) ([]byte, error) {
 	default:
 		next = append([]byte("server.time_zone = "+value+"\n"), data...)
 	}
-	var check startupConfig
+	var check startupDocument
 	if len(next) > 1<<20 || toml.NewDecoder(bytes.NewReader(next)).DisallowUnknownFields().Decode(&check) != nil || check.Server.TimeZone == nil || *check.Server.TimeZone != name {
 		return nil, errors.New("cannot safely update server.time_zone in startup config")
 	}

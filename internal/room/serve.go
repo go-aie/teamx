@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -127,28 +128,6 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 			return err
 		}
 		homeLock = lock
-		if layout.Root != "" {
-			if err := app.checkBundleIdentity(layout.Home); err != nil {
-				return err
-			}
-			if err := registerServerInstallation(layout); err != nil {
-				return err
-			}
-			pending, err := homeHasPendingReset(layout.Home)
-			if err != nil {
-				return err
-			}
-			if pending {
-				if err := refreshTeamDefaults(filepath.Join(layout.Release, "share", "teamx", "teams"), layout.Home, options.platformCatalog); err != nil {
-					return err
-				}
-			}
-			if !pending {
-				if err := initializeBundleRuntime(layout.Release, layout.Home, filepath.Join(layout.Root, "current", "bin", "dsh"), options.platformCatalog); err != nil {
-					return err
-				}
-			}
-		}
 		*configFile = filepath.Join(layout.Home, "config.toml")
 	} else if !explicit["config"] {
 		path, err := defaultStartupConfigPath()
@@ -161,16 +140,47 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if err != nil {
 		return err
 	}
-	if err := checkManagedExecution(startup, layout); err != nil {
+	freshBundle := false
+	if layout.Root != "" {
+		pending, err := homeHasPendingReset(layout.Home)
+		if err != nil {
+			return err
+		}
+		freshBundle = startup.file == nil && !pending
+	}
+	if freshBundle {
+		if err := checkDeploymentRoot(startup); err != nil {
+			return err
+		}
+		if err := initializeBundleRuntime(layout.Release, layout.Home, filepath.Join(layout.Root, "current", "bin", "dsh"), options.platformCatalog); err != nil {
+			return err
+		}
+		startup, err = app.readDeployment(*configFile, true, false)
+		if err != nil {
+			return err
+		}
+	}
+	if err := checkManagedExecution(&startup, layout); err != nil {
 		return err
 	}
 	selectedFactories := options.deployment.factories
-	if err := startup.bindLogin(&selectedFactories); err != nil {
-		return err
-	}
 	plannedListen := *listen
 	if !explicit["listen"] && startup.Server.Listen != nil {
 		plannedListen = *startup.Server.Listen
+	}
+	if layout.Root != "" {
+		if startup.Access.LoginEnabled != nil && !*startup.Access.LoginEnabled {
+			return errors.New("managed service requires login verification")
+		}
+		if err := validateManagedAccess(startup, plannedListen); err != nil {
+			return err
+		}
+	}
+	if err := checkDeploymentRoot(startup); err != nil {
+		return err
+	}
+	if err := startup.bindLogin(&selectedFactories); err != nil {
+		return startup.applicationError(err)
 	}
 	selectExecution := options.execution
 	if selectExecution == nil {
@@ -179,20 +189,25 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if err := selectExecution(ctx, &startup, internalAccessEndpoint(plannedListen)); err != nil {
 		return err
 	}
-	selectedExecution := startup.execution
-	if startup.Deployment.Mode == "multi-user" && homeLock == nil {
-		if err := checkDeploymentRoot(startup); err != nil {
+	if layout.Root != "" {
+		if err := registerServerInstallation(layout); err != nil {
 			return err
 		}
+		if !freshBundle {
+			if err := refreshTeamDefaults(filepath.Join(layout.Release, "share", "teamx", "teams"), layout.Home, options.platformCatalog); err != nil {
+				return err
+			}
+		}
+	}
+	selectedExecution := startup.execution
+	if startup.Deployment.Mode == "multi-user" && homeLock == nil {
 		homeLock, err = lockBundleHome(filepath.Dir(startup.path))
 		if err != nil {
 			return err
 		}
 	}
 	if layout.Home != "" {
-		selectedSource := startup.source
-		selectedMode := startup.Deployment.Mode
-		selectedLogin := startup.login
+		selected := startup
 		if err := prepareFirstAccess(startup); err != nil {
 			return err
 		}
@@ -200,13 +215,16 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		if err != nil {
 			return err
 		}
-		if err := checkManagedExecution(startup, layout); err != nil {
+		if err := checkManagedExecution(&startup, layout); err != nil {
 			return err
 		}
-		if selectedMode != startup.Deployment.Mode || selectedMode == "multi-user" && !bytes.Equal(selectedSource, startup.source) {
+		// Only personal first access may have added an [access] section.
+		firstPersonal := selected.Deployment.Mode != "multi-user" && selected.Access.OperatorID == ""
+		if selected.profile != startup.profile || !reflect.DeepEqual(selected.Deployment, startup.Deployment) ||
+			!firstPersonal && !bytes.Equal(selected.source, startup.source) {
 			return ErrConflict
 		}
-		startup.login = selectedLogin
+		startup.login = selected.login
 		if startup.Access.LoginEnabled == nil || *startup.Access.LoginEnabled {
 			fmt.Fprintf(stderr, "管理 token 文件：%s\n", adminTokenPath(startup))
 		}
@@ -224,9 +242,9 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return err
 	}
 	if startup.Deployment.Mode != "multi-user" && !explicit["room"] && !explicit["state-dir"] && !resetPending {
-		installationID := startup.installationID
+		installationID, execution := startup.installationID, startup.Deployment.Execution
 		startup, migrationErr = migrateModelConfiguration(startup, nil, options.platformCatalog)
-		startup.installationID = installationID
+		startup.installationID, startup.Deployment.Execution = installationID, execution
 	}
 	startup.routing = selectedFactories.routing
 	startup.execution = selectedExecution
@@ -260,14 +278,6 @@ func runServerOnce(ctx context.Context, args []string, stdout, stderr io.Writer,
 	settings := newSystemSettings(startup)
 	if err := applyStartupSettings(flags, explicit, startup); err != nil {
 		return err
-	}
-	if layout.Root != "" {
-		if startup.Access.LoginEnabled != nil && !*startup.Access.LoginEnabled {
-			return errors.New("managed service requires login verification")
-		}
-		if err := validateManagedAccess(startup, *listen); err != nil {
-			return err
-		}
 	}
 	if *mergeWindow < 0 || *maxTurns == 0 {
 		return fmt.Errorf("%w: session-max-turns must be positive and merge-window nonnegative", ErrRequest)

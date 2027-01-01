@@ -23,7 +23,7 @@ import (
 // catalog. Only the service manager and the application HTTP handler are fakes.
 func TestServiceMigrationFailureRecovery(t *testing.T) {
 	if args := flag.Args(); len(args) > 0 && args[0] == "service" {
-		if len(args) != 5 || args[1] != "inspect" {
+		if !(len(args) == 5 && args[1] == "inspect" || len(args) == 4 && args[1] == "__check-profile") {
 			t.Fatal("unexpected child command")
 		}
 		if err := runService(args[1:], os.Stdout, os.Stderr, migrationCatalog(t, "standard")); err != nil {
@@ -43,6 +43,14 @@ func TestServiceMigrationFailureRecovery(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			r, server := serviceStartupFixture(t, nil)
 			address := server.Listener.Addr().String()
+			if scenario == "startup_failure" {
+				path := filepath.Join(r.Home, "config.toml")
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				serviceTestFile(t, path, string(raw)+"\n"+personalProfile, 0600)
+			}
 			old := delivery.DefaultComposition()
 			src, hash := serviceTestArchive(t, deliveryReleaseWithComposition(t, old, "standard", "legacy"))
 			release, err := publishServiceArchive(r.Root, src, hash)
@@ -131,6 +139,9 @@ func TestServiceMigrationFailureRecovery(t *testing.T) {
 				delta := backup + "-delta"
 				if err := run("restore", "--rollback-migration", "--from", backup, "--backup-dir", delta); err != nil {
 					t.Fatal(err, log.String())
+				}
+				if c, err := readStartupConfig(filepath.Join(r.Home, "config.toml"), true, false); err != nil || !c.profile {
+					t.Fatal("rollback did not restore profile", err)
 				}
 				m, err := loadServiceMigration(r)
 				if err != nil {

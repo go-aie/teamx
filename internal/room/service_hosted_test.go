@@ -145,7 +145,9 @@ func TestServiceHostedStatusWithoutBusinessAccess(t *testing.T) {
 			}
 			// Use the same configuration reader and token/UID checks as the
 			// real lifecycle command; a business session is never requested.
-			data, err := toml.Marshal(c)
+			data, err := toml.Marshal(map[string]any{
+				"server": c.Server, "access": c.Access, "deployment": c.Deployment,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

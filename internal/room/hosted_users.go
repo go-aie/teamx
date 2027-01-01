@@ -86,19 +86,6 @@ func (c startupConfig) checkSource(saved hostedUserSnapshot) error {
 	return errors.New("saved authentication source does not match the configured provider or authority")
 }
 
-func (app Application) checkBundleIdentity(home string) error {
-	if _, err := os.Lstat(filepath.Join(home, "multi-user-registration.json")); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	c, err := app.readDeployment(filepath.Join(home, "config.toml"), true, false)
-	if err != nil {
-		return err
-	}
-	return checkDeploymentRoot(c)
-}
-
 func checkDeploymentRoot(c startupConfig) error {
 	return checkDeploymentRootForUID(c, uint32(os.Geteuid()))
 }

@@ -31,7 +31,7 @@ func patchModelCatalog(source []byte, catalog modelCatalog) ([]byte, error) {
 		return nil, err
 	}
 	next = append(next, rendered...)
-	var decoded startupConfig
+	var decoded startupDocument
 	var after map[string]any
 	if len(next) > 1<<20 || toml.NewDecoder(bytes.NewReader(next)).DisallowUnknownFields().Decode(&decoded) != nil || decoded.Models == nil || !reflect.DeepEqual(*decoded.Models, catalog) || toml.Unmarshal(next, &after) != nil {
 		return nil, errors.New("cannot safely save model catalog")

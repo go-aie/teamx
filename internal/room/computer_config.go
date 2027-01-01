@@ -88,7 +88,7 @@ func patchComputerConfig(source []byte, target computerConfig) ([]byte, error) {
 		return nil, err
 	}
 	next = append(next, rendered...)
-	var check startupConfig
+	var check startupDocument
 	if len(next) > 1<<20 || toml.NewDecoder(bytes.NewReader(next)).DisallowUnknownFields().Decode(&check) != nil || check.Computer != target || toml.Unmarshal(next, &after) != nil {
 		return nil, errors.New("cannot safely save Computer configuration")
 	}

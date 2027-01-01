@@ -117,9 +117,30 @@ func checkServiceExecutionReferences(r serviceRegistration) error {
 // service account. A verified backup is staged by the maintenance process,
 // and its original absolute data path must never consult the running Home.
 func (app Application) checkServiceDeployment(r serviceRegistration, home string) error {
+	return app.checkServiceSnapshot(r, home, "")
+}
+
+func (app Application) checkServiceSnapshot(r serviceRegistration, home, release string) error {
 	c, err := app.readDeployment(filepath.Join(home, "config.toml"), true, false)
 	if err != nil {
 		return err
+	}
+	if c.profile {
+		if home == r.Home && r.Execution == "srt" {
+			release, err = serviceCurrentName(r.Root)
+			if err != nil {
+				return err
+			}
+		}
+		layout := serverLayout{Root: r.Root, Home: r.Home, Release: filepath.Join(r.Root, "releases", release)}
+		if err := c.bindServiceExecution(r.Execution, r.Home, layout.Release); err != nil {
+			return err
+		}
+		if r.Execution == "srt" {
+			if err := checkServiceDescriptor(executionManifest(home, release), layout, r.SRTEndpoints); err != nil {
+				return err
+			}
+		}
 	}
 	if home == r.Home {
 		return checkDeploymentRootForUID(c, uint32(r.UID))
@@ -159,9 +180,6 @@ func (app Application) verifyServiceRecovery(ctx context.Context, source string,
 	} else if err := checkServiceRestoreComposition(r, b); err != nil {
 		return b, err
 	}
-	if r.Execution != "srt" {
-		return verifyServiceBackupContext(ctx, source, r)
-	}
 	stagedHome := filepath.Join(source, "home")
 	if b.Version >= 2 {
 		stage, err := os.MkdirTemp(filepath.Dir(r.Home), ".teamx-restore-preflight-*")
@@ -180,7 +198,7 @@ func (app Application) verifyServiceRecovery(ctx context.Context, source string,
 	} else if _, err := verifyServiceBackupContext(ctx, source, r); err != nil {
 		return b, err
 	}
-	if err := app.checkServiceDeployment(r, stagedHome); err != nil {
+	if err := app.checkServiceSnapshot(r, stagedHome, b.Current); err != nil {
 		return b, err
 	}
 	inventory, err := serviceExecutionDependenciesAt(r, stagedHome, b.Current, nil)
@@ -252,6 +270,20 @@ func checkUpgradeExecution(ctx context.Context, r serviceRegistration, next stri
 	}
 	if string(out) != "compatible\n" {
 		return errors.New("目标版本未确认执行兼容性")
+	}
+	return nil
+}
+
+// An older binary may understand execution inventory but not application
+// profiles. Ask the target itself before publishing a Home or stopping service.
+func checkTargetProfile(ctx context.Context, release, path, execution string) error {
+	cmd := exec.CommandContext(ctx, filepath.Join(release, "bin/teamx"), "service", "__check-profile", path, execution)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("target profile preflight failed: %w: %s", err, out)
+	}
+	if string(out) != "compatible\n" {
+		return errors.New("target did not confirm application profile compatibility")
 	}
 	return nil
 }

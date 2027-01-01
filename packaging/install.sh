@@ -23,7 +23,7 @@ TeamX 安装：联网新装默认下载并校验 standard 包，安装和启动�
   --home DIR           私有配置和数据目录
   --user NAME          Linux 专用服务账号（默认 teamx，不存在时创建）
   --execution KIND     native（默认）或 Linux amd64 srt；仅首次安装
-  --deployment-config FILE  首次部署的私有 TOML：模式、认证与 HTTPS
+  --deployment-config FILE  首次部署的私有 TOML（0600），使用 [profile] 或旧 [deployment]
   --srt-endpoint URL   SRT 精确端点 origin，可重复指定
   --help               显示帮助
 已有安装会在下载应用包前提示退出；升级到最新稳定版：teamx service upgrade。

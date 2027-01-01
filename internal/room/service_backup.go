@@ -412,7 +412,7 @@ func (app Application) restoreServiceRecovery(ctx context.Context, r serviceRegi
 		}
 		source, releases = stage, filepath.Join(stage, "server", "releases")
 	}
-	if err := app.checkServiceDeployment(r, filepath.Join(source, "home")); err != nil {
+	if err := app.checkServiceSnapshot(r, filepath.Join(source, "home"), b.Current); err != nil {
 		return err
 	}
 	// Old backups have no composition field: inspect every staged release

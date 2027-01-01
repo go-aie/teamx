@@ -129,9 +129,18 @@ func inspectServiceReleases(r serviceRegistration, inspect func(home, data strin
 		if err := collect(document, home); err != nil {
 			return nil, err
 		}
-		var c startupConfig
-		if err := toml.Unmarshal(data, &c); err != nil {
+		c, err := decodeStartupConfig(filepath.Join(home, "config.toml"), data)
+		if err != nil {
 			return nil, fmt.Errorf("invalid launcher config in %s", home)
+		}
+		if home == r.Home && c.profile && r.Execution == "srt" {
+			release, err := serviceCurrentName(r.Root)
+			if err != nil {
+				return nil, err
+			}
+			if err := c.bindServiceExecution(r.Execution, r.Home, release); err != nil {
+				return nil, err
+			}
 		}
 		if c.Deployment.Execution.Manifest != "" {
 			manifest := configPath(home, c.Deployment.Execution.Manifest)

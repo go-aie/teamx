@@ -89,7 +89,7 @@ sudo apt-get install bubblewrap=0.9.0-1build1 socat=1.8.0.0-4build3 ripgrep=14.1
 
 ## 4. 首次配置与安装
 
-在目标机创建仅管理员可读的 `/srv/teamx-secrets/initial.toml`，目录 `0700`、文件 `0600`。以下是 OpenCSG 多用户开发验收配置。选择[内置账号](#内置账号与本机管理)时保留相同的 HTTPS 和多用户设置，将整个认证节换成下文的本地配置。
+在目标机创建仅管理员可读的 `/srv/teamx-secrets/initial.toml`，目录 `0700`、文件 `0600`。以下是 OpenCSG 多用户开发验收配置。已有 `[deployment]` 可直接升级，请按[新旧字段对照](installation.zh.md#应用配置与旧格式对照)沿用同一套写法。新格式无需 `[deployment]`，两节不能同时出现。选择[内置账号](#内置账号与本机管理)时保留相同的 HTTPS 和多用户设置，将整个认证节换成下文的本地配置。
 
 ```sh
 sudo install -d -m 700 /srv/teamx-secrets
@@ -104,13 +104,16 @@ access_mode = "proxy"
 public_base_url = "https://assistant.example.com"
 trusted_proxies = ["127.0.0.1"]
 
-[deployment]
-mode = "multi-user"
+[profile]
+version = 1
+bundles = ["managed"]
 # 新装默认允许登录分享。如需禁止，取消下一行的注释。
 # conversation_sharing = "off"
 
-[deployment.authentication]
-provider = "opencsg"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/opencsg"
+[profile.instances.config]
 issuer = "https://iam.opencsg.com"
 client_id = "REPLACE_WITH_TEAMX_CLIENT_ID"
 client_secret_file = "/srv/teamx-opencsg/client-secret"
@@ -130,7 +133,7 @@ allowed_subjects = ["REPLACE_WITH_VERIFIED_SUBJECT_UUID"]
 OpenCSG 登录和内置账号都可以使用同一套部署预设。新装时写入 `initial.toml`，已有部署在部署根目录的 `config.toml` 中设置，重启后生效。以下为 Holdtecs 示例。
 
 ```toml
-[deployment.model]
+[profile.model]
 base_url = "https://ai.holdtecs.com/v1"
 model_id = "deepseek-flash"
 api_key_url = "https://ai.holdtecs.com/keys"
@@ -143,7 +146,7 @@ api_key_url = "https://ai.holdtecs.com/keys"
 **升级原 OpenCSG 部署**时，如需保留原先的预填和获取密钥入口，请在升级前准备好下列配置，切换到支持此节的版本时加入。只选一组预设。
 
 ```toml
-[deployment.model]
+[profile.model]
 base_url = "https://ai.space.opencsg.com/v1"
 model_id = "deepseek-v4.1-flash-1017"
 api_key_url = "https://opencsg.com/settings/api-keys"
@@ -151,15 +154,15 @@ api_key_url = "https://opencsg.com/settings/api-keys"
 
 使用 OpenCSG 登录并选择上述网关时，进入空空间的首次设置后，如有本人网关 Key 且预填了模型 ID，TeamX 会自动验证。其他网关须由用户填写密钥。验证和聊天消耗本人额度。
 
-如需启用[可选的 Hub 自动获取](opencsg-login.zh.md#可选的-hub-自动获取)，请先确认 Hub 接受 IAM 应用的 access token。已启用的部署若要改用手动填写，请备份私有配置，移除 `hub_origin` 后重启服务，保留原有用户、空间和凭据目录。
+如需启用[可选的 Hub 自动获取](opencsg-login.zh.md#可选的-hub-自动获取)，请先确认 Hub 接受 IAM 应用的 access token。已启用的部署若要改用手动填写，请备份私有配置，移除整个网关实例（旧格式只移除 `hub_origin`）后重启服务，保留原有用户、空间和凭据目录。
 
 上述 OpenCSG 网关与模型组合使用文本和图片输入、`reasoning_effort = "off"`，并以 system 兼容不支持 developer 的网关。它和手动配置的 `openai-completions` 模型共用[上下文窗口与输出上限](agent-runtime.zh.md)的默认值，分别为 `context_window = 1000000` 和 `max_tokens = 32768`。已有模型显式填写的值保持不变。若网关限制更低，请在模型设置中填写实际容量。
 
-个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `deployment.resources` 限额。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
+个人版与 Linux 多用户版统一开放空间切换器中的“新建空间”和“管理空间”，支持改名、归档和恢复；重置继续使用原设置入口。多用户只能查看、管理自己的空间，每用户空间数、运行空间数及 Session 容量沿用 `profile.resources` 限额。各空间独立保存模型配置和平台连接；Linux 多用户飞书使用空间私有凭据，页面不显示个人版“仅默认空间可用”的提示。无需迁移已有用户或空间，重新构建部署后生效。
 
 多个空间同时验证时，会有界等待共享 DSH 验证槽位；仅重试尚未开始执行的 `admission/busy`，不自动重放已进入执行或清理失败的验证。
 
-个人部署使用 `mode = "personal"`，删除 `[deployment.authentication]` 和 `[deployment.model]` 两节；可省略下面的 SRT 参数以使用默认 native。个人与多用户必须使用各自的新业务根，修改模式不会迁移旧数据。
+个人部署只保留 `[profile]`、`version = 1` 和 `bundles = ["personal"]`，按需保留 `[server]`；可省略下面的 SRT 参数以使用默认 native。个人与多用户必须使用各自的新业务根，修改模式不会迁移旧数据。
 
 使用**已校验归档内的安装器**。以下命令中的归档名替换为实际值，且同名 `.sha256` 留在旁边：
 
@@ -176,7 +179,7 @@ sudo bash /srv/teamx-delivery/install.sh --archive "$TEAMX_ARCHIVE" \
   --srt-endpoint https://ai.space.opencsg.com
 ```
 
-多用户必须选择 SRT。`--srt-endpoint` 是精确 origin，须包含固定内部回调和所有计划使用的模型上游和 Scion origin；模型 UI 中的 Base URL 可以包含 `/v1`，此参数不带路径、凭据或通配符。安装后不能靠重装／普通升级扩展执行方式与端点授权，需要另行规划受控变更。
+多用户必须选择 SRT。安装器按登记和物理 release 生成 `execution/<release>.json`，使用 Profile 时无需在 TOML 中记录该路径。请勿添加 `[profile.execution]`。`--srt-endpoint` 是精确 origin，须包含固定内部回调和所有计划使用的模型上游和 Scion origin；模型 UI 中的 Base URL 可以包含 `/v1`，此参数不带路径、凭据或通配符。安装后不能靠重装／普通升级扩展执行方式与端点授权，需要另行规划受控变更。
 
 安装器创建或复用专用普通账号，校验完整包、宿主依赖和真实 namespace，准备私有 home、安装登记、执行描述与 systemd，并启动认证检查。无需先运行 `start init`；不要以 root 长期运行 `serve`。同一稳定命令和固定服务名只管理一个登记实例。
 
@@ -187,7 +190,7 @@ sudo bash /srv/teamx-delivery/install.sh --archive "$TEAMX_ARCHIVE" \
 只允许访问指定网站时，可以这样配置。
 
 ```toml
-[deployment.network]
+[profile.network]
 policy = "allowlist"
 allowed_domains = ["docs.example.com"]
 ```
@@ -246,11 +249,13 @@ curl -fsS https://assistant.example.com/v1/access/method
 
 ### 内置账号与本机管理
 
-新建 Linux 多用户部署时可以选择内置账号。安装前将第 4 节示例中的整个认证节替换为以下内容。保留 `mode = "multi-user"`、HTTPS 代理和 Linux SRT 配置，将安装命令中的模型端点换成实际使用的模型服务 origin。已初始化 Web 管理员或已登记用户的实例不能直接切换认证来源。
+新建 Linux 多用户部署时可以选择内置账号。安装前将第 4 节示例中的整个认证节替换为以下内容。保留 `bundles = ["managed"]`、HTTPS 代理和 Linux SRT 配置，将安装命令中的模型端点换成实际使用的模型服务 origin。已初始化 Web 管理员或已登记用户的实例不能直接切换认证来源。
 
 ```toml
-[deployment.authentication]
-provider = "local"
+[[profile.instances]]
+id = "login"
+plugin = "teamx/auth/local"
+# [profile.instances.config]
 # session_max_age = "168h"
 ```
 
@@ -324,8 +329,8 @@ sudo -u teamx /usr/local/bin/teamx access web-admin reset
 
 **新装 Linux 多用户版默认允许登录分享。** 会话仍默认私有。所有者主动生成[分享链接](conversations.zh.md#只读分享会话)后，任何拿到链接并登录本站的用户都能阅读。若 OpenCSG 允许所有认证账号注册，受众也包括这些账号。当前不支持匿名查看。个人版保持关闭。
 
-- **首次安装**　在 `initial.toml` 的 `[deployment]` 段设置 `conversation_sharing = "off"` 可禁止分享。省略该项时，安装器会在新建的多用户 `config.toml` 中写入 `conversation_sharing = "authenticated"`。
-- **已有部署**　升级保留原设置。已有 `config.toml` 缺少该项时仍关闭。要启用或关闭，在部署根目录 `config.toml` 的 `[deployment]` 段设置 `conversation_sharing = "authenticated"` 或 `conversation_sharing = "off"`，然后重启服务。
+- **首次安装**　在 `initial.toml` 的 `[profile]` 段（旧格式用 `[deployment]`）设置 `conversation_sharing = "off"` 可禁止分享。省略该项时，安装器会在新建的多用户 `config.toml` 中写入 `conversation_sharing = "authenticated"`。
+- **已有部署**　升级保留原设置。已有 `config.toml` 缺少该项时仍关闭。要启用或关闭，在部署根目录 `config.toml` 的 `[profile]` 段（旧格式用 `[deployment]`）设置 `conversation_sharing = "authenticated"` 或 `conversation_sharing = "off"`，然后重启服务。
 - **暂停与恢复**　关闭后暂停访问，不能新建或换链，所有者仍能查看状态和停止已有分享。重新启用后，仍有效的链接可能恢复访问，持续分享也会包含暂停期间的可分享发言。降级前应先停止有效分享。
 
 普通房间和协作房间的所有者可选择持续分享后续发言，私信只能分享固定范围。新建协作房间分享默认包含任务与进展，所有者可取消。升级前仅分享消息的链接仍只能读消息。要让读者查看任务，所有者须重新生成链接，勾选「包含任务与进展」并核对预览。原链接随即失效。

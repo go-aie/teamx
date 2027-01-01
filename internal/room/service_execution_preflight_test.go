@@ -25,7 +25,12 @@ func TestServiceRestoreRejectsUnmigratedContentBeforeStopping(t *testing.T) {
 	for _, version := range []int{1, 2, 3} {
 		for _, kind := range []string{"prepared", "current-launcher", "receipt", "descriptor"} {
 			t.Run(fmt.Sprintf("v%d/%s", version, kind), func(t *testing.T) {
-				r := serviceTestRegistration(t)
+				sourceRelease := serviceTestRelease(t, "dev-old")
+				if kind == "current-launcher" {
+					serviceTestFile(t, filepath.Join(sourceRelease, "runtime/srt/package-lock.json"), "fixture", 0644)
+					serviceTestChecksums(t, sourceRelease)
+				}
+				r := serviceTestRegistrationForRelease(t, sourceRelease)
 				r.Execution = "srt"
 				must := func(err error) {
 					t.Helper()
@@ -50,12 +55,23 @@ func TestServiceRestoreRejectsUnmigratedContentBeforeStopping(t *testing.T) {
 				data, err = toml.Marshal(c)
 				must(err)
 				must(os.WriteFile(filepath.Join(r.Home, "config.toml"), data, 0600))
-				descriptor := filepath.Join(r.Home, "execution", filepath.Base(filepath.Dir(filepath.Dir(physical)))+".json")
+				release := filepath.Dir(filepath.Dir(physical))
+				descriptor := filepath.Join(r.Home, "execution", filepath.Base(release)+".json")
 				schema := 2
 				if kind == "descriptor" {
 					schema = 1
 				}
-				serviceTestFile(t, descriptor, executionJSON(t, srt.Config{SchemaVersion: schema}), 0600)
+				manifest := srt.Config{SchemaVersion: schema}
+				if kind == "current-launcher" {
+					data = append(data, []byte("\n"+personalProfile)...)
+					must(os.WriteFile(filepath.Join(r.Home, "config.toml"), data, 0600))
+					manifest.Node.Path = filepath.Join(release, "runtime/node/bin/node")
+					manifest.Runtime.Path = filepath.Join(release, "runtime/srt")
+					manifest.PrivateRoots = []string{r.Home}
+					must(writeServiceExecutionConfig(r, release, manifest))
+				} else {
+					serviceTestFile(t, descriptor, executionJSON(t, manifest), 0600)
+				}
 				result, _ := successfulModelProbe(t.Context(), dsh.Options{BinaryPath: physical})
 				result.Identity.Execution = &agent.ExecutionIdentity{Kind: "srt", Version: "1", RuntimeSHA256: strings.Repeat("a", 64)}
 				receipt := probedModelValidation(entry, result)

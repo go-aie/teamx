@@ -3,6 +3,7 @@ package room
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -250,6 +251,14 @@ func TestOpenCSGRejectsMismatchedSavedIdentitySourcesWithoutRewritingThem(t *tes
 			}
 			if _, err := newServerAccess(config, "http://127.0.0.1:8088"); err == nil || !strings.Contains(err.Error(), "authentication source") {
 				t.Fatal("mismatched identity source was accepted", err)
+			}
+			profile := managedProfile + strings.Replace(externalLoginInstance, "https://iam.example/", c.Issuer, 1) + "allow_all_authenticated=true\n"
+			configFile := writeStartupConfig(t, home, profile)
+			if err := testApplication().Run([]string{"init", "--home", home, "--bundle-root", bundleTestRoot(t)}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "authentication source") {
+				t.Fatal("profile accepted another identity source", err)
+			}
+			if raw, err := os.ReadFile(configFile); err != nil || string(raw) != profile {
+				t.Fatal("rejected profile changed", err)
 			}
 			for path, expected := range before {
 				if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {

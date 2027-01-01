@@ -51,26 +51,43 @@ type startupConfig struct {
 		InboxMode            string              `toml:"inbox_mode"` // Empty/http: MCP; cli: explicit compatibility fallback.
 		LegacyAgentMCPFile   *string             `toml:"agent_mcp_file"`
 	} `toml:"server"`
-	Access     accessConfig      `toml:"access"`
-	Runtime    *teamRuntime      `toml:"runtime"`
-	Models     *modelCatalog     `toml:"models"`
-	Env        map[string]string `toml:"env"`
-	Computer   computerConfig    `toml:"computer"`
-	Deployment struct {
-		Mode                string `toml:"mode"`
-		ConversationSharing string `toml:"conversation_sharing"`
-		GitLab              struct {
-			Enabled bool `toml:"enabled"`
-		} `toml:"gitlab"`
-		Model          *deploymentModel   `toml:"model"`
-		Authentication externalAuthConfig `toml:"authentication"`
-		Execution      struct {
-			Kind     string `toml:"kind"`
-			Manifest string `toml:"manifest"`
-		} `toml:"execution"`
-		Network   *srt.NetworkConfig      `toml:"network"`
-		Resources executionResourceLimits `toml:"resources"`
-	} `toml:"deployment"`
+	Access           accessConfig      `toml:"access"`
+	Runtime          *teamRuntime      `toml:"runtime"`
+	Models           *modelCatalog     `toml:"models"`
+	Env              map[string]string `toml:"env"`
+	Computer         computerConfig    `toml:"computer"`
+	Deployment       deploymentConfig  `toml:"-"`
+	profile          bool
+	profileExecution bool
+}
+
+// Only the wire format has two optional sections. Even empty tables count.
+type startupDocument struct {
+	startupConfig
+	Legacy  *deploymentConfig   `toml:"deployment"`
+	Profile *applicationProfile `toml:"profile"`
+}
+
+type deploymentConfig struct {
+	deploymentPolicies
+	Mode           string             `toml:"mode"`
+	Authentication externalAuthConfig `toml:"authentication"`
+	Execution      executionConfig    `toml:"execution"`
+}
+
+type executionConfig struct {
+	Kind     string `toml:"kind"`
+	Manifest string `toml:"manifest"`
+}
+
+type deploymentPolicies struct {
+	ConversationSharing string `toml:"conversation_sharing"`
+	GitLab              struct {
+		Enabled bool `toml:"enabled"`
+	} `toml:"gitlab"`
+	Model     *deploymentModel        `toml:"model"`
+	Network   *srt.NetworkConfig      `toml:"network"`
+	Resources executionResourceLimits `toml:"resources"`
 }
 
 func (c startupConfig) externalOnly() bool {
@@ -95,6 +112,51 @@ func loadStartupConfig(name string, required bool) (startupConfig, error) {
 	return readStartupConfig(name, required, true)
 }
 
+// Decode and project policy without looking up implementations or opening files.
+func decodeStartupConfig(path string, data []byte) (startupConfig, error) {
+	var doc startupDocument
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&doc); err != nil {
+		// Decoder errors can contain source values, including credentials.
+		var decode *toml.DecodeError
+		if errors.As(err, &decode) {
+			line, column := decode.Position()
+			return startupConfig{}, fmt.Errorf("invalid config %q at line %d, column %d; check TOML syntax and field types", path, line, column)
+		}
+		return startupConfig{}, fmt.Errorf("invalid config %q; check TOML syntax and fields against config.example.toml", path)
+	}
+
+	c := doc.startupConfig
+	if doc.Profile != nil {
+		if doc.Legacy != nil {
+			return startupConfig{}, errors.New("profile and deployment cannot be combined, even when empty")
+		}
+		c.profile, c.profileExecution = true, doc.Profile.Execution != nil
+		if err := doc.Profile.expand(&c.Deployment); err != nil {
+			return startupConfig{}, err
+		}
+	} else if doc.Legacy != nil {
+		c.Deployment = *doc.Legacy
+	}
+	return c, c.applicationError(c.validateDeploymentPolicies())
+}
+
+func (config startupConfig) validateDeploymentPolicies() error {
+	if config.Deployment.GitLab.Enabled && config.Deployment.Mode != "multi-user" {
+		return fmt.Errorf("deployment.gitlab requires multi-user mode")
+	}
+
+	if err := config.validateConversationSharing(); err != nil {
+		return err
+	}
+	if err := config.validateDeploymentModel(); err != nil {
+		return err
+	}
+	if err := config.validateDeploymentNetwork(); err != nil {
+		return err
+	}
+	return config.Deployment.Resources.validate()
+}
+
 func readStartupConfig(name string, required, validateRuntime bool) (startupConfig, error) {
 	var config startupConfig
 	path, err := filepath.Abs(name)
@@ -107,23 +169,19 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 	}
 	if err == nil {
 		defer f.Close()
-		config.file, err = f.Stat()
-		if err != nil || !config.file.Mode().IsRegular() {
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
 			return startupConfig{}, fmt.Errorf("cannot stat regular config %q", path)
 		}
 		data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 		if err != nil || len(data) > 1<<20 {
 			return config, fmt.Errorf("cannot read config %q (maximum 1 MiB)", path)
 		}
-		if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&config); err != nil {
-			// Decoder errors can contain source values, including credentials.
-			var decode *toml.DecodeError
-			if errors.As(err, &decode) {
-				line, column := decode.Position()
-				return startupConfig{}, fmt.Errorf("invalid config %q at line %d, column %d; check TOML syntax and field types", path, line, column)
-			}
-			return startupConfig{}, fmt.Errorf("invalid config %q; check TOML syntax and fields against config.example.toml", path)
+		config, err = decodeStartupConfig(path, data)
+		if err != nil {
+			return startupConfig{}, err
 		}
+		config.file = info
 		config.source = data
 	}
 	if config.Server.LegacyAgentMCPFile != nil {
@@ -132,22 +190,7 @@ func readStartupConfig(name string, required, validateRuntime bool) (startupConf
 	if config.Server.MaxTurns != nil {
 		return startupConfig{}, fmt.Errorf("%w: server.max_turns was removed; use server.session_max_turns: cumulative hard stop is now per-session rotation", ErrRequest)
 	}
-	if config.Deployment.GitLab.Enabled && config.Deployment.Mode != "multi-user" {
-		return startupConfig{}, fmt.Errorf("deployment.gitlab requires multi-user mode")
-	}
 	config.path = path
-	if err := config.validateConversationSharing(); err != nil {
-		return startupConfig{}, err
-	}
-	if err := config.validateDeploymentModel(); err != nil {
-		return startupConfig{}, err
-	}
-	if err := config.validateDeploymentNetwork(); err != nil {
-		return startupConfig{}, err
-	}
-	if err := config.Deployment.Resources.validate(); err != nil {
-		return startupConfig{}, err
-	}
 	config.Computer = defaultComputerConfig(config.Computer)
 	if err := config.Computer.validate(); err != nil {
 		return startupConfig{}, err

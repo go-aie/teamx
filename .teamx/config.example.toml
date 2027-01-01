@@ -40,9 +40,19 @@ dsh_turn_timeout = "15m"
 # access.login_enabled 由设置页面保存；旧安装省略时保持认证开启。
 # 已有实例的 token 丢失时，才使用 access init 显式修复；操作者 ID 保持不变。
 
-# 多用户部署可选托管 GitLab（还需认证、Linux 执行隔离等组合配置）。
+# 可省略整个应用配置，默认个人使用。旧 [deployment] 与 [profile] 只能选一种。
+# [profile]
+# version = 1
+# bundles = ["personal"]
+#
+# Linux 多用户开发部署需改用 bundles = ["managed"]，再选择一种登录。
+# [[profile.instances]]
+# id = "login"
+# plugin = "teamx/auth/local"
+# OpenCSG 登录和 SRT 安装示例见 docs/linux-deployment.zh.md。
+# 多用户部署可选托管 GitLab。
 # 个人部署不填写此项，继续在所属空间自建／导入应用。
-# [deployment.gitlab]
+# [profile.gitlab]
 # enabled = true
 # 管理员通过 teamx access gitlab-applications 配置应用；Secret 不放进空间配置。
 # 托管应用的配置与轮换见 docs/reference/gitlab-oauth.zh.md

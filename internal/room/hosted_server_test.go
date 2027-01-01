@@ -22,11 +22,13 @@ import (
 
 func startConfiguredHostedServer(t *testing.T, home string, admission externalAuthConfig) (*spaceServer, string, func()) {
 	t.Helper()
-	config := map[string]any{
-		"server":     map[string]any{"listen": "127.0.0.1:0", "public_base_url": "https://teamx.example", "trusted_proxies": []string{"127.0.0.1"}},
-		"deployment": map[string]any{"mode": "multi-user", "authentication": admission},
-		"runtime":    testTeamDefinition(t).Runtime,
-	}
+	return startHostedWithConfig(t, home, map[string]any{"deployment": map[string]any{"mode": "multi-user", "authentication": admission}})
+}
+
+func startHostedWithConfig(t *testing.T, home string, config map[string]any) (*spaceServer, string, func()) {
+	t.Helper()
+	config["server"] = map[string]any{"listen": "127.0.0.1:0", "public_base_url": "https://teamx.example", "trusted_proxies": []string{"127.0.0.1"}}
+	config["runtime"] = testTeamDefinition(t).Runtime
 	path := filepath.Join(home, "config.toml")
 	data, err := toml.Marshal(config)
 	if err != nil {
@@ -99,7 +101,12 @@ func startConfiguredHostedServer(t *testing.T, home string, admission externalAu
 
 func TestHostedConfiguredServerAndLocalManagementCLI(t *testing.T) {
 	home := t.TempDir()
-	s, path, _ := startConfiguredHostedServer(t, home, externalAuthConfig{Provider: "fixture", HubOrigin: "https://hub.example", AllowedSubjects: []string{"alice", "bob"}})
+	var doc map[string]any
+	input := managedProfile + strings.ReplaceAll(externalLoginInstance+"allowed_subjects=['alice','bob']\n"+gatewayInstance, "/opencsg", "/fixture")
+	if err := toml.Unmarshal([]byte(input), &doc); err != nil {
+		t.Fatal(err)
+	}
+	s, path, _ := startHostedWithConfig(t, home, doc)
 	gateway, ok := s.access.gateway.(*oauthModelGatewayFixture)
 	if !ok || gateway.calls.Load() != 0 {
 		t.Fatal("startup must bind the selected gateway without requesting a key")

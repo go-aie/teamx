@@ -38,6 +38,20 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		return err
 	}
 	action := args[0]
+	if action == "__check-profile" && len(args) == 3 {
+		c, err := app.readDeployment(args[1], true, false)
+		if err != nil {
+			return err
+		}
+		if !c.profile || c.profileExecution {
+			return errors.New("expected [profile] without profile.execution")
+		}
+		if c.Deployment.Mode == "multi-user" && (args[2] != "srt" || runtime.GOOS != "linux" || !multiUserDevelopmentBuild(distributionVersion)) {
+			return errors.New("managed users require a Linux development build and SRT execution")
+		}
+		_, err = fmt.Fprintln(stdout, "compatible")
+		return err
+	}
 	if action == "__check-execution" && len(args) == 2 {
 		r, err := loadServiceRegistration(args[1])
 		if err != nil {
@@ -75,10 +89,10 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 	}
 	initialConfigPath := new(string)
 	keepReleases, keepBackups := new(int), new(int)
-	var initialConfig map[string]any
+	var initialConfig *serviceInitialConfig
 	var srtEndpoints []string
 	if action == "install" {
-		flags.StringVar(initialConfigPath, "deployment-config", "", "首次部署的私有 TOML；选择模式、认证与 HTTPS，不修改已有设置")
+		flags.StringVar(initialConfigPath, "deployment-config", "", "首次安装的私有 TOML（0600），使用 [profile] 或旧 [deployment]，可附 [server] 访问设置")
 		flags.StringVar(execution, "execution", "", "Agent 执行：native（默认）或 Linux amd64 srt")
 		flags.Func("srt-endpoint", "SRT 精确端点 origin；重复指定回调及模型上游", func(value string) error { srtEndpoints = append(srtEndpoints, value); return nil })
 		flags.StringVar(home, "home", "", "独立的私有配置与数据目录")
@@ -142,7 +156,7 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		if err != nil {
 			return err
 		}
-		if initialConfig["deployment"].(map[string]any)["mode"] == "multi-user" && *execution != "srt" {
+		if initialConfig.mode == "multi-user" && *execution != "srt" {
 			return errors.New("multi-user initial configuration requires --execution srt")
 		}
 	}
@@ -256,18 +270,27 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 				}
 			}
 		}
-		if _, err := os.Lstat(filepath.Join(r.Home, "config.toml")); err == nil {
-			if err := app.checkServiceDeployment(r, r.Home); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
 		if *execution != "" {
 			if existing && (r.Execution != *execution && !(r.Execution == "" && *execution == "native") || !slices.Equal(r.SRTEndpoints, srtEndpoints)) {
 				return errors.New("installation execution selection cannot be changed by reinstall")
 			}
 			r.Execution, r.SRTEndpoints = *execution, srtEndpoints
+		}
+		configPath := filepath.Join(r.Home, "config.toml")
+		current, err := app.readDeployment(configPath, false, false)
+		if err != nil {
+			return err
+		}
+		if err := checkDeploymentRootForUID(current, uint32(r.UID)); err != nil {
+			return err
+		}
+		if current.file == nil {
+			if err := requireFreshServiceHome(r.Home); err != nil {
+				return err
+			}
+		}
+		if current.profileExecution {
+			return errors.New("profile.execution cannot override installed execution")
 		}
 		release, err := publishServiceArchive(*root, *archive, *digest)
 		if err != nil {
@@ -276,8 +299,16 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		if selected, err := filepath.EvalSymlinks(filepath.Join(*root, "current")); err == nil && selected != release {
 			return errors.New("已安装其他版本；尚未切换版本或停止服务。请使用 teamx service upgrade，或查看 teamx service upgrade --help")
 		}
-		if r.Execution == "srt" {
-			if _, err := serviceExecutionConfig(r, release); err != nil {
+		applyExecution, err := prepareServiceExecution(r, release)
+		if err != nil {
+			return err
+		}
+		if current.profile {
+			if err := checkTargetProfile(ctx, release, configPath, r.Execution); err != nil {
+				return err
+			}
+		} else if initialConfig != nil && initialConfig.section == "profile" {
+			if err := checkTargetProfile(ctx, release, *initialConfigPath, r.Execution); err != nil {
 				return err
 			}
 		}
@@ -308,7 +339,7 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		if err := writeServiceRegistration(r); err != nil {
 			return err
 		}
-		if err := initializeServiceHome(ctx, r, release, initialConfig); err != nil {
+		if err := initializeServiceHome(ctx, r, release, initialConfig, applyExecution); err != nil {
 			if initialConfig != nil {
 				return err
 			}
@@ -319,9 +350,6 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 					return app.writeServiceInstallResult(r, status, stdout, stderr)
 				}
 			}
-			return err
-		}
-		if err := configureServiceExecution(r, release); err != nil {
 			return err
 		}
 		if _, err := serviceDataRoot(r); err != nil {
@@ -485,6 +513,18 @@ func (app Application) runServiceWithManager(args []string, stdout, stderr io.Wr
 		var next string
 		var migration *serviceMigration
 		checkTarget := func() error {
+			c, err := app.readDeployment(filepath.Join(r.Home, "config.toml"), true, false)
+			if err != nil {
+				return err
+			}
+			if err := checkDeploymentRootForUID(c, uint32(r.UID)); err != nil {
+				return err
+			}
+			if c.profile {
+				if err := checkTargetProfile(ctx, next, c.path, r.Execution); err != nil {
+					return err
+				}
+			}
 			if migration != nil {
 				return migration.preflight(ctx)
 			}

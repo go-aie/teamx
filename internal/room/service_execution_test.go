@@ -46,16 +46,19 @@ func TestServiceExecutionDescriptorKeepsReleaseAndPrivatePaths(t *testing.T) {
 }
 
 func TestServiceExecutionNativeDoesNotInspectSRT(t *testing.T) {
-	if err := configureServiceExecution(serviceRegistration{Home: "/nonexistent", Execution: "native"}, "/missing-release"); err != nil {
-		t.Fatal(err)
-	}
-	if err := configureServiceExecution(serviceRegistration{Home: "/nonexistent"}, "/missing-release"); err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{"", "native"} {
+		apply, err := prepareServiceExecution(serviceRegistration{Home: "/nonexistent", Execution: kind}, "/missing-release")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := validateServiceExecutionSelection("native", []string{"https://example.com"}); err == nil {
 		t.Fatal("native accepted SRT authority")
 	}
-	if err := configureServiceExecution(serviceRegistration{Execution: "srt", Platform: "linux", UID: 0}, "/missing-release"); err == nil {
+	if _, err := prepareServiceExecution(serviceRegistration{Execution: "srt", Platform: "linux", UID: 0}, "/missing-release"); err == nil {
 		t.Fatal("root accepted")
 	}
 }
@@ -91,7 +94,7 @@ func TestManagedExecutionRejectsNativeFallbackAndStaleRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := startupConfig{}
-	if err := checkManagedExecution(c, layout); err == nil {
+	if err := checkManagedExecution(&c, layout); err == nil {
 		t.Fatal("selected SRT fell back to native")
 	}
 	c.Deployment.Execution.Kind = "srt"
@@ -103,14 +106,14 @@ func TestManagedExecutionRejectsNativeFallbackAndStaleRelease(t *testing.T) {
 	if err := writeServiceJSON(c.Deployment.Execution.Manifest, descriptor); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkManagedExecution(c, layout); err != nil {
+	if err := checkManagedExecution(&c, layout); err != nil {
 		t.Fatal(err)
 	}
 	descriptor.Node.Path = filepath.Join(root, "releases", "old", "runtime/node/bin/node")
 	if err := writeServiceJSON(c.Deployment.Execution.Manifest, descriptor); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkManagedExecution(c, layout); err == nil {
+	if err := checkManagedExecution(&c, layout); err == nil {
 		t.Fatal("stale release accepted")
 	}
 	descriptor.Node.Path = filepath.Join(release, "runtime/node/bin/node")
@@ -118,7 +121,7 @@ func TestManagedExecutionRejectsNativeFallbackAndStaleRelease(t *testing.T) {
 	if err := writeServiceJSON(c.Deployment.Execution.Manifest, descriptor); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkManagedExecution(c, layout); err == nil {
+	if err := checkManagedExecution(&c, layout); err == nil {
 		t.Fatal("expanded endpoint authority accepted")
 	}
 }
@@ -154,5 +157,69 @@ func TestServiceExecutionRejectsUnsafeDescriptorDirectory(t *testing.T) {
 		if strings.Contains(string(data), "manifest") {
 			t.Fatal("config changed after refusal")
 		}
+	}
+}
+
+func TestServiceExecutionProfileFollowsRegisteredRelease(t *testing.T) {
+	r := serviceRegistration{Root: t.TempDir(), Home: t.TempDir(), UID: os.Getuid(), GID: os.Getgid(), Execution: "srt", SRTEndpoints: []string{"http://127.0.0.1:8088"}}
+	path := writeStartupConfig(t, r.Home, managedProfile+localLoginInstance)
+	layout := serverLayout{Root: r.Root, Home: r.Home, Release: filepath.Join(r.Root, "releases", "installed")}
+	app := testApplication()
+	check := func() error {
+		c, err := app.readDeployment(path, true, false)
+		if err != nil {
+			return err
+		}
+		if err := checkManagedExecution(&c, layout); err != nil {
+			return err
+		}
+		if c.Deployment.Execution.Kind != "srt" || c.Deployment.Execution.Manifest != filepath.Join(r.Home, "execution", filepath.Base(layout.Release)+".json") {
+			t.Fatal("did not bind selected release")
+		}
+		return nil
+	}
+	if err := check(); err == nil {
+		t.Fatal("missing registration accepted")
+	}
+	if err := registerServerInstallation(layout); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readServerInstallation(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.InstallationID = saved.InstanceID
+	if err := writeServiceRegistration(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil {
+		t.Fatal("missing descriptor accepted")
+	}
+	for _, name := range []string{"installed", "upgraded"} {
+		layout.Release = filepath.Join(r.Root, "releases", name)
+		descriptor := srt.Config{Node: srt.Artifact{Path: filepath.Join(layout.Release, "runtime/node/bin/node")}, Runtime: srt.Artifact{Path: filepath.Join(layout.Release, "runtime/srt")}, PrivateRoots: []string{r.Home}, Endpoints: r.SRTEndpoints}
+		if err := writeServiceExecutionConfig(r, layout.Release, descriptor); err != nil {
+			t.Fatal(err)
+		}
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != managedProfile+localLoginInstance {
+			t.Fatal("installer rewrote profile", err)
+		}
+	}
+	layout.Release = filepath.Join(r.Root, "releases", "installed")
+	if err := check(); err != nil {
+		t.Fatal("prior release no longer usable", err)
+	}
+	if err := os.WriteFile(executionManifest(r.Home, layout.Release), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil {
+		t.Fatal("invalid descriptor accepted after rollback")
+	}
+	writeStartupConfig(t, r.Home, personalProfile+"[profile.execution]\nkind='native'\n")
+	if err := check(); err == nil || !strings.Contains(err.Error(), "profile.execution") {
+		t.Fatal("managed execution override was not diagnosed", err)
 	}
 }
